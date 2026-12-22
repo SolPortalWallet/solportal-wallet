@@ -79,7 +79,7 @@ describe("market coin list", () => {
     assert.equal(rows[0]?.marketCapUsd, 1000);
   });
 
-  it("drops non-solana coins Instaswap cannot swap to, and keeps a contract match", () => {
+  it("big coins only: drops non-big other-chain coins even on a contract match; Solana untouched", () => {
     const rows = filterSwappable(
       [
         coin({ id: "1", network: "eth", symbol: "USDT", address: USDT, name: "Tether" }),
@@ -88,17 +88,13 @@ describe("market coin list", () => {
       ],
       index,
     );
-    assert.deepEqual(rows.map((row) => row.id), ["1", "3"]);
-    assert.equal(rows[0]?.xchainTarget, "eth.usdt");
-    assert.equal(rows[0]?.verified, true);
-    assert.equal(rows[1]?.xchainTarget, null);
+    assert.deepEqual(rows.map((row) => row.id), ["3"]);
+    assert.equal(rows[0]?.xchainTarget, null);
   });
 
   it("every non-solana coin the market returns opens the swap sheet", () => {
-    // The tap handler opens the sheet exactly when xchainTarget is set (Solana
-    // always opens the Jupiter swap). The sheet now takes any Instaswap token, so
-    // PEPE stays in the list with its own target ("eth.pepe"); FOO is a native
-    // on a network the sheet cannot serve, so it never reaches the list.
+    // Big coins only: PEPE and USDT on Ethereum never reach the list; the native
+    // ETH row is added, Solana stays, and every row opens its sheet.
     const rows = withNatives(
       filterSwappable(
         [
@@ -113,8 +109,7 @@ describe("market coin list", () => {
     );
     const opensSheet = (row: MarketCoin) => row.network === "sol" || row.xchainTarget !== null;
     assert.ok(rows.every(opensSheet));
-    assert.deepEqual(rows.map((row) => row.id), ["1", "2", "3", "eth:native:ETH"]);
-    assert.equal(rows.find((row) => row.id === "2")?.xchainTarget, "eth.pepe");
+    assert.deepEqual(rows.map((row) => row.id), ["3", "eth:native:ETH"]);
     assert.deepEqual(withNatives([], index, "foo"), []);
   });
 

@@ -5,8 +5,8 @@
  * sends SOL to the deposit address through the normal mainnet Send path.
  *
  * Instaswap walletless API v1.15 (base https://walletlessapi.instaswap.com):
- *   `to` is any Instaswap token id (ton.gram default; any id from GET /tokens-lite on a network the
- *   sheet supports — GRAM, Ethereum, BNB Chain, Bitcoin, Base). recipientAddress is checked for that
+ *   `to` is a big native only (ton.gram default; eth.eth, bsc.bnb, btc.btc, base.eth, plus
+ *   Telegram's ton.usdt). recipientAddress is checked for that
  *   network (validateXchainRecipient + strictRecipientCheck); anything else is 400 bad_target.
  *   POST /quote-lite  {affiliateId, from, to, amount, recipientAddress?, minMaxInfo}
  *   POST /swap-lite   {affiliateId, from, to, amount, recipientAddress, refundAddress, endUserIp?}
@@ -35,7 +35,6 @@ import {
   isFinalState,
   isMonthKey,
   isSwapId,
-  isXchainTarget,
   monthKey,
   normalizeState,
   parseRefCode,
@@ -75,7 +74,6 @@ import {
   getLedger,
   guardXchain,
   instaswap,
-  loadInstaswapTokenIds,
   readJsonBody,
   spendInstaswap,
   subAffiliateFor,
@@ -217,12 +215,15 @@ function routeDirection(body: Record<string, unknown> | null): XchainDirection |
 
 const BAD_TARGET = () => json({ error: "That coin isn't supported for this swap.", reason: "bad_target" }, 400);
 
-/** Format gate, then the cached token list — skipped for the curated targets, which are always valid. */
-async function resolveTo(v: unknown, deps: Deps): Promise<string | null> {
+/**
+ * Format gate, then big coins only: the big natives and Telegram's ton.usdt are
+ * always valid (no list fetch, outage-proof); anything else — random tokens and
+ * web stablecoins alike — refuses here, before any quote or order is created.
+ */
+function resolveTo(v: unknown): string | null {
   const raw = parseXchainToId(v);
   if (!raw) return null;
-  if (isXchainTarget(raw)) return raw;
-  return resolveXchainTo(raw, await loadInstaswapTokenIds(deps.fetch, deps.now));
+  return resolveXchainTo(raw, null);
 }
 
 /**
@@ -245,7 +246,7 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
     if ("fail" in r) return r.fail;
     return json({ quote: r.quote, at: deps.now ?? Date.now(), direction, from: TON_TO_SOL_FROM_ID, to: TON_TO_SOL_TO_ID });
   }
-  const to = await resolveTo(body?.to, deps);
+  const to = resolveTo(body?.to);
   if (!to) return BAD_TARGET();
   const amount = parseXchainAmount(body?.amount);
   if (!amount) return json({ error: "Enter an amount up to the beta send limit." }, 400);
@@ -283,7 +284,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   const direction = routeDirection(body);
   if (!direction) return BAD_TARGET();
   if (direction === "ton_to_sol") return handleTonSwap(request, aff, body, deps);
-  const to = await resolveTo(body.to, deps);
+  const to = resolveTo(body.to);
   if (!to) return BAD_TARGET();
   const chain = chainForXchainId(to);
   if (!chain) return BAD_TARGET();

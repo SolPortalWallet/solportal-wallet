@@ -18,6 +18,7 @@ import {
   type SparkPoint,
 } from "@/lib/vela/sparklines";
 import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.server";
+import { NATIVE_PRICE_SOURCES } from "@/lib/vela/native-prices";
 
 /**
  * Batched real 24h series for Solana mints (see sparklines.ts).
@@ -372,4 +373,77 @@ export async function loadSparklinesDetailed(mints: string[], deps: SolSparkDeps
 
 export async function loadSparklines(mints: string[]): Promise<Record<string, SparkPoint[]>> {
   return (await loadSparklinesDetailed(mints)).sparks;
+}
+
+const BSC_GECKO = "https://api.geckoterminal.com/api/v2/networks/bsc";
+export const NATIVE_BNB_SPARK_ID = "native-bnb";
+
+/**
+ * BNB's real 24h Home graph: WBNB (wrapped native, price == BNB, the exact
+ * contract native-prices.ts pins) top pools on BNB Chain, proven side only,
+ * cascaded like Solana rows, through the SAME getJson — one shared chart
+ * budget, per-IP miss allowance and 429 cooldown across every surface.
+ * Series/miss caching shares the Solana maps under the native id (60m real,
+ * 10m remembered miss, stale real kept on transient failure). Sparse,
+ * malformed or unproven-side data is a blank, never a fake line.
+ */
+export async function loadNativeBnbSparkline(
+  deps: SolSparkDeps = defaultDeps,
+  ip?: string,
+): Promise<{ points: SparkPoint[]; retryMs: number }> {
+  const now = deps.now ?? Date.now;
+  const hit = seriesCache.get(NATIVE_BNB_SPARK_ID);
+  if (hit && now() - hit.at < (hit.points.length >= 2 ? SOL_SPARK_TTL_MS : MISS_TTL_MS)) {
+    return { points: hit.points, retryMs: 0 };
+  }
+  const pending = inflight.get(NATIVE_BNB_SPARK_ID);
+  if (pending) {
+    const r = await pending;
+    return { points: r.points, retryMs: r.transient && r.points.length < 2 ? Math.max(r.waitMs, 5_000) : 0 };
+  }
+  const job = (async (): Promise<MintResult> => {
+    const deadline = now() + BUDGET_MS;
+    const stale = seriesCache.get(NATIVE_BNB_SPARK_ID)?.points ?? [];
+    const settle = (r: MintResult): MintResult => {
+      if (r.points.length >= 2) seriesCache.set(NATIVE_BNB_SPARK_ID, { at: now(), points: r.points });
+      else if (!r.transient && stale.length < 2) seriesCache.set(NATIVE_BNB_SPARK_ID, { at: now(), points: [] });
+      return r.points.length >= 2 ? r : { ...r, points: stale, transient: r.transient && stale.length < 2 };
+    };
+    let refs = poolCache.get(NATIVE_BNB_SPARK_ID)?.value;
+    if (!refs || now() - (poolCache.get(NATIVE_BNB_SPARK_ID)?.at ?? 0) >= POOL_TTL_MS) {
+      const address = NATIVE_PRICE_SOURCES.bnb.address;
+      const res = await getJson(`${BSC_GECKO}/tokens/multi/${encodeURIComponent(address)}?include=top_pools`, deadline, deps, ip);
+      if (!res.ok) return settle({ points: [], transient: res.transient, waitMs: res.waitMs });
+      const found = parseGeckoTopPools(res.body);
+      // EVM addresses come back in either case; identity is the pinned contract, case-insensitively.
+      const key = Object.keys(found).find((k) => k.toLowerCase() === address.toLowerCase());
+      refs = key ? found[key] : undefined;
+      if (!refs?.length) return settle({ points: [], transient: false, waitMs: 0 });
+      poolCache.set(NATIVE_BNB_SPARK_ID, { at: now(), value: refs });
+    }
+    for (const ref of refs) {
+      const res = await getJson(
+        `${BSC_GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
+        deadline,
+        deps,
+        ip,
+      );
+      if (!res.ok) {
+        if (res.transient) return settle({ points: [], transient: true, waitMs: res.waitMs });
+        continue;
+      }
+      const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
+      if (points.length < 2) continue;
+      poolCache.set(NATIVE_BNB_SPARK_ID, { at: now(), value: [ref, ...refs.filter((r) => r.pool !== ref.pool)] });
+      return settle({ points, transient: false, waitMs: 0 });
+    }
+    return settle({ points: [], transient: false, waitMs: 0 });
+  })();
+  inflight.set(NATIVE_BNB_SPARK_ID, job);
+  try {
+    const r = await job;
+    return { points: r.points, retryMs: r.transient && r.points.length < 2 ? Math.max(r.waitMs, 5_000) : 0 };
+  } finally {
+    inflight.delete(NATIVE_BNB_SPARK_ID);
+  }
 }

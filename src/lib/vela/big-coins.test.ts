@@ -1,0 +1,130 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Big coins only (Joe, 2026-12-22): other ecosystems list/buy only the big
+ * natives — ETH (Ethereum), BNB (BNB Chain), ETH (Base), BTC, GRAM (TON) —
+ * mainnet and Practice. Solana coins stay exactly as they were. Telegram's
+ * SOL -> USDT on TON route is its own feature and stays.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { indexInstaswap, type InstaswapToken } from "./instaswap-match.ts";
+import { filterSwappable, isBigWatchItem, withNatives, type MarketCoin } from "./market-coins.ts";
+import { practiceChainHomeRows, practiceChainUsd } from "./xchain-practice.ts";
+import {
+  BIG_XCHAIN_IDS,
+  bigXchainDestination,
+  isBigXchainId,
+  matchOtherChainCoins,
+  matchTonCoins,
+  resolveXchainTo,
+  targetsOnChain,
+} from "./xchain-targets.ts";
+
+function token(partial: Partial<InstaswapToken> & Pick<InstaswapToken, "network" | "symbol">): InstaswapToken {
+  return {
+    networkName: partial.network,
+    name: partial.symbol,
+    id: `${partial.network}.${partial.symbol.toLowerCase()}`,
+    contract: null,
+    native: !partial.contract,
+    usdPrice: 10,
+    decimals: 18,
+    ...partial,
+  };
+}
+
+const CAP = "0x0000000000000000000000000000000000000cap";
+const index = indexInstaswap([
+  token({ network: "bsc", symbol: "BNB", native: true }),
+  token({ network: "bsc", symbol: "CAP", contract: CAP, native: false }),
+  token({ network: "bsc", symbol: "USDT", contract: "0x55d398326f99059ff775485246999027b3197955", native: false }),
+  token({ network: "eth", symbol: "ETH", native: true }),
+  token({ network: "ton", symbol: "TON", native: true }),
+  token({ network: "ton", symbol: "USDT", contract: "equsdt", native: false }),
+]);
+
+function coin(partial: Partial<MarketCoin> & Pick<MarketCoin, "id" | "network" | "symbol">): MarketCoin {
+  return {
+    address: null, name: partial.symbol, image: null, decimals: 18, verified: false,
+    priceUsd: 1, change1hPct: 0, change24hPct: 0, volume1hUsd: 0, volume24hUsd: 0,
+    marketCapUsd: 0, txns1h: 0, txns24h: 0, xchainTarget: null, native: false, rank: 0,
+    ...partial,
+  };
+}
+
+describe("big coins only", () => {
+  it("the big set is exactly the five natives (GRAM under both its ids)", () => {
+    assert.deepEqual([...BIG_XCHAIN_IDS].sort(), ["base.eth", "bsc.bnb", "btc.btc", "eth.eth", "ton.gram", "ton.ton"]);
+    assert.equal(isBigXchainId("bsc.cap"), false);
+    assert.equal(isBigXchainId("eth.usdt"), false);
+    assert.equal(isBigXchainId("ton.usdt"), false);
+    assert.equal(isBigXchainId("bsc.bnb"), true);
+  });
+
+  it("Market other-chain rows keep only big natives; Solana is untouched", () => {
+    const rows = withNatives(
+      filterSwappable(
+        [
+          coin({ id: "cap", network: "bsc", symbol: "CAP", address: CAP }),
+          coin({ id: "usdt", network: "bsc", symbol: "USDT", address: "0x55d398326f99059ff775485246999027b3197955" }),
+          coin({ id: "bonk", network: "sol", symbol: "BONK", address: "BonkMint" }),
+          coin({ id: "pepe-sol", network: "sol", symbol: "PEPE", address: "PepeMint" }),
+        ],
+        index,
+      ),
+      index,
+      "bsc",
+    );
+    assert.deepEqual(rows.map((r) => r.id), ["bonk", "pepe-sol", "bsc:native:BNB"]);
+  });
+
+  it("destination chips are the native only, except Telegram TON keeps USDT", () => {
+    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"]);
+    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth"]);
+    assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
+    assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"]);
+  });
+
+  it("search/picker matches never offer a non-big other-chain coin", () => {
+    assert.deepEqual(matchOtherChainCoins("usdt"), []);
+    assert.deepEqual(matchOtherChainCoins("usdc"), []);
+    assert.deepEqual(matchTonCoins("usdt"), []);
+    assert.deepEqual(matchOtherChainCoins("bnb").map((t) => t.id), ["bsc.bnb"]);
+    assert.deepEqual(matchTonCoins("gram").map((t) => t.id), ["ton.gram"]);
+  });
+
+  it("a handed-over non-big destination canonicalises to its chain's native", () => {
+    assert.equal(bigXchainDestination({ id: "bsc.cap", chain: "bsc", symbol: "CAP", name: "Cap", native: false }).id, "bsc.bnb");
+    assert.equal(bigXchainDestination({ id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether", native: false }).id, "eth.eth");
+    assert.equal(bigXchainDestination({ id: "ton.usdt", chain: "ton", symbol: "USDT", name: "Tether", native: false }).id, "ton.gram");
+    assert.equal(bigXchainDestination({ id: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base", native: true }).id, "base.eth");
+    const relabelled = bigXchainDestination({ id: "bsc.bnb", chain: "bsc", symbol: "CAP", name: "Cap", native: false });
+    assert.equal(relabelled.symbol, "BNB", "a big id with a tampered label re-derives its real label");
+  });
+
+  it("the server gate refuses non-big ids even when Instaswap lists them; Telegram ton.usdt stays", () => {
+    const list = new Set(["bsc.cap", "eth.usdt", "bsc.bnb", "ton.usdt", "ton.ton"]);
+    assert.equal(resolveXchainTo("bsc.cap", list), null);
+    assert.equal(resolveXchainTo("eth.usdt", list), null);
+    assert.equal(resolveXchainTo("bsc.bnb", list), "bsc.bnb");
+    assert.equal(resolveXchainTo("ton.usdt", list), "ton.usdt", "Telegram SOL -> USDT on TON is untouched");
+    assert.equal(resolveXchainTo("eth.usdt", null), null, "no list: curated stables no longer pass on web");
+    assert.equal(resolveXchainTo("ton.usdt", null), "ton.usdt");
+  });
+
+  it("a starred random other-chain coin no longer lists; Solana and big stars stay", () => {
+    const base = { symbol: "CAP", name: "Cap", decimals: 18, image: null, addedAt: 1 };
+    assert.equal(isBigWatchItem({ ...base, mint: "bsc:0xcap", network: "bsc", xchain: { id: "bsc.cap", chain: "bsc", symbol: "CAP", name: "Cap", native: false } }), false);
+    assert.equal(isBigWatchItem({ ...base, mint: "BonkMint" }), true);
+    assert.equal(isBigWatchItem({ ...base, mint: "bsc:native", network: "bsc", xchain: { id: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB", native: true } }), true);
+    assert.equal(isBigWatchItem({ ...base, mint: "bsc:0xcap", network: "bsc", xchain: null }), false);
+  });
+  it("an old credited Practice CAP holding no longer lists or counts", () => {
+    const holdings = {
+      "bsc.cap": { targetId: "bsc.cap", chain: "bsc" as const, symbol: "CAP", name: "Cap", amount: 100, usd: 50 },
+      "bsc.bnb": { targetId: "bsc.bnb", chain: "bsc" as const, symbol: "BNB", name: "BNB", amount: 1, usd: 442 },
+    };
+    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["bsc.bnb"]);
+    assert.equal(practiceChainUsd(holdings), 442);
+  });
+});

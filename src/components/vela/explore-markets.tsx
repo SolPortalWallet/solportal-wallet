@@ -12,6 +12,7 @@ import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-
 import { Sparkline } from "@/components/vela/sparkline";
 import { WatchStar } from "@/components/vela/watch-star";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
+import { isBigWatchItem } from "@/lib/vela/market-coins";
 import { exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoins, shortMint, staleDataLabel } from "@/lib/vela/explore-presentation";
 import { solMarketBalanceLine, type SolMarketBalance } from "@/lib/telegram/market";
 import { engravedGoldCard, engravedKicker } from "@/components/vela/ui";
@@ -130,7 +131,7 @@ export function ExploreMarkets({ feed, news, balanceFor, practice = false }: { f
     const memeByMint = new Map(memes.map((coin) => [coin.mint, coin]));
     const trendByMint = new Map((news?.trending ?? []).map((coin) => [coin.mint, coin]));
     if (chip === "watchlist") {
-      return watchlist.map((item): Row => {
+      return watchlist.filter(isBigWatchItem).map((item): Row => {
         if (item.network && item.network !== "sol") {
           return {
             mint: item.mint,

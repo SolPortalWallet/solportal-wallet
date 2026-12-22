@@ -5,7 +5,7 @@
  */
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
-import { chainForXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
+import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
 import type { WatchItem } from "@/lib/vela/store";
 
 export type MarketTab = "trending" | "top" | "surge";
@@ -171,10 +171,11 @@ function decorate(coin: MarketCoin, hit: InstaswapToken): MarketCoin {
 }
 
 /**
- * Solana stays unfiltered (Jupiter). Every other network keeps a coin only when
- * the tap handler would open the swap sheet for it: an Instaswap catalog match
- * whose sheet target exists. A catalog match with no sheet target (PEPE on
- * Ethereum, say) is dropped here, so the list and the tap can never disagree.
+ * Solana stays unfiltered (Jupiter). Every other network keeps only the big
+ * natives (Joe, 2026-12-22): an Instaswap catalog match whose sheet target is a
+ * big coin. Random other-chain tokens (CAP on BNB Chain) and stablecoins are
+ * dropped here, mainnet and Practice alike (same feed), so the list, the tap
+ * and the server gate can never disagree.
  */
 export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): MarketCoin[] {
   const out: MarketCoin[] = [];
@@ -186,15 +187,15 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     const hit = matchInstaswapCoin({ network: coin.network, contract: coin.address, symbol: coin.symbol }, index);
     if (!hit) continue;
     const decorated = decorate(coin, hit);
-    if (!decorated.xchainTarget) continue;
+    if (!decorated.xchainTarget || !isBigXchainId(decorated.xchainTarget)) continue;
     out.push(decorated);
   }
   return out;
 }
 
 /** Native Instaswap coins for one network that the pool list did not already include.
- * Only natives the swap sheet can open (a sheet target exists) are returned; the
- * feed calls this for non-Solana networks only, so Solana stays unfiltered. */
+ * Only big natives are returned; the feed calls this for non-Solana networks
+ * only, so Solana stays unfiltered. Telegram's GRAM row rides this too. */
 export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 500;
@@ -203,7 +204,7 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
     if (token.network !== network || !token.native) continue;
     if (/deprecated/i.test(token.symbol) || /deprecated/i.test(token.name)) continue;
     const target = xchainTargetFor(token);
-    if (!target) continue;
+    if (!target || !isBigXchainId(target)) continue;
     if (hasTonTon && target === "ton.gram") continue; // one native GRAM row; ids unchanged, ton.ton kept for Telegram
     const gram = network === "ton" && (target === "ton.ton" || target === "ton.gram");
     rows.push({
@@ -312,4 +313,15 @@ export function coinFromWatchItem(item: WatchItem, live?: { priceUsd: number | n
     native: other ? Boolean(item.xchain?.native) : false,
     rank: -item.addedAt,
   };
+}
+
+/**
+ * May a starred coin still list on web/Practice? Solana always; another chain
+ * only when its swap target is a big native. A CAP starred before the
+ * big-coins rule stops listing (and its tap can no longer buy it); the star
+ * itself is left in storage, untouched.
+ */
+export function isBigWatchItem(item: WatchItem): boolean {
+  if (!item.network || item.network === "sol") return true;
+  return Boolean(item.xchain && isBigXchainId(item.xchain.id));
 }

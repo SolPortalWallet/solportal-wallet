@@ -8,8 +8,8 @@ import {
   XCHAIN_CHAINS,
   XCHAIN_CHAIN_IDS,
   XCHAIN_MAX_SOL,
+  bigXchainDestination,
   destinationForTarget,
-  isXchainTarget,
   targetLabel,
   targetsOnChain,
   validateXchainRecipient,
@@ -78,12 +78,13 @@ function PracticeBadge() {
 }
 
 export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { simulatedSol: number | null; initialTarget?: XchainDestination; onClose: () => void }) {
-  const [target, setTarget] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
+  const [picked, setPicked] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
+  // Big coins only in Practice too: a handed-over random coin becomes its chain's native.
+  const target = bigXchainDestination(picked);
   const sym = target.symbol;
   const chain = target.chain;
   const net = XCHAIN_CHAINS[chain];
   const chipDests: XchainDestination[] = targetsOnChain(chain).map((t) => destinationForTarget(t.id));
-  if (!isXchainTarget(target.id) && target.chain === chain) chipDests.push(target);
   const [amount, setAmount] = useState("");
   // Auto-filled practice address: the sandbox wallet already "has" one for
   // the demo, and it can never receive real funds. Editing it is allowed;
@@ -95,7 +96,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const runningRef = useRef(false);
   const applyPracticeXchain = useVela((state) => state.applyPracticeXchain);
   useEffect(() => {
-    if (initialTarget) setTarget(initialTarget);
+    if (initialTarget) setPicked(initialTarget);
   }, [initialTarget]);
   useEffect(() => () => runRef.current?.abort(), []);
 
@@ -109,7 +110,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
 
   function pickChain(c: XchainChainId) {
     if (c === chain) return;
-    setTarget(destinationForTarget(targetsOnChain(c)[0]!.id));
+    setPicked(destinationForTarget(targetsOnChain(c)[0]!.id));
     // Chain switch replaces only the auto practice address; a pasted
     // address is never overwritten (same rule as the mainnet panel).
     if (!recipientTouched) setRecipient(practiceAddress(c));
@@ -186,7 +187,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                   role="radio"
                   aria-checked={on}
                   aria-label={targetLabel(dest.id)}
-                  onClick={() => setTarget(dest)}
+                  onClick={() => setPicked(dest)}
                   className={`h-11 rounded-control text-sm font-semibold ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
                 >
                   {dest.symbol}

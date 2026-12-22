@@ -2,11 +2,13 @@
 /**
  * Coins on other chains SolPortal can deliver through the Instaswap SOL -> X route ("Swap to other chains").
  *
- * The static list below is the curated set the Swap token picker shows and the sheet always accepts.
- * It is not the whole universe: any Instaswap token id (lowercase network.token, from GET /tokens-lite)
- * can be a destination too — the Market passes one straight through, and the server checks it against
- * the cached token list (see parseXchainTo). Ids are unique per network + symbol in Instaswap's list,
- * so "eth.pepe" names exactly one token.
+ * Big coins only (Joe, 2026-12-22): web/Practice lists and buy paths carry only the big
+ * natives below (BIG_XCHAIN_IDS). A random other-chain token (CAP on BNB Chain) bought in
+ * Practice never showed in balances, and transferred random coins are invisible until token
+ * detection exists — so they are not offered at all, mainnet or Practice. Solana coins are
+ * unchanged. The one exception is Telegram's SOL -> USDT on TON route (ton.usdt), a
+ * Telegram-native feature the server gate and Telegram chips keep. Ids are unique per
+ * network + symbol in Instaswap's list, so "eth.pepe" names exactly one token — and is refused.
  */
 
 export const XCHAIN_TARGET_IDS = [
@@ -26,6 +28,23 @@ export type XchainTargetId = (typeof XCHAIN_TARGET_IDS)[number];
 
 /** The original (and default) target. Requests without a `to` keep going to GRAM. */
 export const DEFAULT_XCHAIN_TARGET: XchainTargetId = "ton.gram";
+
+/** The big natives, the only other-ecosystem coins web/Practice lists or buys (GRAM under both ids). */
+export const BIG_XCHAIN_IDS = ["ton.gram", "ton.ton", "eth.eth", "bsc.bnb", "btc.btc", "base.eth"] as const;
+export type BigXchainId = (typeof BIG_XCHAIN_IDS)[number];
+
+export function isBigXchainId(v: unknown): v is BigXchainId {
+  return typeof v === "string" && (BIG_XCHAIN_IDS as readonly string[]).includes(v);
+}
+
+/** Each chain's big native, display id (GRAM, never the duplicate ton.ton row). */
+export const BIG_NATIVE_BY_CHAIN: Record<XchainChainId, XchainTargetId> = {
+  ton: "ton.gram",
+  eth: "eth.eth",
+  bsc: "bsc.bnb",
+  btc: "btc.btc",
+  base: "base.eth",
+};
 
 /** Destination networks, in the order the screens group them. */
 export const XCHAIN_CHAIN_IDS = ["ton", "eth", "bsc", "btc", "base"] as const;
@@ -247,13 +266,16 @@ export function parseXchainToId(v: unknown): string | null {
 }
 
 /**
- * Second gate, once the cached Instaswap token list is in hand: the id must be a member of it. When
- * the list could not be loaded (null) only the curated targets are accepted, so the sheet keeps
- * working for its core coins during an Instaswap outage.
+ * Second gate: big coins only. A non-big id is refused even when Instaswap lists it, and a
+ * curated stablecoin (eth.usdt) no longer passes on web. The single exception is ton.usdt,
+ * Telegram's SOL -> USDT on TON route. When the token list could not be loaded (null) the
+ * big natives and ton.usdt still pass, so the sheet keeps working during an Instaswap outage;
+ * with the list, membership is still required (a delisted native refuses rather than guessing).
  */
 export function resolveXchainTo(raw: string, allowedIds: Set<string> | null): string | null {
+  if (!isBigXchainId(raw) && raw !== "ton.usdt") return null;
   if (allowedIds !== null) return allowedIds.has(raw) ? raw : null;
-  return isXchainTarget(raw) ? raw : null;
+  return raw;
 }
 
 /** Symbol for a stored target id ("eth.pepe" -> "PEPE"; old local swaps carry none: GRAM). */
@@ -275,9 +297,23 @@ export function targetLabel(id: unknown): string {
   return `${targetSymbol(id)} on ${targetChain(id).name}`;
 }
 
-/** Targets of one network, in whitelist order. */
-export function targetsOnChain(chain: XchainChainId): XchainTarget[] {
-  return XCHAIN_TARGET_IDS.filter((id) => id !== "ton.ton" && XCHAIN_TARGETS[id].chain === chain).map((id) => XCHAIN_TARGETS[id]); // one native GRAM row, never GRAM+TON
+/**
+ * Destination chips for one network. Web/Practice: the big native only. Telegram
+ * (`telegram: true`, TON only in practice) keeps its curated GRAM + USDT chips.
+ */
+export function targetsOnChain(chain: XchainChainId, telegram = false): XchainTarget[] {
+  return XCHAIN_TARGET_IDS.filter(
+    (id) => id !== "ton.ton" && XCHAIN_TARGETS[id].chain === chain && (telegram || isBigXchainId(id)),
+  ).map((id) => XCHAIN_TARGETS[id]); // one native GRAM row, never GRAM+TON
+}
+
+/**
+ * Destination a web/Practice panel actually works on: a big pick untouched, anything else
+ * (a stale Market/watchlist hand-over naming CAP or a stablecoin) canonicalised to that
+ * chain's big native, so it can never reach a quote, order or practice credit.
+ */
+export function bigXchainDestination(picked: XchainDestination): XchainDestination {
+  return destinationForTarget(isBigXchainId(picked.id) ? picked.id : BIG_NATIVE_BY_CHAIN[picked.chain]);
 }
 
 function matchCoins(query: string, pick: (t: XchainTarget) => boolean): XchainTarget[] {
@@ -298,18 +334,18 @@ function matchCoins(query: string, pick: (t: XchainTarget) => boolean): XchainTa
 }
 
 /**
- * TON coins whose symbol, name or alias starts with the query (case-insensitive, 2+ characters),
- * best match first. "ton" / "toncoin" -> TON, "gram" -> GRAM, "usdt" / "tether" -> USDT on TON.
- * Longer words don't match a shorter coin ("grams", "tony" match nothing).
+ * Big TON coin whose symbol, name or alias starts with the query (case-insensitive, 2+
+ * characters): "ton" / "toncoin" / "gram" -> GRAM. USDT on TON is Telegram-only and never
+ * offered here. Longer words don't match a shorter coin ("grams", "tony" match nothing).
  */
 export function matchTonCoins(query: string): XchainTarget[] {
-  return matchCoins(query, (t) => t.chain === "ton");
+  return matchCoins(query, (t) => t.chain === "ton" && isBigXchainId(t.id));
 }
 
 /**
- * Coins on the other (non-TON) networks, same matching rules: "eth" / "ethereum" -> ETH (and Ethereum
- * stablecoins for "ethereum"), "bnb" -> BNB, "btc" / "bitcoin" -> BTC, "usdt" / "usdc" -> each network's.
+ * Big natives on the other (non-TON) networks, same matching rules: "eth" / "ethereum" ->
+ * ETH (+ Base ETH), "bnb" -> BNB, "btc" / "bitcoin" -> BTC. Stablecoins match nothing.
  */
 export function matchOtherChainCoins(query: string): XchainTarget[] {
-  return matchCoins(query, (t) => t.chain !== "ton");
+  return matchCoins(query, (t) => t.chain !== "ton" && isBigXchainId(t.id));
 }

@@ -101,10 +101,10 @@ describe("TON network section", () => {
     { mint: "TONmint111111111111111111111111111111111111", symbol: "TON", name: "Toncoin (wormhole)", decimals: 9, icon: null, verified: false, priceUsd: null },
   ];
 
-  it("shows real TON coins on the receive side only", () => {
+  it("shows GRAM on the receive side only", () => {
     assert.deepEqual(tonPickerRows("out", "ton").map((t) => t.id), ["ton.gram"], "one GRAM row");
     assert.deepEqual(tonPickerRows("out", "gram").map((t) => t.id), ["ton.gram"]);
-    assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), ["ton.usdt"]);
+    assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), []);
     assert.deepEqual(tonPickerRows("in", "ton"), [], "the pay side of the TON route is always SOL");
     assert.deepEqual(tonPickerRows("out", "tony"), []);
     assert.deepEqual(tonPickerRows("out", "grams"), []);
@@ -122,21 +122,21 @@ describe("TON network section", () => {
 
 describe("Other networks section", () => {
   const ids = (q: string, side: "in" | "out" = "out") => otherChainPickerRows(side, q).map((t) => t.id);
-  it("shows ETH, BNB, BTC and network stablecoins on the receive side only", () => {
+  it("shows only the big natives on the receive side", () => {
     assert.deepEqual(ids("btc"), ["btc.btc"]);
     assert.deepEqual(ids("bitcoin"), ["btc.btc"]);
-    assert.deepEqual(ids("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
+    assert.deepEqual(ids("ethereum"), ["eth.eth"]);
     assert.ok(ids("eth").includes("base.eth"));
     assert.equal(ids("bnb")[0], "bsc.bnb");
-    assert.deepEqual(ids("usdt"), ["eth.usdt", "bsc.usdt"]);
-    assert.deepEqual(ids("usdc"), ["eth.usdc", "bsc.usdc"]);
+    assert.deepEqual(ids("usdt"), []);
+    assert.deepEqual(ids("usdc"), []);
     assert.deepEqual(ids("eth", "in"), [], "the pay side is always SOL");
     assert.deepEqual(ids("ton"), [], "TON coins stay in their own section");
     assert.deepEqual(ids("bonk"), []);
   });
   it("usdt shows the TON section and the other networks side by side", () => {
-    assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), ["ton.usdt"]);
-    assert.deepEqual(ids("usdt"), ["eth.usdt", "bsc.usdt"]);
+    assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), []);
+    assert.deepEqual(ids("usdt"), []);
   });
 });
 
@@ -164,8 +164,8 @@ describe("TON-only picker", () => {
 
   it("leaves the web picker unchanged when TON-only is off", () => {
     assert.deepEqual(tonPickerRows("out", "gram", false).map((t) => t.id), ["ton.gram"]);
-    assert.deepEqual(tonPickerRows("out", "usdt", false).map((t) => t.id), ["ton.usdt"]);
-    assert.deepEqual(otherChainPickerRows("out", "eth", false).map((t) => t.id), ["eth.eth", "base.eth", "eth.usdc", "eth.usdt"]);
+    assert.deepEqual(tonPickerRows("out", "usdt", false).map((t) => t.id), []);
+    assert.deepEqual(otherChainPickerRows("out", "eth", false).map((t) => t.id), ["eth.eth", "base.eth"]);
     assert.deepEqual(otherChainPickerRows("out", "btc", false).map((t) => t.id), ["btc.btc"]);
   });
 });

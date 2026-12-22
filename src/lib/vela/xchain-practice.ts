@@ -12,7 +12,7 @@
  * Keep this module free of the swap-creation and send paths; xchain-practice.test.ts checks for them.
  */
 import { XCHAIN_STEPS } from "@/lib/vela/xchain";
-import { chainForXchainId, type XchainChainId } from "@/lib/vela/xchain-targets";
+import { chainForXchainId, isBigXchainId, type XchainChainId } from "@/lib/vela/xchain-targets";
 import { otherChainRowVisible } from "@/lib/vela/other-chain-visibility";
 
 /** Plain label shown on every practice screen. */
@@ -221,7 +221,7 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
     };
   });
   const extra = Object.values(holdings)
-    .filter((held) => !nativeIds.has(held.targetId) && otherChainRowVisible(held.amount, false))
+    .filter((held) => !nativeIds.has(held.targetId) && isBigXchainId(held.targetId) && otherChainRowVisible(held.amount, false)) // big coins only: an old credited CAP row no longer lists
     .sort((a, b) => b.usd - a.usd)
     .map((held) => ({ ...held, icon: CHAIN_ICON[held.chain], native: false }));
   return [...rows, ...extra];
@@ -229,7 +229,7 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
 
 /** Simulated USD value of every credited practice coin, for the Practice Home total. */
 export function practiceChainUsd(holdings: PracticeChainHoldings): number {
-  return Object.values(holdings).reduce((sum, held) => sum + held.usd, 0);
+  return Object.values(holdings).reduce((sum, held) => sum + (isBigXchainId(held.targetId) ? held.usd : 0), 0); // non-big practice holdings are not listed, so not counted
 }
 
 export type PracticeXchainCredit = {
@@ -277,6 +277,7 @@ export function applyPracticeXchainCredit(
   const check = checkPracticeAmount(credit.amountSol, state.sol);
   if (!check.ok || check.amount !== credit.amountSol) return unchanged("refused");
   const targetId = practiceCreditTargetId(credit.target.id);
+  if (!isBigXchainId(targetId)) return unchanged("refused"); // big coins only, gated here not just in the panel
   if (chainForXchainId(targetId) !== credit.target.chain) return unchanged("refused");
   if (!/^[A-Za-z0-9]{1,16}$/.test(credit.target.symbol)) return unchanged("refused");
   if (!credit.target.name || credit.target.name.length > 64 || hasControlChar(credit.target.name)) return unchanged("refused");
