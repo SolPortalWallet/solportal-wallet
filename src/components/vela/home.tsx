@@ -129,7 +129,11 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             ? nativeQuotes.gram
             : undefined;
   const chainLivePrices = Object.fromEntries(
-    ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"].map((id) => [id, chainQuoteOf(id)?.priceUsd ?? null]),
+    ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"].map((id) => {
+      const quote = chainQuoteOf(id);
+      // A bounded-delayed price displays labelled; it never totals as live.
+      return [id, quote && "delayed" in quote && quote.delayed ? null : (quote?.priceUsd ?? null)];
+    }),
   );
   useEffect(() => {
     void refreshCustomPrices();
@@ -287,6 +291,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
               amount={row.amount}
               usd={row.amount === 0 ? 0 : chainPrice !== null ? row.amount * chainPrice : row.usd}
               priceUsd={chainPrice}
+              priceDelayed={Boolean(chainPrice !== null && chainQuote && "delayed" in chainQuote && chainQuote.delayed)}
               change24hPct={chainPrice === null ? null : (chainQuote?.change24hPct ?? null)}
               onClick={() => openPracticeXchain({ id: row.targetId, chain: row.chain, symbol: row.symbol, name: row.name, native: row.native })}
             />
@@ -643,6 +648,7 @@ export function AssetRow({
   amount,
   usd,
   priceUsd,
+  priceDelayed = false,
   change24hPct,
   token2022,
   amountText,
@@ -657,6 +663,8 @@ export function AssetRow({
   usd: number | null;
   /** Live price of one coin. When given, it replaces the name line so the price is always visible. */
   priceUsd?: number | null;
+  /** Bounded-delayed last-good price: labelled, never posing as live. */
+  priceDelayed?: boolean;
   change24hPct: number | null;
   token2022?: boolean;
   onClick?: () => void;
@@ -677,6 +685,7 @@ export function AssetRow({
         {priceUsd !== undefined && priceUsd !== null && Number.isFinite(priceUsd) ? (
           <p className="truncate text-sm font-medium text-fg/85 tabular-nums" title={name}>
             {formatTokenPrice(priceUsd)}
+            {priceDelayed ? <span className="text-xs font-normal text-muted"> · delayed</span> : null}
           </p>
         ) : (
           <p className="truncate text-xs text-muted">{name}</p>

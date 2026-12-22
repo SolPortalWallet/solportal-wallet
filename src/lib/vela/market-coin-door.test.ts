@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken } from "./market-coin-door.ts";
+import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, marketDoorTradeToken } from "./market-coin-door.ts";
 import { marketPriceText } from "./market-display.ts";
 
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
@@ -20,22 +20,24 @@ describe("Market credited door", () => {
     assert.equal(marketCreditedDoorAllowed({ ready: true, network: "mainnet", watching: true }), false);
   });
 
-  it("validates exact mint and decimals, never another chain or a repaired row", () => {
+  it("validates exact mint for viewing; decimals gate trade, never another chain or a repaired row", () => {
     assert.equal(coin()?.mint, BONK);
     assert.equal(coin({ network: "eth" }), null);
     assert.equal(coin({ address: ` ${BONK}` }), null, "padded mint is a bad row");
     assert.equal(coin({ address: "0OIl-not-base58" }), null);
     assert.equal(coin({ address: null }), null);
-    assert.equal(coin({ decimals: null }), null);
-    assert.equal(coin({ decimals: 5.5 }), null);
-    assert.equal(coin({ decimals: 19 }), null);
+    // Viewing opens without proven decimals (Joe, 2026-12-22); junk reads
+    // unproven, and marketDoorTradeToken is the trade gate (demo-three-fixes).
+    assert.equal(coin({ decimals: null })?.decimals, null);
+    assert.equal(coin({ decimals: 5.5 })?.decimals, null);
+    assert.equal(coin({ decimals: 19 })?.decimals, null);
     assert.equal(coin({ symbol: "  " }), null);
     assert.equal(coin({ priceUsd: Number.NaN })?.priceUsd, null);
     assert.equal(coin({ priceUsd: -1 })?.priceUsd, null);
   });
 
   it("keeps a same-symbol copycat exact in both plans", () => {
-    const copycat = coin({ symbol: "SOL", name: "Solana" })!;
+    const copycat = marketDoorTradeToken(coin({ symbol: "SOL", name: "Solana" })!, null)!;
     const buy = marketDoorBuyPlan(copycat);
     assert.deepEqual([buy.input, buy.output, buy.buy, buy.token.mint], ["SOL", "SOL", true, BONK]);
     const sell = marketDoorSellPlan(copycat);
@@ -43,11 +45,11 @@ describe("Market credited door", () => {
   });
 
   it("plans Buy and Sell by exact mint, wSOL never a card on-ramp", () => {
-    const bonk = coin()!;
+    const bonk = marketDoorTradeToken(coin()!, null)!;
     assert.deepEqual([marketDoorBuyPlan(bonk).input, marketDoorSellPlan(bonk).output], ["SOL", "SOL"]);
-    const usdc = coin({ address: USDC, symbol: "USDC", decimals: 6 })!;
+    const usdc = marketDoorTradeToken(coin({ address: USDC, symbol: "USDC", decimals: 6 })!, null)!;
     assert.deepEqual([marketDoorBuyPlan(usdc).input, marketDoorSellPlan(usdc).output], ["SOL", "SOL"]);
-    const sol = coin({ address: SOL, symbol: "SOL", decimals: 9 })!;
+    const sol = marketDoorTradeToken(coin({ address: SOL, symbol: "SOL", decimals: 9 })!, null)!;
     assert.equal(marketDoorBuyPlan(sol).input, "USDC");
     assert.equal(marketDoorSellPlan(sol).output, "USDC");
     for (const plan of [marketDoorBuyPlan(sol), marketDoorSellPlan(sol)]) assert.equal("card" in plan, false);
@@ -71,8 +73,9 @@ describe("Market credited door", () => {
     const swap = read("../../components/vela/swap-view.tsx");
     const store = read("./store.ts");
     const asset = read("../../components/vela/asset-sheet.tsx");
-    // Board callback only after the existing mint/decimals proof.
-    assert.ok(board.indexOf("couldn't be proven") < board.indexOf("onOpenSolanaCoin(coin)"));
+    // Board viewing door opens on exact mint before any swap block;
+    // decimals gate Swap inside the sheet, never the tap itself.
+    assert.ok(board.indexOf("onOpenSolanaCoin(coin)") < board.indexOf("so Swap is blocked"));
     assert.match(board, /xchainDestinationForCoin/, "other chains keep their door");
     assert.equal(view.match(/useMainnetHoldings\(/g)?.length, 1, "no second holdings read");
     assert.match(view, /key=\{door\.mint\}/, "sheet keyed by exact mint");

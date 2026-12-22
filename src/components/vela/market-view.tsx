@@ -20,7 +20,7 @@ import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { marketBalanceStatus, marketBalanceTone } from "@/lib/vela/market-balance-status";
 import { solMarketBalanceForWallet, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
 import { duplicateMintLabel, duplicateSolanaTickers, marketPriceText } from "@/lib/vela/market-display";
-import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, type MarketDoorToken } from "@/lib/vela/market-coin-door";
+import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, marketDoorTradeToken, type MarketDoorToken, type MarketDoorTradeToken } from "@/lib/vela/market-coin-door";
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
@@ -77,8 +77,9 @@ export function MarketView() {
           credited
             ? (coin) => {
                 const token = marketDoorToken({ network: coin.network, address: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.image });
-                // Board already proved mint/decimals; a blank-symbol row
-                // gets plain words, never a silent no-op or invented ticker.
+                // Board proved the exact mint; decimals may still be
+                // unproven (viewing opens, Swap gates inside). A
+                // blank-symbol row gets plain words, never silence.
                 if (token) { setToast(null); setDoor(token); }
                 else setToast("This coin has no symbol in the feed, so its sheet can't open. Check its mint instead.");
               }
@@ -105,15 +106,15 @@ export function MarketView() {
           practice={practice}
           practiceHoldings={practiceHoldings}
           onClose={() => { setToast(null); setDoor(null); cancelToHome(); }}
-          onBuy={() => {
+          onBuy={(trade) => {
             setToast(null);
             setDoor(null);
-            openSwap(marketDoorBuyPlan(door));
+            openSwap(marketDoorBuyPlan(trade));
           }}
-          onSell={() => {
+          onSell={(trade) => {
             setToast(null);
             setDoor(null);
-            openSwap(marketDoorSellPlan(door));
+            openSwap(marketDoorSellPlan(trade));
           }}
         />
       ) : null}
@@ -147,14 +148,21 @@ function MarketCoinDoor({
   practice: boolean;
   practiceHoldings: Record<string, number>;
   onClose: () => void;
-  onBuy: () => void;
-  onSell: () => void;
+  onBuy: (trade: MarketDoorTradeToken) => void;
+  onSell: (trade: MarketDoorTradeToken) => void;
 }) {
   const tokenCheck = useTokenCheck(token.mint);
   const meta = useTokenMeta([token.mint]);
+  // Decimals proof: the feed's valid value, or existing verified metadata
+  // for this exact mint. Until one proves, the sheet views and Swap is
+  // blocked honestly — never a guessed default, never buyable unproven.
+  const metaToken = meta[token.mint];
+  const trade = marketDoorTradeToken(token, metaToken ? { mint: metaToken.mint, decimals: metaToken.decimals } : null);
   return (
     <SolanaCoinSheet
       token={{ symbol: token.symbol, name: token.name, mint: token.mint }}
+      fallbackPrice={{ priceUsd: token.priceUsd, change24hPct: null }}
+      tradeBlocked={trade === null}
       icon={meta[token.mint]?.icon ?? token.image ?? null}
       unverified={meta[token.mint]?.verified !== true}
       tokenCheck={tokenCheck}
@@ -171,8 +179,8 @@ function MarketCoinDoor({
           : provenCoinSheetBalances({ mint: token.mint, mainnet: true, unlocked, address, holdings })
       }
       onClose={onClose}
-      onBuy={onBuy}
-      onSell={onSell}
+      onBuy={() => { if (trade) onBuy(trade); }}
+      onSell={() => { if (trade) onSell(trade); }}
     />
   );
 }

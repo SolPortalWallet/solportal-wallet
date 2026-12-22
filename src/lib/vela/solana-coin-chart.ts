@@ -43,8 +43,13 @@ export type ConfirmedPool = { pool: TokenCheckPool; side: "base" | "quote"; coun
 /** Credited snapshot lifetime: covers Token Check's 120s memory + CDN stale window, no longer. */
 export const CREDITED_SNAPSHOT_TTL_MS = 15 * 60_000;
 export const CHART_SELECTION_TTL_MS = 60 * 60_000;
-/** Arbitrary mints, not TON's finite pins: last-good candles live at most a day. */
-export const CHART_CANDLE_RETENTION_MS = 24 * 60 * 60_000;
+/**
+ * Bounded-stale bound (Joe, 2026-12-22): a persisted proven chart may
+ * serve labelled-delayed for at most 6h while live legs are busy, then
+ * it dashes. Candles and the selection hint both die at this bound.
+ */
+export const CHART_STALE_MAX_MS = 6 * 60 * 60_000;
+export const CHART_CANDLE_RETENTION_MS = CHART_STALE_MAX_MS;
 export const CHART_EMPTY_TTL_MS = 10 * 60_000;
 /** Memory-only confirmed-none / definitive-refusal memory: short, exact-credit bound, never Redis. */
 export const CHART_REFUSAL_TTL_MS = 5 * 60_000;
@@ -221,14 +226,27 @@ export function parseCreditedSnapshot(value: unknown, mint: string, now: number)
 export type StoredSelection = {
   at: number;
   requested: Array<{ pool: string; counterpartyMint: string }>;
-  confirmed: Array<{ pool: string; side: "base" | "quote"; counterpartyMint: string }>;
+  confirmed: Array<{
+    pool: string;
+    side: "base" | "quote";
+    counterpartyMint: string;
+    /** Reported stats at confirmation time, for the bounded-stale hint only. */
+    liquidityUsd?: number | null;
+    volume24hUsd?: number | null;
+  }>;
 };
 
 export function selectionOf(at: number, credited: readonly TokenCheckPool[], confirmed: readonly ConfirmedPool[]): StoredSelection {
   return {
     at,
     requested: credited.map((p) => ({ pool: p.address, counterpartyMint: p.counterpartyMint! })),
-    confirmed: confirmed.map((c) => ({ pool: c.pool.address, side: c.side, counterpartyMint: c.counterpartyMint })),
+    confirmed: confirmed.map((c) => ({
+      pool: c.pool.address,
+      side: c.side,
+      counterpartyMint: c.counterpartyMint,
+      liquidityUsd: c.pool.liquidityUsd,
+      volume24hUsd: c.pool.volume24hUsd,
+    })),
   };
 }
 
@@ -272,4 +290,39 @@ export function parseStoredCandles(value: unknown, limit: number, now: number): 
   if (!Array.isArray(root.candles) || !root.candles.length || root.candles.length > 500) return null;
   const candles = cleanCoinCandles(root.candles).filter((c) => c.t <= now + CHART_FUTURE_ALLOWANCE_MS).slice(-Math.max(1, limit));
   return candles.length ? { at: root.at, candles } : null;
+}
+
+/**
+ * The persisted proven-pool hint, re-validated: a selection that was
+ * credited + Gecko-confirmed when stored, still inside the 6h stale
+ * bound, exact pool/counterparty/side shapes only. This is a HINT for
+ * bounded labelled-stale serving while the credit check itself is busy —
+ * it never substitutes for the credited-pool check: the moment a fresh
+ * check answers, its credited set alone decides (a pool that lost credit
+ * is never resurrected from here), and fresh candles are only ever
+ * fetched for pools the current credited set confirms.
+ */
+export function persistedChartHint(
+  value: unknown,
+  mint: string,
+  now: number,
+): Array<{ pool: string; side: "base" | "quote"; counterpartyMint: string; liquidityUsd: number | null; volume24hUsd: number | null }> | null {
+  const root = rec(value);
+  if (!root || typeof root.at !== "number" || !Number.isFinite(root.at)) return null;
+  if (root.at > now + CHART_FUTURE_ALLOWANCE_MS || now - root.at > CHART_STALE_MAX_MS) return null;
+  if (!Array.isArray(root.confirmed) || !root.confirmed.length || root.confirmed.length > 20) return null;
+  const out: Array<{ pool: string; side: "base" | "quote"; counterpartyMint: string; liquidityUsd: number | null; volume24hUsd: number | null }> = [];
+  const seen = new Set<string>();
+  for (const item of root.confirmed) {
+    const r = rec(item);
+    const pool = r && typeof r.pool === "string" && isSolanaAddress(r.pool) ? r.pool : null;
+    const counterpartyMint =
+      r && typeof r.counterpartyMint === "string" && isSolanaAddress(r.counterpartyMint) ? r.counterpartyMint : null;
+    const side = r?.side === "base" || r?.side === "quote" ? r.side : null;
+    if (!pool || !counterpartyMint || counterpartyMint === mint || !side || seen.has(pool)) return null;
+    seen.add(pool);
+    const stat = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
+    out.push({ pool, side, counterpartyMint, liquidityUsd: stat(r?.liquidityUsd), volume24hUsd: stat(r?.volume24hUsd) });
+  }
+  return out;
 }

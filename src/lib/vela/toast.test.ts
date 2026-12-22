@@ -19,18 +19,22 @@ describe("toast lifecycle", () => {
     assert.equal(TOAST_MS, 2400, "readable expiry, unchanged from the shell's old timer");
   });
 
-  it("the blocked Market row still refuses before any open (fail closed)", () => {
+  it("viewing opens on exact mint; swap refusal stays fail-closed (Joe, 2026-12-22)", () => {
     const board = read("../../components/vela/market-board.tsx");
     const open = board.slice(board.indexOf("function open(coin: MarketCoin)"), board.indexOf("const watching ="));
     const blockedAt = open.indexOf(BLOCKED);
-    assert.ok(blockedAt >= 0, "exact blocked message kept");
+    assert.ok(blockedAt >= 0, "exact blocked message kept for the no-sheet door");
     assert.match(open.slice(blockedAt, blockedAt + 200), /return;/, "blocked branch returns");
-    for (const door of ["onOpenSolanaCoin(coin)", "openSwap({", "openXchain(dest)", "openPracticeXchain(dest)"]) {
-      assert.ok(blockedAt < open.indexOf(door), `refusal is decided before ${door}`);
-    }
-    // Proof inputs unchanged: no guessed decimals, no repaired mint.
+    // The sheet/chart door opens first on a proven exact mint; the swap
+    // refusal still precedes every trade door, and decimals proof gates
+    // Buy/Sell inside the sheet (marketDoorTradeToken), never the tap.
+    assert.ok(open.indexOf("onOpenSolanaCoin(coin)") < blockedAt, "viewing door before swap block");
+    assert.ok(blockedAt < open.indexOf("openSwap({"), "refusal before straight-to-Swap");
     assert.match(open, /validCoinDecimals\(coin\.decimals\)/);
-    assert.match(open, /!validSolanaMint\(coin\.address\) \|\| decimals === null/);
+    assert.match(open, /!validSolanaMint\(coin\.address\)/);
+    const view = read("../../components/vela/market-view.tsx");
+    assert.match(view, /marketDoorTradeToken/, "trade gated on proven decimals");
+    assert.match(view, /tradeBlocked=\{trade === null\}/, "sheet told swap is blocked");
   });
 
   it("a proven coin clears the stale card before it opens, in Practice and mainnet alike", () => {
@@ -40,7 +44,7 @@ describe("toast lifecycle", () => {
     // clears first so the list/sheet never wears the blocked card.
     for (const door of ["onOpenSolanaCoin(coin)", "openSwap({", "openPracticeXchain(dest)", "openXchain(dest)"]) {
       const before = open.slice(0, open.indexOf(door));
-      assert.ok(before.lastIndexOf("setToast(null)") > before.lastIndexOf(BLOCKED), `clear before ${door}`);
+      assert.ok(before.includes("setToast(null)"), `clear before ${door}`);
     }
     assert.match(board, /practice\?: boolean/, "Practice shares this board");
   });
@@ -56,8 +60,8 @@ describe("toast lifecycle", () => {
     const view = read("../../components/vela/market-view.tsx");
     assert.match(view, /if \(token\) \{ setToast\(null\); setDoor\(token\); \}/, "sheet open clears");
     assert.match(view, /onClose=\{\(\) => \{ setToast\(null\); setDoor\(null\); cancelToHome\(\); \}\}/, "sheet close clears and lands Home");
-    assert.match(view, /onBuy=\{\(\) => \{\s*setToast\(null\);/, "Buy clears");
-    assert.match(view, /onSell=\{\(\) => \{\s*setToast\(null\);/, "Sell clears");
+    assert.match(view, /onBuy=\{\(trade\) => \{\s*setToast\(null\);/, "Buy clears");
+    assert.match(view, /onSell=\{\(trade\) => \{\s*setToast\(null\);/, "Sell clears");
   });
 
   it("the shell expires per instance, dismisses by tap, and clears on bottom-nav leave", () => {

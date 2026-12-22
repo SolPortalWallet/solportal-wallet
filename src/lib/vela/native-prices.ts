@@ -23,8 +23,50 @@ export type NativeQuote = { priceUsd: number | null; change24hPct: number | null
 
 export const NO_NATIVE_QUOTE: NativeQuote = { priceUsd: null, change24hPct: null };
 
-/** A native quote may price a Home row only while this fresh; older dashes. */
+/** A native quote may price a Home row as live only while this fresh. */
 export const NATIVE_QUOTE_FRESH_MS = 120_000;
+
+/**
+ * Past the fresh window a last-good quote may still DISPLAY (labelled
+ * delayed, never counted in a USD total) up to this bound, then it dashes.
+ * The shared GeckoTerminal budget is contended (charts, Token Check, Radar
+ * ride it too), so a budget drought must not blank BNB/GRAM on Home while
+ * ETH/BTC keep their wrapped-mint prices — bounded and labelled beats dash.
+ */
+export const NATIVE_QUOTE_STALE_MS = 60 * 60_000;
+
+export type NativeQuoteState = "fresh" | "delayed" | "none";
+
+/** Fresh, bounded-delayed, or unknown. Future timestamps are junk. */
+export function nativeQuoteState(
+  quote: NativeQuote | null | undefined,
+  at: number | null | undefined,
+  now: number,
+): NativeQuoteState {
+  if (!quote || typeof quote.priceUsd !== "number" || !Number.isFinite(quote.priceUsd) || quote.priceUsd <= 0) return "none";
+  if (typeof at !== "number" || !Number.isFinite(at) || at > now) return "none";
+  if (now - at <= NATIVE_QUOTE_FRESH_MS) return "fresh";
+  return now - at <= NATIVE_QUOTE_STALE_MS ? "delayed" : "none";
+}
+
+/**
+ * A stored last-good quote read back from the shared store, re-validated:
+ * sane price/change and a fetch time inside the stale bound, or null.
+ * The store is never trusted — a poisoned or ancient entry dashes.
+ */
+export function parseStoredNativeQuote(value: unknown, now: number): (NativeQuote & { at: number }) | null {
+  const root = asRecord(value);
+  if (!root) return null;
+  const price = decimal(root.priceUsd);
+  const at = decimal(root.at);
+  if (price === null || price <= 0 || price > MAX_PRICE_USD || at === null) return null;
+  const change = decimal(root.change24hPct);
+  const quote: NativeQuote = {
+    priceUsd: price,
+    change24hPct: change !== null && Math.abs(change) <= MAX_CHANGE_24H_PCT ? change : null,
+  };
+  return nativeQuoteState(quote, at, now) === "none" ? null : { ...quote, at };
+}
 
 /** Sanity bounds: past these the upstream answer is broken data, not a coin. */
 const MAX_PRICE_USD = 1_000_000;

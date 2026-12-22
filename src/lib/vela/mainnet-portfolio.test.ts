@@ -71,7 +71,7 @@ test("pinned main coins list at 0 after held tokens and never change the total",
     tokens: [{ account: "acc1", mint: usdc.mint, amountRaw: "2000000", uiAmount: 2, decimals: 6 }],
     meta: { [usdc.mint]: { symbol: "USDC", name: "USD Coin", icon: null, priceUsd: 1 } },
     pinned: MAINNET_PINNED,
-    pinnedQuotes: { [MAINNET_PINNED[2]!.mint]: { priceUsd: 0.5, icon: "x", change24hPct: 1 } },
+    pinnedQuotes: { [MAINNET_PINNED.find((pin) => pin.symbol === "BONK")!.mint]: { priceUsd: 0.5, icon: "x", change24hPct: 1 } },
   });
   assert.equal(p.totalUsd, 102);
   assert.equal(p.rows.filter((r) => r.mint === usdc.mint).length, 1, "held USDC not duplicated by its pin");

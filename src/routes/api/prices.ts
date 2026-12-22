@@ -31,11 +31,19 @@ export const Route = createFileRoute("/api/prices")({
         // Cached mint answers stay free for plain callers. A native=1 poll can
         // spend the shared GeckoTerminal budget, so it goes through the per-IP
         // limit first — an unauthenticated IP must never reach that spend
-        // unthrottled. A limited caller with a mint hit still gets the hit,
-        // just without native (the client dashes BNB/GRAM past its window).
+        // unthrottled. A limited caller with a mint hit still gets the hit
+        // plus the cache-only native quote (stored last-good, zero upstream
+        // spend), so BNB/GRAM show bounded-delayed instead of dashing beside
+        // priced ETH/BTC.
         if (hit && now - hit.at < TTL_MS && !wantNative) return respond(hit.value, hit.at);
         const limited = await limitPerIp(request, "prices", 60, 900, now);
-        if (limited) return hit ? respond(hit.value, hit.at) : limited;
+        if (limited) {
+          if (!hit) return limited;
+          const cachedNative = wantNative
+            ? await loadNativePrices(undefined, { cacheOnly: true }).catch(() => undefined)
+            : undefined;
+          return respond(hit.value, hit.at, cachedNative);
+        }
         const native: NativePrices | undefined = wantNative
           ? await loadNativePrices().catch(() => undefined)
           : undefined;
