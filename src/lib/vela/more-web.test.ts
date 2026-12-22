@@ -42,7 +42,9 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.equal(count(root, "setLearn(true)"), 1);
     assert.equal(count(root, "setAbout(true)"), 1);
     assert.equal(count(root, 'setSheet({ kind: "card-skin" })'), 1);
-    assert.equal(count(root, "onClick={resetWallet}"), 1);
+    // Destructive Practice rows go through the two-tap guard, once each.
+    assert.equal(count(root, 'tapPracticeReset("erase")'), 1);
+    assert.equal(count(root, 'tapPracticeReset("reset")'), 1);
   });
 
   it("groups Solana tool cards, Wallet, Earn & Buy, Tools for TON, Help, then Settings & security", () => {
