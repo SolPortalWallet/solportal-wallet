@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, Search, X } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, BadgeCheck, CreditCard, Search, X } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { formatAmt, formatChangePct, formatUsd, shortAddr } from "@/lib/vela/format";
 import { formatTokenPrice } from "@/lib/vela/explore-search";
@@ -28,6 +28,8 @@ import { useTelegramMode } from "@/lib/telegram/mode";
 import { practiceChainHomeRows, practiceChainUsd } from "@/lib/vela/xchain-practice";
 import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
+import { filterHomeSearchResults, shouldSearchHomeTokens } from "@/lib/vela/home-token-search";
+import { useTokenSearch } from "@/lib/vela/use-token-search";
 
 /** Wrapped-mint price legs for the Practice big-four rows (ETH/BTC); BNB/GRAM ride the native leg. */
 const PRACTICE_CHAIN_PRICE_MINTS = [PORTAL_ETH_MINT, PORTAL_BTC_MINT];
@@ -229,7 +231,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         <TokenAddressResult query={query} knownMints={heldRows.map((token) => token.mint)} />
         {rows.length === 0 && chainRows.length === 0 ? (
           query.trim() ? (
-            isSolanaAddress(query) ? null : <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
+            isSolanaAddress(query) ? null : <li className="px-4 py-6 text-sm text-muted">No held assets match “{query.trim()}”.</li>
           ) : (
             <li className="px-4 py-6 text-sm text-muted">No practice funds left. Tap Reset practice funds above.</li>
           )
@@ -290,6 +292,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap. Other-chain balances are practice-only, from Practice cross-chain swaps.</li>
         ) : null}
       </ul>
+      <HomeTokenSearchResults query={query} knownMints={heldRows.map((token) => token.mint)} />
 
       <div id="incinerator" className="scroll-mt-4">
         <IncineratorCard holdings={holdings} />
@@ -547,6 +550,64 @@ export function TokenAddressResult({ query, knownMints }: { query: string; known
       change24hPct={token.change24hPct}
       onClick={() => setSheet({ kind: "asset", amount: 0, token })}
     />
+  );
+}
+
+/**
+ * Wider verified Solana search under the held assets (mainnet + Practice):
+ * coins the wallet doesn't hold, from the same budgeted Jupiter search as
+ * Market. Verified-only, mint shown on every row, no balance implied.
+ * A pasted mint never runs this — TokenAddressResult owns that path.
+ */
+export function HomeTokenSearchResults({ query, knownMints }: { query: string; knownMints: string[] }) {
+  const setSheet = useVela((state) => state.setSheet);
+  const active = shouldSearchHomeTokens(query);
+  const { results, searching, error } = useTokenSearch(active ? query : "");
+  if (!active) return null;
+  const rows = filterHomeSearchResults(results, knownMints, query);
+  const q = query.trim();
+  return (
+    <div className="mt-5">
+      <SectionLabel>More on Solana · verified</SectionLabel>
+      <p className="mt-1 text-xs text-muted">Coins you don&apos;t hold. Tap to view — check the mint before buying.</p>
+      {searching && rows.length === 0 ? (
+        <p className="mt-3 rounded-card border border-line bg-surface px-4 py-4 text-sm text-muted" aria-live="polite">Searching verified tokens…</p>
+      ) : error && rows.length === 0 ? (
+        <p className="mt-3 rounded-card border border-line bg-surface px-4 py-4 text-sm text-muted">Token search unavailable right now. Try again in a moment.</p>
+      ) : rows.length === 0 ? (
+        <p className="mt-3 rounded-card border border-line bg-surface px-4 py-4 text-sm text-muted">No verified tokens match “{q}”. Paste a mint address to look one up.</p>
+      ) : (
+        <ul className={`mt-3 divide-y divide-line rounded-card border border-line bg-surface ${searching ? "opacity-60" : ""}`} aria-label="Verified token search results">
+          {rows.map((token) => (
+            <li key={token.mint}>
+              <button
+                type="button"
+                className="flex min-h-14 w-full items-center gap-3 px-3 py-3 text-left active:bg-white/5"
+                onClick={() =>
+                  setSheet({
+                    kind: "asset",
+                    amount: 0,
+                    token: { symbol: token.symbol, name: token.name, mint: token.mint, decimals: token.decimals, priceUsd: token.priceUsd, image: token.icon },
+                  })
+                }
+              >
+                <TokenMark symbol={token.symbol} src={token.icon} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1 font-medium">
+                    <span className="truncate">{token.symbol}</span>
+                    <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" />
+                  </span>
+                  <span className="block truncate text-xs text-muted">
+                    {token.name} · {shortAddr(token.mint)}
+                  </span>
+                </span>
+                <span className="shrink-0 text-sm tabular-nums">{formatTokenPrice(token.priceUsd)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
