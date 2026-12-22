@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { loadPriceHistory } from "@/lib/vela/helius.server";
 import { combinePortfolio, parseHoldingsParam, PORTFOLIO_RANGES, type PortfolioRange } from "@/lib/vela/portfolio-history";
+import { NATIVE_CHART_IDS } from "@/lib/vela/mainnet-portfolio";
 import { limitPerIp } from "@/lib/api-guard.server";
 
 const STABLES = new Set([
@@ -19,7 +20,10 @@ export const Route = createFileRoute("/api/portfolio-history")({
         const params = new URL(request.url).searchParams;
         const range = (params.get("range") ?? "1D").toUpperCase() as PortfolioRange;
         if (!PORTFOLIO_RANGES.includes(range)) return Response.json({ error: "invalid range" }, { status: 400 });
-        const holdings = parseHoldingsParam(params.get("h")).filter((item) => isSolanaAddress(item.mint));
+        // Native BNB/GRAM ride flat at today's price under their chart ids: no history
+        // lookup, so the line sums to the Home total without faking a gain or a history.
+        const nativeIds = new Set(Object.values(NATIVE_CHART_IDS));
+        const holdings = parseHoldingsParam(params.get("h")).filter((item) => isSolanaAddress(item.mint) || nativeIds.has(item.mint));
         if (!holdings.length) return Response.json({ range, points: [] });
         const limited = await limitPerIp(request, "portfolio-history", 20, 300);
         if (limited) return limited;
@@ -29,7 +33,7 @@ export const Route = createFileRoute("/api/portfolio-history")({
         const series = [];
         for (const item of ranked) {
           const value = item.amount * item.price;
-          const worthIt = !STABLES.has(item.mint) && value >= 0.01 && lookups < MAX_LOOKUPS;
+          const worthIt = !STABLES.has(item.mint) && !nativeIds.has(item.mint) && value >= 0.01 && lookups < MAX_LOOKUPS;
           let points: Array<{ t: number; p: number }> = [];
           if (worthIt) {
             lookups += 1;

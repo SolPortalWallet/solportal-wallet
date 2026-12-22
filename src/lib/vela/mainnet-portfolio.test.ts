@@ -205,7 +205,7 @@ test("other-chain coins open the Swap to other chains targets with bundled icons
   assert.match(NO_PHRASE_NOTE, /recovery-phrase wallet/);
 });
 
-test("BNB, Base ETH and GRAM rows: Base priced like ETH and merged in the chart, BNB/GRAM amount-only outside the total", () => {
+test("BNB, Base ETH and GRAM rows: all priced, Base merged with ETH in the chart, no double-count", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
@@ -213,27 +213,68 @@ test("BNB, Base ETH and GRAM rows: Base priced like ETH and merged in the chart,
     meta: {},
     otherChains: [
       { chain: "eth", amount: 0.5, quote: { priceUsd: 3000, icon: null, change24hPct: 2 } },
-      { chain: "bsc", amount: 2, quote: { priceUsd: 999, icon: null, change24hPct: 9 } },
+      { chain: "bsc", amount: 2, quote: { priceUsd: 442, icon: null, change24hPct: 0.85 } },
       { chain: "base", amount: 0.25, quote: { priceUsd: 3000, icon: null, change24hPct: 2 } },
       { chain: "btc", amount: 0, quote: { priceUsd: 90000, icon: null, change24hPct: null } },
-      { chain: "ton", amount: 40, quote: { priceUsd: 5, icon: null, change24hPct: 1 } },
+      { chain: "ton", amount: 40, quote: { priceUsd: 0.75, icon: null, change24hPct: -1.83 } },
     ],
   });
-  // 100 SOL + 1500 ETH + 750 Base ETH; BNB/GRAM have no wired price source, so no guessed USD.
-  assert.equal(p.totalUsd, 2350);
+  // 100 SOL + 1500 ETH + 884 BNB + 750 Base ETH + 30 GRAM, each chain counted exactly once.
+  assert.equal(p.totalUsd, 100 + 1500 + 884 + 750 + 30);
   const byChain = Object.fromEntries(p.rows.filter((r) => r.chain).map((r) => [r.chain, r]));
   assert.equal(byChain.base!.name, "Ether on Base");
   assert.equal(byChain.base!.usd, 750);
   assert.equal(byChain.bsc!.amount, 2);
-  assert.equal(byChain.bsc!.usd, null);
-  assert.equal(byChain.bsc!.priceUsd, null, "a stray quote never prices an amount-only coin");
+  assert.equal(byChain.bsc!.priceUsd, 442);
+  assert.equal(byChain.bsc!.usd, 884);
+  assert.equal(byChain.bsc!.change24hPct, 0.85);
   assert.equal(byChain.ton!.symbol, "GRAM");
   assert.equal(byChain.ton!.amount, 40);
-  assert.equal(byChain.ton!.usd, null);
+  assert.equal(byChain.ton!.priceUsd, 0.75);
+  assert.equal(byChain.ton!.usd, 30);
+  assert.equal(byChain.ton!.change24hPct, -1.83);
+  // Chart: ETH+Base merge under the Portal mint; BNB/GRAM ride flat under native ids so the
+  // line sums to the total without faking a gain or a price history.
   assert.deepEqual(p.chartHoldings, [
     { mint: SOL_MINT, amount: 1, price: 100 },
     { mint: PORTAL_ETH_MINT, amount: 0.75, price: 3000 },
+    { mint: "native-bnb", amount: 2, price: 442 },
+    { mint: "native-gram", amount: 40, price: 0.75 },
   ]);
+});
+
+test("BNB/GRAM without a fresh price dash and stay outside the total, never fake 0", () => {
+  for (const quote of [null, undefined, { priceUsd: null, icon: null, change24hPct: null }, { priceUsd: 0, icon: null, change24hPct: 1 }, { priceUsd: -5, icon: null, change24hPct: 1 }]) {
+    const p = mainnetPortfolio({
+      solLamports: 1_000_000_000,
+      sol: { priceUsd: 100, icon: null, change24hPct: null },
+      tokens: [],
+      meta: {},
+      otherChains: [
+        { chain: "bsc", amount: 2, quote },
+        { chain: "ton", amount: 40, quote },
+      ],
+    });
+    assert.equal(p.totalUsd, 100, `quote ${JSON.stringify(quote)} adds nothing`);
+    const byChain = Object.fromEntries(p.rows.filter((r) => r.chain).map((r) => [r.chain, r]));
+    assert.equal(byChain.bsc!.priceUsd, null);
+    assert.equal(byChain.bsc!.usd, null, "dash, not $0");
+    assert.equal(byChain.bsc!.change24hPct, null);
+    assert.equal(byChain.ton!.usd, null);
+    assert.deepEqual(p.chartHoldings, [{ mint: SOL_MINT, amount: 1, price: 100 }]);
+  }
+  // Unknown balance with a real price still dashes the USD value.
+  const unknown = mainnetPortfolio({
+    solLamports: 1_000_000_000,
+    sol: { priceUsd: 100, icon: null, change24hPct: null },
+    tokens: [],
+    meta: {},
+    otherChains: [{ chain: "bsc", amount: null, quote: { priceUsd: 442, icon: null, change24hPct: 1 } }],
+  });
+  const bnb = unknown.rows.find((r) => r.chain === "bsc")!;
+  assert.equal(bnb.amount, null);
+  assert.equal(bnb.usd, null);
+  assert.equal(unknown.totalUsd, 100);
 });
 
 test("mergeOtherChainAmounts: failed re-read keeps last good only for the same addresses, wallet switch clears", () => {
@@ -251,8 +292,16 @@ test("otherChainHomeNote: locked, private-key, loading, failed and amount-only s
   assert.match(otherChainHomeNote({ status: null, loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Loading/);
   assert.match(otherChainHomeNote({ status: "ok", loading: true, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Loading/);
   assert.match(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, base: null } })!, /Couldn't read your ETH, Base ETH balances.*not 0/);
-  assert.match(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 } })!, /BNB and GRAM are shown by amount only and not counted in the USD total/);
-  assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: all }), null);
+  assert.match(
+    otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: [] })!,
+    /BNB and GRAM prices couldn't load just now — shown by amount only and not counted in the USD total/,
+  );
+  assert.match(
+    otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: ["bsc"] })!,
+    /GRAM price couldn't load/,
+  );
+  assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: ["bsc", "ton"] }), null, "priced BNB/GRAM need no note");
+  assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: all, quotedChains: [] }), null, "nothing held, nothing to explain");
 });
 
 test("Practice and watch-only Home never read real other-chain balances", () => {
