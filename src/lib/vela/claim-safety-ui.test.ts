@@ -149,3 +149,26 @@ test("no cash-out promise anywhere on the claim surfaces", () => {
   assert.ok(!/cash out/i.test(page));
   assert.ok(!/cash out/i.test(view));
 });
+
+test("funnel 1-4: done doors, needs-wallet line, create return, destination order", () => {
+  const done = slice(view, 'phase.kind === "done"', "SolPortal never sees the link");
+  assert.match(done, /Check this wallet free — Wallet X-ray/);
+  assert.match(done, /phase\.own \? `\/xray\?address=\$\{phase\.to\}` : "\/xray"/, "prefill only own destination, on tap");
+  assert.match(done, /href="\/burn"[^>]*>Clean dead tokens — Incinerator/);
+  assert.match(done, /CHROME_STORE_URL/);
+  assert.match(done, /TELEGRAM_BOT_URL/);
+  assert.ok(!/utm_|[?&]ref=/.test(done), "no tracking params on done doors");
+  assert.match(view, /You need a Solana wallet to claim into — make one free here, connect one, or paste an address\./);
+  assert.match(view, /Keep this tab open — this link is the key\./);
+  assert.match(view, /addEventListener\("focus", onStorage\)/);
+  assert.match(view, /addEventListener\("visibilitychange", onStorage\)/);
+  const dest = slice(view, "Where should it go?", "Wallet app not opening?");
+  assert.ok(dest.indexOf("Connect ${name}") < dest.indexOf("Create a SolPortal wallet"), "connect before create");
+  assert.ok(dest.indexOf("Create a SolPortal wallet") < dest.indexOf("Paste your Solana address"), "create before paste");
+  assert.match(dest, /<details className="mt-4">/, "paste collapsed");
+  assert.ok(!/<details className="mt-4" open>/.test(dest));
+  assert.match(view, /own: dest !== null && dest\.source !== "paste"/, "xray prefill own-only derivation pinned");
+  assert.match(view, /removeEventListener\("focus", onStorage\)/);
+  assert.match(view, /removeEventListener\("visibilitychange", onStorage\)/);
+  assert.match(view, /if \(mine\) setShowCreate\(false\)/, "stale create door clears on return");
+});

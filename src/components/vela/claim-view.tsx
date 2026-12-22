@@ -60,7 +60,7 @@ type Phase =
   | { kind: "ready"; holdings: ClaimHoldings }
   | { kind: "dust"; holdings: ClaimHoldings }
   | { kind: "empty" }
-  | { kind: "done"; signature: string; to: string }
+  | { kind: "done"; signature: string; to: string; own: boolean }
   | { kind: "error"; message: string };
 
 async function connFor(network: ClaimNetwork) {
@@ -80,6 +80,9 @@ function validAddress(v: string): boolean {
 function assertClaimTerms(network: ClaimNetwork): void {
   if (network === "mainnet") assertExternalTerms();
 }
+
+const CHROME_STORE_URL = "https://chromewebstore.google.com/detail/ecolbgkaipjfnpoecelagapcodnmkcmi";
+const TELEGRAM_BOT_URL = "https://t.me/SolPortalWalletbot";
 
 const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
 
@@ -165,6 +168,8 @@ export function ClaimView() {
     }
   }
 
+  useEffect(() => { if (mine) setShowCreate(false); }, [mine]);
+
   async function load(secret: ClaimSecret) {
     try {
       const h = await readClaimHoldings(await connFor(secret.network), secret.network, claimKeypair(secret.seed).publicKey.toBase58());
@@ -185,11 +190,16 @@ export function ClaimView() {
     setNetwork(secret.network);
     void readMine(secret.network);
     void load(secret);
-    const onStorage = () => void readMine(secret.network);
+    const onStorage = () => { if (!document.hidden) void readMine(secret.network); };
     window.addEventListener("storage", onStorage);
+    // Create-wallet return: re-read on focus/visibility so coming back needs zero taps.
+    window.addEventListener("focus", onStorage);
+    document.addEventListener("visibilitychange", onStorage);
     const stopWatching = watchClaimWallets(setWallets);
     return () => {
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", onStorage);
+      document.removeEventListener("visibilitychange", onStorage);
       stopWatching();
     };
   }, []);
@@ -288,7 +298,7 @@ export function ClaimView() {
         signature = await conn.sendRawTransaction(prepared.raw, { skipPreflight: false, maxRetries: 3 });
         await (await import("@/lib/vela/devnet")).confirmDevnet(signature);
       }
-      setPhase({ kind: "done", signature, to: to.trim() });
+      setPhase({ kind: "done", signature, to: to.trim(), own: dest !== null && dest.source !== "paste" });
     } catch (e) {
       const raw = e instanceof Error ? e.message : "";
       if (/This link changed/.test(raw)) {
@@ -356,6 +366,7 @@ export function ClaimView() {
                 {summary.amount} {summary.token}
               </p>
               <p className="mt-1 text-xs text-pretty text-muted">{summary.detail}</p>
+              <p className="mt-2 text-sm text-pretty">You need a Solana wallet to claim into — make one free here, connect one, or paste an address.</p>
             </div>
             <ClaimArt />
           </div>
@@ -403,7 +414,44 @@ export function ClaimView() {
             <>
               <p className="mt-5 text-sm text-muted">Where should it go?</p>
               {net === "devnet" ? <p className="mt-1 text-xs text-muted">This is devnet test SOL. Your wallet must be set to devnet to see it.</p> : null}
-              <details className="mt-4" open>
+              {([...(["SolPortal", "Phantom", "Solflare"] as const)].sort((x, y) => Number(Boolean(wallets[y]) || (y === "SolPortal" && Boolean(mine))) - Number(Boolean(wallets[x]) || (x === "SolPortal" && Boolean(mine))))).map((name) => {
+                const installed = Boolean(wallets[name]);
+                const note =
+                  name === "SolPortal"
+                    ? installed
+                      ? "Extension"
+                      : mine
+                        ? mine.label
+                        : null
+                    : installed
+                      ? null
+                      : "Not installed · get it";
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    className={`mt-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-control px-4 py-2 text-left text-base ${engravedGhostButton}`}
+                    disabled={busy || connecting !== null}
+                    onClick={() => void connectTo(name)}
+                  >
+                    <span className="min-w-0">{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
+                    {note ? <span className="shrink-0 text-right text-xs font-medium text-muted">{note}</span> : null}
+                  </button>
+                );
+              })}
+              {showCreate || !mine ? (
+                <div className="mt-4">
+                  {showCreate ? <p className="mb-2 text-xs text-muted">No SolPortal wallet on this device yet.</p> : null}
+                  <button type="button" className={stampedPrimary} onClick={() => window.open("/", "_blank", "noopener")}>
+                    Create a SolPortal wallet
+                  </button>
+                  <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open — this link is the key. Come back and your wallet will be ready here.</p>
+                  <GhostButton type="button" className="mt-2" onClick={() => void readMine(net)}>
+                    I made my wallet
+                  </GhostButton>
+                </div>
+              ) : null}
+              <details className="mt-4">
                 <summary className="cursor-pointer py-3 text-sm text-muted">Paste your Solana address</summary>
                 <input
                   value={other}
@@ -448,43 +496,6 @@ export function ClaimView() {
                   </GhostButton>
                 )}
               </details>
-              {showCreate || !mine ? (
-                <div className="mt-4">
-                  {showCreate ? <p className="mb-2 text-xs text-muted">No SolPortal wallet on this device yet.</p> : null}
-                  <button type="button" className={stampedPrimary} onClick={() => window.open("/", "_blank", "noopener")}>
-                    Create a SolPortal wallet
-                  </button>
-                  <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open, then come back and tap below.</p>
-                  <GhostButton type="button" className="mt-2" onClick={() => void readMine(net)}>
-                    I made my wallet
-                  </GhostButton>
-                </div>
-              ) : null}
-              {(["SolPortal", "Phantom", "Solflare"] as const).map((name) => {
-                const installed = Boolean(wallets[name]);
-                const note =
-                  name === "SolPortal"
-                    ? installed
-                      ? "Extension"
-                      : mine
-                        ? mine.label
-                        : null
-                    : installed
-                      ? null
-                      : "Not installed · get it";
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    className={`mt-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-control px-4 py-2 text-left text-base ${engravedGhostButton}`}
-                    disabled={busy || connecting !== null}
-                    onClick={() => void connectTo(name)}
-                  >
-                    <span className="min-w-0">{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
-                    {note ? <span className="shrink-0 text-right text-xs font-medium text-muted">{note}</span> : null}
-                  </button>
-                );
-              })}
               <p className="mt-3 text-xs text-pretty text-muted">Wallet app not opening? Copy your address and paste it here — no need to leave X.</p>
             </>
           )}
@@ -505,7 +516,13 @@ export function ClaimView() {
           <a href={solscan(phase.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-sm text-accent underline">
             View on Solscan
           </a>
-          <a href="/claim-links" className={`${stampedPrimary} mt-4`}>Send one back</a>
+          <a href={phase.own ? `/xray?address=${phase.to}` : "/xray"} className={`${stampedPrimary} mt-4`} data-testid="claim-done-xray">Check this wallet free — Wallet X-ray</a>
+          <div className="mt-2 grid grid-cols-1 gap-2">
+            <a href="/burn" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Clean dead tokens — Incinerator</a>
+            <a href={CHROME_STORE_URL} target="_blank" rel="noreferrer" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Get SolPortal in Chrome</a>
+            <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Open in Telegram</a>
+          </div>
+          <a href="/claim-links" className="mt-2 flex h-11 w-full items-center justify-center rounded-control border border-[#e0b86a]/70 px-3 text-sm font-semibold text-[#e0b86a]">Send one back</a>
           <button type="button" className="mt-2 flex h-11 w-full items-center justify-center rounded-control border border-line text-sm font-semibold" onClick={() => window.location.assign("/")}>
             Open SolPortal
           </button>
