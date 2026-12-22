@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Solana Survival Radar loader: CoinGecko on-chain Megafilter, network `solana`.
- * Built Dec 11 2026 for the Long Tail Analytics, Data & Media track, separate from Token Check.
+ * Separate from Token Check.
  *
  * Endpoint (https://docs.coingecko.com/reference/pools-megafilter.md):
  *   GET /onchain/pools/megafilter?networks=solana&pool_created_hour_min=&pool_created_hour_max=

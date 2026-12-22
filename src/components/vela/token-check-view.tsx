@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Standalone Token Check page (/token-check): paste any Solana token mint and get a plain-English
- * verdict from CoinGecko on-chain data. No wallet needed. Long Tail hackathon feature, built from Dec 1 2026.
+ * verdict from CoinGecko on-chain data. No wallet needed.
  */
 import { useState, type FormEvent } from "react";
 import { Activity, AlertTriangle, ClipboardPaste, Droplets, Eye, Gift, Hourglass, KeyRound, Search, ShieldCheck, Users } from "lucide-react";

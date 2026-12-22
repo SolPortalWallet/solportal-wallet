@@ -2,7 +2,7 @@
 /**
  * Token Check ("Check before you swap"): shared types and the plain-English verdict.
  *
- * Long Tail hackathon feature (CoinGecko x Superteam), built from Dec 1 2026. The server
+ * The server
  * (token-check.server.ts) reads CoinGecko's on-chain API for the `solana` network and
  * normalises it into `TokenCheckData`; `buildVerdict` turns that into "Looks OK",
  * "Be careful" or "High risk" with a few short reasons a newcomer can read.

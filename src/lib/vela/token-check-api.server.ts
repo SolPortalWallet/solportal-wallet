@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * GET /api/token-check?address=<Solana mint>: "Check before you swap" (Long Tail hackathon, built from Dec 1 2026).
+ * GET /api/token-check?address=<Solana mint>: "Check before you swap".
  *
  * Reads CoinGecko's on-chain API (network `solana`) server-side, so the COINGECKO_API_KEY never reaches a
  * browser, and returns the normalised data plus a plain-English verdict (see token-check.ts).

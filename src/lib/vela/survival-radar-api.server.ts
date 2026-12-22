@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * GET /api/survival-radar: Solana Survival Radar (Long Tail Analytics, built Dec 11 2026).
+ * GET /api/survival-radar: Solana Survival Radar.
  *
  * One cached market-wide report from CoinGecko's on-chain Megafilter (see
  * survival-radar.server.ts). No parameters, no wallet data, no tracking.

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Solana Survival Radar (Long Tail hackathon, Analytics, Data & Media; built Dec 11 2026).
+ * Solana Survival Radar.
  *
  * A market-wide data story, deliberately separate from Token Check (one token, Consumer Apps)
  * and from the older GeckoTerminal Market/memecoin feed. The server
@@ -267,7 +267,7 @@ export const SURVIVAL_METHODOLOGY: string[] = [
 
 /** Shareable daily report text. Numbers only from the response; attribution included. */
 export function dailyReportText(result: SurvivalRadarResponse, url = "https://app.solportalwallet.com/survival-radar"): string {
-  const lines = ["Solana Survival Radar — today's Long Tail"];
+  const lines = ["Solana Survival Radar — today's Survival Radar"];
   for (const c of result.cohorts) {
     lines.push(
       c.sampleSize
