@@ -351,6 +351,7 @@ function MoreRoot() {
               {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
               {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {ready && !onMainnet ? <SolanaToolCard art="claimlinks.webp" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
+              {ready && !onMainnet && show.solanaStake && wallet ? <SolanaToolCard art="stake.webp" icon={Layers} title="Staking" subtitle="Practice: simulated SOL staking" onClick={() => setMore("stake")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>
