@@ -6,7 +6,6 @@ import {
   MAINNET_OTHER_CHAINS,
   MAINNET_PINNED,
   NO_PHRASE_NOTE,
-  PORTAL_BTC_MINT,
   PORTAL_ETH_MINT,
   SOL_MINT,
   mainnetPortfolio,
@@ -316,7 +315,7 @@ test("otherChainHomeNote: held-only states are honest and zero/not-held needs no
 test("Practice and watch-only Home never read real other-chain balances; Practice rows come from local holdings only", () => {
   const practiceWatch = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(practiceWatch, /useOtherChainBalances|fetchChainBalance|MAINNET_OTHER_CHAINS/);
-  assert.match(practiceWatch, /practiceOtherChainRows\(holdings\)/, "Practice held-only rows read local holdings, never the chain");
+  assert.match(practiceWatch, /practiceChainHomeRows\(practiceChainHoldings\)/, "Practice held-only rows read local credited holdings, never the chain");
   const mainnetHome = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
   assert.match(mainnetHome, /useOtherChainBalances/);
   assert.match(mainnetHome, /evidencedHold: otherChains\.evidenced\[coin\.chain\]/);

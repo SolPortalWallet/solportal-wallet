@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { isBusyUpstream, isRetryableQuoteError, parseXchainAmount, validateXchainRecipient } from "./xchain.ts";
 import { XchainError, fetchXchainQuoteRetrying, quoteErrorText } from "./xchain-client.ts";
-import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, runPracticeSwap, simulatedPracticeEstimate } from "./xchain-practice.ts";
+import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, applyPracticeXchainCredit, checkPracticeAmount, isPracticeAddress, practiceAddress, practiceChainHomeRows, practiceChainUsd, runPracticeSwap, sanitizePracticeAppliedIds, sanitizePracticeChainHoldings, simulatedPracticeEstimate, type PracticeChainHoldings, type PracticeXchainCredit } from "./xchain-practice.ts";
 import { practiceChartAllowed } from "./practice-pitch.ts";
 
 const QUOTE = { estimatedOut: 52.5, estimatedOutUsd: 42.1, depositAmountUsd: 42.4, feeUsd: 0.31, affiliateUsd: 0.13, subFeeUsd: null, etaSeconds: 300, minAmountSol: 0.01, minAmountUsd: 1 };
@@ -195,5 +195,136 @@ describe("Playground practice swap to other chains", () => {
     assert.match(sheet, /label="Amount \(practice SOL\)"/);
     assert.doesNotMatch(sheet, /practice SOL, up to/);
     assert.match(sheet, /beta cap \{XCHAIN_MAX_SOL\} SOL/);
+  });
+});
+
+describe("Practice cross-chain credit (Practice Home)", () => {
+  const credit = (over: Partial<PracticeXchainCredit> = {}): PracticeXchainCredit => {
+    const est = simulatedPracticeEstimate(over.amountSol ?? "1", over.target?.symbol ?? "ETH")!;
+    return {
+      id: "practice-test1",
+      amountSol: "1",
+      target: { id: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether" },
+      estimatedOut: est.estimatedOut,
+      estimatedOutUsd: est.estimatedOutUsd,
+      toPracticeAddress: true,
+      ...over,
+    };
+  };
+  const fresh = (): { sol: number; chainHoldings: PracticeChainHoldings; appliedIds: string[] } => ({ sol: 18.42, chainHoldings: {}, appliedIds: [] });
+
+  it("credits ETH on Practice Home and debits practice SOL once", () => {
+    const r = applyPracticeXchainCredit(fresh(), credit());
+    assert.equal(r.outcome, "credited");
+    assert.equal(r.sol, 17.42);
+    assert.ok(Math.abs((r.chainHoldings["eth.eth"]?.amount ?? 0) - 0.0198) < 1e-12);
+    assert.equal(practiceChainUsd(r.chainHoldings), 59.4);
+    const rows = practiceChainHomeRows(r.chainHoldings);
+    assert.deepEqual(rows.map((row) => row.targetId), ["eth.eth"], "held-only: only the credited coin shows (Joe 2026-12-22)");
+    assert.ok((rows[0]?.amount ?? 0) > 0, "ETH row credited");
+    assert.deepEqual(practiceChainHomeRows({}), [], "fresh Practice wallet: no cross-chain rows");
+  });
+
+  it("credits every native destination; ton.ton lands on the one GRAM row", () => {
+    let state = fresh();
+    const targets = [
+      { id: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether" },
+      { id: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB" },
+      { id: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base" },
+      { id: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin" },
+      { id: "ton.ton", chain: "ton", symbol: "GRAM", name: "Gram" },
+    ] as const;
+    targets.forEach((target, i) => {
+      const r = applyPracticeXchainCredit(state, credit({ id: `practice-native${i}`, target: { ...target } }));
+      assert.equal(r.outcome, "credited", target.id);
+      state = { sol: r.sol ?? 0, chainHoldings: r.chainHoldings, appliedIds: r.appliedIds };
+    });
+    assert.equal(state.sol, 13.42);
+    assert.ok(!("ton.ton" in state.chainHoldings), "no second TON row");
+    assert.ok((state.chainHoldings["ton.gram"]?.amount ?? 0) > 0);
+    assert.ok(practiceChainHomeRows(state.chainHoldings).every((row) => row.amount > 0));
+  });
+
+  it("replay and double-apply never double-credit or double-debit", () => {
+    const once = applyPracticeXchainCredit(fresh(), credit());
+    const replay = applyPracticeXchainCredit(
+      { sol: once.sol, chainHoldings: once.chainHoldings, appliedIds: once.appliedIds },
+      credit(),
+    );
+    assert.equal(replay.outcome, "duplicate");
+    assert.equal(replay.sol, once.sol);
+    assert.deepEqual(replay.chainHoldings, once.chainHoldings);
+    // Same id with a different amount is still the same run.
+    const mutated = applyPracticeXchainCredit(
+      { sol: once.sol, chainHoldings: once.chainHoldings, appliedIds: once.appliedIds },
+      credit({ amountSol: "5" }),
+    );
+    assert.equal(mutated.outcome, "duplicate");
+    assert.deepEqual(mutated.chainHoldings, once.chainHoldings);
+  });
+
+  it("tampered, unknown-unit, insufficient and mismatched credits refuse whole (no debit)", () => {
+    const cases: PracticeXchainCredit[] = [
+      credit({ estimatedOut: 100 }),
+      credit({ estimatedOutUsd: 100000 }),
+      credit({ target: { id: "eth.pepe", chain: "eth", symbol: "PEPE", name: "Pepe" }, estimatedOut: null }),
+      credit({ amountSol: "19" }),
+      credit({ id: "not-a-practice-run" }),
+      credit({ target: { id: "eth.eth", chain: "bsc", symbol: "ETH", name: "Ether" } }),
+      credit({ target: { id: "sol.sol", chain: "eth", symbol: "SOL", name: "Solana" } }),
+    ];
+    for (const c of cases) {
+      const r = applyPracticeXchainCredit(fresh(), c);
+      assert.equal(r.outcome, "refused", JSON.stringify(c));
+      assert.equal(r.sol, 18.42, "no debit on refusal");
+      assert.deepEqual(r.chainHoldings, {}, "no credit on refusal");
+      assert.deepEqual(r.appliedIds, []);
+    }
+    const unknownSol = applyPracticeXchainCredit({ sol: null, chainHoldings: {}, appliedIds: [] }, credit());
+    assert.equal(unknownSol.outcome, "refused", "unknown practice balance fails closed");
+  });
+
+  it("edited recipient debits practice SOL with no Home credit", () => {
+    const r = applyPracticeXchainCredit(fresh(), credit({ toPracticeAddress: false }));
+    assert.equal(r.outcome, "debited");
+    assert.equal(r.sol, 17.42);
+    assert.deepEqual(r.chainHoldings, {});
+  });
+
+  it("cancel/abort rejects before any credit can apply; panel applies only after the run resolves", async () => {
+    const ctrl = new AbortController();
+    ctrl.abort();
+    await assert.rejects(
+      runPracticeSwap({ amountSol: "1", to: "eth.eth", estimatedOut: 0.0198 }, { signal: ctrl.signal, sleep: async () => {} }),
+      /Aborted/,
+    );
+    const sheet = readFileSync(new URL("../../components/vela/practice-xchain.tsx", import.meta.url), "utf8");
+    assert.ok(sheet.indexOf("await runPracticeSwap") < sheet.indexOf("applyPracticeXchain({"), "credit only after completion");
+    assert.match(sheet, /if \(runningRef\.current\) return;/, "double-tap guard");
+    assert.match(sheet, /Credited about .* practice .* on Practice Home/);
+    assert.doesNotMatch(sheet, /Playground balance stays as it is/);
+  });
+
+  it("persisted credits are re-validated on load; malformed entries drop", () => {
+    const clean = sanitizePracticeChainHoldings({
+      "eth.eth": { targetId: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether", amount: 0.5, usd: 1500 },
+      "ton.ton": { targetId: "ton.ton", chain: "ton", symbol: "GRAM", name: "Gram", amount: 10, usd: 15 },
+      "btc.btc": { targetId: "btc.btc", chain: "eth", symbol: "BTC", name: "Bitcoin", amount: 1, usd: 90000 },
+      "bsc.bnb": { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB", amount: -3, usd: 1 },
+      junk: "nope",
+    });
+    assert.deepEqual(Object.keys(clean).sort(), ["eth.eth", "ton.gram"]);
+    assert.deepEqual(sanitizePracticeChainHoldings(null), {});
+    assert.deepEqual(sanitizePracticeAppliedIds(["practice-a", "practice-a", "evil", 42, "practice-b"]), ["practice-a", "practice-b"]);
+    assert.deepEqual(sanitizePracticeAppliedIds("practice-a"), []);
+  });
+
+  it("Practice credits never reach mainnet Home; Practice Home never reads real chain balances", () => {
+    const read = (f: string) => readFileSync(new URL(`../../../${f}`, import.meta.url), "utf8");
+    const home = read("src/components/vela/home.tsx");
+    assert.match(home, /practiceChainHomeRows\(practiceChainHoldings\)/, "Sandbox Home lists practice chain rows");
+    assert.doesNotMatch(home, /useOtherChainBalances|fetchChainBalance/, "Practice Home reads no real balance");
+    const mainnetHome = read("src/components/vela/mainnet-home.tsx");
+    assert.doesNotMatch(mainnetHome, /practiceChainHoldings|applyPracticeXchain|practiceChainHomeRows/, "no Practice credit in mainnet Home");
   });
 });

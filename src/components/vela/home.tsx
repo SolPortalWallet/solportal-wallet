@@ -9,8 +9,6 @@ import type { FungibleHolding, NftHolding, WatchedWallet } from "@/lib/vela/heli
 import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
 import { customTokenLookup, holdingsUsd, tokenLookup, walletTokens } from "@/lib/vela/tokens";
-import { practiceOtherChainRows } from "@/lib/vela/xchain-practice";
-import { destinationForTarget } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
 import { SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Sparkline } from "@/components/vela/sparkline";
@@ -27,6 +25,7 @@ import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { useTelegramMode } from "@/lib/telegram/mode";
+import { practiceChainHomeRows, practiceChainUsd } from "@/lib/vela/xchain-practice";
 
 // Loaded on demand: the TON Home reads the wallet's phrase-derived addresses, which live in the keystore
 // chunk that must stay out of the startup graph (scripts/key-bundle.test.mjs).
@@ -100,10 +99,11 @@ function hasMainnetVault(): boolean {
 function SandboxHome({ net }: { net: WalletNetworkState }) {
   const wallet = useVela((state) => state.wallet);
   const holdings = useVela((state) => state.holdings);
+  const practiceChainHoldings = useVela((state) => state.practiceChainHoldings);
+  const openPracticeXchain = useVela((state) => state.openPracticeXchain);
   const setSheet = useVela((state) => state.setSheet);
   const setMore = useVela((state) => state.setMore);
   const openSwap = useVela((state) => state.openSwap);
-  const openPracticeXchain = useVela((state) => state.openPracticeXchain);
   const setToast = useVela((state) => state.setToast);
   const restoreSandbox = useVela((state) => state.restoreSandbox);
   const customTokens = useVela((state) => state.customTokens);
@@ -115,7 +115,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     return () => window.clearInterval(timer);
   }, [refreshCustomPrices, customTokens.length]);
   const prices = Object.fromEntries(Object.entries(market.tokens).map(([symbol, quote]) => [symbol, quote.priceUsd]));
-  const total = holdingsUsd(holdings, prices);
+  const total = holdingsUsd(holdings, prices) + practiceChainUsd(practiceChainHoldings);
   const chartHoldings = useMemo(
     () =>
       Object.entries(holdings)
@@ -138,9 +138,13 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     return !isDeadCoin({ symbol: token.symbol, mint: token.mint, amount, valueUsd });
   });
   const rows = heldRows.filter((token) => matchesQuery(query, token));
-  // Cross-chain Practice coins are held-only like mainnet: a row appears only after a
-  // Practice buy/credit lands in holdings (keyed by target id); nothing is seeded.
-  const otherRows = practiceOtherChainRows(holdings).filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: "" }));
+  // Practice coins on other chains, credited by finished Practice cross-chain
+  // swaps, held-only like mainnet (Joe 2026-12-22): no row until a credit lands.
+  // Practice-only state: mainnet Home reads real chain balances and never sees
+  // these rows; Practice never reads a real balance for them.
+  const chainRows = practiceChainHomeRows(practiceChainHoldings).filter((row) =>
+    matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.targetId }),
+  );
   const sol = holdings.SOL ?? 0;
 
   return (
@@ -202,7 +206,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
       <AssetSearch value={query} onChange={setQuery} />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
         <TokenAddressResult query={query} knownMints={heldRows.map((token) => token.mint)} />
-        {rows.length === 0 && otherRows.length === 0 ? (
+        {rows.length === 0 && chainRows.length === 0 ? (
           query.trim() ? (
             isSolanaAddress(query) ? null : <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
           ) : (
@@ -240,20 +244,20 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             );
           })
         )}
-        {otherRows.map((row) => (
+        {chainRows.map((row) => (
           <AssetRow
-            key={row.target}
+            key={row.targetId}
             symbol={row.symbol}
             name={`${row.name} · practice`}
             image={row.icon}
             amount={row.amount}
-            usd={null}
+            usd={row.usd}
             change24hPct={null}
-            onClick={() => openPracticeXchain(destinationForTarget(row.target))}
+            onClick={() => openPracticeXchain({ id: row.targetId, chain: row.chain, symbol: row.symbol, name: row.name, native: row.native })}
           />
         ))}
-        {rows.length > 0 || otherRows.length > 0 ? (
-          <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap.</li>
+        {rows.length > 0 || chainRows.length > 0 ? (
+          <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap. Other-chain rows are practice balances from Practice cross-chain swaps.</li>
         ) : null}
       </ul>
 

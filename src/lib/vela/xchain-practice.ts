@@ -4,13 +4,15 @@
  *
  * - The estimate is simulated locally (option A): no server quote, no too-small
  *   route error, no shared quote budget spent while recording a demo.
- * - It NEVER calls any quote or swap-creation endpoint, never creates an Instaswap order, never signs or sends
- *   SOL (devnet or mainnet), and never touches the Playground balances.
+ * - It NEVER calls any quote or swap-creation endpoint, never creates an Instaswap order, and never signs or
+ *   sends SOL (devnet or mainnet). On completion the caller mirrors the result in Practice balances only:
+ *   practice SOL is debited once and the practice coin is credited on Practice Home (see
+ *   applyPracticeXchainCredit). Nothing here can reach a Mainnet Wallet or a real balance.
  *
  * Keep this module free of the swap-creation and send paths; xchain-practice.test.ts checks for them.
  */
 import { XCHAIN_STEPS } from "@/lib/vela/xchain";
-import type { XchainChainId, XchainTargetId } from "@/lib/vela/xchain-targets";
+import { chainForXchainId, type XchainChainId } from "@/lib/vela/xchain-targets";
 import { otherChainRowVisible } from "@/lib/vela/other-chain-visibility";
 
 /** Plain label shown on every practice screen. */
@@ -146,43 +148,187 @@ export async function runPracticeSwap(
 ): Promise<PracticeResult> {
   const sleep = opts.sleep ?? wait;
   for (let i = 0; i < PRACTICE_STEPS.length; i++) {
+    // Checked here as well as in the default wait, so a cancelled run can
+    // never resolve (and therefore never credit) even if a sleep ignores it.
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
     opts.onStep?.(i);
     await sleep(PRACTICE_STEP_MS, opts.signal);
+    if (opts.signal?.aborted) throw new DOMException("Aborted", "AbortError");
   }
   return { id: `practice-${Date.now().toString(36)}`, amountSol: input.amountSol, to: input.to, estimatedOut: input.estimatedOut, simulated: true };
 }
 
+/* ---------------- Practice Home credit ---------------- */
+
 /**
- * Native cross-chain coins that can appear on Practice Home, held-only like mainnet
- * (otherChainRowVisible). Practice holdings are a local symbol-keyed record; a cross-chain
- * credit is keyed by its Instaswap target id ("eth.eth", "base.eth", …) so it can never
- * collide with a Solana token symbol. On main today nothing credits these keys yet (the
- * simulated panel above touches no balances), so no row shows until a Practice buy/credit
- * lands in holdings — zero, missing or invalid amounts invent no row.
+ * One credited practice coin on another chain, keyed by destination id
+ * ("eth.eth", "base.eth", "ton.gram"…). `usd` is the simulated value at
+ * credit time (illustrative rates above), never a live price.
  */
-export const PRACTICE_OTHER_CHAINS: Array<{ target: XchainTargetId; symbol: string; name: string; icon: string }> = [
-  { target: "eth.eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
-  { target: "bsc.bnb", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb.svg" },
-  { target: "base.eth", symbol: "ETH", name: "Ether on Base", icon: "/tokens/eth.webp" },
-  { target: "btc.btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp" },
-  { target: "ton.gram", symbol: "GRAM", name: "TON", icon: "/tokens/ton.svg" },
+export type PracticeChainHolding = {
+  targetId: string;
+  chain: XchainChainId;
+  symbol: string;
+  name: string;
+  amount: number;
+  usd: number;
+};
+export type PracticeChainHoldings = Record<string, PracticeChainHolding>;
+
+/** Native practice coins that can appear on Practice Home, held-only like mainnet (Joe 2026-12-22). */
+export const PRACTICE_CHAIN_ROWS: Array<{ targetId: string; chain: XchainChainId; symbol: string; name: string; icon: string }> = [
+  { targetId: "eth.eth", chain: "eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
+  { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb.svg" },
+  { targetId: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base", icon: "/tokens/eth.webp" },
+  { targetId: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp" },
+  { targetId: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram on TON", icon: "/tokens/ton.svg" },
 ];
 
-export type PracticeOtherChainRow = (typeof PRACTICE_OTHER_CHAINS)[number] & { amount: number };
+const CHAIN_ICON: Record<XchainChainId, string> = {
+  ton: "/tokens/ton.svg",
+  eth: "/tokens/eth.webp",
+  bsc: "/tokens/bnb.svg",
+  btc: "/tokens/btc.webp",
+  base: "/tokens/base.svg",
+};
+
+/** Holdings key for a destination: the internal ton.ton id credits the one GRAM row, never a second TON row. */
+export function practiceCreditTargetId(targetId: string): string {
+  return targetId === "ton.ton" ? "ton.gram" : targetId;
+}
+
+export type PracticeChainHomeRow = PracticeChainHolding & { icon: string; native: boolean };
 
 /**
- * Held-only Practice cross-chain rows from local holdings: known >0 shows, everything else
- * hides. Accepts a plain amount or a credited-holding object ({ amount }) per target id, so
- * the parallel Practice-credit lane's holdings shape filters through the same rule on rebase
- * instead of growing a second visibility rule.
+ * Rows Practice Home lists, held-only like mainnet (Joe 2026-12-22: cross-chain
+ * coins only show up if you buy them): a native practice coin appears only after
+ * a credit lands >0, then any other credited practice coin (e.g. USDC on
+ * Ethereum) by simulated value. Zero/missing/invalid invents no row.
  */
-export function practiceOtherChainRows(holdings: Record<string, number | { amount: number } | undefined>): PracticeOtherChainRow[] {
-  const rows: PracticeOtherChainRow[] = [];
-  for (const coin of PRACTICE_OTHER_CHAINS) {
-    const raw = holdings[coin.target];
-    const value = typeof raw === "number" ? raw : raw?.amount;
-    const amount = typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-    if (amount !== null && otherChainRowVisible(amount, false)) rows.push({ ...coin, amount });
+export function practiceChainHomeRows(holdings: PracticeChainHoldings): PracticeChainHomeRow[] {
+  const nativeIds = new Set(PRACTICE_CHAIN_ROWS.map((row) => row.targetId));
+  const rows: PracticeChainHomeRow[] = PRACTICE_CHAIN_ROWS.filter((row) => otherChainRowVisible(holdings[row.targetId]?.amount ?? null, false)).map((row) => {
+    const held = holdings[row.targetId];
+    return {
+      targetId: row.targetId,
+      chain: row.chain,
+      symbol: row.symbol,
+      name: row.name,
+      amount: held?.amount ?? 0,
+      usd: held?.usd ?? 0,
+      icon: row.icon,
+      native: true,
+    };
+  });
+  const extra = Object.values(holdings)
+    .filter((held) => !nativeIds.has(held.targetId) && otherChainRowVisible(held.amount, false))
+    .sort((a, b) => b.usd - a.usd)
+    .map((held) => ({ ...held, icon: CHAIN_ICON[held.chain], native: false }));
+  return [...rows, ...extra];
+}
+
+/** Simulated USD value of every credited practice coin, for the Practice Home total. */
+export function practiceChainUsd(holdings: PracticeChainHoldings): number {
+  return Object.values(holdings).reduce((sum, held) => sum + held.usd, 0);
+}
+
+export type PracticeXchainCredit = {
+  /** The simulated run's local id; applying the same id twice counts once. */
+  id: string;
+  amountSol: string;
+  target: { id: string; chain: XchainChainId; symbol: string; name: string };
+  estimatedOut: number | null;
+  estimatedOutUsd: number;
+  /** True only for the auto-filled practice address (this Playground wallet's own practice address). */
+  toPracticeAddress: boolean;
+};
+
+export type PracticeXchainOutcome = "credited" | "debited" | "duplicate" | "refused";
+
+const close = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 1e-9);
+const hasControlChar = (value: string) => [...value].some((ch) => ch.charCodeAt(0) < 32);
+const round9 = (n: number) => Math.round(n * 1e9) / 1e9;
+
+/**
+ * Pure rule for mirroring a finished practice swap in Practice balances.
+ * Debit and credit are one step: either both happen or neither does.
+ *
+ * - Replay/double-tap: an id already applied is a duplicate, balances untouched.
+ * - The credit must match the simulated estimate for the amount and coin
+ *   exactly, so a tampered or stale result cannot invent units or value.
+ * - A coin with no illustrative rate (estimatedOut null) is refused whole:
+ *   no units are invented and no practice SOL is debited for it.
+ * - An edited (non-practice) recipient debits practice SOL with no Home
+ *   credit, like sending to someone else; only the practice address credits.
+ * - Insufficient practice SOL at completion refuses whole, never partial.
+ */
+export function applyPracticeXchainCredit(
+  state: { sol: number | null; chainHoldings: PracticeChainHoldings; appliedIds: readonly string[] },
+  credit: PracticeXchainCredit,
+): { outcome: PracticeXchainOutcome; sol: number | null; chainHoldings: PracticeChainHoldings; appliedIds: string[] } {
+  const unchanged = (outcome: PracticeXchainOutcome) => ({
+    outcome,
+    sol: state.sol,
+    chainHoldings: state.chainHoldings,
+    appliedIds: [...state.appliedIds],
+  });
+  if (!/^practice-[a-z0-9-]{1,64}$/.test(credit.id)) return unchanged("refused");
+  if (state.appliedIds.includes(credit.id)) return unchanged("duplicate");
+  const check = checkPracticeAmount(credit.amountSol, state.sol);
+  if (!check.ok || check.amount !== credit.amountSol) return unchanged("refused");
+  const targetId = practiceCreditTargetId(credit.target.id);
+  if (chainForXchainId(targetId) !== credit.target.chain) return unchanged("refused");
+  if (!/^[A-Za-z0-9]{1,16}$/.test(credit.target.symbol)) return unchanged("refused");
+  if (!credit.target.name || credit.target.name.length > 64 || hasControlChar(credit.target.name)) return unchanged("refused");
+  const estimate = simulatedPracticeEstimate(credit.amountSol, credit.target.symbol);
+  if (!estimate || estimate.estimatedOut === null || credit.estimatedOut === null) return unchanged("refused");
+  if (!close(credit.estimatedOut, estimate.estimatedOut) || !close(credit.estimatedOutUsd, estimate.estimatedOutUsd))
+    return unchanged("refused");
+
+  const sol = round9((state.sol ?? 0) - Number(credit.amountSol));
+  const appliedIds = [...state.appliedIds, credit.id].slice(-100);
+  if (!credit.toPracticeAddress) return { outcome: "debited", sol, chainHoldings: state.chainHoldings, appliedIds };
+  const prev = state.chainHoldings[targetId];
+  const held: PracticeChainHolding = {
+    targetId,
+    chain: credit.target.chain,
+    symbol: credit.target.symbol.toUpperCase(),
+    name: credit.target.name,
+    amount: (prev?.amount ?? 0) + estimate.estimatedOut,
+    usd: Math.round(((prev?.usd ?? 0) + estimate.estimatedOutUsd) * 1e6) / 1e6,
+  };
+  return { outcome: "credited", sol, chainHoldings: { ...state.chainHoldings, [targetId]: held }, appliedIds };
+}
+
+/** Persisted practice chain holdings, re-validated on load: anything malformed is dropped, never shown. */
+export function sanitizePracticeChainHoldings(value: unknown): PracticeChainHoldings {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out: PracticeChainHoldings = {};
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const held = raw as Partial<PracticeChainHolding>;
+    const targetId = practiceCreditTargetId(key);
+    if (held.targetId !== key && held.targetId !== targetId) continue;
+    if (typeof held.chain !== "string" || chainForXchainId(targetId) !== held.chain) continue;
+    if (typeof held.symbol !== "string" || !/^[A-Za-z0-9]{1,16}$/.test(held.symbol)) continue;
+    if (typeof held.name !== "string" || !held.name || held.name.length > 64 || hasControlChar(held.name)) continue;
+    if (typeof held.amount !== "number" || !Number.isFinite(held.amount) || held.amount <= 0 || held.amount > 1e15) continue;
+    if (typeof held.usd !== "number" || !Number.isFinite(held.usd) || held.usd < 0 || held.usd > 1e12) continue;
+    const prev = out[targetId];
+    out[targetId] = {
+      targetId,
+      chain: held.chain,
+      symbol: held.symbol.toUpperCase(),
+      name: held.name,
+      amount: (prev?.amount ?? 0) + held.amount,
+      usd: (prev?.usd ?? 0) + held.usd,
+    };
   }
-  return rows;
+  return out;
+}
+
+/** Persisted applied run ids, re-validated on load (bounded, practice-shaped only). */
+export function sanitizePracticeAppliedIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string => typeof id === "string" && /^practice-[a-z0-9-]{1,64}$/.test(id)))].slice(-100);
 }
