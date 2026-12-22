@@ -1,0 +1,233 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Real MC / volume / change for the big-four native Market rows (ETH, BNB,
+ * BTC, GRAM), whose Instaswap catalog rows carry price only (Joe, 2026-12-22:
+ * "MC — · Vol —" on mainnet and Practice, same feed).
+ *
+ * Two honest sources, never mixed up:
+ * - Volume + change: GeckoTerminal token stats for the pinned wrapped
+ *   contract (WETH/WBNB/WBTC, GRAM's TON native placeholder) — the same
+ *   DEX-volume definition every other Market row shows. Change only from a
+ *   top pool where the pinned contract is the proven base side; a quote-side
+ *   pool's price_change_percentage is the other coin's move.
+ * - Market cap: true global market cap from CoinGecko simple/price only.
+ *   The wrapped token's own fdv/market_cap (WETH ~$3B) must never pose as
+ *   ETH's MC (~$180B), so GeckoTerminal cap fields are never read here, and
+ *   a CoinGecko cap must pass an implied-supply guard (cap / price inside
+ *   the coin's real supply range) plus price cross-check and freshness.
+ * Anything malformed, stale or unproven is null — the row keeps its dash.
+ */
+import { asArray, asRecord, asString } from "@/lib/vela/helius-parse";
+import { NATIVE_PRICE_SOURCES } from "@/lib/vela/native-prices";
+import type { MarketCoin } from "@/lib/vela/market-coins";
+
+export type BigNativeStatSource = {
+  /** GeckoTerminal network slug for the pinned identity. */
+  geckoNetwork: string;
+  /** Pinned wrapped contract (or TON native placeholder). Identity, never symbol. */
+  address: string;
+  /** CoinGecko coin id for the true global market cap. */
+  coinGeckoId: string;
+  /** Real circulating-supply range; cap/price outside it is a wrapped pose or junk. */
+  supplyMin: number;
+  supplyMax: number;
+};
+
+const ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", // WETH, pinned for Home graphs in sparklines.server.ts
+  coinGeckoId: "ethereum",
+  supplyMin: 50_000_000,
+  supplyMax: 300_000_000,
+};
+const BNB: BigNativeStatSource = {
+  geckoNetwork: "bsc",
+  address: NATIVE_PRICE_SOURCES.bnb.address, // WBNB
+  coinGeckoId: "binancecoin",
+  supplyMin: 50_000_000,
+  supplyMax: 500_000_000,
+};
+const BTC: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", // WBTC, pinned for Home graphs in sparklines.server.ts
+  coinGeckoId: "bitcoin",
+  supplyMin: 10_000_000,
+  supplyMax: 22_000_000,
+};
+const GRAM: BigNativeStatSource = {
+  geckoNetwork: "ton",
+  address: NATIVE_PRICE_SOURCES.gram.address, // GeckoTerminal TON native placeholder
+  coinGeckoId: "the-open-network",
+  supplyMin: 1_000_000_000,
+  supplyMax: 20_000_000_000,
+};
+
+/** Keyed by Instaswap target id; ton.ton is the same native coin as ton.gram. */
+export const BIG_NATIVE_STAT_SOURCES: Record<string, BigNativeStatSource> = {
+  "eth.eth": ETH,
+  "bsc.bnb": BNB,
+  "btc.btc": BTC,
+  "ton.gram": GRAM,
+  "ton.ton": GRAM,
+};
+
+export type BigNativeStats = {
+  volume1hUsd: number | null;
+  volume24hUsd: number | null;
+  change1hPct: number | null;
+  change24hPct: number | null;
+};
+
+export const NO_BIG_NATIVE_STATS: BigNativeStats = {
+  volume1hUsd: null,
+  volume24hUsd: null,
+  change1hPct: null,
+  change24hPct: null,
+};
+
+/** Sanity bounds: past these the upstream answer is broken data, not a big coin. */
+const MAX_VOLUME_USD = 1e13;
+const MAX_CHANGE_PCT = 1_000;
+const MIN_MARKET_CAP_USD = 1e8;
+const MAX_MARKET_CAP_USD = 5e13;
+/** CoinGecko's own timestamp may lag the fetch a little, never an hour. */
+const MAX_CAP_AGE_MS = 60 * 60_000;
+const MAX_CAP_FUTURE_MS = 5 * 60_000;
+
+/** A plain decimal string or finite number; hex/exponent/comma junk is unknown. */
+function decimal(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string" || !/^-?\d+(\.\d+)?$/.test(value.trim())) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function volume(value: unknown): number | null {
+  const n = decimal(value);
+  return n !== null && n > 0 && n <= MAX_VOLUME_USD ? n : null;
+}
+
+function change(value: unknown): number | null {
+  const n = decimal(value);
+  return n !== null && Math.abs(n) <= MAX_CHANGE_PCT ? n : null;
+}
+
+const sameAddress = (a: string | null, b: string): boolean =>
+  a !== null && (a === b || a.toLowerCase() === b.toLowerCase());
+
+/**
+ * GeckoTerminal `tokens/multi/{address}?include=top_pools` for one pinned
+ * identity. 24h volume is the token's aggregate across its pools; 1h volume
+ * and 1h/24h change come from the first top pool (GeckoTerminal order) where
+ * the pinned contract is proven to be the base side. The token's own
+ * fdv_usd/market_cap_usd are deliberately never read: that is the wrapped
+ * supply's cap, not the native coin's.
+ */
+export function parseGeckoTokenStats(payload: unknown, address: string): BigNativeStats {
+  const root = asRecord(payload);
+  const included = new Map<string, Record<string, unknown>>();
+  for (const item of asArray(root?.included)) {
+    const rec = asRecord(item);
+    const id = asString(rec?.id);
+    if (rec && id) included.set(id, rec);
+  }
+  let token: Record<string, unknown> | null = null;
+  for (const item of asArray(root?.data)) {
+    const rec = asRecord(item);
+    if (rec && sameAddress(asString(asRecord(rec.attributes)?.address), address)) token = rec;
+  }
+  if (!token) return NO_BIG_NATIVE_STATS;
+  const attrs = asRecord(token.attributes);
+  const volume24hUsd = volume(asRecord(attrs?.volume_usd)?.h24);
+
+  const sideAddress = (pool: Record<string, unknown>, key: string): string | null => {
+    const id = asString(asRecord(asRecord(asRecord(pool.relationships)?.[key])?.data)?.id);
+    if (!id) return null;
+    return asString(asRecord(included.get(id)?.attributes)?.address) ?? (id.includes("_") ? id.slice(id.indexOf("_") + 1) || null : id);
+  };
+  let volume1hUsd: number | null = null;
+  let change1hPct: number | null = null;
+  let change24hPct: number | null = null;
+  const topPools = asArray(asRecord(asRecord(token.relationships)?.top_pools)?.data).slice(0, 10);
+  for (const entry of topPools) {
+    const poolId = asString(asRecord(entry)?.id);
+    const pool = poolId ? included.get(poolId) : undefined;
+    if (!pool) continue;
+    const isBase = sameAddress(sideAddress(pool, "base_token"), address);
+    const isQuote = sameAddress(sideAddress(pool, "quote_token"), address);
+    if (!isBase || isQuote) continue; // quote-side change is the other coin's; both/neither is unproven
+    const poolAttrs = asRecord(pool.attributes);
+    volume1hUsd = volume(asRecord(poolAttrs?.volume_usd)?.h1);
+    const pct = asRecord(poolAttrs?.price_change_percentage);
+    change1hPct = change(pct?.h1);
+    change24hPct = change(pct?.h24);
+    break;
+  }
+  if (volume1hUsd !== null && volume24hUsd !== null && volume1hUsd > volume24hUsd) volume1hUsd = null;
+  return { volume1hUsd, volume24hUsd, change1hPct, change24hPct };
+}
+
+/**
+ * CoinGecko `simple/price?include_market_cap=true&include_last_updated_at=true`
+ * -> target id -> true global market cap, or null (dash). A cap is accepted
+ * only when CoinGecko's price agrees with the row's own price, its timestamp
+ * is fresh, and cap/price implies a supply inside the coin's real range —
+ * so a wrapped cap (WETH ~$3B at ETH's price implies ~2M ETH) can never
+ * display as the native coin's MC, whoever sent it.
+ */
+export function parseCoinGeckoMarketCaps(
+  payload: unknown,
+  priceByTarget: Record<string, number | null | undefined>,
+  now: number,
+): Record<string, number | null> {
+  const root = asRecord(payload);
+  const out: Record<string, number | null> = {};
+  for (const [target, source] of Object.entries(BIG_NATIVE_STAT_SOURCES)) {
+    out[target] = null;
+    const row = asRecord(root?.[source.coinGeckoId]);
+    const price = priceByTarget[target];
+    const cgPrice = decimal(row?.usd);
+    const cap = decimal(row?.usd_market_cap);
+    const updatedAt = decimal(row?.last_updated_at);
+    if (!row || typeof price !== "number" || !Number.isFinite(price) || price <= 0) continue;
+    if (cgPrice === null || cgPrice <= 0 || cap === null || updatedAt === null) continue;
+    if (cap < MIN_MARKET_CAP_USD || cap > MAX_MARKET_CAP_USD) continue;
+    const ageMs = now - updatedAt * 1000;
+    if (ageMs > MAX_CAP_AGE_MS || ageMs < -MAX_CAP_FUTURE_MS) continue;
+    const ratio = cgPrice / price;
+    if (ratio < 0.8 || ratio > 1.25) continue; // not the same coin the row prices
+    const impliedSupply = cap / price;
+    if (impliedSupply < source.supplyMin || impliedSupply > source.supplyMax) continue;
+    out[target] = cap;
+  }
+  return out;
+}
+
+/**
+ * Fill only the missing stats on big native rows. Solana rows, pool rows and
+ * any field a source already priced are returned untouched (same object).
+ */
+export function enrichBigNativeCoins(
+  coins: MarketCoin[],
+  statsByTarget: Record<string, BigNativeStats | undefined>,
+  capByTarget: Record<string, number | null | undefined>,
+): MarketCoin[] {
+  return coins.map((coin) => {
+    if (!coin.native || !coin.xchainTarget || !BIG_NATIVE_STAT_SOURCES[coin.xchainTarget]) return coin;
+    const stats = statsByTarget[coin.xchainTarget];
+    const cap = capByTarget[coin.xchainTarget] ?? null;
+    const next: MarketCoin = {
+      ...coin,
+      change1hPct: coin.change1hPct ?? stats?.change1hPct ?? null,
+      change24hPct: coin.change24hPct ?? stats?.change24hPct ?? null,
+      volume1hUsd: coin.volume1hUsd ?? stats?.volume1hUsd ?? null,
+      volume24hUsd: coin.volume24hUsd ?? stats?.volume24hUsd ?? null,
+      marketCapUsd: coin.marketCapUsd ?? cap,
+    };
+    const changed =
+      next.change1hPct !== coin.change1hPct || next.change24hPct !== coin.change24hPct ||
+      next.volume1hUsd !== coin.volume1hUsd || next.volume24hUsd !== coin.volume24hUsd ||
+      next.marketCapUsd !== coin.marketCapUsd;
+    return changed ? next : coin;
+  });
+}

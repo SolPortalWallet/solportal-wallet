@@ -20,6 +20,8 @@ import {
 import { ALL_NETWORK, ALL_NETWORK_PARTS, dexChain, geckoSlug, isNetworkId, mergeNetworks, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { TOKENS } from "@/lib/vela/tokens";
 import { isXchainChainId } from "@/lib/vela/xchain-targets";
+import { BIG_NATIVE_STAT_SOURCES, enrichBigNativeCoins } from "@/lib/vela/market-native-stats";
+import { clearBigNativeStatsCache, loadBigNativeStats } from "@/lib/vela/market-native-stats.server";
 import { withTransientRetry } from "@/lib/retry-429.server";
 import { spendUpstream } from "@/lib/upstream-budget.server";
 
@@ -61,6 +63,7 @@ export function clearMarketCoinCache(): void {
   geckoInflight.clear();
   feedCache.clear();
   feedInflight.clear();
+  clearBigNativeStatsCache();
 }
 
 /** Read-only upstream GET, bounded per attempt, 429/5xx/network retried (phone: one unretried GeckoTerminal 429 on a cold cache read as "prices unavailable"). */
@@ -232,10 +235,31 @@ async function build(network: string, tab: MarketTab): Promise<MarketCoinFeed> {
     if (!result.coins.length && !index && parts.length === 1 && parts[0] !== "sol") unavailable = true;
   }
   if (network !== "sol" && network !== ALL_NETWORK && !index) unavailable = true;
+  // Big-four native rows carry price only from the Instaswap catalog; enrich
+  // MC/Vol/change from honest budgeted sources (dash when unknown). Web feed
+  // only — Telegram prices its own GRAM row and stays untouched. Solana rows
+  // are never enriched. Same feed, so mainnet and Practice agree.
+  let rows = dedupe(coins).slice(0, 80);
+  const bigNatives = rows.filter((c) => c.native && c.xchainTarget && BIG_NATIVE_STAT_SOURCES[c.xchainTarget]);
+  if (bigNatives.length) {
+    try {
+      const priceByTarget: Record<string, number | null> = {};
+      for (const coin of bigNatives) priceByTarget[coin.xchainTarget!] = coin.priceUsd;
+      const { stats, caps } = await loadBigNativeStats(bigNatives.map((c) => c.xchainTarget!), priceByTarget);
+      const enriched = enrichBigNativeCoins(rows, stats, caps);
+      if (enriched.some((c, i) => c !== rows[i])) {
+        if (Object.values(caps).some((v) => v !== null)) sources.add("coingecko");
+        sources.add("geckoterminal");
+      }
+      rows = enriched;
+    } catch {
+      // Stats are decoration on a priced row: dash, never a broken feed.
+    }
+  }
   return {
     network,
     tab,
-    coins: dedupe(coins).slice(0, 80),
+    coins: rows,
     networks: networkList(index),
     updatedAt: Date.now(),
     stale: false,
