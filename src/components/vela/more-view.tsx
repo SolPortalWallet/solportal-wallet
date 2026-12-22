@@ -672,7 +672,7 @@ function ProfileCard({
             className="pointer-events-none absolute inset-0 size-full object-cover object-right"
           />
           {/* Heavier than the balance card's scrim: this card is small and every line is text,
-              and the light Skull King must stay readable under light type too. Art shows right. */}
+              and the light Cathedral Guard must stay readable under light type too. Art shows right. */}
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0"
