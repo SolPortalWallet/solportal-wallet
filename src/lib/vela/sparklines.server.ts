@@ -55,6 +55,17 @@ export const SOL_SPARK_TTL_MS = 60 * 60_000;
 const MISS_TTL_MS = 10 * 60_000;
 /** Proven pool refs outlive one series TTL so a promoted winner (below) is still first next refresh. */
 const POOL_TTL_MS = 2 * 60 * 60_000;
+/**
+ * Stale-while-revalidate bound (Joe, 2026-12-22, graphs still flat after
+ * #447): the last real series stays in the shared store this long and is
+ * served — real closes only, re-clearing the floor — when a refresh is
+ * transient (budget denial/429/5xx/deadline), instead of a flat row.
+ * A settled miss (upstream answered: no proven pool / all sparse) never
+ * resurrects it, and nothing older than this bound is ever served.
+ */
+export const SPARK_STALE_MAX_MS = 6 * 60 * 60_000;
+/** A stored series whose newest close is this young is fresh; older is stale fallback only. */
+const SPARK_FRESH_NEWEST_MS = SOL_SPARK_TTL_MS + 15 * 60_000;
 const GECKO_CONCURRENCY = 3;
 const MAX_ATTEMPTS = 3;
 /** Whole-request budget so the route answers well inside a serverless timeout. */
@@ -63,6 +74,9 @@ const BUDGET_MS = 9_000;
 export type SolSparkStore = {
   get: (mints: string[]) => Promise<Record<string, SparkPoint[]>>;
   set: (mint: string, points: SparkPoint[]) => Promise<void>;
+  /** Proven pool refs (promoted winner first), persisted so a cold instance skips the lookup/discovery cascade. */
+  getPools?: (mints: string[]) => Promise<Record<string, GeckoPoolRef[]>>;
+  setPools?: (mint: string, refs: GeckoPoolRef[]) => Promise<void>;
 };
 export type SolSparkDeps = {
   get: (url: string) => Promise<{ status: number; body: unknown; retryAfter?: string | null }>;
@@ -131,9 +145,73 @@ const sharedStore: SolSparkStore = {
   },
   set: async (mint, points) => {
     const r = sharedRedis();
-    if (r) await timed(r.set(`solspark:v1:${mint}`, points, { ex: SOL_SPARK_TTL_MS / 1000 })).catch(() => {});
+    // Kept to the stale bound, not the fresh TTL: freshness is judged by the
+    // newest close on read, and an older real series is the transient fallback.
+    if (r) await timed(r.set(`solspark:v1:${mint}`, points, { ex: SPARK_STALE_MAX_MS / 1000 })).catch(() => {});
+  },
+  getPools: async (mints) => {
+    const r = sharedRedis();
+    if (!r || !mints.length) return {};
+    try {
+      const vals = await timed(r.mget<unknown[]>(...mints.map((m) => `solspark:pools:v1:${m}`)));
+      const out: Record<string, GeckoPoolRef[]> = {};
+      mints.forEach((m, i) => {
+        const refs = cleanStoredPools(vals[i]);
+        if (refs.length) out[m] = refs;
+      });
+      return out;
+    } catch {
+      return {};
+    }
+  },
+  setPools: async (mint, refs) => {
+    const r = sharedRedis();
+    if (r) await timed(r.set(`solspark:pools:v1:${mint}`, refs, { ex: POOL_TTL_MS / 1000 })).catch(() => {});
   },
 };
+
+/**
+ * Stored proven pools are re-validated on read, never trusted blind: exact
+ * pool-address shape (Solana base58 or EVM 0x), a real side, deduped, capped
+ * like the cascade. Anything else is dropped and the normal lookup runs.
+ * The side was proven when the ref was written (top_pools/discovery); a
+ * stored pool that has gone sparse falls through cascade/discovery as usual.
+ */
+const POOL_ADDRESS = /^(?:[1-9A-HJ-NP-Za-km-z]{32,44}|0x[0-9a-fA-F]{40})$/;
+function cleanStoredPools(v: unknown): GeckoPoolRef[] {
+  if (!Array.isArray(v)) return [];
+  const out: GeckoPoolRef[] = [];
+  const seen = new Set<string>();
+  for (const x of v.slice(0, 10)) {
+    if (!x || typeof x !== "object") continue;
+    const { pool, side } = x as GeckoPoolRef;
+    if (typeof pool !== "string" || !POOL_ADDRESS.test(pool) || seen.has(pool)) continue;
+    if (side !== "base" && side !== "quote") continue;
+    seen.add(pool);
+    out.push({ pool, side });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+/** Newest close age split: fresh series serve directly; older real series are transient fallback only, inside the stale bound and re-clearing the floor. */
+function storedSeries(points: SparkPoint[] | undefined, now: number): { fresh: SparkPoint[]; stale: SparkPoint[] } {
+  if (!points || points.length < 2) return { fresh: [], stale: [] };
+  // A full stored series re-clears the floor (future-dated/out-of-window
+  // closes drop) before any age judgement, on both legs.
+  const clean = points.length >= SPARK_MIN_HOURLY_POINTS ? normalizeSpark24h(points, now) : points;
+  if (clean.length < 2) return { fresh: [], stale: [] };
+  const newest = Math.max(...clean.map((p) => p.t));
+  if (newest >= now - SPARK_FRESH_NEWEST_MS) return { fresh: clean, stale: [] };
+  if (newest < now - SPARK_STALE_MAX_MS) return { fresh: [], stale: [] };
+  return { fresh: [], stale: clean };
+}
+
+/** The stale bound covers memory too: a series whose newest close is older than the bound is never served, wherever it was kept. */
+function boundedStale(points: SparkPoint[], now: number): SparkPoint[] {
+  if (points.length < 2) return [];
+  return Math.max(...points.map((p) => p.t)) >= now - SPARK_STALE_MAX_MS ? points : [];
+}
 
 /**
  * One upstream chart call from the shared rate store. The minute/day keys are
@@ -219,28 +297,64 @@ export function getSolanaGeckoJson(url: string, deadline: number, deps: SolanaGe
   return getJson(url, deadline, { ...defaultDeps, ...deps, store: null }, ip);
 }
 
-async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Promise<Map<string, MintResult>> {
+async function fetchFresh(
+  mints: string[],
+  deps: SolSparkDeps,
+  ip?: string,
+  staleFallback: Record<string, SparkPoint[]> = {},
+): Promise<Map<string, MintResult>> {
   const now = deps.now ?? Date.now;
   const deadline = now() + BUDGET_MS;
   const out = new Map<string, MintResult>();
-  const stale = (mint: string) => seriesCache.get(mint)?.points ?? [];
+  const stale = (mint: string) => {
+    const mem = boundedStale(seriesCache.get(mint)?.points ?? [], now());
+    return mem.length >= 2 ? mem : boundedStale(staleFallback[mint] ?? [], now());
+  };
   const settle = (mint: string, r: MintResult) => {
     const before = stale(mint);
-    if (r.points.length >= 2) seriesCache.set(mint, { at: now(), points: r.points });
-    // A real miss with nothing before it is remembered; a stale real series
-    // is kept (and re-tried next ask) rather than blanking a row that drew.
-    else if (!r.transient && before.length < 2) seriesCache.set(mint, { at: now(), points: [] });
-    out.set(mint, r.points.length >= 2 ? r : { ...r, points: before, transient: r.transient && before.length < 2 });
+    if (r.points.length >= 2) {
+      seriesCache.set(mint, { at: now(), points: r.points });
+      out.set(mint, r);
+    } else if (r.transient && before.length >= 2) {
+      // Bounded stale-while-revalidate: serve the last real series, keep
+      // retryMs so a fresh one is still chased, and do not stamp the stale
+      // series fresh in memory — the next ask retries upstream.
+      seriesCache.set(mint, { at: Math.max(...before.map((x) => x.t)), points: before });
+      out.set(mint, { points: before, transient: true, waitMs: r.waitMs });
+    } else {
+      // Settled miss stays a miss: upstream answered (no proven pool / all
+      // sparse), so no stale series is resurrected over it — including after
+      // the miss window, so the stored stale copy is cleared too.
+      if (!r.transient) {
+        seriesCache.set(mint, { at: now(), points: [] });
+        if (deps.store && staleFallback[mint]?.length) void deps.store.set(mint, []).catch(() => {});
+      }
+      out.set(mint, { ...r, points: [] });
+    }
   };
 
   // Proven pools + sides, batched; a transient lookup failure is retryable for
   // the whole group, never a remembered "no pool".
   const pools: Record<string, GeckoPoolRef[]> = {};
-  const missing: string[] = [];
+  let missing: string[] = [];
   for (const mint of mints) {
     const hit = poolCache.get(mint);
     if (hit && now() - hit.at < POOL_TTL_MS) pools[mint] = hit.value;
     else missing.push(mint);
+  }
+  if (missing.length && deps.store?.getPools) {
+    // Cold instance: proven pools from the shared store skip tokens/multi
+    // and the discovery cascade entirely (one OHLCV call per mint) — the
+    // cascade per cold instance is what burned the shared 24/minute budget
+    // and left SOL/USDC flat (Joe, 2026-12-22).
+    const stored = await deps.store.getPools(missing).catch(() => ({} as Record<string, GeckoPoolRef[]>));
+    missing = missing.filter((mint) => {
+      const refs = cleanStoredPools(stored[mint]);
+      if (!refs.length) return true;
+      poolCache.set(mint, { at: now(), value: refs });
+      pools[mint] = refs;
+      return false;
+    });
   }
   for (const group of chunk(missing, 30)) {
     const res = await getJson(`${GECKO}/tokens/multi/${group.map(encodeURIComponent).join(",")}?include=top_pools`, deadline, deps, ip);
@@ -254,6 +368,7 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Pro
       if (refs?.length) {
         poolCache.set(mint, { at: now(), value: refs });
         pools[mint] = refs;
+        if (deps.store?.setPools) await deps.store.setPools(mint, refs).catch(() => {});
       } else settle(mint, { points: [], transient: false, waitMs: 0 }); // answered: no proven pool/side
     }
   }
@@ -287,7 +402,9 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Pro
         if (points.length < 2) continue; // sparse real data: try the next proven pool
         // Promote the pool that actually drew, so the next refresh does not
         // re-burn budget on the known-sparse pools ahead of it.
-        poolCache.set(mint, { at: now(), value: [ref, ...pools[mint]!.filter((r) => r.pool !== ref.pool)] });
+        const promoted = [ref, ...pools[mint]!.filter((r) => r.pool !== ref.pool)];
+        poolCache.set(mint, { at: now(), value: promoted });
+        if (deps.store?.setPools) await deps.store.setPools(mint, promoted).catch(() => {});
         if (deps.store) await deps.store.set(mint, points).catch(() => {});
         return { points, transient: false, waitMs: 0 };
       }
@@ -335,7 +452,7 @@ export async function loadSparklinesDetailed(mints: string[], deps: SolSparkDeps
   const waits: Array<Promise<void>> = [];
   const take = (mint: string) => (r: MintResult) => {
     if (r.points.length >= 2) sparks[mint] = r.points;
-    else if (r.transient) retryMs = Math.max(retryMs, r.waitMs, 5_000);
+    if (r.transient) retryMs = Math.max(retryMs, r.waitMs, 5_000);
   };
   let todo: string[] = [];
   for (const mint of mints) {
@@ -348,18 +465,22 @@ export async function loadSparklinesDetailed(mints: string[], deps: SolSparkDeps
     if (pending) waits.push(pending.then(take(mint)));
     else todo.push(mint);
   }
+  const staleFallback: Record<string, SparkPoint[]> = {};
   if (todo.length && deps.store) {
     const shared = await deps.store.get(todo).catch(() => ({} as Record<string, SparkPoint[]>));
     todo = todo.filter((mint) => {
-      const pts = shared[mint];
-      if (!pts || pts.length < 2) return true;
-      sparks[mint] = pts;
-      seriesCache.set(mint, { at: now(), points: pts });
-      return false;
+      const { fresh, stale } = storedSeries(shared[mint], now());
+      if (fresh.length >= 2) {
+        sparks[mint] = fresh;
+        seriesCache.set(mint, { at: now(), points: fresh });
+        return false;
+      }
+      if (stale.length >= 2) staleFallback[mint] = stale;
+      return true;
     });
   }
   if (todo.length) {
-    const batch = fetchFresh(todo, deps, ip);
+    const batch = fetchFresh(todo, deps, ip, staleFallback);
     for (const mint of todo) {
       const one = batch.then((found) => found.get(mint) ?? { points: [], transient: true, waitMs: 5_000 }).catch(() => ({ points: [], transient: true, waitMs: 5_000 }));
       inflight.set(mint, one);
@@ -419,37 +540,68 @@ export async function loadNativeEvmSparkline(
   const pending = inflight.get(id);
   if (pending) {
     const r = await pending;
-    return { points: r.points, retryMs: r.transient && r.points.length < 2 ? Math.max(r.waitMs, 5_000) : 0 };
+    return { points: r.points, retryMs: r.transient ? Math.max(r.waitMs, 5_000) : 0 };
   }
   const job = (async (): Promise<MintResult> => {
+    let staleFallback: SparkPoint[] = [];
     if (deps.store) {
       const shared = await deps.store.get([id]).catch(() => ({} as Record<string, SparkPoint[]>));
-      const stored = normalizeSpark24h(shared[id] ?? [], now());
-      if (stored.length >= 2) {
-        seriesCache.set(id, { at: now(), points: stored });
-        return { points: stored, transient: false, waitMs: 0 };
+      const { fresh, stale } = storedSeries(normalizeSpark24h(shared[id] ?? [], now()), now());
+      if (fresh.length >= 2) {
+        seriesCache.set(id, { at: now(), points: fresh });
+        return { points: fresh, transient: false, waitMs: 0 };
       }
+      staleFallback = stale;
     }
     const deadline = now() + BUDGET_MS;
-    const stale = seriesCache.get(id)?.points ?? [];
+    const mem = boundedStale(seriesCache.get(id)?.points ?? [], now());
+    const stale = mem.length >= 2 ? mem : boundedStale(staleFallback, now());
     const settle = (r: MintResult): MintResult => {
-      if (r.points.length >= 2) seriesCache.set(id, { at: now(), points: r.points });
-      else if (!r.transient && stale.length < 2) seriesCache.set(id, { at: now(), points: [] });
-      return r.points.length >= 2 ? r : { ...r, points: stale, transient: r.transient && stale.length < 2 };
+      if (r.points.length >= 2) {
+        seriesCache.set(id, { at: now(), points: r.points });
+        return r;
+      }
+      if (r.transient && stale.length >= 2) {
+        seriesCache.set(id, { at: Math.max(...stale.map((x) => x.t)), points: stale });
+        return { points: stale, transient: true, waitMs: r.waitMs };
+      }
+      if (!r.transient) {
+        seriesCache.set(id, { at: now(), points: [] });
+        if (deps.store && staleFallback.length) void deps.store.set(id, []).catch(() => {});
+      }
+      return { ...r, points: [] };
     };
     let refs = poolCache.get(id)?.value;
-    if (!refs || now() - (poolCache.get(id)?.at ?? 0) >= POOL_TTL_MS) {
+    let refsFromStore = false;
+    if ((!refs || now() - (poolCache.get(id)?.at ?? 0) >= POOL_TTL_MS) && deps.store?.getPools) {
+      const stored = await deps.store.getPools([id]).catch(() => ({} as Record<string, GeckoPoolRef[]>));
+      const clean = cleanStoredPools(stored[id]);
+      if (clean.length) {
+        refs = clean;
+        refsFromStore = true;
+        poolCache.set(id, { at: now(), value: refs });
+      }
+    }
+    const lookup = async (): Promise<GeckoPoolRef[] | MintResult> => {
       const address = source.address;
       const res = await getJson(`${gecko}/tokens/multi/${encodeURIComponent(address)}?include=top_pools`, deadline, deps, ip);
-      if (!res.ok) return settle({ points: [], transient: res.transient, waitMs: res.waitMs });
+      if (!res.ok) return { points: [], transient: res.transient, waitMs: res.waitMs };
       const found = parseGeckoTopPools(res.body);
       // EVM addresses come back in either case; identity is the pinned contract, case-insensitively.
       const key = Object.keys(found).find((k) => k.toLowerCase() === address.toLowerCase());
-      refs = key ? found[key] : undefined;
-      if (!refs?.length) return settle({ points: [], transient: false, waitMs: 0 });
-      poolCache.set(id, { at: now(), value: refs });
+      const foundRefs = key ? found[key] : undefined;
+      if (!foundRefs?.length) return { points: [], transient: false, waitMs: 0 };
+      poolCache.set(id, { at: now(), value: foundRefs });
+      if (deps.store?.setPools) await deps.store.setPools(id, foundRefs).catch(() => {});
+      return foundRefs;
+    };
+    if (!refs || now() - (poolCache.get(id)?.at ?? 0) >= POOL_TTL_MS) {
+      const looked = await lookup();
+      if (!Array.isArray(looked)) return settle(looked);
+      refs = looked;
     }
-    for (const ref of refs) {
+    const cascade = async (poolRefs: GeckoPoolRef[]): Promise<MintResult | null> => {
+    for (const ref of poolRefs) {
       const res = await getJson(
         `${gecko}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
         deadline,
@@ -457,21 +609,34 @@ export async function loadNativeEvmSparkline(
         ip,
       );
       if (!res.ok) {
-        if (res.transient) return settle({ points: [], transient: true, waitMs: res.waitMs });
+        if (res.transient) return { points: [], transient: true, waitMs: res.waitMs };
         continue;
       }
       const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
       if (points.length < 2) continue;
-      poolCache.set(id, { at: now(), value: [ref, ...refs.filter((r) => r.pool !== ref.pool)] });
+      const promoted = [ref, ...poolRefs.filter((r) => r.pool !== ref.pool)];
+      poolCache.set(id, { at: now(), value: promoted });
+      if (deps.store?.setPools) await deps.store.setPools(id, promoted).catch(() => {});
       if (deps.store) await deps.store.set(id, points).catch(() => {});
-      return settle({ points, transient: false, waitMs: 0 });
+      return { points, transient: false, waitMs: 0 };
     }
-    return settle({ points: [], transient: false, waitMs: 0 });
+    return null;
+    };
+    let result = await cascade(refs);
+    if (!result && refsFromStore) {
+      // Stored native pools gone sparse must self-heal: one fresh lookup and
+      // cascade, instead of a settled miss locked in for the pool TTL across
+      // every instance (Solana heals via discovery; native had no fallback).
+      const looked = await lookup();
+      if (!Array.isArray(looked)) return settle(looked);
+      result = await cascade(looked);
+    }
+    return settle(result ?? { points: [], transient: false, waitMs: 0 });
   })();
   inflight.set(id, job);
   try {
     const r = await job;
-    return { points: r.points, retryMs: r.transient && r.points.length < 2 ? Math.max(r.waitMs, 5_000) : 0 };
+    return { points: r.points, retryMs: r.transient ? Math.max(r.waitMs, 5_000) : 0 };
   } finally {
     inflight.delete(id);
   }
