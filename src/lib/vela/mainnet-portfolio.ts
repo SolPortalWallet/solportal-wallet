@@ -24,16 +24,28 @@ export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string;
 export const PORTAL_ETH_MINT = "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs";
 export const PORTAL_BTC_MINT = "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh";
 
-export type OtherChainId = "eth" | "btc";
+export type OtherChainId = "eth" | "bsc" | "base" | "btc" | "ton";
 
 /**
  * Native coins on other chains listed on mainnet Home. The balance is read from this wallet's own
  * address on that chain (recovery-phrase wallets only); price and 24h change come from the Solana
  * wrapped mint. Tapping one opens "Swap to other chains" with its Instaswap target.
  */
-export const MAINNET_OTHER_CHAINS: Array<{ chain: OtherChainId; symbol: string; name: string; priceMint: string; icon: string; xchain: "eth.eth" | "btc.btc"; decimals: number }> = [
+export const MAINNET_OTHER_CHAINS: Array<{
+  chain: OtherChainId;
+  symbol: string;
+  name: string;
+  /** Solana wrapped mint whose live price values this coin, or null when no honest price source is wired (amount-only). */
+  priceMint: string | null;
+  icon: string;
+  xchain: "eth.eth" | "bsc.bnb" | "base.eth" | "btc.btc" | "ton.gram";
+  decimals: number;
+}> = [
   { chain: "eth", symbol: "ETH", name: "Ethereum", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "eth.eth", decimals: 18 },
+  { chain: "bsc", symbol: "BNB", name: "BNB Chain", priceMint: null, icon: "/tokens/bnb.svg", xchain: "bsc.bnb", decimals: 18 },
+  { chain: "base", symbol: "ETH", name: "Ether on Base", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "base.eth", decimals: 18 },
   { chain: "btc", symbol: "BTC", name: "Bitcoin", priceMint: PORTAL_BTC_MINT, icon: "/tokens/btc.webp", xchain: "btc.btc", decimals: 8 },
+  { chain: "ton", symbol: "GRAM", name: "TON", priceMint: null, icon: "/tokens/ton.svg", xchain: "ton.gram", decimals: 9 },
 ];
 
 /** Balance on another chain: a number once read, null when unknown (no phrase, locked, loading, failed). */
@@ -58,16 +70,17 @@ export type MainnetMetaInput = { symbol: string; name: string; icon: string | nu
 export type MainnetAssetRow = {
   /** A main coin shown at 0 because it isn't held. */
   pinned?: boolean;
-  /** Native coin on another chain (ETH / BTC); `mint` is then its Solana wrapped mint, used for price only. */
+  /** Native coin on another chain; `mint` is then its Solana wrapped price mint, or "" when amount-only. */
   chain?: OtherChainId;
   /** Instaswap target opened when an other-chain row is tapped. */
-  xchain?: "eth.eth" | "btc.btc";
+  xchain?: (typeof MAINNET_OTHER_CHAINS)[number]["xchain"];
   key: string;
   mint: string;
   symbol: string;
   name: string;
   icon: string | null;
-  amount: number;
+  /** null when the balance is unknown (locked, no phrase, loading or failed read) — shown as —, never 0. */
+  amount: number | null;
   decimals: number;
   priceUsd: number | null;
   usd: number | null;
@@ -93,7 +106,7 @@ export function mainnetPortfolio(input: {
   meta: Record<string, MainnetMetaInput | undefined>;
   pinned?: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }>;
   pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
-  /** ETH / BTC on their own chains. Listed after held Solana tokens; held amounts count in the total and chart. */
+  /** Native coins on other chains. Listed after held Solana tokens; priced held amounts count in the total and chart. */
   otherChains?: OtherChainInput[];
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
@@ -138,29 +151,29 @@ export function mainnetPortfolio(input: {
     for (const coin of MAINNET_OTHER_CHAINS) {
       const got = input.otherChains.find((c) => c.chain === coin.chain);
       if (!got) continue;
-      const amount = typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount > 0 ? got.amount : 0;
-      const price = priced(got.quote?.priceUsd);
+      const amount = typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
+      const price = coin.priceMint ? priced(got.quote?.priceUsd) : null;
       rows.push({
         key: `chain:${coin.chain}`,
         chain: coin.chain,
         xchain: coin.xchain,
-        mint: coin.priceMint,
+        mint: coin.priceMint ?? "",
         symbol: coin.symbol,
         name: coin.name,
         icon: coin.icon,
         amount,
         decimals: coin.decimals,
         priceUsd: price,
-        // Unknown balance reads "—", never $0.
-        usd: got.amount === null ? null : price === null ? (amount > 0 ? null : 0) : amount * price,
-        change24hPct: got.quote?.change24hPct ?? null,
+        // Unknown balance reads "—", never $0; amount-only coins (no price source) never guess a USD value.
+        usd: amount === null || price === null ? null : amount * price,
+        change24hPct: coin.priceMint ? (got.quote?.change24hPct ?? null) : null,
       });
     }
   }
 
   // Pinned main coins not held yet: listed at 0 after everything held. Never counted in the total.
   if (input.solLamports !== null && input.pinned) {
-    const heldMints = new Set(rows.filter((r) => r.amount > 0 && !r.chain).map((r) => r.mint));
+    const heldMints = new Set(rows.filter((r) => (r.amount ?? 0) > 0 && !r.chain).map((r) => r.mint));
     for (const pin of input.pinned) {
       if (heldMints.has(pin.mint)) continue;
       const q = input.pinnedQuotes?.[pin.mint];
@@ -183,11 +196,54 @@ export function mainnetPortfolio(input: {
 
   const solRow = rows[0]?.key === "SOL" ? rows[0] : null;
   let totalUsd: number | null = null;
-  if (input.solLamports !== null && !(solRow && solRow.amount > 0 && solRow.usd === null)) {
+  if (input.solLamports !== null && !(solRow && (solRow.amount ?? 0) > 0 && solRow.usd === null)) {
     totalUsd = rows.reduce((sum, row) => sum + (row.usd ?? 0), 0);
   }
-  const chartHoldings = rows
-    .filter((row) => row.amount > 0 && row.priceUsd !== null)
-    .map((row) => ({ mint: row.mint, amount: row.amount, price: row.priceUsd! }));
+  // ETH on Ethereum and Base share one price mint: merge so the chart replays their sum once.
+  const chartByMint = new Map<string, { mint: string; amount: number; price: number }>();
+  for (const row of rows) {
+    if ((row.amount ?? 0) <= 0 || row.priceUsd === null || !row.mint) continue;
+    const got = chartByMint.get(row.mint);
+    if (got) got.amount += row.amount!;
+    else chartByMint.set(row.mint, { mint: row.mint, amount: row.amount!, price: row.priceUsd });
+  }
+  const chartHoldings = [...chartByMint.values()];
   return { totalUsd, rows, chartHoldings };
+}
+
+export type OtherChainAmounts = Record<OtherChainId, number | null>;
+
+export const NO_OTHER_CHAIN_AMOUNTS: OtherChainAmounts = { eth: null, bsc: null, base: null, btc: null, ton: null };
+
+/**
+ * Merge a fresh other-chain read over the last one. A failed re-read keeps the last good amount
+ * ONLY for the exact same derived addresses (`sameAddresses`); after a wallet switch the previous
+ * wallet's balances are dropped, never shown for the new wallet.
+ */
+export function mergeOtherChainAmounts(prev: OtherChainAmounts | null, sameAddresses: boolean, fresh: OtherChainAmounts): OtherChainAmounts {
+  const out = { ...NO_OTHER_CHAIN_AMOUNTS };
+  for (const coin of MAINNET_OTHER_CHAINS) {
+    out[coin.chain] = fresh[coin.chain] ?? (sameAddresses && prev ? prev[coin.chain] : null);
+  }
+  return out;
+}
+
+/**
+ * The one honest line Home shows under Assets about other-chain balances, or null when every
+ * balance read cleanly. Locked / private-key wallets have no derived addresses to read, a failed
+ * read is "—" (never 0), and amount-only coins held are named as outside the USD total.
+ */
+export function otherChainHomeNote(input: {
+  status: "ok" | "no-phrase" | "locked" | null;
+  loading: boolean;
+  amounts: OtherChainAmounts;
+}): string | null {
+  if (input.status === "no-phrase") return NO_PHRASE_NOTE;
+  if (input.status === "locked") return "Unlock with your SolPortal password to see your ETH, BNB, Base ETH, BTC and GRAM balances here.";
+  if (input.status === null || input.loading) return "Loading your ETH, BNB, Base ETH, BTC and GRAM balances…";
+  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null).map((c) => (c.chain === "base" ? "Base ETH" : c.symbol));
+  if (unknown.length > 0) return `Couldn't read your ${unknown.join(", ")} balance${unknown.length > 1 ? "s" : ""} just now — shown as —, not 0. Tap refresh to try again.`;
+  const amountOnly = MAINNET_OTHER_CHAINS.filter((c) => !c.priceMint && (input.amounts[c.chain] ?? 0) > 0).map((c) => c.symbol);
+  if (amountOnly.length > 0) return `${amountOnly.join(" and ")} ${amountOnly.length > 1 ? "are" : "is"} shown by amount only and not counted in the USD total above.`;
+  return null;
 }

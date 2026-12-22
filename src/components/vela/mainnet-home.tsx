@@ -9,7 +9,7 @@ import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAIN
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
-import { mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE } from "@/lib/vela/mainnet-portfolio";
+import { mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote } from "@/lib/vela/mainnet-portfolio";
 import { useLivePrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
@@ -41,16 +41,17 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
-  // ETH / BTC on their own chains: balances from this wallet's phrase-derived addresses, prices from the
-  // Solana wrapped (Portal) mints.
+  // Native coins on other chains (ETH, BNB, Base ETH, BTC, GRAM): balances from this wallet's
+  // phrase-derived addresses; ETH/Base/BTC priced from the Solana wrapped (Portal) mints, BNB/GRAM amount-only.
   const [chainRefresh, setChainRefresh] = useState(0);
   const otherChains = useOtherChainBalances(address, chainRefresh);
   const otherQuotes = useLivePrices(OTHER_PRICE_MINTS);
   const otherInput = MAINNET_OTHER_CHAINS.map((coin) => ({
     chain: coin.chain,
     amount: otherChains.amounts[coin.chain],
-    quote: otherQuotes[coin.priceMint] ? { ...otherQuotes[coin.priceMint]!, icon: null } : null,
+    quote: coin.priceMint && otherQuotes[coin.priceMint] ? { ...otherQuotes[coin.priceMint]!, icon: null } : null,
   }));
+  const otherNote = otherChainHomeNote({ status: otherChains.status, loading: otherChains.loading, amounts: otherChains.amounts });
   const market = useMarket();
   const held = tokens.filter((t) => t.amountRaw !== "0");
   const meta = useTokenMeta([...held.map((t) => t.mint), ...MAINNET_PINNED.map((p) => p.mint)]);
@@ -224,6 +225,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               name={row.name}
               image={row.icon}
               amount={row.amount}
+              amountText={row.chain && (otherChains.loading || otherChains.status === null) ? "…" : undefined}
               usd={row.usd}
               priceUsd={row.priceUsd}
               change24hPct={row.change24hPct}
@@ -280,6 +282,11 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             </button>
           </li>
         ))}
+        {otherNote && solLamports !== null ? (
+          <li data-testid="home-other-chain-note" className="px-4 py-3 text-xs text-muted">
+            {otherNote}
+          </li>
+        ) : null}
         {!loading && solLamports !== null ? (
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to buy it with Swap.</li>
         ) : null}
@@ -292,7 +299,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   );
 }
 
-const OTHER_PRICE_MINTS = MAINNET_OTHER_CHAINS.map((coin) => coin.priceMint);
+const OTHER_PRICE_MINTS = [...new Set(MAINNET_OTHER_CHAINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : [])))];
 
 /** Live market quotes for the pinned coins, keyed by mint. Fallback (placeholder) prices are skipped. */
 function pinnedQuotes(market: ReturnType<typeof useMarket>): Record<string, { priceUsd: number | null; icon: string | null; change24hPct: number | null }> {

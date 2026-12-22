@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   MAINNET_OTHER_CHAINS,
   MAINNET_PINNED,
@@ -10,6 +10,9 @@ import {
   PORTAL_ETH_MINT,
   SOL_MINT,
   mainnetPortfolio,
+  mergeOtherChainAmounts,
+  NO_OTHER_CHAIN_AMOUNTS,
+  otherChainHomeNote,
   parseChainAmount,
 } from "./mainnet-portfolio.ts";
 import { isXchainTarget } from "./xchain-targets.ts";
@@ -121,7 +124,7 @@ test("ETH and BTC rows: held amounts count in the total and chart at the wrapped
   assert.ok(p.rows.findIndex((r) => r.chain) < p.rows.findIndex((r) => r.pinned), "chain rows come before pins");
 });
 
-test("unknown ETH/BTC balance (private-key wallet, locked, failed read): amount 0, USD —, total unchanged", () => {
+test("unknown other-chain balance (private-key wallet, locked, failed read): amount null (—), never fake 0, total unchanged", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
@@ -134,7 +137,7 @@ test("unknown ETH/BTC balance (private-key wallet, locked, failed read): amount 
   });
   assert.equal(p.totalUsd, 100);
   for (const row of p.rows.filter((r) => r.chain)) {
-    assert.equal(row.amount, 0);
+    assert.equal(row.amount, null, `${row.symbol} unknown is null, not 0`);
     assert.equal(row.usd, null);
   }
   assert.equal(p.chartHoldings.length, 1);
@@ -178,14 +181,84 @@ test("parseChainAmount reads decimal strings only", () => {
   assert.equal(parseChainAmount("-1"), null);
   assert.equal(parseChainAmount("1e3"), null);
   assert.equal(parseChainAmount(""), null);
+  assert.equal(parseChainAmount("0x10"), null);
+  assert.equal(parseChainAmount("1,5"), null);
+  assert.equal(parseChainAmount("NaN"), null);
 });
 
 test("other-chain coins open the Swap to other chains targets with bundled icons", () => {
-  assert.deepEqual(MAINNET_OTHER_CHAINS.map((c) => [c.symbol, c.xchain]), [["ETH", "eth.eth"], ["BTC", "btc.btc"]]);
+  assert.deepEqual(
+    MAINNET_OTHER_CHAINS.map((c) => [c.chain, c.symbol, c.xchain]),
+    [
+      ["eth", "ETH", "eth.eth"],
+      ["bsc", "BNB", "bsc.bnb"],
+      ["base", "ETH", "base.eth"],
+      ["btc", "BTC", "btc.btc"],
+      ["ton", "GRAM", "ton.gram"],
+    ],
+  );
   for (const c of MAINNET_OTHER_CHAINS) {
     assert.ok(isXchainTarget(c.xchain));
-    assert.match(c.icon, /^\/tokens\/[a-z]+\.webp$/);
+    assert.match(c.icon, /^\/tokens\/[a-z]+\.(webp|svg)$/);
     assert.ok(existsSync(new URL(`../../../public${c.icon}`, import.meta.url)), `${c.icon} bundled`);
   }
   assert.match(NO_PHRASE_NOTE, /recovery-phrase wallet/);
+});
+
+test("BNB, Base ETH and GRAM rows: Base priced like ETH and merged in the chart, BNB/GRAM amount-only outside the total", () => {
+  const p = mainnetPortfolio({
+    solLamports: 1_000_000_000,
+    sol: { priceUsd: 100, icon: null, change24hPct: null },
+    tokens: [],
+    meta: {},
+    otherChains: [
+      { chain: "eth", amount: 0.5, quote: { priceUsd: 3000, icon: null, change24hPct: 2 } },
+      { chain: "bsc", amount: 2, quote: { priceUsd: 999, icon: null, change24hPct: 9 } },
+      { chain: "base", amount: 0.25, quote: { priceUsd: 3000, icon: null, change24hPct: 2 } },
+      { chain: "btc", amount: 0, quote: { priceUsd: 90000, icon: null, change24hPct: null } },
+      { chain: "ton", amount: 40, quote: { priceUsd: 5, icon: null, change24hPct: 1 } },
+    ],
+  });
+  // 100 SOL + 1500 ETH + 750 Base ETH; BNB/GRAM have no wired price source, so no guessed USD.
+  assert.equal(p.totalUsd, 2350);
+  const byChain = Object.fromEntries(p.rows.filter((r) => r.chain).map((r) => [r.chain, r]));
+  assert.equal(byChain.base!.name, "Ether on Base");
+  assert.equal(byChain.base!.usd, 750);
+  assert.equal(byChain.bsc!.amount, 2);
+  assert.equal(byChain.bsc!.usd, null);
+  assert.equal(byChain.bsc!.priceUsd, null, "a stray quote never prices an amount-only coin");
+  assert.equal(byChain.ton!.symbol, "GRAM");
+  assert.equal(byChain.ton!.amount, 40);
+  assert.equal(byChain.ton!.usd, null);
+  assert.deepEqual(p.chartHoldings, [
+    { mint: SOL_MINT, amount: 1, price: 100 },
+    { mint: PORTAL_ETH_MINT, amount: 0.75, price: 3000 },
+  ]);
+});
+
+test("mergeOtherChainAmounts: failed re-read keeps last good only for the same addresses, wallet switch clears", () => {
+  const prev = { eth: 0.5, bsc: 1, base: 0.25, btc: 0.1, ton: 40 };
+  const failed = { ...NO_OTHER_CHAIN_AMOUNTS };
+  assert.deepEqual(mergeOtherChainAmounts(prev, true, failed), prev, "same wallet: last good kept");
+  assert.deepEqual(mergeOtherChainAmounts(prev, false, failed), NO_OTHER_CHAIN_AMOUNTS, "switched wallet: nothing carried over");
+  assert.deepEqual(mergeOtherChainAmounts(null, false, { ...failed, eth: 0 }), { ...failed, eth: 0 }, "a real read 0 stays 0");
+});
+
+test("otherChainHomeNote: locked, private-key, loading, failed and amount-only states are honest", () => {
+  const all = { eth: 0, bsc: 0, base: 0, btc: 0, ton: 0 };
+  assert.match(otherChainHomeNote({ status: "locked", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Unlock with your SolPortal password/);
+  assert.equal(otherChainHomeNote({ status: "no-phrase", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS }), NO_PHRASE_NOTE);
+  assert.match(otherChainHomeNote({ status: null, loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Loading/);
+  assert.match(otherChainHomeNote({ status: "ok", loading: true, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Loading/);
+  assert.match(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, base: null } })!, /Couldn't read your ETH, Base ETH balances.*not 0/);
+  assert.match(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 } })!, /BNB and GRAM are shown by amount only and not counted in the USD total/);
+  assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: all }), null);
+});
+
+test("Practice and watch-only Home never read real other-chain balances", () => {
+  const practiceWatch = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(practiceWatch, /useOtherChainBalances|fetchChainBalance|MAINNET_OTHER_CHAINS/);
+  const mainnetHome = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
+  assert.match(mainnetHome, /useOtherChainBalances/);
+  assert.match(mainnetHome, /home-other-chain-note/);
 });

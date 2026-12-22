@@ -3,50 +3,66 @@ import { useEffect, useState } from "react";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import type { MultichainResult } from "@/lib/vela/mainnet";
-import { parseChainAmount, type OtherChainId } from "@/lib/vela/mainnet-portfolio";
+import {
+  MAINNET_OTHER_CHAINS,
+  mergeOtherChainAmounts,
+  NO_OTHER_CHAIN_AMOUNTS,
+  parseChainAmount,
+  type OtherChainAmounts,
+  type OtherChainId,
+} from "@/lib/vela/mainnet-portfolio";
 
 export type OtherChainBalances = {
   /** Where the addresses stand: null while deriving, "no-phrase" for private-key wallets. */
   status: MultichainResult["kind"] | null;
   /** Native balances in whole coins; null when unknown (no phrase, locked, loading or the read failed). */
-  amounts: Record<OtherChainId, number | null>;
+  amounts: OtherChainAmounts;
+  /** True while the current wallet's balances are still being read. */
+  loading: boolean;
 };
 
-const NONE: Record<OtherChainId, number | null> = { eth: null, btc: null };
+/** Which derived address each Home coin is read from: one EVM address serves ETH, BNB Chain and Base. */
+const ADDRESS_OF: Record<OtherChainId, "evm" | "btc" | "ton"> = { eth: "evm", bsc: "evm", base: "evm", btc: "btc", ton: "ton" };
 
 /**
- * Read-only ETH and BTC balances of the unlocked recovery-phrase wallet's own addresses, for mainnet Home.
- * Re-reads when `refreshKey` changes (the Home refresh button). Private-key wallets get no addresses.
+ * Read-only native balances (ETH, BNB, Base ETH, BTC, GRAM) of the unlocked recovery-phrase
+ * wallet's own addresses, for mainnet Home. Re-reads when `refreshKey` changes (the Home refresh
+ * button). Private-key wallets get no addresses; a wallet switch clears the previous wallet's
+ * balances instead of showing them for the new one.
  */
 export function useOtherChainBalances(solAddress: string, refreshKey: number): OtherChainBalances {
   const multi = useLazyMultichainAddresses(solAddress);
-  const evm = multi?.kind === "ok" ? multi.addresses.evm : null;
-  const btc = multi?.kind === "ok" ? multi.addresses.btc : null;
-  const key = `${evm ?? ""}|${btc ?? ""}|${refreshKey}`;
-  const [state, setState] = useState<{ key: string; amounts: Record<OtherChainId, number | null> } | null>(null);
+  const addresses = multi?.kind === "ok" ? multi.addresses : null;
+  const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.ton}` : "";
+  const key = `${addrKey}|${refreshKey}`;
+  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts } | null>(null);
 
   useEffect(() => {
-    if (!evm || !btc) return;
+    if (!addresses) return;
     const ctrl = new AbortController();
-    void Promise.all([fetchChainBalance("eth", evm, ctrl.signal), fetchChainBalance("btc", btc, ctrl.signal)]).then(([eth, bit]) => {
+    void Promise.all(MAINNET_OTHER_CHAINS.map((coin) => fetchChainBalance(coin.chain, addresses[ADDRESS_OF[coin.chain]], ctrl.signal))).then((values) => {
       if (ctrl.signal.aborted) return;
+      const fresh = { ...NO_OTHER_CHAIN_AMOUNTS };
+      MAINNET_OTHER_CHAINS.forEach((coin, i) => {
+        fresh[coin.chain] = parseChainAmount(values[i] ?? null);
+      });
       setState((prev) => {
         // A failed re-read keeps the last good amount for the same addresses rather than flashing "—".
-        const same = prev && prev.key.split("|").slice(0, 2).join("|") === `${evm}|${btc}`;
-        return {
-          key,
-          amounts: {
-            eth: parseChainAmount(eth) ?? (same ? prev!.amounts.eth : null),
-            btc: parseChainAmount(bit) ?? (same ? prev!.amounts.btc : null),
-          },
-        };
+        const sameAddresses = Boolean(prev && addrKey && prev.key.startsWith(`${addrKey}|`));
+        return { key, amounts: mergeOtherChainAmounts(prev?.amounts ?? null, sameAddresses, fresh) };
       });
     });
     return () => ctrl.abort();
-  }, [evm, btc, key]);
+    // addresses is rebuilt only when the derived set changes; addrKey is its content.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addrKey, key]);
 
-  const sameAddresses = state && evm && btc && state.key.startsWith(`${evm}|${btc}|`);
-  return { status: multi?.kind ?? null, amounts: sameAddresses ? state.amounts : NONE };
+  const current = state && addrKey && state.key.startsWith(`${addrKey}|`) ? state : null;
+  return {
+    status: multi?.kind ?? null,
+    amounts: current ? current.amounts : NO_OTHER_CHAIN_AMOUNTS,
+    loading: multi?.kind === "ok" && (!current || current.key !== key),
+  };
 }
 
 /**
