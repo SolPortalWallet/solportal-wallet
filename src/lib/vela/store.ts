@@ -95,6 +95,7 @@ export type MoreRoute =
   | "revenue"
   | "rewards"
   | "claim-links"
+  | "giveaway-links"
   | "invite"
   | "assets"
   | "solana-market"

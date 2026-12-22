@@ -11,6 +11,7 @@ const ClaimLinksPage = lazyWithReload(() => import("@/components/vela/claim-link
 const PracticeClaimPage = lazyWithReload(() =>
   import("@/components/vela/practice-claim").then((m) => ({ default: m.PracticeClaimPage })),
 );
+const GiveawayPracticePage = lazyWithReload(() => import("@/components/vela/giveaway-practice-page"));
 // Referral links are not live yet: the Invite friends page only exists with VITE_REFERRAL_LINKS=true.
 const InvitePage = lazyWithReload(() => import("@/components/vela/claim-links-page").then((m) => ({ default: m.InvitePage })));
 // Mainnet versions of Stake, Activity, Connected sites and Security (one lazy chunk).
@@ -28,6 +29,7 @@ import {
   CreditCard,
   Eye,
   FlaskConical,
+  Gift,
   GraduationCap,
   History,
   Images,
@@ -181,6 +183,18 @@ export function MoreView() {
         <ClaimLinksPage />
       </Suspense>
     );
+  }
+  if (more === "giveaway-links") {
+    // Practice only, separate from Claim Links: the Playground-only route
+    // rule above already gates Mainnet to the Practice-mode prompt, and
+    // Telegram refuses the route. This branch is the second lock.
+    if (!telegram && ready && network === "sandbox")
+      return (
+        <Suspense fallback={<PageBar title="Giveaway Links — practice" />}>
+          <GiveawayPracticePage />
+        </Suspense>
+      );
+    return <MoreRoot />;
   }
   if (more === "invite" && referralLinksEnabled())
     return (
@@ -336,6 +350,7 @@ function MoreRoot() {
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign(onMainnet ? "/token-check" : PRACTICE_TOKEN_CHECK_USDC)} /> : null}
               {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
               {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
+              {ready && !onMainnet ? <SolanaToolCard art="claimlinks.webp" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>
@@ -774,6 +789,7 @@ function ProfileCard({
 
 
 const PLAYGROUND_TITLES: Record<string, string> = {
+  "giveaway-links": "Giveaway Links",
   stake: "Stake",
   collectibles: "Collectibles",
   activity: "Activity",
@@ -789,7 +805,10 @@ const MAINNET_TITLES: Record<string, string> = {
   security: "Security",
 };
 
-const PRACTICE_DETAIL: Record<string, string> = {};
+const PRACTICE_DETAIL: Record<string, string> = {
+  "giveaway-links":
+    "Giveaway Links is Practice only right now — no real prize is live. Open Practice mode to try the sender preview with practice funds. Nothing broadcasts.",
+};
 
 function PlaygroundOnlyPage({ route, gate }: { route: string; gate: "create-playground" | "practice-mode" }) {
   const { vault, setNetwork } = useWalletNetwork();
