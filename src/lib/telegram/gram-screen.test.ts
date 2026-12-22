@@ -134,7 +134,8 @@ describe("native GRAM coin screen", () => {
     const panel = src("../../components/vela/ton-trade-panel.tsx");
     assert.match(panel, /gramPerspective && entry\.id === "usdt" && entry\.venue === "dedust"/);
     assert.match(panel, /DeDust pays SolPortal nothing/);
-    assert.doesNotMatch(panel, /useEffect/);
+    assert.equal(panel.match(/useEffect/g)?.length, 2, "import + busy reporting only, never a quote effect");
+    assert.match(panel, /onBusyChange\?\.\(busy !== null\)/);
     assert.match(panel, /onClick=\{\(\) => void prepare\(\)\}/);
     assert.match(panel, /tradeUnknown/);
 

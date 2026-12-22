@@ -267,34 +267,25 @@ describe("store create and approve", () => {
   });
 });
 
-describe("cross-chain panel return", () => {
-  it("banner, Assets and Solana-wallet opens each close back to their own screen", async () => {
-    const { xchainReturnNavigation } = await import("./store.ts");
+describe("cross-chain panel cancel", () => {
+  it("records the opening screen, and Cancel lands Home from every one of them", async () => {
     const { destinationForTarget } = await import("./xchain-targets.ts");
     const ton = destinationForTarget("ton.ton");
     // Home primary action and banner both open exactly native TON, never a jetton.
     assert.deepEqual([ton.id, ton.chain, ton.native], ["ton.ton", "ton", true]);
-    // Phone bug 2026-12-11: TON Home banner -> SOL → GRAM -> Cancel stranded the user on the
-    // Solana wallet with no banners, because opening switches the screen underneath.
-    useVela.getState().openXchain(ton, "ton-home");
-    assert.equal(useVela.getState().more, "mainnet");
-    assert.equal(useVela.getState().xchainReturn, "ton-home");
-    assert.deepEqual(xchainReturnNavigation(useVela.getState().xchainReturn), { tab: "home", more: "root" });
-    useVela.getState().clearXchainTarget();
-    assert.equal(useVela.getState().xchainReturn, null);
-
-    useVela.getState().openXchain(ton, "assets");
-    assert.deepEqual(xchainReturnNavigation(useVela.getState().xchainReturn), { tab: "more", more: "assets" });
-
-    // Market carousel SOL → GRAM closes back to the TON Market tab itself.
-    useVela.getState().openXchain(ton, "market");
-    assert.deepEqual(xchainReturnNavigation(useVela.getState().xchainReturn), { tab: "market", more: "root" });
-
-    // Web and the Solana wallet's own row pass no origin: closing stays exactly where it was.
-    useVela.getState().openXchain(ton);
-    assert.equal(useVela.getState().xchainReturn, null);
-    assert.equal(useVela.getState().xchainDirection, null, "older entries still open forward");
-    assert.equal(xchainReturnNavigation(null), null);
+    // Joe, 2026-12-22: Cancel goes Home "on all of them" — banner, Assets,
+    // Market and the Solana wallet's own row alike, never back to the
+    // scrolled screen underneath (cancel-home.test.ts pins the full rule).
+    for (const back of ["ton-home", "assets", "market", null] as const) {
+      useVela.getState().openXchain(ton, back);
+      assert.equal(useVela.getState().more, "mainnet");
+      assert.equal(useVela.getState().xchainReturn, back);
+      useVela.getState().cancelToHome();
+      assert.equal(useVela.getState().tab, "home");
+      assert.equal(useVela.getState().more, "root");
+      assert.equal(useVela.getState().xchainTarget, null);
+      assert.equal(useVela.getState().xchainReturn, null);
+    }
 
     // GRAM coin screen Sell to SOL is the one entry naming a direction;
     // consuming the intent clears it so it can never steer a later open.
@@ -304,6 +295,7 @@ describe("cross-chain panel return", () => {
     assert.equal(useVela.getState().xchainDirection, null);
     useVela.getState().openXchain(ton, "market");
     assert.equal(useVela.getState().xchainDirection, null);
+    useVela.getState().cancelToHome();
   });
 });
 

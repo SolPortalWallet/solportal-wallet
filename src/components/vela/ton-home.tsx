@@ -56,6 +56,7 @@ export function TonHome() {
   const setMore = useVela((s) => s.setMore);
   const openXchain = useVela((s) => s.openXchain);
   const setToast = useVela((s) => s.setToast);
+  const cancelToHome = useVela((s) => s.cancelToHome);
   const multi = useMultichainAddresses(solAddress);
   const state = tonWalletState(multi?.kind);
   const ton = multi?.kind === "ok" ? multi.addresses.ton : null;
@@ -65,6 +66,8 @@ export function TonHome() {
   // returns to where it opened: Home, or the coin sheet still open beneath it.
   const [sendOpen, setSendOpen] = useState<TonSendOpen | null>(null);
   const [trading, setTrading] = useState<TradableJettonId | null>(null);
+  /** Quoting/signing/submitting in the trade overlay: it must not close. */
+  const [tradeBusy, setTradeBusy] = useState(false);
   // Trading is Telegram-only on the VERIFIED launch, not the spoofable hash hint.
   const verifiedLaunch = useVerifiedTelegramLaunch();
   const [switching, setSwitching] = useState(false);
@@ -281,16 +284,16 @@ export function TonHome() {
             <TonSendScreen
               {...tonSendScreenInput(sendOpen, { from: ton, walletState: state, unlocked: net.unlocked, gramBalance: bal, usdtWallet })}
               onDone={refreshHome}
-              onClose={() => setSendOpen(null)}
+              onClose={() => { setSendOpen(null); cancelToHome(); }}
             />
           ) : null}
           {trading && verifiedLaunch ? (
-            <Overlay label="Trade GRAM and USDT" surface="plain" onClose={() => setTrading(null)}>
-              <TonTradePanel key={trading} from={ton!} initialJettonId={trading} onDone={refreshHome} gramBalance={bal ?? null} holdingUnits={holdings[trading]} />
+            <Overlay label="Trade GRAM and USDT" surface="plain" onClose={() => { if (tradeBusy) return; setTrading(null); cancelToHome(); }}>
+              <TonTradePanel key={trading} from={ton!} initialJettonId={trading} onDone={refreshHome} gramBalance={bal ?? null} holdingUnits={holdings[trading]} onBusyChange={setTradeBusy} />
             </Overlay>
           ) : null}
           {receiving ? (
-            <Overlay label="Receive GRAM" surface="plain" onClose={() => setReceiving(false)}>
+            <Overlay label="Receive GRAM" surface="plain" onClose={() => { setReceiving(false); cancelToHome(); }}>
               <ReceivePanel solAddress={solAddress} onCopySol={copy} chains={["ton"]} initial="ton" />
             </Overlay>
           ) : null}

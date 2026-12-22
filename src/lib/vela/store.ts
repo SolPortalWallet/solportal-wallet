@@ -100,15 +100,35 @@ export type MoreRoute =
   | "solana-market"
   | "ton-contacts"
   | "tg-claim-gram";
-/** Where closing the cross-chain panel goes back to, when it was not opened from the Solana wallet itself. */
+/** Screen that opened the cross-chain panel, recorded for the panel. Cancel lands Home regardless (cancelHomeState). */
 export type XchainReturn = "ton-home" | "assets" | "market";
 
-/** Navigation for a cross-chain close: TON Home (banners), Assets, the TON Market tab, or stay on the Solana wallet (null). */
-export function xchainReturnNavigation(back: XchainReturn | null): { tab: Tab; more: MoreRoute } | null {
-  if (back === "ton-home") return { tab: "home", more: "root" };
-  if (back === "assets") return { tab: "more", more: "assets" };
-  if (back === "market") return { tab: "market", more: "root" };
-  return null;
+/**
+ * Where every flow-level Cancel / Close / Back / backdrop dismiss lands
+ * (Joe, 2026-12-22: "redirect to home if u cancel instead of that black
+ * screen", "on all of them"). Sheets used to close to whatever scrolled
+ * screen was underneath and the shell scroll never reset, so Cancel could
+ * land on a mostly-black scrolled page. One rule for every surface, Practice
+ * and mainnet: Home at the top, every overlay intent cleared. This moves no
+ * money and signs nothing — it only navigates. `homeResetSeq` re-asks the
+ * shell to scroll Home to the top even when Home was already the tab.
+ * Sub-step dismissals (token picker, chart details, Back inside a confirm)
+ * return to their parent flow instead; they never stranded anyone blank.
+ */
+export function cancelHomeState(homeResetSeq: number) {
+  return {
+    tab: "home" as Tab,
+    more: "root" as MoreRoute,
+    sheet: null,
+    browser: null,
+    xchainTarget: null,
+    xchainReturn: null,
+    xchainDirection: null,
+    practiceXchainTarget: null,
+    mainnetAction: null,
+    swapPrefill: null,
+    homeResetSeq,
+  };
 }
 
 export type Priority = "low" | "fast" | "protect";
@@ -248,7 +268,7 @@ type Ephemeral = {
   swapPrefill: SwapPrefill | null;
   /** Coin on another chain (TON, Ethereum, BNB Chain, Bitcoin, Base) picked in the Swap token picker or the Market: the mainnet wallet opens Swap to other chains on it. */
   xchainTarget: XchainDestination | null;
-  /** Screen that opened that panel, so Cancel/close does not strand the user on the Solana wallet. */
+  /** Screen that opened that panel. Recorded for the panel; Cancel/close lands Home regardless (cancelHomeState). */
   xchainReturn: XchainReturn | null;
   /** Direction that panel should open in, when the entry named one (GRAM Sell to SOL). Null = forward, as every older entry. The panel re-checks it against its coin and mode. */
   xchainDirection: XchainDirection | null;
@@ -258,6 +278,8 @@ type Ephemeral = {
   mainnetAction: "send" | "receive" | null;
   /** Simulated Practice claim phase; session only, reset with the demo. */
   practiceClaimPhase: PracticeClaimPhase;
+  /** Bumped by every cancelToHome so the shell scrolls Home to the top. Never persisted. */
+  homeResetSeq: number;
 };
 
 type Actions = {
@@ -265,6 +287,8 @@ type Actions = {
   setTab: (tab: Tab) => void;
   setMore: (more: MoreRoute) => void;
   setSheet: (sheet: Sheet) => void;
+  /** Cancel / Close / Back from any flow: land on Home at the top (cancelHomeState). */
+  cancelToHome: () => void;
   setToast: (toast: string | null) => void;
   createWallet: (mode: WalletMode, phrase: string[] | null, name?: string, backedUp?: boolean) => Promise<void>;
   /** Mark the live wallet's recovery phrase as backed up (after the 3-word check). */
@@ -489,6 +513,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       practiceXchainTarget: null,
       mainnetAction: null,
       practiceClaimPhase: "ready",
+      homeResetSeq: 0,
 
       setHydrated: (hydrated) => set({ hydrated }),
       claimDaily: () => {
@@ -510,6 +535,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       setTab: (tab) => set({ tab, more: tab === "more" ? get().more : "root" }),
       setMore: (more) => set({ more, tab: "more" }),
       setSheet: (sheet) => set({ sheet }),
+      cancelToHome: () => set((state) => cancelHomeState(state.homeResetSeq + 1)),
       setToast: (toast) => set((state) => toastInstance(state.toastSeq, toast)),
 
       markBackedUp: () => {
@@ -749,6 +775,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           revenue: { ...EMPTY_REVENUE },
           rewards: { ...EMPTY_REWARDS },
           practiceClaimPhase: "ready",
+      homeResetSeq: 0,
           sheet: null,
           browser: null,
           swapPrefill: null,
@@ -787,7 +814,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         });
       },
 
-      closeBrowser: () => set({ browser: null, sheet: null }),
+      closeBrowser: () => set((state) => cancelHomeState(state.homeResetSeq + 1)),
       goLive: (bridge) => {
         const browser = get().browser;
         if (!browser) return;
@@ -1031,7 +1058,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         });
       },
 
-      reject: () => set({ sheet: null, toast: "Rejected" }),
+      reject: () => set((state) => ({ ...cancelHomeState(state.homeResetSeq + 1), toast: "Rejected" })),
 
       setPro: (pro) => set({ pro, priority: pro ? "protect" : get().priority === "protect" ? "fast" : get().priority }),
       setPriority: (priority) => set({ priority }),

@@ -337,10 +337,9 @@ export function TelegramMarketView({ coinLinkId = null, onCoinLinkConsumed }: { 
 
 /** Solana prices, secondary: only opened from Tools for Solana, never a tab or a Home banner. */
 export function TelegramSolanaMarketPage() {
-  const setMore = useVela((s) => s.setMore);
   return (
     <div>
-      <PageBar title="Solana Market" onBack={() => setMore("assets")} />
+      <PageBar title="Solana Market" />
       <TelegramMarket network="sol" embedded />
     </div>
   );
@@ -354,6 +353,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const openSwap = useVela((s) => s.openSwap);
+  const cancelToHome = useVela((s) => s.cancelToHome);
   const openXchain = useVela((s) => s.openXchain);
   const net = useWalletNetwork();
   // Proven balances for this same unlocked wallet: a complete snapshot
@@ -574,8 +574,8 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
       ) : null}
 
       {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
-        ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={proven?.gramBalance ?? null} usdtUnits={proven?.holdings.usdt ?? null} returnTo="market" onTradeDone={forgetMarketBalances} />
-        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetMarketBalances} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
+        ? <GramSheet coin={readOnly} onClose={() => { setReadOnly(null); cancelToHome(); }} gramBalance={proven?.gramBalance ?? null} usdtUnits={proven?.holdings.usdt ?? null} returnTo="market" onTradeDone={forgetMarketBalances} />
+        : <JettonSheet coin={readOnly} onClose={() => { setReadOnly(null); cancelToHome(); }} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetMarketBalances} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
     </div>
   );
 }
@@ -606,6 +606,9 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
   const entry = tradableJetton(tradeId);
   const marketEntry = marketJetton(marketId);
   const [direction, setDirection] = useState<DedustDirection | null>(null);
+  /** Quoting/signing/submitting inside the trade panel: the sheet must not close. */
+  const [tradeBusy, setTradeBusy] = useState(false);
+  const close = () => { if (tradeBusy) return; onClose(); };
   const [linkCopied, setLinkCopied] = useState<"copied" | "failed" | null>(null);
   const sendUsdt = tradeId === "usdt" ? onSendUsdt : undefined;
   const change = coin.change24hPct;
@@ -619,7 +622,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
     </div>
   );
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={coin.symbol} onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={coin.symbol} onClick={close}>
       <div
         className="max-h-[96dvh] w-full overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-3"
         onClick={(event) => event.stopPropagation()}
@@ -627,7 +630,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#e0b86a]/50" aria-hidden />
         <div className="flex items-center gap-3">
-          <button type="button" aria-label={direction ? "Back to coin" : "Close"} onClick={() => direction ? setDirection(null) : onClose()} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
+          <button type="button" aria-label={direction ? "Back to coin" : "Close"} onClick={() => { if (tradeBusy) return; if (direction) setDirection(null); else onClose(); }} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
             <X className="size-5" aria-hidden />
           </button>
           <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
@@ -639,7 +642,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
         {direction && tradeId ? (
           <div className="pb-[max(1.25rem,env(safe-area-inset-bottom))]">
             <Suspense fallback={<p className="mt-4 text-sm text-muted">Loading your wallet…</p>}>
-              <PinnedCoinTrade tradeId={tradeId} direction={direction} gramBalance={gramBalance} holdingUnits={holdings?.[tradeId]} onDone={onTradeDone} onClose={onClose} />
+              <PinnedCoinTrade tradeId={tradeId} direction={direction} gramBalance={gramBalance} holdingUnits={holdings?.[tradeId]} onDone={onTradeDone} onClose={close} onBusyChange={setTradeBusy} />
             </Suspense>
           </div>
         ) : (
@@ -725,9 +728,12 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
   onTradeDone?: () => void;
 }) {
   const change = coin.change24hPct;
+  /** Trading/staking inside the actions: the sheet must not close mid-trade. */
+  const [tradeBusy, setTradeBusy] = useState(false);
+  const close = () => { if (tradeBusy) return; onClose(); };
   const provenGram = typeof gramBalance === "string" && /^\d{1,12}(\.\d{1,9})?$/.test(gramBalance) ? gramBalance : null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="GRAM" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="GRAM" onClick={close}>
       <div
         className="max-h-[96dvh] w-full overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-3"
         onClick={(event) => event.stopPropagation()}
@@ -735,7 +741,7 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#e0b86a]/50" aria-hidden />
         <div className="flex items-center gap-3">
-          <button type="button" aria-label="Close" onClick={onClose} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
+          <button type="button" aria-label="Close" onClick={close} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
             <X className="size-5" aria-hidden />
           </button>
           <CoinMark symbol="GRAM" src={telegramCoinLogo(coin)} />
@@ -767,7 +773,7 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
           GRAM is Toncoin under its new name — same coin, same TON address. The price above is the market feed&apos;s native GRAM price; the chart and 24h are GRAM in the pinned DeDust GRAM/USDT pool SolPortal trades, so a quote can differ. A balance already proved shows here; anything else stays unknown, never guessed.
         </p>
         <Suspense fallback={<p className="mt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm text-muted">Checking your wallet…</p>}>
-          <TonGramActions gramBalance={provenGram} usdtUnits={usdtUnits} returnTo={returnTo} onDone={onTradeDone} onClose={onClose} />
+          <TonGramActions gramBalance={provenGram} usdtUnits={usdtUnits} returnTo={returnTo} onDone={onTradeDone} onClose={close} onBusyChange={setTradeBusy} />
         </Suspense>
       </div>
     </div>
@@ -820,6 +826,7 @@ export function TonHomeMarket({
   const [near, setNear] = useState(false);
   const section = useRef<HTMLElement>(null);
   const setTabNav = useVela((s) => s.setTab);
+  const cancelToHome = useVela((s) => s.cancelToHome);
   const setMore = useVela((s) => s.setMore);
   const { feed, loading } = useTelegramMarketFeed("ton", "trending", attempt, near);
   const solVisible = showSolHomeRow({ query, unlocked, solAddress });
@@ -996,8 +1003,8 @@ export function TonHomeMarket({
         </button>
       ) : null}
       {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
-        ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={gramBalance} usdtUnits={usdtUnits ?? holdings?.usdt ?? null} returnTo="ton-home" onTradeDone={onTradeDone} />
-        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={holdings} onSendUsdt={onSendUsdt} gramBalance={gramBalance} onTradeDone={onTradeDone} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
+        ? <GramSheet coin={readOnly} onClose={() => { setReadOnly(null); cancelToHome(); }} gramBalance={gramBalance} usdtUnits={usdtUnits ?? holdings?.usdt ?? null} returnTo="ton-home" onTradeDone={onTradeDone} />
+        : <JettonSheet coin={readOnly} onClose={() => { setReadOnly(null); cancelToHome(); }} holdings={holdings} onSendUsdt={onSendUsdt} gramBalance={gramBalance} onTradeDone={onTradeDone} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
     </section>
   );
 }

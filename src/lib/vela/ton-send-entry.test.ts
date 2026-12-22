@@ -48,7 +48,7 @@ describe("TON Send entries open TonSendScreen on the right coin", () => {
     assert.match(h, /import \{ TonSendScreen \} from "@\/components\/vela\/ton-send-screen";/);
     assert.match(h, /<TonPrimaryButton onClick=\{\(\) => setSendOpen\(TON_SEND_FROM_HOME\)\} data-testid="ton-send-entry">/);
     assert.match(h, /onSendUsdt=\{usdtWallet === null \|\| \(usdtWallet && BigInt\(usdtWallet\.units\) > 0n\) \? \(\) => setSendOpen\(TON_SEND_FROM_MARKET_USDT\) : undefined\}/);
-    assert.match(h, /<TonSendScreen\s+\{\.\.\.tonSendScreenInput\(sendOpen, \{ from: ton, walletState: state, unlocked: net\.unlocked, gramBalance: bal, usdtWallet \}\)\}\s+onDone=\{refreshHome\}\s+onClose=\{\(\) => setSendOpen\(null\)\}/);
+    assert.match(h, /<TonSendScreen\s+\{\.\.\.tonSendScreenInput\(sendOpen, \{ from: ton, walletState: state, unlocked: net\.unlocked, gramBalance: bal, usdtWallet \}\)\}\s+onDone=\{refreshHome\}\s+onClose=\{\(\) => \{ setSendOpen\(null\); cancelToHome\(\); \}\}/);
     assert.equal(h.match(/<TonSendScreen\b/g)?.length, 1);
     assert.doesNotMatch(h, /Overlay label="Send (GRAM|USDT)"/);
     assert.equal(h.match(/setSendOpen\(/g)?.length, 3, "two entries + one close");
@@ -57,7 +57,7 @@ describe("TON Send entries open TonSendScreen on the right coin", () => {
   it("the Market tab's USDT coin sheet is not given a Send entry (GRAM actions own their gated Send)", () => {
     const m = market();
     assert.equal(m.match(/onSendUsdt=\{onSendUsdt\}/g)?.length, 1, "only TonHomeMarket forwards onSendUsdt");
-    assert.match(m, /<JettonSheet coin=\{readOnly\} onClose=\{\(\) => setReadOnly\(null\)\} holdings=\{proven\?\.holdings\} gramBalance/);
+    assert.match(m, /<JettonSheet coin=\{readOnly\} onClose=\{\(\) => \{ setReadOnly\(null\); cancelToHome\(\); \}\} holdings=\{proven\?\.holdings\} gramBalance/);
   });
 });
 
@@ -84,7 +84,7 @@ describe("old Send panels are gone and unreachable", () => {
   });
 });
 
-describe("cancel/back returns to where Send opened", () => {
+describe("cancel/back lands Home (Joe, 2026-12-22)", () => {
   it("Market: the coin sheet stays open beneath (Send USDT does not close it); Send draws above it", () => {
     const m = market();
     assert.match(m, /data-testid="ton-usdt-send-entry" onClick=\{sendUsdt\}/);
@@ -96,9 +96,9 @@ describe("cancel/back returns to where Send opened", () => {
     assert.match(m, /fixed inset-0 z-50 flex items-end bg-black\/60/);
   });
 
-  it("Home: closing only clears the Send state; Home's own state is untouched", () => {
+  it("Home: closing clears the Send state and lands Home at the top", () => {
     const h = home();
-    assert.match(h, /onClose=\{\(\) => setSendOpen\(null\)\}/);
+    assert.match(h, /onClose=\{\(\) => \{ setSendOpen\(null\); cancelToHome\(\); \}\}/);
     // The screen's first step and its result's Close call onClose; Back steps within the flow.
     const screen = src("../../components/vela/ton-send-screen.tsx");
     assert.match(screen, /<Frame title="Send" onBack=\{onClose\} backLabel="Close" backDisabled=\{!leave\}/);

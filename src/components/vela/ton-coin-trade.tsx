@@ -17,7 +17,7 @@ import { engravedGoldButton } from "@/components/vela/ui";
  * caps and quote checks are the existing ones, untouched. Derivation and
  * launch verification read no Toncenter.
  */
-export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, onDone, onClose, direction, gramPerspective }: {
+export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, onDone, onClose, direction, gramPerspective, onBusyChange }: {
   tradeId: TradableJettonId;
   gramBalance?: string | null;
   holdingUnits?: string;
@@ -26,6 +26,7 @@ export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, on
   direction?: DedustDirection;
   /** Native GRAM screen words; the panel itself refuses them for anything but pinned USDT DeDust. */
   gramPerspective?: boolean;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const net = useWalletNetwork();
   const multi = useMultichainAddresses(net.mainnetAddress ?? "");
@@ -37,7 +38,7 @@ export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, on
     void telegramLaunch().then((r) => live && setVerifiedLaunch(telegramSigningAllowed(r.state)), () => live && setVerifiedLaunch(false));
     return () => { live = false; };
   }, []);
-  const setTabNav = useVela((s) => s.setTab);
+  const cancelToHome = useVela((s) => s.cancelToHome);
   const state = tonWalletState(multi?.kind);
   const ton = multi?.kind === "ok" ? multi.addresses.ton : null;
   if (state === "loading" || verifiedLaunch === null) return <p className="mt-4 text-sm text-muted">Loading your wallet…</p>;
@@ -51,7 +52,7 @@ export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, on
               ? "This wallet has no TON address, so it can't trade. A phrase wallet can."
               : "Trading is inside Telegram only."}
         </p>
-        <button type="button" onClick={() => { onClose(); setTabNav("home"); }} className={`mt-3 h-12 w-full rounded-xl ${engravedGoldButton}`}>
+        <button type="button" onClick={() => { onClose(); cancelToHome(); }} className={`mt-3 h-12 w-full rounded-xl ${engravedGoldButton}`}>
           Go to Home
         </button>
       </div>
@@ -68,6 +69,7 @@ export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, on
       embedded
       initialDirection={direction}
       gramPerspective={gramPerspective}
+      onBusyChange={onBusyChange}
     />
   );
 }

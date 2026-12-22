@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { useVela } from "@/lib/vela/store";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ExternalLink, Flame, RefreshCw, X } from "lucide-react";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
@@ -36,6 +37,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   const [scanError, setScanError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [run, setRun] = useState<Run>({ kind: "idle" });
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const [error, setError] = useState<string | null>(null);
   const feeBps = mainnetFeesEnabled() ? incineratorFeeBps() : 0;
   const feeWallet = feeWalletAddress();
@@ -164,7 +166,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
         <ConfirmSheet
           run={run}
           feeBps={feeBps}
-          onClose={() => setRun({ kind: "idle" })}
+          onClose={() => { setRun({ kind: "idle" }); cancelToHome(); }}
           onSend={async (prepared) => {
             const progress = prepared.batches.map(() => ({}));
             setRun({ kind: "sending", prepared, progress });
@@ -189,6 +191,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
           onFinished={() => {
             setRun({ kind: "idle" });
             void scan();
+            cancelToHome();
           }}
         />
       ) : null}

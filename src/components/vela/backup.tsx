@@ -171,10 +171,10 @@ export function BackupFlow({ phrase, onDone, onCancel }: { phrase: string[]; onD
 }
 
 export function BackupSheet() {
-  const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const markBackedUp = useVela((state) => state.markBackedUp);
   const phrase = useVela((state) => state.wallet?.phrase ?? null);
-  const close = () => setSheet(null);
+  const close = () => cancelToHome();
   return (
     <Overlay label="Back up wallet" onClose={close}>
       {phrase ? (

@@ -112,13 +112,16 @@ function ArtTile({ src, icon: Icon, tone, size }: { src: string; icon: IconType;
 
 /** Sticky back bar shared by every More sub-page. */
 export function PageBar({ title, right, onBack, backDisabled = false }: { title: string; right?: ReactNode; onBack?: () => void; backDisabled?: boolean }) {
-  const setMore = useVela((state) => state.setMore);
+  // Back lands Home at the top, like every flow Cancel (Joe, 2026-12-22);
+  // a page passes onBack only for a sub-step back inside its own flow, and
+  // backDisabled while signing/submitting so Back can never fake-cancel.
+  const cancelToHome = useVela((state) => state.cancelToHome);
   return (
     <div className="sticky top-0 z-20 grid h-14 grid-cols-[3rem_1fr_3rem] items-center border-b border-line/60 bg-bg/85 px-2 backdrop-blur-md">
       <button
         type="button"
         aria-label="Back"
-        onClick={onBack ?? (() => setMore("root"))}
+        onClick={onBack ?? cancelToHome}
         disabled={backDisabled}
         className="grid size-11 place-items-center rounded-full text-fg/90 active:bg-surface-2 disabled:opacity-40"
       >

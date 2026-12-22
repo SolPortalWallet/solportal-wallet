@@ -377,7 +377,7 @@ export default function TonClaimGramPage() {
 
   return (
     <>
-      <PageBar title={step === "review" ? "Review" : "Claim GRAM"}
+      <PageBar title={step === "review" ? "Review" : "Claim GRAM"} backDisabled={busy}
         right={<span className="font-mono text-[10px] tracking-widest whitespace-nowrap text-muted uppercase">Beta</span>} />
       <div className="px-4 pb-10" data-testid="tg-claim-gram-page">
         {step === "send" ? (

@@ -55,7 +55,7 @@ describe("toast lifecycle", () => {
     assert.match(board, /onClick=\{\(\) => chooseQuery\(""\)\}/, "search clear clears");
     const view = read("../../components/vela/market-view.tsx");
     assert.match(view, /if \(token\) \{ setToast\(null\); setDoor\(token\); \}/, "sheet open clears");
-    assert.match(view, /onClose=\{\(\) => \{ setToast\(null\); setDoor\(null\); \}\}/, "sheet close clears");
+    assert.match(view, /onClose=\{\(\) => \{ setToast\(null\); setDoor\(null\); cancelToHome\(\); \}\}/, "sheet close clears and lands Home");
     assert.match(view, /onBuy=\{\(\) => \{\s*setToast\(null\);/, "Buy clears");
     assert.match(view, /onSell=\{\(\) => \{\s*setToast\(null\);/, "Sell clears");
   });

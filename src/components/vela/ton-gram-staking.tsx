@@ -18,7 +18,7 @@ import { tonSendLocks } from "@/lib/vela/ton-send-lock";
 
 const GOLD = "border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(224,184,106,0.12),rgba(224,184,106,0.03)_55%,rgba(0,0,0,0.35))] shadow-[inset_0_1px_0_rgba(240,205,132,0.25)]";
 
-export function TonGramStaking({ from, onDone }: { from: string; onDone?: () => void }) {
+export function TonGramStaking({ from, onDone, onBusyChange }: { from: string; onDone?: () => void; /** True while reading/signing/submitting: the sheet must not close. */ onBusyChange?: (busy: boolean) => void }) {
   const [read, setRead] = useState<GramStakingRead | null | undefined>(undefined);
   const [side, setSide] = useState<StakingSide>("stake");
   const [amount, setAmount] = useState("");
@@ -30,6 +30,10 @@ export function TonGramStaking({ from, onDone }: { from: string; onDone?: () => 
   const [pending, setPending] = useState(() => unstakePending.read(from));
   const gate = useRef(false);
 
+  useEffect(() => {
+    onBusyChange?.(busy !== null);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
   const load = useCallback(async () => { setRead(await fetchStakingRead(from)); }, [from]);
   useEffect(() => { void load(); }, [load]);
 

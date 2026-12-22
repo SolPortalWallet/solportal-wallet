@@ -51,7 +51,7 @@ function RouteButton({ testid, title, body, onClick }: { testid: string; title: 
   );
 }
 
-export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDone, onClose }: {
+export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDone, onClose, onBusyChange }: {
   /** Home-proven GRAM only; unknown stays null, never 0. */
   gramBalance?: string | null;
   /** Proven USDT units when known; unknown stays null. */
@@ -59,6 +59,8 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
   returnTo: Extract<XchainReturn, "market" | "ton-home">;
   onDone?: () => void;
   onClose: () => void;
+  /** True while a USDT trade or staking is quoting/signing/submitting: the sheet must not close. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const net = useWalletNetwork();
   const multi = useMultichainAddresses(net.mainnetAddress ?? "");
@@ -68,9 +70,15 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
   const [sending, setSending] = useState(false);
   const [receiving, setReceiving] = useState(false);
   const [staking, setStaking] = useState(false);
+  const [tradeBusy, setTradeBusy] = useState(false);
+  const [stakingBusy, setStakingBusy] = useState(false);
+  useEffect(() => {
+    onBusyChange?.(tradeBusy || stakingBusy);
+    return () => onBusyChange?.(false);
+  }, [tradeBusy, stakingBusy, onBusyChange]);
   const routes = useRef<HTMLDivElement>(null);
   const openXchain = useVela((s) => s.openXchain);
-  const setTabNav = useVela((s) => s.setTab);
+  const cancelToHome = useVela((s) => s.cancelToHome);
 
   useEffect(() => {
     let live = true;
@@ -103,7 +111,7 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
         </p>
         <button
           type="button"
-          onClick={() => { onClose(); setTabNav("home"); }}
+          onClick={() => { onClose(); cancelToHome(); }}
           className={`mt-3 h-12 w-full rounded-xl ${engravedGoldButton}`}
         >
           Go to Home
@@ -115,7 +123,7 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
   if (usdtDirection) {
     return (
       <div className="pb-[max(1.25rem,env(safe-area-inset-bottom))]" data-testid="ton-gram-usdt-trade">
-        <button type="button" data-testid="ton-gram-trade-back" onClick={() => setUsdtDirection(null)} className="mt-3 min-h-11 px-1 text-sm font-black text-[#e0b86a]">
+        <button type="button" data-testid="ton-gram-trade-back" onClick={() => { if (!tradeBusy) setUsdtDirection(null); }} className="mt-3 min-h-11 px-1 text-sm font-black text-[#e0b86a]">
           ← GRAM routes
         </button>
         <PinnedCoinTrade
@@ -126,6 +134,7 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
           holdingUnits={usdtUnits && /^\d{1,40}$/.test(usdtUnits) && BigInt(usdtUnits) > 0n ? usdtUnits : undefined}
           onDone={onDone}
           onClose={onClose}
+          onBusyChange={setTradeBusy}
         />
       </div>
     );
@@ -227,16 +236,16 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
             usdtWallet: usdtUnits ? { units: usdtUnits } : null,
           })}
           onDone={() => onDone?.()}
-          onClose={() => setSending(false)}
+          onClose={() => { setSending(false); cancelToHome(); }}
         />
       ) : null}
       {staking ? (
-        <Overlay label="Stake GRAM" surface="plain" onClose={() => setStaking(false)}>
-          <TonGramStaking from={ton} onDone={onDone} />
+        <Overlay label="Stake GRAM" surface="plain" onClose={() => { if (stakingBusy) return; setStaking(false); cancelToHome(); }}>
+          <TonGramStaking from={ton} onDone={onDone} onBusyChange={setStakingBusy} />
         </Overlay>
       ) : null}
       {receiving ? (
-        <Overlay label="Receive GRAM" surface="plain" onClose={() => setReceiving(false)}>
+        <Overlay label="Receive GRAM" surface="plain" onClose={() => { setReceiving(false); cancelToHome(); }}>
           <ReceivePanel solAddress={net.mainnetAddress ?? ""} onCopySol={() => {}} chains={["ton"]} initial="ton" />
         </Overlay>
       ) : null}

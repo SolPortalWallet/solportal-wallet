@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
-  incineratorBackRoute,
   isTelegramMode,
   isTonExplorerUrl,
   moreRouteAllowed,
@@ -238,7 +237,10 @@ describe("telegram mode visibility", () => {
     // save elsewhere in Telegram still lands on TON unavailable.
     assert.match(page, /setAddingPhrase\(false\);\s*setAdding\("key"\);/);
     assert.equal(page.match(/parseImportAs\(secretInput, importMode\)/g)?.length, 1, "one import implementation");
-    assert.equal(page.match(/if \(addReturnHome\) returnToTonHome\(\);/g)?.length, 3);
+    // Save still returns home only when asked from TON Home (one conditional
+    // left); Cancel always lands Home now (Joe, 2026-12-22, cancel-home.test.ts).
+    assert.equal(page.match(/if \(addReturnHome\) returnToTonHome\(\);/g)?.length, 1);
+    assert.equal(page.match(/returnToTonHome\(\);/g)?.length, 3);
     assert.match(page, /else landAfterActivation\(secret\.kind\);/);
     // The forced-phrase flow itself is not relaxed: phrase mode and mnemonic-only save.
     assert.match(page, /const importMode: ImportMode = tonFirstRun \? "phrase" : pickedImportMode;/);
@@ -274,7 +276,8 @@ describe("telegram mode visibility", () => {
     // Add from the sheet opens the add flow itself and returns home on save or cancel.
     assert.match(home, /requestTonHomeAddWallet\(\);/);
     assert.match(page, /takeTonHomeAddWalletRequest\(\)/);
-    assert.equal(page.match(/if \(addReturnHome\) returnToTonHome\(\);/g)?.length, 3);
+    assert.equal(page.match(/if \(addReturnHome\) returnToTonHome\(\);/g)?.length, 1);
+    assert.equal(page.match(/returnToTonHome\(\);/g)?.length, 3);
     // Web regression: its balance card still opens the Mainnet Wallet page.
     assert.match(web, /label: "Open Mainnet Wallet", onClick: \(\) => setMore\("mainnet"\)/);
   });
@@ -297,21 +300,18 @@ describe("telegram mode visibility", () => {
     assert.match(art, /^<svg[^>]*><image[^>]*href="data:image\/webp;base64,/);
   });
 
-  it("Incinerator back: Tools for Solana in Telegram, the Mainnet Wallet on web", () => {
+  it("Incinerator and Solana Market back land Home, never the Solana wallet screen", () => {
     // Phone bug 2026-12-13: back from Telegram cleanup landed on the full
-    // Solana wallet screen. The tools list is its Telegram home, and that
-    // list still offers the Solana wallet on purpose (private key too).
-    assert.equal(incineratorBackRoute(true), "assets");
-    assert.equal(incineratorBackRoute(false), "mainnet", "web unchanged");
-    assert.equal(moreRouteAllowed(incineratorBackRoute(true), true), true);
+    // Solana wallet screen. Joe, 2026-12-22: every flow Cancel/Back lands
+    // Home ("on all of them"), which keeps that bug fixed and the wallet one
+    // deliberate tap away. PageBar's default back is cancelToHome
+    // (cancel-home.test.ts pins it), so these pages pass no onBack at all.
     const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
     const page = more.slice(more.indexOf("function IncineratorPage()"), more.indexOf("function ActivityPage()"));
-    assert.match(page, /onBack=\{\(\) => setMore\(incineratorBackRoute\(telegram\)\)\}/);
+    assert.match(page, /<PageBar title="Incinerator" \/>/);
     assert.doesNotMatch(page, /setMore\("mainnet"\)/);
-    // Sibling check: Solana Market already returns to the same list, and
-    // Stake's shared shell defaults to More root, not the Solana wallet.
     const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
-    assert.match(market, /<PageBar title="Solana Market" onBack=\{\(\) => setMore\("assets"\)\} \/>/);
+    assert.match(market, /<PageBar title="Solana Market" \/>/);
   });
 
   it("isTelegramMode is false without a window (SSR / node)", () => {

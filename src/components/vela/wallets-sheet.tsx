@@ -64,6 +64,7 @@ export function WalletsSheet() {
   const wallet = useVela((state) => state.wallet);
   const liveHoldings = useVela((state) => state.holdings);
   const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const market = useMarket();
   const prices = useMemo(
     () => Object.fromEntries(Object.entries(market.tokens).map(([symbol, quote]) => [symbol, quote.priceUsd])),
@@ -88,7 +89,7 @@ export function WalletsSheet() {
   ].filter((group) => group.items.length > 0);
 
   return (
-    <Overlay label="My wallets" onClose={() => setSheet(null)}>
+    <Overlay label="My wallets" onClose={cancelToHome}>
       <h2 className="text-center text-lg font-semibold">My wallets</h2>
       <div className="mt-4 rounded-card border border-line bg-surface-2 p-4">
         <p className="font-mono text-xs tracking-widest text-muted uppercase">Net worth</p>
@@ -250,6 +251,7 @@ type AddStep = "menu" | "import" | "watch";
 
 export function AddWalletSheet() {
   const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const createWallet = useVela((state) => state.createWallet);
   const addWatchAccount = useVela((state) => state.addWatchAccount);
   const setToast = useVela((state) => state.setToast);
@@ -310,7 +312,7 @@ export function AddWalletSheet() {
   }
 
   return (
-    <Overlay label="Add wallet" onClose={() => setSheet(null)}>
+    <Overlay label="Add wallet" onClose={cancelToHome}>
       <h2 className="text-center text-lg font-semibold">Add wallet</h2>
 
       <label className="mt-4 block text-xs text-muted" htmlFor="wallet-name">

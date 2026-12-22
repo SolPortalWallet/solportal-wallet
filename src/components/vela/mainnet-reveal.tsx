@@ -96,7 +96,9 @@ export function BackupNowFlow({ address, onClose }: { address: string; onClose: 
   );
 }
 
-function RevealFlow({ what, onClose, onBackedUp }: { what: RevealWhat; onClose: () => void; onBackedUp?: () => void }) {
+function RevealFlow({ what, onClose: closeFlow, onBackedUp }: { what: RevealWhat; onClose: () => void; onBackedUp?: () => void }) {
+  const cancelToHome = useVela((state) => state.cancelToHome);
+  const onClose = useCallback(() => { closeFlow(); cancelToHome(); }, [closeFlow, cancelToHome]);
   const [stage, setStage] = useState<"warn" | "password">("warn");
   const [agreed, setAgreed] = useState(false);
   const [password, setPassword] = useState("");

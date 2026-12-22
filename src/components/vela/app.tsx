@@ -57,6 +57,9 @@ export function VelaApp() {
   const setWatchAddress = useVela((state) => state.setWatchAddress);
   const practiceXchainTarget = useVela((state) => state.practiceXchainTarget);
   const clearPracticeXchain = useVela((state) => state.clearPracticeXchain);
+  const cancelToHome = useVela((state) => state.cancelToHome);
+  const homeResetSeq = useVela((state) => state.homeResetSeq);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const practiceHoldings = useVela((state) => state.holdings);
   const telegram = useTelegramMode();
   // TON Connect needs a server-verified Telegram launch, not just a hash (mini-app.ts).
@@ -171,6 +174,14 @@ export function VelaApp() {
     return () => window.clearTimeout(timer);
   }, [setToast, toast, toastSeq]);
 
+  // Cancel lands Home at the top (store cancelHomeState): the shell scroll
+  // container keeps its offset across tab switches, and a deep offset over
+  // Home is the mostly-black screen Joe reported. Every cancel bumps the
+  // sequence, so this runs even when Home was already the tab.
+  useEffect(() => {
+    if (homeResetSeq > 0) scrollRef.current?.scrollTo({ top: 0 });
+  }, [homeResetSeq]);
+
   return (
     <div className="app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden">
       <Atmosphere />
@@ -183,7 +194,7 @@ export function VelaApp() {
             {PRACTICE_STRIP}
           </div>
         ) : null}
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           {blank ? (
             <div className="px-5 pt-5 pb-6" />
           ) : inApp ? (
@@ -201,8 +212,8 @@ export function VelaApp() {
             Same gate as the DEMO strip: web sandbox wallet, not watching.
             Gate loss hides it; nothing here can reach mainnet. */}
         {inApp && practiceXchainTarget && practiceGate ? (
-          <Overlay label="Swap to other chains (practice)" surface="plain" onClose={clearPracticeXchain}>
-            <PracticeXchainPanel key={practiceXchainTarget.id} simulatedSol={practiceHoldings.SOL ?? 0} initialTarget={practiceXchainTarget} onClose={clearPracticeXchain} />
+          <Overlay label="Swap to other chains (practice)" surface="plain" onClose={cancelToHome}>
+            <PracticeXchainPanel key={practiceXchainTarget.id} simulatedSol={practiceHoldings.SOL ?? 0} initialTarget={practiceXchainTarget} onClose={cancelToHome} />
           </Overlay>
         ) : null}
         <UpdateBar />
@@ -243,10 +254,10 @@ function WalletBody({ tab, telegram = false, swapFromAssets = false, coinLinkId 
 
 /** Telegram mode: the in-app Solana swap screen, opened from Assets (it isn't a bottom tab there). */
 function AssetsSwap() {
-  const setMore = useVela((state) => state.setMore);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   return (
     <div>
-      <PageBar title="Solana swap" onBack={() => setMore("assets")} />
+      <PageBar title="Solana swap" onBack={cancelToHome} />
       <SwapView />
     </div>
   );

@@ -41,9 +41,9 @@ export function PlaygroundPrompt({ title = "Playground only", detail, mainnet }:
 
 /** Fallback for a Playground sheet (Send / Receive) opened with no Playground wallet. */
 export function PlaygroundOnlySheet() {
-  const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   return (
-    <Overlay label="Playground only" onClose={() => setSheet(null)}>
+    <Overlay label="Playground only" onClose={cancelToHome}>
       <PlaygroundPrompt detail="Simulated send and receive need a Playground wallet. To send or receive real SOL, use your Mainnet Wallet." />
     </Overlay>
   );
