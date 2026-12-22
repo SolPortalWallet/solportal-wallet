@@ -236,16 +236,16 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
             usdtWallet: usdtUnits ? { units: usdtUnits } : null,
           })}
           onDone={() => onDone?.()}
-          onClose={() => { setSending(false); cancelToHome(); }}
+          onClose={() => { setSending(false); onClose(); cancelToHome(); }}
         />
       ) : null}
       {staking ? (
-        <Overlay label="Stake GRAM" surface="plain" onClose={() => { if (stakingBusy) return; setStaking(false); cancelToHome(); }}>
+        <Overlay label="Stake GRAM" surface="plain" onClose={() => { if (stakingBusy) return; setStaking(false); onClose(); cancelToHome(); }}>
           <TonGramStaking from={ton} onDone={onDone} onBusyChange={setStakingBusy} />
         </Overlay>
       ) : null}
       {receiving ? (
-        <Overlay label="Receive GRAM" surface="plain" onClose={() => { setReceiving(false); cancelToHome(); }}>
+        <Overlay label="Receive GRAM" surface="plain" onClose={() => { setReceiving(false); onClose(); cancelToHome(); }}>
           <ReceivePanel solAddress={net.mainnetAddress ?? ""} onCopySol={() => {}} chains={["ton"]} initial="ton" />
         </Overlay>
       ) : null}

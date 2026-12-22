@@ -413,6 +413,7 @@ export function TonConnectHost() {
   }
 
   function declineConnect() {
+    if (busy) return; // Connecting: a backdrop/Close must not decline a connect already persisting/posting.
     const p = pendingConnect;
     setPendingConnect(null);
     if (p) void postTonConnectMessage({ walletClientId: p.keyPair.clientId, secretKey: p.keyPair.secretKey, dAppId: p.dAppId, value: connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, 300, "Declined in SolPortal.") }).catch(() => {});
@@ -441,7 +442,7 @@ export function TonConnectHost() {
     const p = pendingConnect;
     const identity = tonConnectIdentity(p.manifest, p.manifestFinalUrl);
     return (
-      <Overlay label={`Connect ${p.manifest.name}`} surface="plain" onClose={declineConnect}>
+      <Overlay label={`Connect ${p.manifest.name}`} surface="plain" onClose={() => { if (!busy) declineConnect(); }}>
         <SectionLabel>TON Connect</SectionLabel>
         <AppIdentity manifest={p.manifest} manifestUrl={p.manifestUrl} manifestFinalUrl={p.manifestFinalUrl} />
         <Engraved className="mt-4">

@@ -170,6 +170,26 @@ describe("cancel wiring (source guards)", () => {
     assert.match(market, /setReadOnly\(null\); cancelToHome\(\);/);
   });
 
+  it("TON Connect backdrop/Close cannot decline while Connecting", () => {
+    const host = source("../../components/vela/ton-connect-host.tsx");
+    // Decline button is disabled={busy}; the overlay backdrop/Close must be
+    // guarded the same way, or a close during proof signing + session
+    // persist + connect post sends a decline and still ends connected.
+    assert.match(host, /<Overlay label=\{`Connect \$\{p\.manifest\.name\}`\} surface="plain" onClose=\{\(\) => \{ if \(!busy\) declineConnect\(\); \}\}>/);
+    assert.doesNotMatch(host, /onClose=\{declineConnect\}/);
+    assert.match(host, /function declineConnect\(\) \{\s*if \(busy\) return;/);
+  });
+
+  it("nested GRAM Send/Stake/Receive close also closes the local GRAM sheet", () => {
+    const actions = source("../../components/vela/ton-gram-actions.tsx");
+    // onClose is GramSheet's close (parent setReadOnly(null) + cancelToHome);
+    // cancelToHome alone left the local sheet up for a second close.
+    assert.match(actions, /onClose=\{\(\) => \{ setSending\(false\); onClose\(\); cancelToHome\(\); \}\}/);
+    assert.match(actions, /label="Stake GRAM" surface="plain" onClose=\{\(\) => \{ if \(stakingBusy\) return; setStaking\(false\); onClose\(\); cancelToHome\(\); \}\}/);
+    assert.match(actions, /label="Receive GRAM" surface="plain" onClose=\{\(\) => \{ setReceiving\(false\); onClose\(\); cancelToHome\(\); \}\}/);
+    assert.doesNotMatch(actions, /set(?:Sending|Staking|Receiving)\(false\); cancelToHome\(\);/);
+  });
+
   it("sheets close Home instead of to the scrolled page underneath", () => {
     const sheets = source("../../components/vela/sheets.tsx");
     for (const label of ["Receive", "Send", "Open link", "Connect", "Collectible"]) {
