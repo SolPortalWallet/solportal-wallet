@@ -184,11 +184,11 @@ test("no raw simulation JSON in create or sweep; disabled Create looks disabled"
   assert.match(page, /disabled=\{!review\.sim\.ok \|\| busy !== null\}/);
 });
 
-test("recipient no-wallet order: paste, create, then connect", () => {
+test("recipient no-wallet order: connect, create, then paste collapsed", () => {
   const paste = view.indexOf("Paste your Solana address");
   const create = view.indexOf("Create a SolPortal wallet");
-  const connect = view.indexOf('(["SolPortal", "Phantom", "Solflare"] as const).map');
-  assert.ok(paste > 0 && create > paste && connect > create, "paste first, create second, connect below");
+  const connect = view.indexOf('(["SolPortal", "Phantom", "Solflare"] as const)]');
+  assert.ok(connect > 0 && create > connect && paste > create, "connect first, create second, paste below");
   assert.match(view, /Wallet app not opening\? Copy your address and paste it here — no need to leave X\./);
 });
 
