@@ -271,7 +271,7 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     resetTokenCheckCache();
   });
 
-  it("genuine empty top pool tries the second confirmed once, never a third; blanks mint no Redis key", async () => {
+  it("genuine empty top pool tries the second confirmed once, never a third; blanks mint no candle key", async () => {
     const pools = [pool(A(1), { liquidityUsd: 90_000 }), pool(A(2), { liquidityUsd: 80_000 }), pool(A(3), { liquidityUsd: 70_000 })];
     const rows = pools.map((p) => gRow(p.address, BONK, SOL));
     const second = harness(serving(rows, (url) => (url.includes(A(1)) ? [] : realRows)), { loadCheck: async () => checkOf(pools) });
@@ -283,7 +283,7 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     const out = await loadSolanaCoinChart(BONK, "15m", empty.deps, IP);
     assert.deepEqual([out.unavailable, out.retryMs], ["no-candles", 0]);
     assert.equal(empty.calls.filter((u) => u.includes("/ohlcv/")).length, 2, "two pools, no cascade");
-    assert.deepEqual(sets, [], "no Redis key without real candles");
+    assert.deepEqual(sets.map((x) => x.key), [`solchart:sel:v1:${BONK}`], "proven selection only, no candle key without real candles");
     const before = empty.calls.length;
     await loadSolanaCoinChart(BONK, "15m", empty.deps, IP);
     assert.equal(empty.calls.length, before, "genuine empty remembered, upstream not re-asked");
@@ -367,8 +367,8 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     const h = harness(serving([gRow(A(1), BONK, SOL)]), { kv, loadCheck: async () => checkOf([pool(A(1))]) });
     await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
     assert.deepEqual(sets, [
+      { key: `solchart:sel:v1:${BONK}`, ttlMs: CHART_STALE_MAX_MS }, // proven at confirmation; hint lives to the 6h stale bound, reuse enforces 1h
       { key: `solchart:candle:v1:${BONK}:${A(1)}:base:15m`, ttlMs: CHART_CANDLE_RETENTION_MS },
-      { key: `solchart:sel:v1:${BONK}`, ttlMs: CHART_STALE_MAX_MS }, // hint lives to the 6h stale bound; reuse enforces 1h
     ]);
     clearSolanaCoinChartCache();
     const cold = harness(async () => { throw new Error("must not call"); }, { kv, loadCheck: async () => checkOf([pool(A(1))]) });
@@ -566,7 +566,8 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     assert.equal(ohlcvCalls(), 1, "refusal is not genuine empty: no second pool");
     await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
     assert.equal(ohlcvCalls(), 1, "remembered refusal spends nothing");
-    assert.deepEqual(sets, []);
+    // Proven selection persists at confirmation (2026-12-22); no candle key on a blank.
+    assert.deepEqual(sets.map((x) => x.key), [`solchart:sel:v1:${BONK}`]);
     await loadSolanaCoinChart(BONK, "1H", h.deps, IP);
     assert.equal(ohlcvCalls(), 2, "another timeframe is another identity");
     pools = [pool(A(1), { liquidityUsd: 90_000 })];

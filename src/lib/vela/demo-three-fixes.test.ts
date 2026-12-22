@@ -169,11 +169,11 @@ describe("fix 3: Market tap opens the coin sheet for viewing", () => {
 describe("fix 2: coin chart busy", () => {
   beforeEach(() => { clearSolanaCoinChartCache(); clearSolSparkCache(); });
 
-  it("client retry caps at 3 with backoff respecting the server wait", () => {
+  it("client retry keeps pacing while open with backoff respecting the server wait", () => {
     assert.equal(solanaChartRetryDelay(5_000, 0), 5_000);
     assert.ok(solanaChartRetryDelay(1_000, 1)! >= 2_000, "backoff grows");
     assert.ok(solanaChartRetryDelay(1_000, 2)! >= 4_000);
-    assert.equal(solanaChartRetryDelay(1_000, 3), null, "cap 3 retries");
+    assert.ok(solanaChartRetryDelay(56_865, 3)! >= 56_865, "no 3-retry give-up while open");
     assert.equal(solanaChartRetryDelay(0, 0), null, "definitive answer never retried");
     assert.equal(solanaChartRetryDelay(10 * 60_000, 0), 5 * 60_000, "server wait respected, bounded");
   });

@@ -51,6 +51,8 @@ export type SolanaCoinSheetToken = { symbol: string; name: string; mint: string 
 export type SolanaCoinSheetChart = {
   status: "loading" | "busy" | "ready" | "unavailable";
   answer: SolanaCoinChartAnswer | null;
+  /** Seconds until the next automatic ask while busy; null when not waiting. */
+  retryInSec?: number | null;
 };
 export type SolanaCoinSheetPrice = { priceUsd: number | null; change24hPct: number | null };
 
@@ -121,8 +123,25 @@ export function SolanaCoinSheet({
     }
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let tick: ReturnType<typeof setInterval> | undefined;
+    // Last real (labelled-stale) chart this sheet drew: a later busy
+    // blank never replaces real candles with an empty box.
+    let lastStale: SolanaCoinChartAnswer | null = null;
     const ctrl = new AbortController();
     setChart({ key, status: "loading", answer: null });
+    const schedule = (delay: number, retries: number) => {
+      const deadline = Date.now() + delay;
+      const paint = () =>
+        setChart((prev) =>
+          prev.key === key ? { ...prev, retryInSec: Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) } : prev,
+        );
+      paint();
+      tick = setInterval(paint, 1_000);
+      timer = setTimeout(() => {
+        if (tick) clearInterval(tick);
+        if (live) load(retries + 1);
+      }, delay);
+    };
     const load = (retries: number) => {
       void fetch(`/api/solana-coin-chart?mint=${encodeURIComponent(token.mint)}&tf=${tf}`, { signal: ctrl.signal })
         .then((r) => r.json().catch(() => null))
@@ -134,18 +153,28 @@ export function SolanaCoinSheet({
           const answer = parseSolanaCoinChart(body, token.mint, tf);
           if (answer?.candles.length) {
             if (!answer.stale) proved.current.set(key, answer);
-            setChart({ key, status: "ready", answer });
+            else lastStale = answer;
+            setChart({ key, status: "ready", answer, retryInSec: null });
+            // A labelled-delayed chart keeps chasing live while open.
+            const delay = answer.stale ? solanaChartRetryDelay(answer.retryMs, retries) : null;
+            if (delay !== null) schedule(delay, retries);
             return;
           }
           const delay = solanaChartRetryDelay(answer ? answer.retryMs : 5_000, retries);
           if (delay === null) {
-            setChart({ key, status: "unavailable", answer });
+            // Definitive fresh answer wins: a labelled-stale chart never
+            // outlives a fresh no-credited-pool / no-candles refusal.
+            lastStale = null;
+            setChart({ key, status: "unavailable", answer, retryInSec: null });
             return;
           }
-          setChart({ key, status: "busy", answer });
-          timer = setTimeout(() => {
-            if (live) load(retries + 1);
-          }, delay);
+          if (lastStale?.asOf && Date.now() - lastStale.asOf > 6 * 60 * 60_000) lastStale = null; // stale bound holds on the client too
+          setChart(
+            lastStale
+              ? { key, status: "ready", answer: lastStale, retryInSec: Math.ceil(delay / 1000) }
+              : { key, status: "busy", answer, retryInSec: Math.ceil(delay / 1000) },
+          );
+          schedule(delay, retries);
         });
     };
     load(0);
@@ -153,6 +182,7 @@ export function SolanaCoinSheet({
       live = false;
       ctrl.abort();
       if (timer) clearTimeout(timer);
+      if (tick) clearInterval(tick);
     };
   }, [token.mint, tf, key, attempt]);
 
@@ -448,7 +478,9 @@ function SolanaCoinChartPanel({
           ? "No real candles for this timeframe right now."
           : "Chart unavailable for this coin right now."
       : chart.status === "busy"
-        ? "Chart busy — retrying…"
+        ? chart.retryInSec
+          ? `Chart busy — retrying in ${chart.retryInSec}s…`
+          : "Chart busy — retrying…"
         : "Loading chart…";
   return (
     <div
@@ -523,7 +555,7 @@ function SolanaCoinChartPanel({
         <div className="grid h-[230px] place-items-center text-center" data-testid="solana-coin-chart-empty">
           <div className="px-4">
             <p className="text-sm text-pretty text-muted">{emptyText}</p>
-            {chart.status === "unavailable" ? (
+            {chart.status === "unavailable" || chart.status === "busy" ? (
               <button
                 type="button"
                 onClick={onRetry}
