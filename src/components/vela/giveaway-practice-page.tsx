@@ -4,7 +4,7 @@
  * separate from Claim Links (Joe 2026-12-22). Practice/demo only —
  * MoreView and the Playground-only route rule keep it off Mainnet and
  * out of Telegram. No real money, no sign, no send, no broadcast; real
- * prizes stay flag-off until written NJ counsel clearance.
+ * prizes stay flag-off.
  */
 import { PageBar } from "@/components/vela/more-ui";
 import { GiveawayPracticeSender } from "@/components/vela/giveaway-practice-sender";
@@ -65,7 +65,7 @@ export default function GiveawayPracticePage() {
           </p>
         </section>
         <p className="mt-4 text-center text-xs leading-relaxed text-[#cbb98f]">
-          Real prizes need written NJ counsel clearance first. This Practice page has no real prize.
+          This Practice page has no real prize.
         </p>
       </div>
     </div>

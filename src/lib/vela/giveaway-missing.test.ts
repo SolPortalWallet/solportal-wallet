@@ -4,7 +4,7 @@
  * 2026-12-22: screenshots showed no card; the sender was mounted only on
  * the operator-only /drop-test-seed route, which 404s in production).
  * Practice/demo only: mainnet and Telegram must never show or open it,
- * real prizes stay flag-off until written NJ counsel clearance.
+ * real prizes stay flag-off.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

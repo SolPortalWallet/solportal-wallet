@@ -3,7 +3,7 @@
  * Giveaway Links Practice sender preview, shared by the operator seed
  * page and the Practice More page. Preview only: nothing is sealed,
  * signed, sent, or broadcast here, and there is no fee. Real prizes
- * stay flag-off until written NJ counsel clearance. Redesign per
+ * stay flag-off. Redesign per
  * Joe-approved stills 2026-12-22: gold envelope emblem + flame
  * medallion, serif title, prize plaque ledger, entry track 1-50,
  * engraved gold #e0b86a.
@@ -143,13 +143,9 @@ export function GiveawayPracticeSender() {
       </button>
       {reviewed ? (
         <p role="status" aria-live="polite" style={{ color: GOLD, fontWeight: 800, lineHeight: 1.45, textAlign: "center" }}>
-          Practice only. No prize was sealed, signed, or sent. Real prizes need written NJ counsel clearance first.
+          Practice only. No prize was sealed, signed, or sent.
         </p>
-      ) : (
-        <p style={{ color: MUTED, lineHeight: 1.45, textAlign: "center", fontSize: 13, margin: "12px 0 0" }}>
-          Real prizes need written NJ counsel clearance first.
-        </p>
-      )}
+      ) : null}
     </section>
   );
 }

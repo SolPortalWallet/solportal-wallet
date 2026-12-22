@@ -6,8 +6,7 @@
  * engraved gold #e0b86a,
  * stamped gold buttons. Counts are data-driven from the snapshot —
  * illustrative still numbers never hardcode as real. No real prize,
- * no fee, nothing signed or sent; real prizes need written NJ
- * counsel clearance first.
+ * no fee, nothing signed or sent; real prizes stay flag-off.
  */
 import { useState, type ReactNode } from "react";
 import type { DropTestSnapshot } from "@/lib/vela/drop-test";
@@ -431,8 +430,6 @@ export function DropTestPageView({
         )}
 
         <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5, fontSize: 13, margin: "22px 0 0" }}>
-          Real prizes need written NJ counsel clearance first.
-          <br />
           Practice only — no real prize is being offered here.
         </p>
         <p style={{ color: GOLD, letterSpacing: 4, fontWeight: 800, textAlign: "center", fontSize: 11, margin: "14px 0 0" }}>

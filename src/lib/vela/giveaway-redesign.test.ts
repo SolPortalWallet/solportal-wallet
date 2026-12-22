@@ -50,7 +50,10 @@ describe("giveaway redesign (approved stills, Practice only)", () => {
     assert.match(entryPage, /Not this envelope/, "loser surface");
   });
 
-  it("honesty copy on every giveaway surface: Practice, no real prize, fee 0, NJ counsel footer", () => {
+  it("honesty copy on every giveaway surface: Practice, no real prize, fee 0, no NJ counsel copy", () => {
+    // Joe 2026-12-22: "Remove NJ counsel." Practice/no-real-prize/fee-0
+    // honesty and the flag-off gate stay; no legal-clearance copy and no
+    // claim that real prizes are cleared or live.
     for (const [name, src] of [
       ["sender", sender],
       ["practicePage", practicePage],
@@ -58,7 +61,13 @@ describe("giveaway redesign (approved stills, Practice only)", () => {
     ] as const) {
       assert.match(src, /Practice only|PRACTICE/, name);
       assert.match(src, /no real (money|prize)/i, name);
-      assert.match(src, /written NJ counsel clearance/, `${name} footer`);
+      assert.doesNotMatch(src, /counsel|new jersey|\bNJ\b/i, `${name} has no NJ counsel copy`);
+    }
+    for (const [name, src] of [
+      ["ogServer", ogServer],
+      ["route", route],
+    ] as const) {
+      assert.doesNotMatch(src, /counsel|new jersey|\bNJ\b/i, `${name} has no NJ counsel copy`);
     }
     assert.match(practicePage, /0\.001|fee is 0|fee: 0/);
     assert.match(entryPage, /SolPortal fee: 0|fee 0|no fee/i);
