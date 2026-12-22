@@ -1,8 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, FlaskConical, RefreshCw } from "lucide-react";
+import { ArrowDown, Check, FlaskConical, RefreshCw } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
-import { GhostButton, HScrollFade, PrimaryButton } from "@/components/vela/ui";
+import { GhostButton, HScrollFade, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import {
   DEFAULT_XCHAIN_TARGET,
   XCHAIN_CHAINS,
@@ -16,7 +16,7 @@ import {
   type XchainChainId,
   type XchainDestination,
 } from "@/lib/vela/xchain";
-import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, runPracticeSwap, simulatedPracticeEstimate, type PracticeEstimate, type PracticeResult, type PracticeXchainOutcome } from "@/lib/vela/xchain-practice";
+import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, practicePercentAmount, runPracticeSwap, simulatedPracticeEstimate, type PracticeEstimate, type PracticeResult, type PracticeXchainOutcome } from "@/lib/vela/xchain-practice";
 import { useVela } from "@/lib/vela/store";
 
 /**
@@ -194,31 +194,95 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
               );
             })}
           </div>
-          <p className="mt-2 text-xs text-muted">
-            Try a swap from practice SOL to {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}. The estimate is simulated on this device; nothing is sent and no order is made. When it finishes, the practice SOL leaves this Playground wallet and the practice {sym} shows on Practice Home. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
+          <p className="mt-2.5 text-xs leading-relaxed text-muted">
+            Swap practice SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to your practice address there. Simulated on this device — nothing is sent and no order is made; when it finishes, the practice {sym} shows on Practice Home. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
           </p>
-          <Field label="Amount (practice SOL)">
-            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />
-          </Field>
-          {amount && !check.ok ? <p className="mt-1.5 text-xs text-danger">{check.reason}</p> : null}
-          {simulatedSol !== null ? <p className="mt-1 text-xs text-muted">Practice SOL in this Playground wallet: {formatAmt(simulatedSol)}</p> : null}
 
-          <Field label={`Practice ${net.name} address (auto-filled, no real delivery)`}>
+          <div className="relative mt-3">
+            <div className="rounded-card border border-line bg-surface p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold tracking-wide text-muted uppercase">You pay</p>
+                <div className="flex gap-1.5">
+                  {[25, 50, 75, 100].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      aria-label={`Use ${pct}% of practice balance`}
+                      disabled={practicePercentAmount(simulatedSol, pct) === null}
+                      className="h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15 disabled:opacity-40"
+                      onClick={() => {
+                        const next = practicePercentAmount(simulatedSol, pct);
+                        if (next) setAmount(next);
+                      }}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-2 flex items-center gap-3">
+                <span className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                  <TokenMark small symbol="SOL" />
+                  <span className="text-base font-semibold">SOL</span>
+                </span>
+                <input
+                  inputMode="decimal"
+                  aria-label="You pay amount (practice SOL)"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                  placeholder="0"
+                  className="w-full min-w-0 scroll-mb-36 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none"
+                />
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
+                <span className="truncate">{simulatedSol !== null ? <>Balance {formatAmt(simulatedSol)} practice SOL</> : "Balance … practice SOL"}</span>
+                <span className="shrink-0 tabular-nums">{estimate ? `≈ ${formatUsd(estimate.estimatedOutUsd + estimate.feeUsd)}` : ""}</span>
+              </div>
+            </div>
+            <div aria-hidden className="absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent">
+              <ArrowDown className="size-4" />
+            </div>
+            <div className="h-2" />
+            <div className="rounded-card border border-line bg-surface p-4">
+              <p className="text-xs font-semibold tracking-wide text-muted uppercase">You receive</p>
+              <div className="mt-2 flex items-center gap-3">
+                <span className="inline-flex h-11 max-w-[60%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                  <span className="relative shrink-0">
+                    <TokenMark small symbol={sym} src={CHAIN_ICON[chain]} />
+                    <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-base leading-tight font-semibold">{sym}</span>
+                    <span className="block truncate text-[10px] leading-tight text-muted">on {net.name}</span>
+                  </span>
+                </span>
+                <output aria-label="You receive amount (simulated estimate)" className={`w-full min-w-0 truncate text-right text-2xl font-semibold tabular-nums ${estimate ? "" : "text-muted"}`}>
+                  {estimate ? (estimate.estimatedOut !== null ? formatAmt(estimate.estimatedOut) : `≈ ${formatUsd(estimate.estimatedOutUsd)}`) : "0"}
+                </output>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
+                <span className="truncate">Estimated, not guaranteed · simulated estimate, not a live quote</span>
+                <span className="shrink-0 tabular-nums">{estimate ? `≈ ${formatUsd(estimate.estimatedOutUsd)}` : ""}</span>
+              </div>
+            </div>
+          </div>
+          {amount && !check.ok ? <p className="mt-1.5 text-xs text-danger">{check.reason}</p> : null}
+
+          <div className="mt-3 flex items-center gap-2 px-1 text-xs">
+            <span className={`size-2 shrink-0 rounded-full ${estimate ? "bg-emerald-400" : "bg-muted"}`} />
+            <span className="text-muted">{estimate ? `Simulated estimate ready · fees ≈ ${formatUsd(estimate.feeUsd)}` : "Enter an amount"}</span>
+          </div>
+
+          <Field label={`Your practice ${net.name} address`}>
             <input value={recipient} onChange={(e) => { setRecipient(e.target.value); setRecipientTouched(true); }} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
           </Field>
           {recipientCheck && !recipientCheck.ok ? <p className="mt-1.5 text-xs text-danger">{recipientCheck.error}</p> : null}
+          {recipientIsPractice ? <p className="mt-1.5 text-xs text-emerald-300">This Playground wallet's practice {net.name} address — auto-filled, no real delivery.</p> : null}
 
-          <div className="mt-3 rounded-control bg-[#18181B] px-3 py-3 text-sm">
-            {!amt || !estimate ? (
-              <p className="text-xs text-muted">Enter an amount to see a simulated estimate.</p>
-            ) : (
-              <dl className="space-y-2">
-                <Row k="You'd get (simulated)" v={estimate.estimatedOut !== null ? `${formatAmt(estimate.estimatedOut)} ${sym}` : `≈ ${formatUsd(estimate.estimatedOutUsd)} of ${sym}`} strong gold />
-                <Row k="Simulated value" v={`≈ ${formatUsd(estimate.estimatedOutUsd)}`} />
-                <Row k="Simulated fees" v={`≈ ${formatUsd(estimate.feeUsd)}`} />
-              </dl>
-            )}
-            <p className="mt-2 text-xs text-muted">Simulated estimate for practice only — not a live quote.</p>
+          <div className="mt-3 flex gap-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200">
+            <span>
+              Only {net.name} network addresses work here. This is practice: no real {sym} is delivered, and editing the address means the practice {sym} is not credited on Practice Home.
+            </span>
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-2">

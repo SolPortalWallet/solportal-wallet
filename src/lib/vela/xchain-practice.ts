@@ -58,6 +58,21 @@ export function checkPracticeAmount(input: string, simulatedSol: number | null):
 }
 
 /**
+ * Amount for a Practice percent chip (25/50/75/100), mirroring the mainnet
+ * sheet's chips but bounded by the practice balance only — never a mainnet
+ * balance, never the 1 SOL beta cap. Floored to 9 decimals so a chip can
+ * never exceed the balance; unknown/empty balance fails closed (null).
+ */
+export function practicePercentAmount(simulatedSol: number | null, pct: number): string | null {
+  if (simulatedSol === null || !Number.isFinite(simulatedSol) || simulatedSol <= 0) return null;
+  if (![25, 50, 75, 100].includes(pct)) return null;
+  let units = Math.floor(((simulatedSol * pct) / 100 + 1e-12) * 1e9);
+  while (units > 0 && units / 1e9 > simulatedSol) units -= 1;
+  if (units <= 0) return null;
+  return parsePracticeAmount((units / 1e9).toFixed(9));
+}
+
+/**
  * Clearly fake practice recipient per chain kind, auto-filled so the demo
  * never asks for a real address. Deliberately not a usable address (the EVM
  * one is not hex, the others carry the word PRACTICE), so real funds can
