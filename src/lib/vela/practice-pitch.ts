@@ -6,25 +6,25 @@
  * money actions are simulated on this device only. The practice claim flow
  * here has no signer, no server call and no secret — its link carries no
  * fragment and nothing bearer-shaped, so copying it on camera leaks nothing.
- * Mainnet caps/fees/signer/claim/buy are untouched by anything in this file;
- * the numbers below only mirror them for honest demo copy.
+ * Mainnet caps/fees/signer/claim/buy are untouched by anything in this file.
+ * Practice itself has no caps (Joe 2026-12-22): fake funds are bounded only
+ * by the practice balance. The fee numbers below mirror mainnet for honest
+ * demo copy, and the claim honesty line still states the real mainnet cap.
  */
 
 /** Sticky strip shown on every Practice screen so every recorded frame says so. */
 export const PRACTICE_STRIP = "DEMO · PRACTICE — practice funds, no real money";
 
-/** Mirrors of the mainnet beta numbers, for demo copy only (enforced on mainnet elsewhere). */
+/** Fixed demo claim amount; fee mirrors for demo copy only (enforced on mainnet elsewhere). */
 export const PRACTICE_CLAIM_SOL = 0.1;
-export const PRACTICE_CLAIM_CAP_SOL = 0.5;
 export const PRACTICE_CLAIM_FEE_PCT = 0.5;
-export const PRACTICE_SWAP_CAP_SOL = 2;
 export const PRACTICE_SWAP_FEE_PCT = 0.85;
 
 export const PRACTICE_CLAIM_HONESTY =
   "Practice only — no real money moves. On mainnet, anyone with the link can claim it, links are capped at 0.5 SOL in beta with a 0.5% fee on top (the receiver gets the full amount), so send claim links by private DM only.";
 
 export const PRACTICE_SWAP_SUBTITLE =
-  "Practice swaps · up to 2 SOL · 0.85% fee simulated, not collected";
+  "Practice swaps · practice funds · 0.85% fee simulated, not collected";
 
 export const PRACTICE_BUY_COPY = {
   title: "Buy SOL — practice",
@@ -91,26 +91,6 @@ export function practiceClaimNext(
   if (phase === "sealed" && action === "claim") return "claimed";
   if (phase === "sealed" && action === "take-back") return "taken-back";
   return phase;
-}
-
-/**
- * Practice swap cap, mirroring the 2 SOL mainnet beta cap in simulation.
- * Value-based when both prices are known; a SOL input is capped by amount
- * alone. Unknown prices for a non-SOL input do not invent a block — the
- * subtitle still states the cap and nothing real can move.
- */
-export function practiceSwapOverCap(input: {
-  amountIn: number;
-  inputIsSol: boolean;
-  inputPriceUsd: number | null;
-  solPriceUsd: number | null;
-}): boolean {
-  if (!(input.amountIn > 0)) return false;
-  if (input.inputIsSol) return input.amountIn > PRACTICE_SWAP_CAP_SOL;
-  if (input.inputPriceUsd && input.inputPriceUsd > 0 && input.solPriceUsd && input.solPriceUsd > 0) {
-    return (input.amountIn * input.inputPriceUsd) / input.solPriceUsd > PRACTICE_SWAP_CAP_SOL;
-  }
-  return false;
 }
 
 /** Chart pill / credited sheet in Practice: web sandbox wallet only, never Telegram or watch. */

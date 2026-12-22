@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import {
   PRACTICE_BUY_COPY,
   PRACTICE_CLAIM_HONESTY,
+  PRACTICE_CLAIM_SOL,
   PRACTICE_ONBOARDING_CHIPS,
   PRACTICE_STRIP,
   PRACTICE_SWAP_SUBTITLE,
@@ -14,7 +15,6 @@ import {
   practiceClaimLink,
   practiceClaimNext,
   practiceCoinSheetBalances,
-  practiceSwapOverCap,
 } from "./practice-pitch.ts";
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
@@ -27,6 +27,7 @@ const app = read("../../components/vela/app.tsx");
 const store = read("./store.ts");
 const onboarding = read("../../components/vela/onboarding.tsx");
 const walletsSheet = read("../../components/vela/wallets-sheet.tsx");
+const pitch = read("./practice-pitch.ts");
 
 describe("Practice claim is simulated only", () => {
   it("link carries no fragment or secret", () => {
@@ -95,19 +96,26 @@ describe("Practice charts", () => {
   });
 });
 
-describe("Practice swap cap and copy", () => {
-  it("2 SOL simulation cap by amount and by value", () => {
-    assert.equal(practiceSwapOverCap({ amountIn: 2, inputIsSol: true, inputPriceUsd: 100, solPriceUsd: 100 }), false);
-    assert.equal(practiceSwapOverCap({ amountIn: 2.01, inputIsSol: true, inputPriceUsd: 100, solPriceUsd: 100 }), true);
-    assert.equal(practiceSwapOverCap({ amountIn: 201, inputIsSol: false, inputPriceUsd: 1, solPriceUsd: 100 }), true);
-    assert.equal(practiceSwapOverCap({ amountIn: 199, inputIsSol: false, inputPriceUsd: 1, solPriceUsd: 100 }), false);
-    assert.equal(practiceSwapOverCap({ amountIn: 999, inputIsSol: false, inputPriceUsd: null, solPriceUsd: null }), false);
+describe("Practice swap has no cap (Joe 2026-12-22); mainnet cap stays", () => {
+  it("subtitle states practice funds and simulated fee, no limit", () => {
+    assert.equal(PRACTICE_SWAP_SUBTITLE, "Practice swaps · practice funds · 0.85% fee simulated, not collected");
+    assert.match(swap, /PRACTICE_SWAP_SUBTITLE/);
   });
 
-  it("subtitle mirrors cap and simulated fee", () => {
-    assert.equal(PRACTICE_SWAP_SUBTITLE, "Practice swaps · up to 2 SOL · 0.85% fee simulated, not collected");
-    assert.match(swap, /PRACTICE_SWAP_SUBTITLE/);
-    assert.match(swap, /practiceOverCap/);
+  it("no practice cap symbols remain in the pitch rules or swap view", () => {
+    assert.doesNotMatch(pitch, /PRACTICE_SWAP_CAP_SOL|PRACTICE_CLAIM_CAP_SOL|practiceSwapOverCap/);
+    assert.doesNotMatch(swap, /practiceOverCap|practiceSwapOverCap|Over the practice limit/);
+  });
+
+  it("mainnet swap cap and balance bound stay wired (pill flip re-blocks)", () => {
+    assert.match(swap, /const overCapIn = onMainnet && solInputOverCap\(inTok\.mint, rawIn\)/);
+    assert.match(swap, /OVER_SWAP_CAP_MESSAGE/);
+    assert.match(swap, /up to \$\{MAINNET_SWAP_CAP_SOL\} SOL per swap/);
+    assert.match(swap, /const tooMuch = amountIn > balance/);
+  });
+
+  it("practice claim stays the fixed 0.1 SOL demo amount", () => {
+    assert.equal(PRACTICE_CLAIM_SOL, 0.1);
   });
 });
 
