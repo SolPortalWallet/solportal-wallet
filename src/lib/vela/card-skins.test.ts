@@ -40,7 +40,10 @@ describe("balance-card skin: the pick every balance card shares", () => {
     for (const skin of CARD_SKINS) {
       const file = fileURLToPath(new URL(`../../../public${skin.src}`, import.meta.url));
       assert.ok(existsSync(file), `${skin.src} exists in public/`);
-      const match = readFileSync(file, "utf8").match(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/);
+      const svg = readFileSync(file, "utf8");
+      // Wrapper stays inert even if navigated to directly: no script, no external refs.
+      assert.ok(!/<script|foreignObject|href="(?!data:image\/webp;base64,)/i.test(svg), `${skin.src} inert wrapper`);
+      const match = svg.match(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/);
       assert.ok(match, `${skin.src} embeds a WebP`);
       const bytes = Buffer.from(match[1]!, "base64");
       assert.equal(bytes.subarray(0, 4).toString("ascii"), "RIFF", skin.id);
