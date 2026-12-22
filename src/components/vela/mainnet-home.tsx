@@ -52,6 +52,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     return {
       chain: coin.chain,
       amount: otherChains.amounts[coin.chain],
+      evidencedHold: otherChains.evidenced[coin.chain],
       quote: quote ? { ...quote, icon: null } : null,
     };
   });
@@ -60,6 +61,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     loading: otherChains.loading,
     amounts: otherChains.amounts,
     quotedChains: otherInput.filter((c) => c.quote?.priceUsd != null).map((c) => c.chain),
+    evidenced: otherChains.evidenced,
   });
   const market = useMarket();
   const held = tokens.filter((t) => t.amountRaw !== "0");

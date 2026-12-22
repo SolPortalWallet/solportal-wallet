@@ -220,9 +220,9 @@ describe("Practice cross-chain credit (Practice Home)", () => {
     assert.ok(Math.abs((r.chainHoldings["eth.eth"]?.amount ?? 0) - 0.0198) < 1e-12);
     assert.equal(practiceChainUsd(r.chainHoldings), 59.4);
     const rows = practiceChainHomeRows(r.chainHoldings);
-    assert.deepEqual(rows.map((row) => row.targetId), ["eth.eth", "bsc.bnb", "base.eth", "btc.btc", "ton.gram"]);
+    assert.deepEqual(rows.map((row) => row.targetId), ["eth.eth"], "held-only: only the credited coin shows (Joe 2026-12-22)");
     assert.ok((rows[0]?.amount ?? 0) > 0, "ETH row credited");
-    assert.deepEqual(rows.slice(1).map((row) => row.amount), [0, 0, 0, 0], "other native rows are a true practice 0");
+    assert.deepEqual(practiceChainHomeRows({}), [], "fresh Practice wallet: no cross-chain rows");
   });
 
   it("credits every native destination; ton.ton lands on the one GRAM row", () => {

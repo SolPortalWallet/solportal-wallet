@@ -139,8 +139,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   });
   const rows = heldRows.filter((token) => matchesQuery(query, token));
   // Practice coins on other chains, credited by finished Practice cross-chain
-  // swaps. Practice-only state: mainnet Home reads real chain balances and
-  // never sees these rows; Practice never reads a real balance for them.
+  // swaps, held-only like mainnet (Joe 2026-12-22): no row until a credit lands.
+  // Practice-only state: mainnet Home reads real chain balances and never sees
+  // these rows; Practice never reads a real balance for them.
   const chainRows = practiceChainHomeRows(practiceChainHoldings).filter((row) =>
     matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.targetId }),
   );

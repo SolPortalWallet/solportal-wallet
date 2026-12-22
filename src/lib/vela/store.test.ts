@@ -370,3 +370,29 @@ describe("practice cross-chain credit", () => {
     assert.equal(useVela.getState().holdings.SOL, STARTER_HOLDINGS.SOL - 1);
   });
 });
+
+describe("Practice seed removal (PYUSD/JUP/JitoSOL, Joe 2026-12-22)", () => {
+  it("fresh and reset Practice wallets start with PYUSD/JUP/JitoSOL at 0", async () => {
+    await useVela.getState().createWallet("imported", PHRASE);
+    for (const symbol of ["PYUSD", "JUP", "JitoSOL"]) assert.equal(useVela.getState().holdings[symbol], 0, symbol);
+    useVela.setState({ holdings: { ...useVela.getState().holdings, PYUSD: 50, JUP: 60, JitoSOL: 1 } });
+    useVela.getState().restoreSandbox();
+    for (const symbol of ["PYUSD", "JUP", "JitoSOL"]) assert.equal(useVela.getState().holdings[symbol], 0, `reset ${symbol}`);
+  });
+
+  it("existing persisted Practice holdings are never silently deleted (seed vs bought is indistinguishable)", async () => {
+    memory.set(
+      "vela-sandbox-v1",
+      JSON.stringify({
+        state: { holdings: { SOL: 3, PYUSD: 320.44, JUP: 900, JitoSOL: 2.5 } },
+        version: 0,
+      }),
+    );
+    await useVela.persist.rehydrate();
+    const holdings = useVela.getState().holdings;
+    assert.equal(holdings.PYUSD, 320.44, "existing PYUSD kept until the user resets");
+    assert.equal(holdings.JUP, 900, "existing (possibly bought) JUP kept");
+    assert.equal(holdings.JitoSOL, 2.5, "existing (possibly staked) JitoSOL kept");
+    assert.equal(holdings.SOL, 3);
+  });
+});
