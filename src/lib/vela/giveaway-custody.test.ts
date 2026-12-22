@@ -25,11 +25,11 @@ const ENV = {
 };
 
 describe("giveaway custody core", () => {
-  it("exact 1% fee math, winner full", () => {
-    assert.equal(giveawayFeeLamports(1_000_000n), 10_000n, "0.001 SOL prize fee 0.00001 SOL");
-    assert.equal(giveawayFeeLamports(10_000_000n), 100_000n);
-    assert.equal(giveawayFeeLamports(100_000_000n), 1_000_000n);
-    assert.equal(giveawayFeeLamports(1_000_001n), 10_001n, "ceiling lamports");
+  it("no fee at any prize, winner full (Joe 2026-12-22)", () => {
+    assert.equal(giveawayFeeLamports(1_000_000n), 0n, "0.001 SOL prize, fee 0");
+    assert.equal(giveawayFeeLamports(10_000_000n), 0n);
+    assert.equal(giveawayFeeLamports(100_000_000n), 0n);
+    assert.equal(giveawayFeeLamports(1_000_001n), 0n, "no ceiling rounding leg");
   });
 
   it("seal decision caps: min, max SOL, max USD, aggregate, concurrent", () => {
@@ -51,7 +51,8 @@ describe("giveaway custody core", () => {
       { ok: false, reason: "too-many-drops" },
     );
     const ok = decideGiveawaySeal({ ...base, prizeLamports: 1_000_000n });
-    assert.equal(ok.ok && ok.senderTotalLamports, 1_010_000n);
+    assert.equal(ok.ok && ok.feeLamports, 0n);
+    assert.equal(ok.ok && ok.senderTotalLamports, 1_000_000n, "sender total is prize alone");
   });
 
   it("state machine and decrypt gate", () => {
@@ -65,9 +66,11 @@ describe("giveaway custody core", () => {
     }
   });
 
-  it("rules hash binds caps, fee, clocks, outcome; no charity in code", () => {
+  it("rules hash binds caps, no-fee, clocks, outcome; no charity in code", () => {
     const text = giveawayRulesText("rollover-next-envelope");
-    assert.match(text, /feeBps=100/);
+    assert.match(text, /feeBps=0/);
+    assert.match(text, /no-fee/);
+    assert.doesNotMatch(text, /feeOnTop/);
     assert.match(text, /minLamports=1000000/);
     assert.doesNotMatch(text, /charity/i);
     assert.notEqual(giveawayRulesHash("rollover-next-envelope"), giveawayRulesHash("counsel-approved-outcome"));

@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import type { FormEvent, RefObject } from "react";
+import { useState, type FormEvent, type RefObject } from "react";
+import { giveawaySenderSummary, parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
 
 export type DropTestSeedPhase = "idle" | "seeding" | "error" | "seeded";
 
@@ -33,6 +34,9 @@ export function DropTestSeedPageView({
   onReset: () => void;
 }) {
   const busy = phase === "seeding";
+  const [prizeText, setPrizeText] = useState("0.010");
+  const [reviewed, setReviewed] = useState(false);
+  const prizeLamports = parseGiveawayPrizeSol(prizeText);
   return (
     <main
       style={{
@@ -199,6 +203,56 @@ export function DropTestSeedPageView({
               }}
             >
               {message}
+            </p>
+          ) : null}
+        </section>
+
+        <section style={{ ...cardStyle, marginTop: 18 }} aria-label="Practice sender">
+          <p style={{ color: GOLD, letterSpacing: 2, fontWeight: 800, margin: "0 0 6px", fontSize: 12 }}>
+            SENDER · CREATE
+          </p>
+          <h2 style={{ fontSize: 32, lineHeight: 1.05, margin: "0 0 8px" }}>Seal a giveaway</h2>
+          <p style={{ ...bodyStyle, marginTop: 0 }}>
+            Practice sender preview. You fund the prize in the real design. Entry is free. Nothing is signed or sent here.
+          </p>
+          <label htmlFor="giveaway-practice-prize" style={{ display: "block", fontWeight: 800, marginBottom: 10 }}>
+            Prize amount (SOL)
+          </label>
+          <input
+            id="giveaway-practice-prize"
+            value={prizeText}
+            onChange={(event) => {
+              setPrizeText(event.target.value);
+              setReviewed(false);
+            }}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0.010"
+            style={fieldStyle}
+          />
+          {prizeLamports === null ? (
+            <p role="alert" style={{ color: "#ff9d8a", lineHeight: 1.45, margin: "0 0 14px" }}>
+              Enter 0.001 to 0.1 SOL.
+            </p>
+          ) : (
+            <ul style={{ margin: "0 0 14px", paddingLeft: 20, lineHeight: 1.6, color: MUTED }}>
+              {giveawaySenderSummary(prizeLamports).map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+          <p style={{ color: MUTED, lineHeight: 1.45 }}>Check every line before you sign.</p>
+          <button
+            type="button"
+            disabled={prizeLamports === null}
+            onClick={() => setReviewed(true)}
+            style={buttonStyle(prizeLamports === null)}
+          >
+            {reviewed ? "Practice review only — nothing sealed" : "Review seal"}
+          </button>
+          {reviewed ? (
+            <p role="status" aria-live="polite" style={{ color: GOLD, fontWeight: 800, lineHeight: 1.45 }}>
+              Practice only. No prize was sealed, signed, or sent. Real prizes need written NJ counsel clearance first.
             </p>
           ) : null}
         </section>
