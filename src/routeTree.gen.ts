@@ -56,6 +56,7 @@ import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiStonfiQuoteRouteImport } from './routes/api/stonfi-quote'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
 import { Route as ApiSurvivalRadarRouteImport } from './routes/api/survival-radar'
+import { Route as ApiSurvivalRadarOgRouteImport } from './routes/api/survival-radar_.og'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTelegramAuthRouteImport } from './routes/api/telegram-auth'
 import { Route as ApiTelegramStatsRouteImport } from './routes/api/telegram-stats'
@@ -337,6 +338,11 @@ const ApiSupportRoute = ApiSupportRouteImport.update({
 const ApiSurvivalRadarRoute = ApiSurvivalRadarRouteImport.update({
   id: '/api/survival-radar',
   path: '/api/survival-radar',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSurvivalRadarOgRoute = ApiSurvivalRadarOgRouteImport.update({
+  id: '/api/survival-radar_/og',
+  path: '/api/survival-radar/og',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSwapBuildRoute = ApiSwapBuildRouteImport.update({
@@ -625,6 +631,7 @@ export interface FileRoutesByFullPath {
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
+  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -721,6 +728,7 @@ export interface FileRoutesByTo {
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
+  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -818,6 +826,7 @@ export interface FileRoutesById {
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
+  '/api/survival-radar_/og': typeof ApiSurvivalRadarOgRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -916,6 +925,7 @@ export interface FileRouteTypes {
     | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
+    | '/api/survival-radar/og'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1012,6 +1022,7 @@ export interface FileRouteTypes {
     | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
+    | '/api/survival-radar/og'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1108,6 +1119,7 @@ export interface FileRouteTypes {
     | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
+    | '/api/survival-radar_/og'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1205,6 +1217,7 @@ export interface RootRouteChildren {
   ApiStonfiQuoteRoute: typeof ApiStonfiQuoteRoute
   ApiSupportRoute: typeof ApiSupportRoute
   ApiSurvivalRadarRoute: typeof ApiSurvivalRadarRoute
+  ApiSurvivalRadarOgRoute: typeof ApiSurvivalRadarOgRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
   ApiTelegramAuthRoute: typeof ApiTelegramAuthRoute
   ApiTelegramStatsRoute: typeof ApiTelegramStatsRoute
@@ -1583,6 +1596,13 @@ declare module '@tanstack/react-router' {
       path: '/api/survival-radar'
       fullPath: '/api/survival-radar'
       preLoaderRoute: typeof ApiSurvivalRadarRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/survival-radar_/og': {
+      id: '/api/survival-radar_/og'
+      path: '/api/survival-radar/og'
+      fullPath: '/api/survival-radar/og'
+      preLoaderRoute: typeof ApiSurvivalRadarOgRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/swap-build': {
@@ -1965,6 +1985,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStonfiQuoteRoute: ApiStonfiQuoteRoute,
   ApiSupportRoute: ApiSupportRoute,
   ApiSurvivalRadarRoute: ApiSurvivalRadarRoute,
+  ApiSurvivalRadarOgRoute: ApiSurvivalRadarOgRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,
   ApiTelegramAuthRoute: ApiTelegramAuthRoute,
   ApiTelegramStatsRoute: ApiTelegramStatsRoute,
