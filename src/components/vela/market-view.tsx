@@ -42,7 +42,7 @@ export function MarketView() {
   // included — or Practice, where the same read-only credited sheet shows
   // practice balances and Buy/Sell prefill a practice swap. Watching and
   // every other row keep today's tap.
-  const practice = practiceChartAllowed({ telegram: false, network: net.network, hasPracticeWallet: practiceWallet, watching });
+  const practice = net.ready && practiceChartAllowed({ telegram: false, network: net.network, hasPracticeWallet: practiceWallet, watching });
   const credited = marketCreditedDoorAllowed({ ready: net.ready, network: net.network, watching }) || (net.ready && practice);
   const setToast = useVela((state) => state.setToast);
   // Gate loss clears state, not just the render: no sheet reopens without a tap.
@@ -70,6 +70,7 @@ export function MarketView() {
         onQuery={setQuery}
         balanceFor={(coin) => solBalance(coin)}
         balanceStatus={balanceStatus}
+        practice={practice}
         onRetryBalances={() => void holdings.refresh()}
         onOpenSolanaCoin={
           credited

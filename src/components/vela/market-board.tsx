@@ -81,6 +81,7 @@ export function MarketBoard({
   balanceStatus,
   onRetryBalances,
   onOpenSolanaCoin,
+  practice = false,
 }: {
   network: string;
   onNetwork: (id: string) => void;
@@ -93,9 +94,12 @@ export function MarketBoard({
   onRetryBalances?: () => void;
   /** Mainnet web credited-sheet door, called only after the mint/decimals proof below. Absent keeps straight-to-Swap. */
   onOpenSolanaCoin?: (coin: MarketCoin) => void;
+  /** Practice (sandbox wallet, web, not watching): other-chain rows open the simulated panel, never mainnet. */
+  practice?: boolean;
 }) {
   const openSwap = useVela((state) => state.openSwap);
   const openXchain = useVela((state) => state.openXchain);
+  const openPracticeXchain = useVela((state) => state.openPracticeXchain);
   const setToast = useVela((state) => state.setToast);
   const [tab, setTab] = useState<BoardTab>("trending");
   const watchlist = useVela((state) => state.watchlist);
@@ -200,7 +204,9 @@ export function MarketBoard({
     }
     const dest = xchainDestinationForCoin(coin);
     if (dest) {
-      openXchain(dest);
+      // Practice door: DEMO strip must never sit over a real-money panel.
+      if (practice) openPracticeXchain(dest);
+      else openXchain(dest);
       return;
     }
     setToast("Swap to other chains doesn't offer this coin yet.");

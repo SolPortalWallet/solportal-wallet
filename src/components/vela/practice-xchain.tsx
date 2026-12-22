@@ -15,14 +15,12 @@ import {
   validateXchainRecipient,
   type XchainChainId,
   type XchainDestination,
-  type XchainQuote,
 } from "@/lib/vela/xchain";
-import { quoteErrorText } from "@/lib/vela/xchain-client";
-import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, practiceQuote, runPracticeSwap, type PracticeResult } from "@/lib/vela/xchain-practice";
+import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, runPracticeSwap, simulatedPracticeEstimate, type PracticeEstimate, type PracticeResult } from "@/lib/vela/xchain-practice";
 
 /**
  * "Swap to other chains" in the Playground (Practice mode). Same networks and coin chips as the real
- * sheet, but a simulation: the estimate is read from the quote endpoint (read-only), and Review runs
+ * sheet, but a simulation: the estimate is simulated locally (no server quote), and Review runs
  * simulated steps. It never creates an order, never sends SOL (devnet or mainnet), and leaves the
  * Playground balances as they are.
  */
@@ -38,7 +36,7 @@ const CHAIN_ICON: Record<XchainChainId, string> = {
   base: "/tokens/base.svg",
 };
 
-type Stage = { kind: "form" } | { kind: "review"; amount: string; quote: XchainQuote } | { kind: "running"; amount: string; quote: XchainQuote; step: number } | { kind: "done"; result: PracticeResult };
+type Stage = { kind: "form" } | { kind: "review"; amount: string; estimate: PracticeEstimate } | { kind: "running"; amount: string; estimate: PracticeEstimate; step: number } | { kind: "done"; result: PracticeResult };
 
 function stepLabel(i: number, sym: string): string {
   const s = PRACTICE_STEPS[i];
@@ -85,9 +83,11 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const chipDests: XchainDestination[] = targetsOnChain(chain).map((t) => destinationForTarget(t.id));
   if (!isXchainTarget(target.id) && target.chain === chain) chipDests.push(target);
   const [amount, setAmount] = useState("");
-  const [recipient, setRecipient] = useState("");
-  const [quote, setQuote] = useState<XchainQuote | null>(null);
-  const [quoteErr, setQuoteErr] = useState<string | null>(null);
+  // Auto-filled practice address: the sandbox wallet already "has" one for
+  // the demo, and it can never receive real funds. Editing it is allowed;
+  // a replacement is validated the same way as the real sheet.
+  const [recipient, setRecipient] = useState(() => practiceAddress(chain));
+  const [recipientTouched, setRecipientTouched] = useState(false);
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const runRef = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -97,46 +97,28 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
 
   const check = checkPracticeAmount(amount, simulatedSol);
   const amt = check.ok ? check.amount : null;
-  // The address is optional in practice; when given it is checked the same way as the real sheet.
-  const recipientCheck = recipient.trim() ? validateXchainRecipient(chain, recipient) : null;
-
-  // One debounced estimate per amount / coin (read-only quote; no periodic refresh, to spare the shared budget).
-  useEffect(() => {
-    setQuote(null);
-    setQuoteErr(null);
-    if (!amt || stage.kind !== "form") return;
-    const ctrl = new AbortController();
-    let live = true;
-    const t = window.setTimeout(() => {
-      practiceQuote(amt, { signal: ctrl.signal, to: target.id, onRetry: () => live && setQuoteErr(null) }).then(
-        (r) => live && setQuote(r.quote),
-        (e: unknown) => live && !ctrl.signal.aborted && setQuoteErr(quoteErrorText(e)),
-      );
-    }, 500);
-    return () => {
-      live = false;
-      ctrl.abort();
-      window.clearTimeout(t);
-    };
-  }, [amt, stage.kind, target]);
-
-  const belowMin = Boolean(amt && quote?.minAmountSol != null && Number(amt) < quote.minAmountSol);
-  const canReview = Boolean(amt && quote && !belowMin && (!recipientCheck || recipientCheck.ok) && stage.kind === "form");
+  const recipientIsPractice = isPracticeAddress(chain, recipient);
+  const recipientCheck = recipientIsPractice ? null : recipient.trim() ? validateXchainRecipient(chain, recipient) : { ok: false as const, error: "Enter an address, or put the practice address back." };
+  // Simulated local estimate (option A): no server call, no too-small error.
+  const estimate = amt ? simulatedPracticeEstimate(amt, sym) : null;
+  const canReview = Boolean(amt && estimate && (!recipientCheck || recipientCheck.ok) && stage.kind === "form");
 
   function pickChain(c: XchainChainId) {
     if (c === chain) return;
     setTarget(destinationForTarget(targetsOnChain(c)[0]!.id));
-    setRecipient("");
+    // Chain switch replaces only the auto practice address; a pasted
+    // address is never overwritten (same rule as the mainnet panel).
+    if (!recipientTouched) setRecipient(practiceAddress(c));
   }
 
   async function run(s: Extract<Stage, { kind: "review" }>) {
     const ctrl = new AbortController();
     runRef.current = ctrl;
-    setStage({ kind: "running", amount: s.amount, quote: s.quote, step: 0 });
+    setStage({ kind: "running", amount: s.amount, estimate: s.estimate, step: 0 });
     try {
       const result = await runPracticeSwap(
-        { amountSol: s.amount, to: target.id, estimatedOut: s.quote.estimatedOut },
-        { signal: ctrl.signal, onStep: (step) => setStage({ kind: "running", amount: s.amount, quote: s.quote, step }) },
+        { amountSol: s.amount, to: target.id, estimatedOut: s.estimate.estimatedOut },
+        { signal: ctrl.signal, onStep: (step) => setStage({ kind: "running", amount: s.amount, estimate: s.estimate, step }) },
       );
       setStage({ kind: "done", result });
     } catch {
@@ -191,7 +173,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
             })}
           </div>
           <p className="mt-2 text-xs text-muted">
-            Try a swap from practice SOL to {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}. The estimate is a live Instaswap quote; nothing is sent and no order is made. Your Playground balance stays as it is.
+            Try a swap from practice SOL to {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}. The estimate is simulated on this device; nothing is sent and no order is made. Your Playground balance stays as it is. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
           </p>
           <Field label={`Amount (practice SOL, up to ${XCHAIN_MAX_SOL})`}>
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />
@@ -199,36 +181,29 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
           {amount && !check.ok ? <p className="mt-1.5 text-xs text-danger">{check.reason}</p> : null}
           {simulatedSol !== null ? <p className="mt-1 text-xs text-muted">Practice SOL in this Playground wallet: {formatAmt(simulatedSol)}</p> : null}
 
-          <Field label={`${net.name} address (optional in practice)`}>
-            <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
+          <Field label={`Practice ${net.name} address (auto-filled, no real delivery)`}>
+            <input value={recipient} onChange={(e) => { setRecipient(e.target.value); setRecipientTouched(true); }} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
           </Field>
           {recipientCheck && !recipientCheck.ok ? <p className="mt-1.5 text-xs text-danger">{recipientCheck.error}</p> : null}
 
           <div className="mt-3 rounded-control bg-[#18181B] px-3 py-3 text-sm">
-            {!amt ? (
-              <p className="text-xs text-muted">Enter an amount to see a live estimate.</p>
-            ) : quoteErr ? (
-              <p className="text-xs text-danger">{quoteErr}</p>
-            ) : !quote ? (
-              <p className="flex items-center gap-2 text-xs text-muted">
-                <RefreshCw className="size-3.5 animate-spin" aria-hidden /> Getting a quote…
-              </p>
+            {!amt || !estimate ? (
+              <p className="text-xs text-muted">Enter an amount to see a simulated estimate.</p>
             ) : (
               <dl className="space-y-2">
-                <Row k="You'd get (est.)" v={`${formatAmt(quote.estimatedOut)} ${sym}`} strong gold />
-                {quote.estimatedOutUsd !== null ? <Row k="Value" v={`≈ ${formatUsd(quote.estimatedOutUsd)}`} /> : null}
-                <Row k="Fees" v={quote.feeUsd === null ? "Included" : `≈ ${formatUsd(quote.feeUsd)}`} />
-                {quote.minAmountSol !== null ? <Row k="Minimum" v={`${quote.minAmountSol.toFixed(4)} SOL`} /> : null}
+                <Row k="You'd get (simulated)" v={estimate.estimatedOut !== null ? `${formatAmt(estimate.estimatedOut)} ${sym}` : `≈ ${formatUsd(estimate.estimatedOutUsd)} of ${sym}`} strong gold />
+                <Row k="Simulated value" v={`≈ ${formatUsd(estimate.estimatedOutUsd)}`} />
+                <Row k="Simulated fees" v={`≈ ${formatUsd(estimate.feeUsd)}`} />
               </dl>
             )}
-            {belowMin && quote?.minAmountSol != null ? <p className="mt-2 text-xs text-danger">Minimum for this route is about {quote.minAmountSol.toFixed(4)} SOL.</p> : null}
+            <p className="mt-2 text-xs text-muted">Simulated estimate for practice only — not a live quote.</p>
           </div>
 
           <div className="mt-4 grid grid-cols-2 gap-2">
             <GhostButton plain onClick={onClose}>
               Cancel
             </GhostButton>
-            <PrimaryButton disabled={!canReview} onClick={() => amt && quote && setStage({ kind: "review", amount: amt, quote })}>
+            <PrimaryButton disabled={!canReview} onClick={() => amt && estimate && setStage({ kind: "review", amount: amt, estimate })}>
               Review practice
             </PrimaryButton>
           </div>
@@ -239,9 +214,9 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
         <>
           <dl className="mt-3 space-y-2.5 rounded-control bg-[#18181B] px-3 py-3 text-sm">
             <Row k="You'd send" v={`${stage.amount} practice SOL`} strong />
-            <Row k="You'd get (est.)" v={`${formatAmt(stage.quote.estimatedOut)} ${sym}`} strong gold />
-            <Row k={`To (${net.name})`} v={recipientCheck?.ok ? shortAddr(recipientCheck.address) : "Practice only"} />
-            <Row k="Swap fees" v={stage.quote.feeUsd === null ? "Included in estimate" : `≈ ${formatUsd(stage.quote.feeUsd)}`} />
+            <Row k="You'd get (simulated)" v={stage.estimate.estimatedOut !== null ? `${formatAmt(stage.estimate.estimatedOut)} ${sym}` : `≈ ${formatUsd(stage.estimate.estimatedOutUsd)} of ${sym}`} strong gold />
+            <Row k={`To (${net.name})`} v={recipientCheck?.ok ? shortAddr(recipientCheck.address) : `Practice ${net.name} address`} />
+            <Row k="Simulated fees" v={`≈ ${formatUsd(stage.estimate.feeUsd)}`} />
           </dl>
           <p className="mt-2 text-xs text-muted">This is a simulation. No SOL leaves any wallet and no swap order is created. A real swap to other chains needs a Mainnet Wallet.</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
@@ -271,7 +246,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
             <div data-testid="xchain-practice-done" className="mt-3 rounded-control border border-emerald-300/40 bg-emerald-300/5 px-3 py-3 text-sm">
               <p className="font-semibold text-emerald-300">{PRACTICE_DONE}</p>
               <p className="mt-1 text-xs text-muted">
-                {stage.result.estimatedOut !== null ? `The live estimate was about ${formatAmt(stage.result.estimatedOut)} ${sym} for ${stage.result.amountSol} SOL; a real swap's amount moves with the market.` : "A real swap's amount moves with the market."}
+                {stage.result.estimatedOut !== null ? `The simulated estimate was about ${formatAmt(stage.result.estimatedOut)} ${sym} for ${stage.result.amountSol} practice SOL; a real swap's amount moves with the market and is not guaranteed.` : "That was a simulated value only; a real swap's amount moves with the market and is not guaranteed."}
               </p>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <GhostButton plain onClick={() => setStage({ kind: "form" })}>

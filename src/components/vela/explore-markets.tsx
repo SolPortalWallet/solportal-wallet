@@ -120,7 +120,7 @@ const CHIPS = [
 ] as const;
 type Chip = (typeof CHIPS)[number]["id"];
 
-export function ExploreMarkets({ feed, news, balanceFor }: { feed: MemeFeed | null; news: NewsSnapshot | null; balanceFor: ExploreBalanceFor }) {
+export function ExploreMarkets({ feed, news, balanceFor, practice = false }: { feed: MemeFeed | null; news: NewsSnapshot | null; balanceFor: ExploreBalanceFor; practice?: boolean }) {
   const watchlist = useVela((state) => state.watchlist);
   const [chip, setChip] = useState<Chip>("trending");
   const [expanded, setExpanded] = useState(false);
@@ -233,7 +233,7 @@ export function ExploreMarkets({ feed, news, balanceFor }: { feed: MemeFeed | nu
                     type="button"
                     onClick={() => {
                       if (row.other) {
-                        if (row.other.xchain) return useVela.getState().openXchain(row.other.xchain);
+                        if (row.other.xchain) return practice ? useVela.getState().openPracticeXchain(row.other.xchain) : useVela.getState().openXchain(row.other.xchain);
                         return useVela.getState().setToast("Swap to other chains doesn't offer this coin yet.");
                       }
                       openCoinSheet({ ...row, priceUsd: price, change24hPct: change }, balanceFor(row.mint, row.symbol));
