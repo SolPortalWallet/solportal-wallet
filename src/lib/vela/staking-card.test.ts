@@ -6,7 +6,10 @@
  * is Practice-gated), so a mainnet card would create a new hole there.
  * Reuses the existing stake art, Layers icon and "stake" destination;
  * the Earn & Buy Stake row stays. Practice staking is simulated, so the
- * copy must say so and promise no yield.
+ * copy must say so and promise no yield. Gated on a Practice wallet too:
+ * sandbox + mainnet vault + no playground wallet would route the dual
+ * "stake" destination to MainnetStakePage behind Practice copy
+ * (Security Reviewer Low, PR #458), and watch-only shows live positions.
  */
 import assert from "node:assert/strict";
 import { readFileSync, statSync } from "node:fs";
@@ -19,7 +22,7 @@ describe("staking card in the empty Practice More spot", () => {
   it("shows a Staking card right after Giveaway Links, Practice-gated, reusing stake art/route", () => {
     assert.match(
       moreView,
-      /ready && !onMainnet && show\.solanaStake \? <SolanaToolCard art="stake\.webp" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
+      /ready && !onMainnet && show\.solanaStake && wallet \? <SolanaToolCard art="stake\.webp" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
     );
     const giveawayAt = moreView.indexOf('title="Giveaway Links"');
     const stakingAt = moreView.indexOf('title="Staking"');
