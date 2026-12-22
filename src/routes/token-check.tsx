@@ -6,7 +6,7 @@ const SITE = "https://app.solportalwallet.com";
 const TITLE = "Solana Token Scam Checker · Is this token safe? · SolPortal";
 const DESCRIPTION =
   "Check any Solana token before you swap: liquidity, mint and freeze authority, top holders, pool age and sell pressure, in plain English, with market data from CoinGecko. Free, no wallet needed.";
-const OG_IMAGE = `${SITE}/og.jpg`;
+const OG_IMAGE = `${SITE}/api/token-check/og?v=1`;
 
 export const Route = createFileRoute("/token-check")({
   validateSearch: (search: Record<string, unknown>): { address?: string } =>
@@ -23,6 +23,8 @@ export const Route = createFileRoute("/token-check")({
       { property: "og:description", content: DESCRIPTION },
       { property: "og:url", content: `${SITE}/token-check` },
       { property: "og:image", content: OG_IMAGE },
+      { property: "og:image:type", content: "image/png" },
+      { property: "og:image:alt", content: "Solomon the SolPortal dragon beside the words Check the token before you swap. Liquidity, mint and freeze, top holders, in plain English. Signals, not a safety guarantee." },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
       { name: "twitter:card", content: "summary_large_image" },

@@ -65,6 +65,7 @@ import { Route as ApiTelegramTonSparklinesRouteImport } from './routes/api/teleg
 import { Route as ApiTelegramWebhookRouteImport } from './routes/api/telegram-webhook'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
+import { Route as ApiTokenCheckOgRouteImport } from './routes/api/token-check_.og'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiTonBalanceHistoryRouteImport } from './routes/api/ton-balance-history'
@@ -385,6 +386,11 @@ const ApiTokenCheckRoute = ApiTokenCheckRouteImport.update({
   path: '/api/token-check',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTokenCheckOgRoute = ApiTokenCheckOgRouteImport.update({
+  id: '/api/token-check_/og',
+  path: '/api/token-check/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTokenLinksRoute = ApiTokenLinksRouteImport.update({
   id: '/api/token-links',
   path: '/api/token-links',
@@ -628,6 +634,7 @@ export interface FileRoutesByFullPath {
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
+  '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
@@ -723,6 +730,7 @@ export interface FileRoutesByTo {
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
+  '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
@@ -819,6 +827,7 @@ export interface FileRoutesById {
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
+  '/api/token-check_/og': typeof ApiTokenCheckOgRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
@@ -916,6 +925,7 @@ export interface FileRouteTypes {
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
+    | '/api/token-check/og'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
@@ -1011,6 +1021,7 @@ export interface FileRouteTypes {
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
+    | '/api/token-check/og'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
@@ -1106,6 +1117,7 @@ export interface FileRouteTypes {
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
+    | '/api/token-check_/og'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
@@ -1202,6 +1214,7 @@ export interface RootRouteChildren {
   ApiTelegramWebhookRoute: typeof ApiTelegramWebhookRoute
   ApiTokenRoute: typeof ApiTokenRoute
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
+  ApiTokenCheckOgRoute: typeof ApiTokenCheckOgRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
   ApiTonBalanceHistoryRoute: typeof ApiTonBalanceHistoryRoute
@@ -1635,6 +1648,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTokenCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/token-check_/og': {
+      id: '/api/token-check_/og'
+      path: '/api/token-check/og'
+      fullPath: '/api/token-check/og'
+      preLoaderRoute: typeof ApiTokenCheckOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/token-links': {
       id: '/api/token-links'
       path: '/api/token-links'
@@ -1954,6 +1974,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTelegramWebhookRoute: ApiTelegramWebhookRoute,
   ApiTokenRoute: ApiTokenRoute,
   ApiTokenCheckRoute: ApiTokenCheckRoute,
+  ApiTokenCheckOgRoute: ApiTokenCheckOgRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
   ApiTonBalanceHistoryRoute: ApiTonBalanceHistoryRoute,
