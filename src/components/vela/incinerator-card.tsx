@@ -1,11 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { formatAmt, formatUsd } from "@/lib/vela/format";
-import { incineratorFeeBps, type IncineratorPlan } from "@/lib/vela/incinerator";
+import { incineratorFeeBps, type IncineratorItem, type IncineratorPlan } from "@/lib/vela/incinerator";
 import { type TxIntent } from "@/lib/vela/provider";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
 import { useIncinerator } from "@/lib/vela/use-incinerator";
-import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { engravedGoldButton, engravedKicker, engravedSerifTitle, HairlineLabel, medallionRing, TokenMark } from "@/components/vela/ui";
+import { TriangleAlert } from "lucide-react";
 import { useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { NetworkPill } from "@/components/vela/mainnet-ui";
@@ -15,14 +16,14 @@ export function IncineratorCard(props: { address?: string | null; holdings?: Rec
   const net = useWalletNetwork();
   const telegram = useTelegramMode();
   // Telegram: only the Mainnet Wallet's own cleanup, and only once it is read. A watched address,
-  // a still-loading vault or no Mainnet Wallet shows nothing, never the sandbox card.
+  // a still-loading vault or no Mainnet Wallet shows nothing, never the Practice card.
   if (telegram && (props.viewOnly || !net.ready || net.network !== "mainnet" || !net.mainnetAddress)) return null;
   // The watched-wallet view stays read-only; the user's own home uses the Mainnet Wallet when it's active.
   if (!props.viewOnly && net.network === "mainnet" && net.mainnetAddress) return <MainnetIncinerator net={net} />;
-  return <SandboxIncineratorCard {...props} net={net} />;
+  return <PracticeIncineratorCard {...props} net={net} />;
 }
 
-function SandboxIncineratorCard({
+function PracticeIncineratorCard({
   address,
   holdings,
   viewOnly,
@@ -84,86 +85,164 @@ function SandboxIncineratorCard({
         {
           level: "info",
           title: "Simulated — nothing broadcasts",
-          detail: "This sandbox never burns, swaps, or closes real token accounts. No fees are collected.",
+          detail: "Practice never burns, swaps, or closes real token accounts. No fees are collected.",
         },
         {
           level: "info",
           title: `${(feeBps / 100).toFixed(feeBps % 100 === 0 ? 0 : 1)}% fee on reclaimed SOL`,
-          detail: `${formatAmt(plan.feeSol, 6)} SOL of the rent plus swap proceeds would go to the SolPortal cold wallet. This sandbox does not collect it.`,
+          detail: `${formatAmt(plan.feeSol, 6)} SOL of the rent plus swap proceeds would go to the SolPortal cold wallet. Practice does not collect it.`,
         },
       ],
     };
     setSheet({ kind: "sign", intent });
   }
 
+  const feePct = `${(feeBps / 100).toFixed(feeBps % 100 === 0 ? 0 : 1)}%`;
   return (
     <div className="mt-8">
       <div className="flex items-center justify-between gap-2">
-        <SectionLabel>Incinerator</SectionLabel>
+        <span className={engravedSerifTitle}>Incinerator</span>
         {net.showPill && !viewOnly ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
-      <div className="mt-3 rounded-card border border-line bg-surface p-4">
-        <p className="font-medium">One-click dead coins{viewOnly ? "" : " · practice"}</p>
-        <p className="mt-1 text-sm text-pretty text-muted">
-          Dust under $1, unpriced tokens, and empty accounts. Swap to SOL when Jupiter has a route; otherwise burn and close the account for rent.
-          {viewOnly ? "" : " Simulated here: the 2% fee on reclaimed SOL is shown, not collected, and nothing broadcasts."}
-        </p>
-        {loading ? <p className="mt-3 text-sm text-muted">Scanning for dead coins…</p> : null}
-        {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-        {!loading && !error && plan ? <PlanSummary plan={plan} /> : null}
-        <div className="mt-4">
-          <PrimaryButton disabled={viewOnly || !wallet || loading || !plan || count === 0} onClick={review}>
-            {viewOnly
-              ? "View only"
-              : !wallet
-                ? "Create a sandbox wallet"
-                : !plan || loading
-                  ? "Scanning…"
-                  : count === 0
-                    ? "No dead coins"
-                    : `Incinerate ${count} token${count === 1 ? "" : "s"}`}
-          </PrimaryButton>
-        </div>
+
+      {/* Hero: net SOL back is the headline; rent/swaps/fee ledger under it. */}
+      <div className="mt-3 overflow-hidden rounded-[24px] border border-[#e0b86a]/45 bg-[radial-gradient(circle_at_85%_0%,rgba(224,184,106,0.22),transparent_45%),linear-gradient(180deg,#211a10,#100e0a_60%)] p-4 shadow-[inset_0_1px_0_rgba(255,248,220,0.2)]">
+        <p className={engravedKicker}>{viewOnly ? "Rent + swaps back" : "You'd get back"}</p>
+        {loading ? (
+          <p className="mt-2 text-sm text-muted">Scanning for dead coins…</p>
+        ) : error ? (
+          <p className="mt-2 text-sm text-danger">{error}</p>
+        ) : plan && count > 0 ? (
+          <>
+            <p className="mt-1 bg-[linear-gradient(180deg,#f6dc9f,#d9ae5c)] bg-clip-text text-[40px] leading-none font-bold tracking-tight text-transparent tabular-nums">
+              ≈{formatAmt(plan.netSol, 6)}
+            </p>
+            <p className="mt-1.5 text-sm text-fg">
+              SOL · from {count} junk account{count === 1 ? "" : "s"}
+            </p>
+            <p className="text-xs text-muted">
+              {plan.dustValueUsd !== null ? `${formatUsd(plan.dustValueUsd)} dust · rent + swaps` : "Dust value unknown · rent + swaps"}
+              {plan.live ? " · live quotes" : " · fallback quotes"}
+            </p>
+            <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[#e0b86a]/25 pt-3">
+              <Ledger label="Rent back" value={formatAmt(plan.rentSol, 6)} />
+              <Ledger label="Swaps est." value={formatAmt(plan.swapSol, 6)} />
+              <Ledger label={`Fee ${feePct}`} value={`-${formatAmt(plan.feeSol, 6)}`} danger />
+            </div>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-muted">No dead coins. Nothing to clean up here.</p>
+        )}
       </div>
+
+      <p className="mt-3 text-sm text-muted">
+        Dust under $1, unpriced coins, empty accounts. Swap to SOL when Jupiter has a route; otherwise burn and close the account for rent.
+      </p>
+
+      {!loading && !error && plan && count > 0 ? <PlanGroups plan={plan} /> : null}
+
+      <p className="mt-4 flex items-start gap-2 text-sm font-medium text-[#f3e3bd]">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+        {viewOnly ? "View only — nothing burns from here." : "Practice only — nothing broadcasts, fee not collected."}
+      </p>
+      <button
+        type="button"
+        disabled={viewOnly || !wallet || loading || !plan || count === 0}
+        onClick={review}
+        className={`mt-2 flex h-14 w-full items-center justify-center rounded-2xl px-4 text-base whitespace-nowrap ${engravedGoldButton}`}
+      >
+        {viewOnly
+          ? "View only"
+          : !wallet
+            ? "Create a Practice wallet"
+            : !plan || loading
+              ? "Scanning…"
+              : count === 0
+                ? "No dead coins"
+                : `Practice incinerate ${count} · ≈${formatAmt(plan.netSol, 6)} SOL`}
+      </button>
+      {!viewOnly ? (
+        <p className="mt-2 text-center text-xs text-muted">
+          Simulated · same steps as mainnet, no real money · {feePct} fee on reclaimed SOL shown, not collected
+        </p>
+      ) : null}
     </div>
   );
 }
 
-function PlanSummary({ plan }: { plan: IncineratorPlan }) {
-  const preview = plan.items.slice(0, 4);
+function Ledger({ label, value, danger = false }: { label: string; value: string; danger?: boolean }) {
   return (
-    <div className="mt-3">
-      <p className="text-sm">
-        {plan.count} token account{plan.count === 1 ? "" : "s"}
-        {plan.dustValueUsd !== null ? ` · ${formatUsd(plan.dustValueUsd)} dust` : " · dust value unknown"}
-      </p>
-      <p className="mt-1 text-xs text-muted">
-        {formatAmt(plan.rentSol, 6)} SOL rent
-        {plan.swapSol > 0 ? ` · ${formatAmt(plan.swapSol, 6)} SOL from swaps` : ""}
-        {` · ${(plan.feeBps / 100).toFixed(plan.feeBps % 100 === 0 ? 0 : 1)}% fee ${formatAmt(plan.feeSol, 6)} SOL`}
-        {` · net ${formatAmt(plan.netSol, 6)} SOL`}
-        {plan.live ? " · live quotes" : " · fallback"}
-      </p>
-      {preview.length > 0 ? (
-        <ul className="mt-3 divide-y divide-line rounded-control border border-line">
-          {preview.map((item) => (
-            <li key={item.mint} className="flex items-center gap-3 px-3 py-2">
-              <TokenMark symbol={item.symbol} src={item.image} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-sm font-medium">{item.symbol}</p>
-                <p className="truncate text-xs text-muted">
-                  {item.amount === 0 ? "Empty account" : formatAmt(item.amount, item.amount >= 1_000 ? 0 : 4)}
-                  {item.valueUsd !== null ? ` · ${formatUsd(item.valueUsd)}` : " · no price"}
-                  {item.action === "swap" ? " · swap to SOL" : " · burn + close"}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {plan.items.length > preview.length ? (
-        <p className="mt-2 text-xs text-muted">{plan.items.length - preview.length} more in the review sheet.</p>
-      ) : null}
+    <div className="min-w-0">
+      <p className="truncate font-mono text-[10px] tracking-[0.18em] text-muted uppercase">{label}</p>
+      <p className={`truncate text-sm font-semibold tabular-nums ${danger ? "text-[#ff8a66]" : "text-fg"}`}>{value}</p>
+    </div>
+  );
+}
+
+const GROUP_CAP = 12;
+
+/** Rows grouped the way they settle: swap, burn+close, or empty close-only. */
+function PlanGroups({ plan }: { plan: IncineratorPlan }) {
+  const groups: Array<{ title: string; tone: "gold" | "danger" | "muted"; pill: string; pillClass: string; items: IncineratorItem[] }> = [
+    {
+      title: "Swap to SOL",
+      tone: "gold",
+      pill: "SWAP",
+      pillClass: "border-[#e0b86a]/60 text-[#e0b86a]",
+      items: plan.items.filter((item) => item.amount > 0 && item.action === "swap"),
+    },
+    {
+      title: "Burn + Close — Gone Forever",
+      tone: "danger",
+      pill: "BURN",
+      pillClass: "border-[#ff6b4a]/60 text-[#ff8a66]",
+      items: plan.items.filter((item) => item.amount > 0 && item.action !== "swap"),
+    },
+    {
+      title: "Empty Accounts",
+      tone: "muted",
+      pill: "CLOSE",
+      pillClass: "border-line text-muted",
+      items: plan.items.filter((item) => item.amount === 0),
+    },
+  ];
+  let budget = GROUP_CAP;
+  const shown = groups.map((group) => {
+    const take = Math.max(0, Math.min(group.items.length, budget));
+    budget -= take;
+    return { ...group, shownItems: group.items.slice(0, take) };
+  });
+  const hidden = plan.items.length - shown.reduce((n, g) => n + g.shownItems.length, 0);
+  return (
+    <div>
+      {shown.map((group) =>
+        group.items.length === 0 ? null : (
+          <div key={group.title} className="mt-4">
+            <HairlineLabel tone={group.tone}>
+              {group.title} · {group.items.length}
+            </HairlineLabel>
+            <ul className="mt-2 divide-y divide-[#e0b86a]/10 overflow-hidden rounded-[20px] border border-[#e0b86a]/25 bg-[linear-gradient(180deg,rgba(224,184,106,0.06),rgba(224,184,106,0.01)_40%),#14110c]">
+              {group.shownItems.map((item) => (
+                <li key={item.mint} className="flex items-center gap-3 px-3.5 py-3">
+                  <span className={`inline-flex shrink-0 rounded-full ${medallionRing}`}>
+                    <TokenMark symbol={item.symbol} src={item.image} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold tracking-wide">{item.symbol}</span>
+                    <span className="block truncate text-xs text-muted">
+                      {item.amount === 0
+                        ? "empty · rent only"
+                        : `${formatAmt(item.amount, item.amount >= 1_000 ? 0 : 4)}${item.valueUsd !== null ? ` · ${formatUsd(item.valueUsd)}` : " · no price"}`}
+                    </span>
+                  </span>
+                  <span className={`shrink-0 rounded-full border px-2.5 py-1 font-mono text-[10px] font-bold tracking-[0.14em] ${group.pillClass}`}>{group.pill}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ),
+      )}
+      {hidden > 0 ? <p className="mt-2 text-xs text-muted">{hidden} more in the review sheet.</p> : null}
     </div>
   );
 }

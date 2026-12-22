@@ -14,13 +14,13 @@ import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
-import { engravedGhostButton, engravedGoldButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { engravedGoldButton, engravedSerifTitle, HairlineLabel, TokenMark } from "@/components/vela/ui";
 import { CardNetworkBadge, NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
-import { AssetRow, AssetSearch, HomeTokenSearchResults, matchesQuery, TokenAddressResult } from "@/components/vela/home";
+import { AssetRow, AssetSearch, HeroFrame, HomeTokenSearchResults, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
 import { BackupReminder } from "@/components/vela/backup-reminder";
@@ -121,12 +121,10 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
 
   return (
     <div className="px-5 pt-5 pb-6">
-      {net.showPill ? (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <SectionLabel>Mainnet</SectionLabel>
-          <NetworkPill network={net.network} onChange={net.setNetwork} />
-        </div>
-      ) : null}
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className={engravedSerifTitle}>SolPortal</span>
+        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+      </div>
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
       {backupPending ? (
         <button
@@ -154,6 +152,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       ) : null}
       {backingUp ? <BackupNowFlow address={address} onClose={() => setBackingUp(false)} /> : null}
 
+      <HeroFrame>
       <BalanceCard
         label="Mainnet · real SOL · sends are final"
         address={address}
@@ -181,36 +180,30 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           </div>
         }
       />
+      </HeroFrame>
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
-      <div className="mt-6 grid grid-cols-3 gap-2">
-        <button type="button" onClick={() => openMainnetAction("send")} className={`flex h-12 min-w-0 items-center justify-center gap-1 rounded-control px-1 text-sm whitespace-nowrap ${engravedGoldButton}`}>
-          <ArrowUpRight className="size-4 shrink-0" aria-hidden /> Send
-        </button>
-        <button type="button" onClick={() => openMainnetAction("receive")} className={`flex h-12 min-w-0 items-center justify-center gap-1 rounded-control px-1 text-sm whitespace-nowrap ${engravedGoldButton}`}>
-          <ArrowDownLeft className="size-4 shrink-0" aria-hidden /> Receive
-        </button>
-        <button
-          type="button"
+      <div className="mt-6 grid grid-cols-4 gap-2">
+        <Quick medallion icon={<ArrowDownLeft className="size-5" />} label="Receive" onClick={() => openMainnetAction("receive")} />
+        <Quick medallion icon={<ArrowUpRight className="size-5" />} label="Send" onClick={() => openMainnetAction("send")} />
+        <Quick
+          medallion
+          icon={<ArrowLeftRight className="size-5" />}
+          label="Swap"
           onClick={() => {
             writePreference("mainnet");
             openSwap();
           }}
-          className={`flex h-12 min-w-0 items-center justify-center gap-1 rounded-control px-1 text-sm whitespace-nowrap ${engravedGoldButton}`}
-        >
-          <ArrowLeftRight className="size-4 shrink-0" aria-hidden /> Swap
-        </button>
+        />
+        <Quick medallion icon={<CreditCard className="size-5" />} label="Buy" onClick={() => setMore("buy")} />
       </div>
-      <button type="button" onClick={() => setMore("buy")} className={`mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-control px-4 text-sm ${engravedGhostButton}`}>
-        <CreditCard className="size-4" aria-hidden /> Buy Crypto
-      </button>
 
       <HomeBanners mainnet />
 
-      <div className="mt-6 flex items-end justify-between">
-        <SectionLabel>Assets</SectionLabel>
+      <div className="mt-6 flex items-center gap-3">
+        <HairlineLabel className="min-w-0 flex-1">Assets</HairlineLabel>
         <button
-          className="text-xs text-muted"
+          className="shrink-0 text-xs font-semibold text-[#e0b86a]"
           onClick={() => {
             writePreference("mainnet");
             openSwap();
@@ -220,7 +213,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         </button>
       </div>
       <AssetSearch value={query} onChange={setQuery} />
-      <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
+            {/* ONE combined list (Joe 2026-12-22): Solana coins and ETH/BNB/BTC/GRAM together, no graph column. */}
+      <ul className="mt-3 divide-y divide-[#e0b86a]/10 overflow-hidden rounded-[24px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,rgba(224,184,106,0.07),rgba(224,184,106,0.02)_40%),#14110c] shadow-[inset_0_1px_0_rgba(255,248,220,0.12)]">
         {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.filter((row) => !row.chain).map((row) => row.mint)} /> : null}
         {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && otherMatches.length === 0 && !isSolanaAddress(query.trim()) ? (
           <li className="px-4 py-6 text-sm text-muted">No held assets match “{query.trim()}”.</li>
@@ -231,8 +225,6 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           visibleRows.map((row) => (
             <AssetRow
               key={row.key}
-              mint={row.mint || undefined}
-              sparkId={row.chain === "eth" ? "native-eth" : row.chain === "bsc" ? "native-bnb" : row.chain === "btc" ? "native-btc" : row.chain === "ton" ? "native-gram" : undefined}
               symbol={row.symbol}
               name={row.name}
               image={row.icon}

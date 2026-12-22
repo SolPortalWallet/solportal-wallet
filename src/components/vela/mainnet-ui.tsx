@@ -149,10 +149,11 @@ export function Engraved({ children, className }: { children: ReactNode; classNa
   );
 }
 
-/** Mainnet / Sandbox switch. Only shown when a Mainnet Wallet exists on this device. */
+/** Mainnet / Practice switch. Only shown when a Mainnet Wallet exists on this device.
+ *  The stored value stays "sandbox"; only the words people see say Practice. */
 export function NetworkPill({ network, onChange }: { network: WalletNetwork; onChange: (n: WalletNetwork) => void }) {
   return (
-    <div role="radiogroup" aria-label="Network" className="inline-flex shrink-0 rounded-full border border-line bg-surface p-0.5 text-[11px] font-semibold">
+    <div role="radiogroup" aria-label="Network" className="inline-flex shrink-0 rounded-full border border-[#e0b86a]/40 bg-[#100e0a] p-0.5 text-[11px] font-semibold">
       {(["mainnet", "sandbox"] as const).map((n) => (
         <button
           key={n}
@@ -161,10 +162,14 @@ export function NetworkPill({ network, onChange }: { network: WalletNetwork; onC
           aria-checked={network === n}
           onClick={() => onChange(n)}
           className={`h-7 rounded-full px-2.5 tracking-wide uppercase ${
-            network === n ? (n === "mainnet" ? "bg-[#e0b86a] text-[#15130f]" : "bg-surface-2 text-fg") : "text-muted"
+            network === n
+              ? n === "mainnet"
+                ? "bg-[#e0b86a] text-[#15130f]"
+                : "bg-[#e0b86a]/15 text-[#e0b86a] shadow-[inset_0_0_0_1px_rgba(224,184,106,0.7)]"
+              : "text-muted"
           }`}
         >
-          {n}
+          {n === "sandbox" ? "Practice" : "Mainnet"}
         </button>
       ))}
     </div>

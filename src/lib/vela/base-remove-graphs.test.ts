@@ -113,13 +113,11 @@ describe("ETH/BTC Home graphs", () => {
     assert.equal(NATIVE_EVM_SPARK_SOURCES["native-bnb"].network, "bsc");
   });
 
-  it("both Homes wire ETH/BTC rows to the native graph ids", () => {
+  it("Home rows carry no graph ids (Joe 2026-12-22: remove Home graphs only; coin pages keep charts)", () => {
     const mainnet = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
     const practice = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
-    assert.match(mainnet, /native-eth/);
-    assert.match(mainnet, /native-btc/);
-    assert.match(practice, /native-eth/);
-    assert.match(practice, /native-btc/);
+    assert.doesNotMatch(mainnet, /native-eth|native-btc|sparkId/);
+    assert.doesNotMatch(practice, /native-eth|native-btc|sparkId|Sparkline/);
   });
 });
 

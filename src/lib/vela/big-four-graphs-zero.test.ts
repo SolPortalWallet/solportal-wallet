@@ -101,12 +101,12 @@ describe("big-four graphs at zero balance", () => {
     assert.deepEqual(parseGeckoTopPools(body), {}, "base58 identity is case-sensitive; only 0x EVM addresses fold");
   });
 
-  it("zero rows still request graphs on Practice and mainnet, budget keys unchanged", () => {
+  it("Home rows request no graphs (Joe 2026-12-22), server budget keys unchanged for coin pages", () => {
     const home = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
     const mainnet = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
     for (const id of ["native-eth", "native-bnb", "native-btc", "native-gram"]) {
-      assert.ok(home.includes(`"${id}"`), `Practice Home requests ${id} regardless of balance`);
-      assert.ok(mainnet.includes(`"${id}"`), `mainnet Home requests ${id} regardless of balance`);
+      assert.ok(!home.includes(`"${id}"`), `Practice Home does not request ${id}`);
+      assert.ok(!mainnet.includes(`"${id}"`), `mainnet Home does not request ${id}`);
     }
     const server = readFileSync(new URL("./sparklines.server.ts", import.meta.url), "utf8");
     assert.ok(server.includes('{ key: "gecko:ton-spark", limit: 24, windowMs: 60_000 }'), "shared minute budget unchanged");
