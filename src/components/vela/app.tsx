@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet } from "lucide-react";
+import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet, X } from "lucide-react";
 import { BrowserView } from "@/components/vela/browser-view";
 import { ExploreView } from "@/components/vela/explore-view";
 import { HomeView } from "@/components/vela/home";
@@ -14,6 +14,7 @@ import { UpdateBar } from "@/components/vela/update-bar";
 import { useVela, type Tab } from "@/lib/vela/store";
 import { appGate, mainnetVaultPresent, useWalletNetwork, writePreference } from "@/lib/vela/network";
 import { demoLinkPlan, withoutDemoParam } from "@/lib/vela/demo-link";
+import { TOAST_MS } from "@/lib/vela/toast";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
 import { installKeyboardNav } from "@/lib/vela/keyboard-nav";
@@ -49,6 +50,7 @@ export function VelaApp() {
   const setTab = useVela((state) => state.setTab);
   const setMore = useVela((state) => state.setMore);
   const toast = useVela((state) => state.toast);
+  const toastSeq = useVela((state) => state.toastSeq);
   const setToast = useVela((state) => state.setToast);
   const browser = useVela((state) => state.browser);
   const hydrated = useVela((state) => state.hydrated);
@@ -161,11 +163,13 @@ export function VelaApp() {
     if (!practiceGate && practiceXchainTarget) clearPracticeXchain();
   }, [practiceGate, practiceXchainTarget, clearPracticeXchain]);
 
+  // Expiry is per toast instance: re-showing the same words (a second
+  // unproven coin) restarts the timer instead of inheriting the first.
   useEffect(() => {
     if (!toast) return;
-    const timer = window.setTimeout(() => setToast(null), 2400);
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
     return () => window.clearTimeout(timer);
-  }, [setToast, toast]);
+  }, [setToast, toast, toastSeq]);
 
   return (
     <div className="app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden">
@@ -190,7 +194,7 @@ export function VelaApp() {
             <Onboarding demo={demoIntent} />
           )}
         </div>
-        {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}
+        {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={(next) => { if (!telegram) setToast(null); setTab(next); }} /> : null}
         {/* Sheets gate themselves by mode too; Telegram simply has none outside the app. */}
         {!telegram || inApp ? <Sheets /> : null}
         {/* Shared Practice cross-chain overlay for Market/Explore doors.
@@ -214,8 +218,13 @@ export function VelaApp() {
           </Suspense>
         ) : null}
         {toast ? (
-          <div className="pointer-events-none absolute inset-x-4 bottom-24 z-50 rounded-control border border-line bg-surface px-4 py-3 text-sm text-fg">
-            {toast}
+          <div className={`pointer-events-none absolute inset-x-4 bottom-24 z-50 flex items-center gap-2 rounded-control border border-line bg-surface text-sm text-fg ${telegram ? "px-4 py-3" : "py-1 pr-1 pl-4"}`} role="status">
+            <span className="min-w-0 flex-1 py-2">{toast}</span>
+            {!telegram ? (
+              <button type="button" aria-label="Dismiss message" className="pointer-events-auto grid size-11 shrink-0 place-items-center rounded-full text-muted" onClick={() => setToast(null)}>
+                <X className="size-4" aria-hidden />
+              </button>
+            ) : null}
           </div>
         ) : null}
       </section>

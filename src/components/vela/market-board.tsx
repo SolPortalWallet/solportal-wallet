@@ -166,15 +166,34 @@ export function MarketBoard({
   const searching = query.trim().length > 0;
   const mintCheck = marketMintCheckHref(query, network);
 
+  // Moving on clears a stale toast (e.g. the blocked-swap card): it must
+  // never overlay the next list. Re-tapping the blocked coin re-shows it.
   function chooseTab(next: BoardTab) {
+    setToast(null);
     setTab(next);
     setSort(next === "watchlist" ? "popularity" : defaultSort(next));
   }
 
   function chooseNetwork(id: string) {
+    setToast(null);
     // Session-only: the next Market open is Solana again.
     onNetwork(id);
     setPicker(false);
+  }
+
+  function chooseQuery(value: string) {
+    setToast(null);
+    onQuery(value);
+  }
+
+  function chooseRange(next: MarketWindow) {
+    setToast(null);
+    setRange(next);
+  }
+
+  function chooseSort(next: MarketSortKey) {
+    setToast(null);
+    setSort(next);
   }
 
   function open(coin: MarketCoin) {
@@ -184,6 +203,7 @@ export function MarketBoard({
         setToast("This coin's mint or decimals couldn't be proven, so Swap is blocked.");
         return;
       }
+      setToast(null);
       if (onOpenSolanaCoin) {
         onOpenSolanaCoin(coin);
         return;
@@ -204,6 +224,7 @@ export function MarketBoard({
     }
     const dest = xchainDestinationForCoin(coin);
     if (dest) {
+      setToast(null);
       // Practice door: DEMO strip must never sit over a real-money panel.
       if (practice) openPracticeXchain(dest);
       else openXchain(dest);
@@ -267,7 +288,7 @@ export function MarketBoard({
           <input
             type="search"
             value={query}
-            onChange={(event) => onQuery(event.target.value)}
+            onChange={(event) => chooseQuery(event.target.value)}
             placeholder={network === ALL_NETWORK || network === "sol" ? "Search coins or paste mint" : "Search coins"}
             aria-label="Search coins"
             autoComplete="off"
@@ -276,7 +297,7 @@ export function MarketBoard({
             className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
-            <button type="button" aria-label="Clear search" className="-mr-2 grid size-11 shrink-0 place-items-center text-muted" onClick={() => onQuery("")}>
+            <button type="button" aria-label="Clear search" className="-mr-2 grid size-11 shrink-0 place-items-center text-muted" onClick={() => chooseQuery("")}>
               <X className="size-4" />
             </button>
           ) : null}
@@ -321,11 +342,11 @@ export function MarketBoard({
 
       <div className="mt-2 flex items-center gap-0.5 overflow-x-auto rounded-2xl border border-[#e0b86a]/18 bg-black/50 px-1 shadow-[inset_0_2px_10px_rgba(0,0,0,0.5)] sm:gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Market window and sort">
         {WINDOWS.map((item) => (
-          <Chip key={item.id} on={range === item.id} label={item.label} onClick={() => setRange(item.id)} />
+          <Chip key={item.id} on={range === item.id} label={item.label} onClick={() => chooseRange(item.id)} />
         ))}
         <span className="mx-0.5 h-6 w-px shrink-0 bg-[#e0b86a]/20" aria-hidden />
         {SORTS.map((item) => (
-          <Chip key={item.id} on={sort === item.id} label={item.label} onClick={() => setSort(item.id)} />
+          <Chip key={item.id} on={sort === item.id} label={item.label} onClick={() => chooseSort(item.id)} />
         ))}
       </div>
 

@@ -12,6 +12,7 @@ import type { NativeStakePosition } from "@/lib/vela/stake";
 import { preferSwapOutput } from "@/lib/vela/incinerator";
 import type { XchainDestination, XchainDirection } from "@/lib/vela/xchain-targets";
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
+import { toastInstance } from "@/lib/vela/toast";
 import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
 import {
   holdingKeyFor,
@@ -226,6 +227,8 @@ type Ephemeral = {
   sheet: Sheet;
   browser: BrowserState | null;
   toast: string | null;
+  /** Instance counter for the toast above; a re-shown message restarts its expiry (toast.ts). Never persisted. */
+  toastSeq: number;
   lastSignature: string | null;
   watchAddress: string | null;
   swapPrefill: SwapPrefill | null;
@@ -449,6 +452,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       sheet: null,
       browser: null,
       toast: null,
+      toastSeq: 0,
       lastSignature: null,
       watchAddress: null,
       swapPrefill: null,
@@ -479,7 +483,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       setTab: (tab) => set({ tab, more: tab === "more" ? get().more : "root" }),
       setMore: (more) => set({ more, tab: "more" }),
       setSheet: (sheet) => set({ sheet }),
-      setToast: (toast) => set({ toast }),
+      setToast: (toast) => set((state) => toastInstance(state.toastSeq, toast)),
 
       markBackedUp: () => {
         const state = get();
