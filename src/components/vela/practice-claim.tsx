@@ -25,7 +25,7 @@ import { copyTextNow } from "@/lib/vela/copy-text";
 
 const FEE_SOL = (PRACTICE_CLAIM_SOL * PRACTICE_CLAIM_FEE_PCT) / 100;
 
-/** Solomon claim banner for Practice Home: approved art, crop only, practice words. */
+/** Solomon claim banner: first slide of the Practice Home banners carousel (Joe 2026-12-22). Approved art, crop only, practice words. */
 export function PracticeClaimBanner() {
   const setMore = useVela((state) => state.setMore);
   return (
@@ -33,7 +33,7 @@ export function PracticeClaimBanner() {
       type="button"
       data-testid="practice-claim-banner"
       onClick={() => setMore("claim-links")}
-      className="relative mt-6 block aspect-[1000/558] min-h-[11.75rem] w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none"
+      className="relative block aspect-[1000/558] min-h-[11.75rem] w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none"
       aria-label="Practice Claim Links. Seal practice SOL in a link. No real money."
     >
       <img

@@ -214,11 +214,15 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         <Quick icon={<CreditCard className="size-4" />} label="Buy Crypto" onClick={() => setMore("buy")} />
       </div>
 
-      <Suspense fallback={<div className="mt-6 aspect-[1000/558] min-h-[11.75rem] rounded-[1.5rem] border border-[#e0b86a]/35 bg-[#09090c]" aria-hidden />}>
-        <PracticeClaimBanner />
-      </Suspense>
-
-      <HomeBanners practice />
+      {/* Send SOL by DM rides with the other banners (Joe 2026-12-22), first slide. */}
+      <HomeBanners
+        practice
+        leadingSlide={
+          <Suspense fallback={<div className="aspect-[1000/558] min-h-[11.75rem] rounded-[1.5rem] border border-[#e0b86a]/35 bg-[#09090c]" aria-hidden />}>
+            <PracticeClaimBanner />
+          </Suspense>
+        }
+      />
 
       <div className="mt-6 flex items-end justify-between">
         <SectionLabel>Assets</SectionLabel>
