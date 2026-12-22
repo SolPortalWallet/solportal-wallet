@@ -102,13 +102,14 @@ test("row age is a local reminder, never expiry or auto-return", () => {
 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
   assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=5");
-  assert.equal(CLAIM_LINKS_OG_PATH, "/api/claim-links/og?v=2");
+  assert.equal(CLAIM_LINKS_OG_PATH, "/api/claim-links/og?v=3");
   assert.match(senderRoute, /CLAIM_LINKS_OG_PATH/);
   assert.ok(!/\bCLAIM_OG_PATH\b/.test(senderRoute), "sender preview is separate from receiver");
   assert.match(route, /\bCLAIM_OG_PATH\b/);
   assert.ok(!/searchParams|request\.url|headers/.test(senderOgRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "sender preview request is never read");
   assert.match(og, /export function claimLinksCardElement\(\): OgElement/);
-  assert.match(og, /CLAIM_LINKS_SOLOMON_DATA_URL/);
+  assert.equal(og.match(/OG_ENVELOPE_DATA_URL/g)?.length, 3, "import plus both previews use the premium Solomon card");
+  assert.ok(!/CLAIM_LINKS_SOLOMON_DATA_URL/.test(og), "claim-links preview is the full-bleed card, not the split panel");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
   assert.match(route, /noindex/);

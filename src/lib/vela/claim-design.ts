@@ -65,4 +65,4 @@ export function claimTakeBackReminder(createdAt: number, now: number, unclaimed:
 /** Same generic preview for every claim link. No amount, sender, handle or secret can ride it. */
 export const CLAIM_OG_PATH = "/api/claim/og?v=5";
 /** Sender-page preview only; the receiver keeps CLAIM_OG_PATH above. */
-export const CLAIM_LINKS_OG_PATH = "/api/claim-links/og?v=2";
+export const CLAIM_LINKS_OG_PATH = "/api/claim-links/og?v=3";
