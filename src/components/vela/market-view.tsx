@@ -37,6 +37,7 @@ export function MarketView() {
   const practiceWallet = useVela((state) => Boolean(state.wallet));
   const practiceHoldings = useVela((state) => state.holdings);
   const openSwap = useVela((state) => state.openSwap);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const [door, setDoor] = useState<MarketDoorToken | null>(null);
   // One gate for both doors: ready mainnet web, not watching, locked
   // included — or Practice, where the same read-only credited sheet shows
@@ -103,7 +104,7 @@ export function MarketView() {
           holdings={holdings}
           practice={practice}
           practiceHoldings={practiceHoldings}
-          onClose={() => { setToast(null); setDoor(null); }}
+          onClose={() => { setToast(null); setDoor(null); cancelToHome(); }}
           onBuy={() => {
             setToast(null);
             setDoor(null);

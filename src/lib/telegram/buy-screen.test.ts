@@ -102,7 +102,9 @@ describe("buy screen wiring", () => {
     assert.match(market, /sticky bottom-0/); assert.match(market, /safe-area-inset-bottom/);
     assert.doesNotMatch(market, /Unrealized|Stake SOL|data-testid="ton-coin-(star|share)"/);
     const panel = src("../../components/vela/ton-trade-panel.tsx");
-    assert.doesNotMatch(panel, /useEffect|Limit tab.*onClick|inputMode/);
+    assert.equal(panel.match(/useEffect/g)?.length, 2, "import + busy reporting only, never a quote effect");
+    assert.match(panel, /onBusyChange\?\.\(busy !== null\)/);
+    assert.doesNotMatch(panel, /Limit tab.*onClick|inputMode/);
     assert.match(panel, /<AmountKeypad/); assert.match(panel, /initialDirection \?\? "TON_TO_JETTON"/);
     assert.match(panel, /onClick=\{\(\) => void prepare\(\)\}/, "quote is the explicit tap only");
     assert.match(panel, /prepareDedustTrade/); assert.match(panel, /executeDedustTrade/);

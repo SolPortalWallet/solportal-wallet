@@ -178,10 +178,11 @@ function ReceiveSheet() {
   const wallet = useVela((state) => state.wallet);
   const receiveNft = useVela((state) => state.receiveNft);
   const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const setToast = useVela((state) => state.setToast);
   const address = wallet?.address ?? "";
   return (
-    <Overlay label="Receive" onClose={() => setSheet(null)}>
+    <Overlay label="Receive" onClose={cancelToHome}>
       <h2 className="text-xl font-semibold">Receive</h2>
       <div className="mt-3 rounded-control border border-danger px-3 py-3 text-sm text-danger">
         Simulated address. Sending real SOL here burns it. Nobody has the key.
@@ -218,6 +219,7 @@ function SendSheet() {
   const setMore = useVela((state) => state.setMore);
   const priority = useVela((state) => state.priority);
   const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const [symbol, setSymbol] = useState("SOL");
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
@@ -245,7 +247,7 @@ function SendSheet() {
   }
 
   return (
-    <Overlay label="Send" onClose={() => setSheet(null)}>
+    <Overlay label="Send" onClose={cancelToHome}>
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="text-xl font-semibold">Send</h2>
         <button
@@ -307,6 +309,7 @@ function SendSheet() {
 
 function UrlSheet() {
   const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const openDapp = useVela((state) => state.openDapp);
   const openExternal = useVela((state) => state.openExternal);
   const [value, setValue] = useState("");
@@ -320,7 +323,7 @@ function UrlSheet() {
   }
 
   return (
-    <Overlay label="Open link" onClose={() => setSheet(null)}>
+    <Overlay label="Open link" onClose={cancelToHome}>
       <h2 className="text-xl font-semibold">Open a link</h2>
       <p className="mt-2 text-sm text-muted">Only http and https links. Directory hosts open the sandbox preview; anything else stops on a warning. You can open the real site in a new tab from there — the sandbox wallet cannot connect to it.</p>
       <input
@@ -343,17 +346,18 @@ function ConnectSheet({ dappId, next }: { dappId: string; next: TxIntent | { red
   const setSheet = useVela((state) => state.setSheet);
   const setTab = useVela((state) => state.setTab);
   const closeBrowser = useVela((state) => state.closeBrowser);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   if (!dapp) return null;
 
   return (
-    <Overlay label="Connect" onClose={() => setSheet(null)}>
+    <Overlay label="Connect" onClose={cancelToHome}>
       <p className="font-mono text-xs tracking-widest text-muted uppercase">Connect</p>
       <h2 className="mt-1 text-2xl font-semibold">{dapp.name}</h2>
       <p className="mt-2 text-sm leading-relaxed text-pretty text-muted">
         The site can request transactions. SolPortal simulates each one. The site never receives the key, only a public address ({wallet ? shortAddr(wallet.address) : "—"}).
       </p>
       <div className="mt-4 grid grid-cols-2 gap-2">
-        <GhostButton onClick={() => setSheet(null)}>Reject</GhostButton>
+        <GhostButton onClick={cancelToHome}>Reject</GhostButton>
         <PrimaryButton
           onClick={() => {
             connectSite(dapp.id);
@@ -388,11 +392,12 @@ function NftSheet({ id }: { id: string }) {
   const watching = useVela((state) => Boolean(state.watchAddress));
   const priority = useVela((state) => state.priority);
   const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const [sending, setSending] = useState(false);
   const [to, setTo] = useState("");
   if (!nft) {
     return (
-      <Overlay label="Collectible" onClose={() => setSheet(null)}>
+      <Overlay label="Collectible" onClose={cancelToHome}>
         <p className="text-sm text-muted">This NFT is no longer in the wallet.</p>
       </Overlay>
     );
@@ -419,7 +424,7 @@ function NftSheet({ id }: { id: string }) {
     setSheet({ kind: "sign", intent });
   }
   return (
-    <Overlay label={nft.name} onClose={() => setSheet(null)}>
+    <Overlay label={nft.name} onClose={cancelToHome}>
       <NftArt nft={nft} className="aspect-square w-full rounded-card" />
       <h2 className="mt-4 text-xl font-semibold">{nft.name}</h2>
       <p className="text-sm text-muted">{nft.collection}</p>
@@ -433,7 +438,7 @@ function NftSheet({ id }: { id: string }) {
             className="h-12 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs outline-none"
           />
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <GhostButton onClick={() => setSending(false)}>Cancel</GhostButton>
+            <GhostButton onClick={cancelToHome}>Cancel</GhostButton>
             <PrimaryButton disabled={!address} onClick={review}>
               Review
             </PrimaryButton>

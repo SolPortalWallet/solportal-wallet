@@ -76,7 +76,7 @@ import {
   PRACTICE_XRAY,
   practiceBuyScreen,
 } from "@/lib/vela/practice-pitch";
-import { incineratorBackRoute, moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
+import { moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
 import { TelegramSolanaMarketPage } from "@/components/vela/telegram-market";
 import { CoinbaseBuyPage } from "@/components/vela/coinbase-buy";
@@ -790,15 +790,13 @@ function SubPage({ title, children, backdrop }: { title: string; children: React
   );
 }
 
-/** Mainnet Incinerator as its own page. Back goes to Tools for Solana in Telegram, the Mainnet Wallet on web (mode.ts). */
+/** Mainnet Incinerator as its own page. Back lands Home like every flow cancel (Joe, 2026-12-22), never the Solana wallet screen. */
 function IncineratorPage() {
-  const setMore = useVela((state) => state.setMore);
-  const telegram = useTelegramMode();
   // Telegram mode: no "Using Phantom or Solflare?" (it connects an outside wallet).
   const show = useVisibility();
   return (
     <div>
-      <PageBar title="Incinerator" onBack={() => setMore(incineratorBackRoute(telegram))} />
+      <PageBar title="Incinerator" />
       <div className="px-5 pb-8">
         <IncineratorCard />
         {show.externalIncinerator ? (

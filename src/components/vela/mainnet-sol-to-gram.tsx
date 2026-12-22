@@ -122,6 +122,7 @@ export function SolToGramPanel({
   tonOnly = false,
   onClose,
   onDone,
+  onBusyChange,
 }: {
   address: string;
   balance: number | null;
@@ -134,6 +135,8 @@ export function SolToGramPanel({
   tonOnly?: boolean;
   onClose: () => void;
   onDone: () => void;
+  /** True while an order is being created or a send is signing/submitting: the sheet must not close. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [picked, setPicked] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
   // Derived from the pick, so a stale pick or hand-over can never reach a quote or an order in
@@ -147,6 +150,7 @@ export function SolToGramPanel({
   const reverse = tonOnly && direction === "ton_to_sol";
   /** The reverse panel has an order or a send under way: flip and the dropdown stay hidden. */
   const [reverseLocked, setReverseLocked] = useState(false);
+  const [reverseBusy, setReverseBusy] = useState(false);
   /** Latest mode, for the checks after an await (the closure still holds the mode the tap started in). */
   const tonOnlyRef = useRef(tonOnly);
   tonOnlyRef.current = tonOnly;
@@ -181,6 +185,10 @@ export function SolToGramPanel({
   const [recent, setRecent] = useState<LocalSwap[]>([]);
   const sendingRef = useRef(false);
   useEffect(() => setRecent(readLocalSwaps()), [stage.kind]);
+  useEffect(() => {
+    onBusyChange?.(stage.kind === "creating" || stage.kind === "sending" || reverseBusy);
+    return () => onBusyChange?.(false);
+  }, [stage.kind, reverseBusy, onBusyChange]);
   // Opened again from the picker with another coin while already open. TON-only ignores the hand-over.
   useEffect(() => {
     if (initialTarget && !tonOnly) setPicked(initialTarget);
@@ -522,6 +530,7 @@ export function SolToGramPanel({
             onTrack={(swap) => setStage({ kind: "track", swap })}
             onLocalChange={() => setRecent(readLocalSwaps())}
             onControlsLocked={setReverseLocked}
+            onBusyChange={setReverseBusy}
           />
         )
       ) : null}
@@ -757,7 +766,7 @@ export function SolToGramPanel({
             data-testid="sol-gram-actions"
             className={tonOnly ? "sticky -bottom-6 z-20 -mx-5 mt-4 grid grid-cols-2 gap-2 border-t border-[#e0b86a]/25 bg-[#0E0E10] px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-12px_24px_rgb(0_0_0/0.45)]" : "mt-4 grid grid-cols-2 gap-2"}
           >
-            <GhostButton plain onClick={onClose}>Cancel</GhostButton>
+            <GhostButton plain disabled={stage.kind === "creating"} onClick={onClose}>Cancel</GhostButton>
             <PrimaryButton disabled={!canReview} onClick={() => void review()}>
               {stage.kind === "creating" ? "Preparing…" : overCapNow ? "Over limit" : external ? "Get deposit address" : "Review"}
             </PrimaryButton>

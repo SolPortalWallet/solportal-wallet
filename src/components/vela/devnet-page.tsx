@@ -53,6 +53,7 @@ function errText(error: unknown): string {
 
 export default function DevnetPage() {
   const setToast = useVela((state) => state.setToast);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [ready, setReady] = useState(false);
   const [balance, setBalance] = useState<number | null>(null);
@@ -288,7 +289,7 @@ export default function DevnetPage() {
                 )}
                 {to && !isValidAddress(to) ? <p className="mt-2 text-xs text-danger">That isn't a valid Solana address.</p> : null}
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  <GhostButton onClick={() => setMode(null)}>Cancel</GhostButton>
+                  <GhostButton onClick={cancelToHome}>Cancel</GhostButton>
                   <PrimaryButton disabled={nftTarget ? !isValidAddress(to) : !canSend} onClick={() => setConfirming(true)}>
                     Review
                   </PrimaryButton>

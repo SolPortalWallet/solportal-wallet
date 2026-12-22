@@ -81,7 +81,7 @@ import {
 import { PasswordField, PasswordUsername } from "@/components/vela/password-field";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
-import { useVela, xchainReturnNavigation, type XchainReturn } from "@/lib/vela/store";
+import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
@@ -215,7 +215,7 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
   };
   const returnToTonHome = () => {
     setAddReturnHome(false);
-    useVela.setState({ tab: "home", more: "root" });
+    useVela.getState().cancelToHome();
   };
 
   // "key" only ever comes from the private-key import intent; a stale one is ignored in TON-first.
@@ -273,7 +273,7 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         }
         onCancel={() => {
           setAddingPhrase(false);
-          if (addReturnHome) returnToTonHome();
+          returnToTonHome();
         }}
         save={async (secret, name, password) => {
           await addMainnetWallet(name, secret, password || undefined);
@@ -294,7 +294,7 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         faceId={sec.faceId}
         onCancel={() => {
           setAdding(null);
-          if (addReturnHome) returnToTonHome();
+          returnToTonHome();
         }}
         save={async (secret, name, password) => {
           await addMainnetWallet(name, secret, password || undefined);
@@ -855,7 +855,7 @@ function Setup({
               <span>I saved my recovery phrase somewhere safe.</span>
             </label>
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <GhostButton onClick={backToChoose}>Cancel</GhostButton>
+              <GhostButton onClick={cancelOut ?? backToChoose}>Cancel</GhostButton>
               <PrimaryButton disabled={!saved} onClick={() => setStep({ kind: "quiz", phrase: step.phrase, quiz: buildPhraseQuiz(step.phrase) })}>
                 I saved it
               </PrimaryButton>
@@ -969,7 +969,7 @@ function Setup({
             </p>
             {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <GhostButton onClick={cancelOut && start !== "choose" ? cancelOut : backToChoose}>Cancel</GhostButton>
+              <GhostButton onClick={cancelOut ?? backToChoose}>Cancel</GhostButton>
               <PrimaryButton disabled={!secretInput.trim()} onClick={checkImport}>
                 Continue
               </PrimaryButton>
@@ -1227,28 +1227,31 @@ function WalletScreen({
   const xchainDirection = useVela((state) => state.xchainDirection);
   const clearXchainTarget = useVela((state) => state.clearXchainTarget);
   const [gramTarget, setGramTarget] = useState<XchainDestination | undefined>(undefined);
-  // Who opened the panel. The TON Home banner and Assets switch the screen under it to this
-  // wallet, so without this, Cancel stranded the user here with no banners. A submitted swap
-  // is saved locally before sending (Recent swaps), so closing at any stage can go back safely.
-  const [gramReturn, setGramReturn] = useState<XchainReturn | null>(null);
+  // Who opened the panel is recorded, but Cancel lands Home from every door
+  // (Joe, 2026-12-22) instead of the scrolled wallet page underneath. While
+  // an order is being created or a send is signing/submitting the sheet
+  // cannot close at all, so a close can never fake-cancel a submitted swap.
+  /** Cross-chain order creation or signing/submitting under way: the sheet must not close. */
+  const [gramBusy, setGramBusy] = useState(false);
+  /** Mainnet Send signing/submitting under way: its sheet must not close. */
+  const [sendBusy, setSendBusy] = useState(false);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const [gramDirection, setGramDirection] = useState<XchainDirection | null>(null);
   useEffect(() => {
     if (!xchainTarget) return;
     setSending(false);
     setShowQr(false);
     setGramTarget(xchainTarget);
-    setGramReturn(xchainReturn);
     setGramDirection(xchainDirection);
     setGram(true);
     clearXchainTarget();
   }, [xchainTarget, xchainReturn, xchainDirection, clearXchainTarget]);
   const closeGram = useCallback(() => {
+    if (gramBusy) return;
     setGram(false);
-    const back = xchainReturnNavigation(gramReturn);
-    setGramReturn(null);
     setGramDirection(null);
-    if (back) useVela.setState(back);
-  }, [gramReturn]);
+    cancelToHome();
+  }, [gramBusy, cancelToHome]);
   // Send / Receive tapped on Home: open it as a sheet over this page; closing it goes back to Home.
   const mainnetAction = useVela((state) => state.mainnetAction);
   const clearMainnetAction = useVela((state) => state.clearMainnetAction);
@@ -1262,9 +1265,10 @@ function WalletScreen({
     clearMainnetAction();
   }, [mainnetAction, clearMainnetAction]);
   const closeHomeSheet = useCallback(() => {
+    if (sendBusy) return;
     setHomeSheet(null);
-    useVela.getState().setTab("home");
-  }, []);
+    cancelToHome();
+  }, [sendBusy, cancelToHome]);
   const [rentMin, setRentMin] = useState(RENT_EXEMPT_MIN_LAMPORTS);
 
   const refresh = useCallback(async () => {
@@ -1307,7 +1311,7 @@ function WalletScreen({
         <button
           type="button"
           aria-label="Back"
-          onClick={() => setMore("root")}
+          onClick={cancelToHome}
           className="grid size-11 shrink-0 place-items-center rounded-full text-fg active:bg-white/5"
         >
           <ChevronLeft className="size-6" aria-hidden />
@@ -1406,6 +1410,7 @@ function WalletScreen({
               label="Send"
               active={sending}
               onClick={() => {
+                if (sendBusy || gramBusy) return;
                 setGram(false);
                 setShowQr(false);
                 setSending((s) => !s);
@@ -1416,6 +1421,7 @@ function WalletScreen({
               label="Receive"
               active={showQr}
               onClick={() => {
+                if (sendBusy || gramBusy) return;
                 setGram(false);
                 setSending(false);
                 setShowQr((s) => !s);
@@ -1428,10 +1434,10 @@ function WalletScreen({
           <button
             type="button"
             onClick={() => {
+              if (sendBusy || gramBusy) return;
               setSending(false);
               setShowQr(false);
               setGramTarget(undefined);
-              setGramReturn(null);
               setGramDirection(null);
               setGram(true);
             }}
@@ -1456,10 +1462,12 @@ function WalletScreen({
             address={address}
             balance={balance}
             rentMin={rentMin}
-            onClose={() => setSending(false)}
+            onBusyChange={setSendBusy}
+            onClose={() => { setSending(false); cancelToHome(); }}
             onFinished={() => {
               setSending(false);
               void refresh();
+              cancelToHome();
             }}
             onDone={() => {
               void refresh();
@@ -1480,6 +1488,7 @@ function WalletScreen({
               address={address}
               balance={balance}
               rentMin={rentMin}
+              onBusyChange={setSendBusy}
               onClose={closeHomeSheet}
               onFinished={() => {
                 closeHomeSheet();
@@ -1504,6 +1513,7 @@ function WalletScreen({
               initialTarget={gramTarget}
               initialDirection={gramDirection}
               onClose={closeGram}
+              onBusyChange={setGramBusy}
               onDone={() => {
                 void refresh();
                 window.setTimeout(() => void refresh(), 4000);
@@ -1898,11 +1908,14 @@ function SendPanel({
   onClose,
   onFinished,
   onDone,
+  onBusyChange,
 }: {
   address: string;
   balance: number | null;
   rentMin: number;
   onClose: () => void;
+  /** True while signing/submitting: the sheet around the panel must not close. */
+  onBusyChange?: (busy: boolean) => void;
   /** Done on the success screen: close the card and refresh the balance. */
   onFinished: () => void;
   onDone: () => void;
@@ -1918,6 +1931,10 @@ function SendPanel({
   /** Which % chip filled the amount; cleared when the amount is edited. */
   const [pctChip, setPctChip] = useState<number | null>(null);
   const sendingRef = useRef(false);
+  useEffect(() => {
+    onBusyChange?.(stage.kind === "sending");
+    return () => onBusyChange?.(false);
+  }, [stage.kind, onBusyChange]);
   const market = useMarket();
   const solPrice = market.tokens.SOL?.priceUsd ?? 0;
   const [book, setBook] = useState<SavedAddress[]>([]);

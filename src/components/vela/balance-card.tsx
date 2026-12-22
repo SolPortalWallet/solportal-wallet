@@ -277,11 +277,11 @@ function initials(name: string): string {
 
 /** Bottom sheet with skin thumbnails. Opened from the card's palette button and More → Wallet → Card style. */
 export function CardSkinSheet() {
-  const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const setCardSkin = useVela((state) => state.setCardSkin);
   const active = useActiveSkin();
   return (
-    <Overlay label="Card style" onClose={() => setSheet(null)}>
+    <Overlay label="Card style" onClose={cancelToHome}>
       <h2 className="text-xl font-semibold">Card style</h2>
       <p className="mt-1 text-sm text-muted">Pick the artwork behind your balance.</p>
       <ul className="mt-4 grid grid-cols-2 gap-3">

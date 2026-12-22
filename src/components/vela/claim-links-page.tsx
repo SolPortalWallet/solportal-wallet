@@ -848,7 +848,7 @@ function ClaimLinksSender() {
   const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
   return (
     <div className="pb-10">
-      <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
+      <PageBar title="Claim links" backDisabled={busy !== null} right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
       <div className="px-4">
         {!review && !made && tab === "send" && !requestFrom ? <ClaimHero token={token} amountLabel={amountRaw ? `${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : null} /> : null}
         {!review && !made && !(requestFrom && tab === "send") ? (

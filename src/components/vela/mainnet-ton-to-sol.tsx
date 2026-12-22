@@ -58,6 +58,7 @@ export function TonToSolPanel({
   onTrack,
   onLocalChange,
   onControlsLocked,
+  onBusyChange,
 }: {
   /** This wallet's Solana address: the fixed SOL recipient. */
   address: string;
@@ -72,6 +73,8 @@ export function TonToSolPanel({
   onLocalChange: () => void;
   /** True once an order exists or a send is under way: the parent hides flip and the coin dropdown. */
   onControlsLocked: (locked: boolean) => void;
+  /** True while an order is being created or a send is signing/submitting: the sheet must not close. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<XchainTonQuote | null>(null);
@@ -89,6 +92,11 @@ export function TonToSolPanel({
     onControlsLocked(stage.kind !== "form");
     return () => onControlsLocked(false);
   }, [stage.kind, onControlsLocked]);
+
+  useEffect(() => {
+    onBusyChange?.(stage.kind === "creating" || stage.kind === "sending");
+    return () => onBusyChange?.(false);
+  }, [stage.kind, onBusyChange]);
 
   useEffect(() => {
     setBalance(undefined);
@@ -440,7 +448,7 @@ export function TonToSolPanel({
       {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
       <div className="mt-4 grid grid-cols-2 gap-2">
-        <GhostButton plain onClick={onClose}>Cancel</GhostButton>
+        <GhostButton plain disabled={stage.kind === "creating"} onClick={onClose}>Cancel</GhostButton>
         <PrimaryButton disabled={!canReview || stage.kind === "creating"} onClick={() => void review()}>
           {stage.kind === "creating" ? "Preparing…" : "Review"}
         </PrimaryButton>

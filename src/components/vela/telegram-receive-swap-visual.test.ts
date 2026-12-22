@@ -68,7 +68,7 @@ describe("Telegram Receive and SOL to GRAM visual update", () => {
     // Keyboard: amount, recipient and external sender fields scroll clear of the footer.
     assert.equal(swap.match(/scroll-mb-36/g)?.length, 3);
     // Actions unchanged.
-    assert.match(footer, /<GhostButton plain onClick=\{onClose\}>Cancel<\/GhostButton>/);
+    assert.match(footer, /<GhostButton plain disabled=\{stage\.kind === "creating"\} onClick=\{onClose\}>Cancel<\/GhostButton>/, "Cancel disabled while an order is being created");
     assert.match(footer, /disabled=\{!canReview\} onClick=\{\(\) => void review\(\)\}/);
     assert.match(footer, /Get deposit address/);
   });

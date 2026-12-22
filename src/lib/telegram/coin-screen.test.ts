@@ -79,7 +79,8 @@ describe("telegram coin screen wiring", () => {
     // contract fetch in the Market component at all.
     assert.doesNotMatch(market, /fetchPinnedJettonWallet|fetchUsdtWallet|fetchChainBalance|tonSendApi|dedust-quote/);
     const panel = src("../../components/vela/ton-trade-panel.tsx");
-    assert.doesNotMatch(panel, /useEffect/, "a quote is an explicit tap, never an effect");
+    assert.equal(panel.match(/useEffect/g)?.length, 2, "import + busy reporting only, never a quote effect");
+    assert.match(panel, /onBusyChange\?\.\(busy !== null\)/);
     assert.match(panel, /onClick=\{\(\) => void prepare\(\)\}/);
     assert.match(panel, /Buy \$\{entry\.symbol\}/);
     assert.match(panel, /Sell \$\{entry\.symbol\}/);

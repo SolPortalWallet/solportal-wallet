@@ -10,7 +10,7 @@
  * resent. Non-USDT pools are thin and the panel says so before any buy;
  * nothing here is called safe or audited. TON Connect DEX swaps for apps
  * stay refused. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowUpDown } from "lucide-react";
 import { CopyAddressButton } from "@/components/vela/address-actions";
 import { mainnetErrText } from "@/lib/vela/mainnet-lazy";
@@ -51,7 +51,7 @@ function RiskNote({ entry }: { entry: TradableJetton }) {
   );
 }
 
-export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, holdingUnits, embedded = false, initialDirection, gramPerspective = false }: {
+export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, holdingUnits, embedded = false, initialDirection, gramPerspective = false, onBusyChange }: {
   from: string;
   onDone: () => void;
   initialJettonId?: TradableJettonId;
@@ -65,6 +65,8 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   initialDirection?: DedustDirection;
   /** Native GRAM screen words for the pinned USDT route. Copy only; ignored for every other coin or venue. */
   gramPerspective?: boolean;
+  /** True while quoting/signing/submitting: the sheet around the panel must not close. */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const entry = tradableJetton(initialJettonId) ?? TRADABLE_JETTONS[0]!;
   const venue = entry.venue === "stonfi" ? "STON.fi" : "DeDust";
@@ -84,6 +86,10 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   const [review, setReview] = useState<PreparedTrade | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [tradeUnknown, setTradeUnknown] = useState(false);
+  useEffect(() => {
+    onBusyChange?.(busy !== null);
+    return () => onBusyChange?.(false);
+  }, [busy, onBusyChange]);
 
   async function prepare() {
     if (busy || tradeUnknown) return;

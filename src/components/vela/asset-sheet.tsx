@@ -42,6 +42,7 @@ function timeLabel(t: number, range: Range): string {
 
 export function AssetSheet({ token, amount, amountText, viewOnly }: { token: AssetSheetToken; amount: number; amountText?: string | null; viewOnly?: boolean }) {
   const setSheet = useVela((state) => state.setSheet);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
   const net = useWalletNetwork();
@@ -150,7 +151,7 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
     });
 
   return (
-    <Overlay label={`${token.name} price`} onClose={() => setSheet(null)}>
+    <Overlay label={`${token.name} price`} onClose={cancelToHome}>
       <div className="flex items-center justify-center gap-2">
         <span className="scale-75">
           <TokenMark symbol={token.symbol} src={token.image} />

@@ -99,6 +99,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedSwap | null>(null);
+  const cancelToHome = useVela((state) => state.cancelToHome);
 
   const lst = rows.find((r) => r.symbol === symbol) ?? rows[0]!;
   const pair = stakeSwapMints(direction, lst);
@@ -363,7 +364,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
           }
           input={{ symbol: direction === "stake" ? "SOL" : lst.symbol, mint: pair.inputMint, decimals: pair.inputDecimals }}
           output={{ symbol: direction === "stake" ? lst.symbol : "SOL", mint: pair.outputMint, decimals: pair.outputDecimals }}
-          onClose={() => setPrepared(null)}
+          onClose={() => { setPrepared(null); cancelToHome(); }}
           onRefresh={() => {
             setPrepared(null);
             void review();
@@ -373,6 +374,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
             setAmount("");
             void holdings.refresh();
             window.setTimeout(() => void holdings.refresh(), 4000);
+            cancelToHome();
           }}
         />
       ) : null}

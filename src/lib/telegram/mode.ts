@@ -214,17 +214,6 @@ export function moreRouteAllowed(route: MoreRoute, telegram: boolean): boolean {
 }
 
 /**
- * Where the Incinerator page's back arrow goes. In Telegram cleanup is a Tools for
- * Solana tool, so back returns to that list, never the full Solana wallet screen
- * (phone bug 2026-12-13), however the page was reached. The Solana wallet stays
- * one deliberate tap away in that list, private-key wallets included. On the web
- * the page is opened from the Mainnet Wallet and back returns there, unchanged.
- */
-export function incineratorBackRoute(telegram: boolean): MoreRoute {
-  return telegram ? "assets" : "mainnet";
-}
-
-/**
  * Pure rule: may this sheet open in this mode? No sheet is always fine, and outside Telegram every
  * sheet is unchanged. In Telegram only Card style opens: the rest are Playground sheets (simulated
  * send / receive / sign, demo wallets, the demo phrase backup, collectibles), a dApp connect or

@@ -20,7 +20,7 @@ export function TelegramAssetsPage() {
 
   return (
     <div className="pb-10" data-testid="telegram-assets">
-      <PageBar title="Tools for Solana" onBack={() => useVela.getState().setTab("home")} />
+      <PageBar title="Tools for Solana" />
       <div className="px-4">
         <SettingsGroup title="Solana">
           {show.solanaWallet ? (

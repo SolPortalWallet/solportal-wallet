@@ -80,6 +80,7 @@ export function SwapView() {
   const clearSwapPrefill = useVela((state) => state.clearSwapPrefill);
   const openXchain = useVela((state) => state.openXchain);
   const setMore = useVela((state) => state.setMore);
+  const cancelToHome = useVela((state) => state.cancelToHome);
   // Telegram mode: no "Add funds with card" (Buy is hidden there).
   const show = useVisibility();
   const telegram = show.tonHome;
@@ -93,6 +94,7 @@ export function SwapView() {
   const [showSettings, setShowSettings] = useState(false);
   /** Playground "Swap to other chains" practice sheet: undefined = closed, null = open on the default coin. */
   const [practiceXchain, setPracticeXchain] = useState<XchainDestination | null | undefined>(undefined);
+  const closePracticeXchain = () => { setPracticeXchain(undefined); cancelToHome(); };
   const market = useMarket();
   const net = useWalletNetwork();
   const onMainnet = net.network === "mainnet";
@@ -784,7 +786,7 @@ export function SwapView() {
           prepared={shownPrepared.swap}
           input={shownPrepared.input}
           output={shownPrepared.output}
-          onClose={() => setPrepared(null)}
+          onClose={() => { setPrepared(null); cancelToHome(); }}
           onRefresh={() => {
             setPrepared(null);
             void reviewMainnet();
@@ -794,13 +796,14 @@ export function SwapView() {
             setAmount("");
             void mainnetHoldings.refresh();
             window.setTimeout(() => void mainnetHoldings.refresh(), 4000);
+            cancelToHome();
           }}
         />
       ) : null}
 
       {!telegram && practiceXchain !== undefined && !onMainnet ? (
-        <Overlay label="Swap to other chains (practice)" surface="plain" onClose={() => setPracticeXchain(undefined)}>
-          <PracticeXchainPanel simulatedSol={holdings.SOL ?? 0} initialTarget={practiceXchain ?? undefined} onClose={() => setPracticeXchain(undefined)} />
+        <Overlay label="Swap to other chains (practice)" surface="plain" onClose={closePracticeXchain}>
+          <PracticeXchainPanel simulatedSol={holdings.SOL ?? 0} initialTarget={practiceXchain ?? undefined} onClose={closePracticeXchain} />
         </Overlay>
       ) : null}
 
@@ -828,7 +831,7 @@ export function SwapView() {
                   symbolForMint: (mint) => tokenByMint(mint)?.symbol ?? null,
                 })
           }
-          onClose={() => setChartMint(null)}
+          onClose={() => { setChartMint(null); cancelToHome(); }}
           onBuy={() => setChartMint(null)}
           onSell={sellFromSheet}
         />
@@ -837,7 +840,7 @@ export function SwapView() {
       {riskPrompt && highRisk ? (
         <HighRiskConfirm
           result={highRisk}
-          onCancel={() => setRiskPrompt(false)}
+          onCancel={() => { setRiskPrompt(false); cancelToHome(); }}
           onConfirm={() => {
             setRiskAckMint(outTok.mint);
             setRiskPrompt(false);
