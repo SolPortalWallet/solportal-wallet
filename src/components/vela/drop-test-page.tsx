@@ -1,4 +1,14 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Giveaway Links public entry (fake/Practice counter test). Redesign
+ * per Joe-approved stills 2026-12-22: gold envelope emblem + flame
+ * medallion, serif headings, prize plaque ledger, entry track 1-50,
+ * engraved gold #e0b86a,
+ * stamped gold buttons. Counts are data-driven from the snapshot —
+ * illustrative still numbers never hardcode as real. No real prize,
+ * no fee, nothing signed or sent; real prizes need written NJ
+ * counsel clearance first.
+ */
 import { useState, type ReactNode } from "react";
 import type { DropTestSnapshot } from "@/lib/vela/drop-test";
 import { verifyDropTestCommitmentHex } from "@/lib/vela/drop-test-commitment";
@@ -7,6 +17,20 @@ import {
   GIVEAWAY_FOLLOW_URL,
   GIVEAWAY_PRACTICE_RULES,
 } from "@/lib/vela/giveaway-practice";
+import {
+  GiveawayEntryTrack,
+  GiveawayEnvelopeEmblem,
+  GiveawayFlameMedallion,
+  GiveawayPracticePill,
+} from "@/components/vela/giveaway-emblem";
+import {
+  GIVEAWAY_FG as FG,
+  GIVEAWAY_GOLD as GOLD,
+  GIVEAWAY_MUTED as MUTED,
+  GIVEAWAY_SERIF,
+  giveawayPlaqueStyle,
+  giveawayStampedButtonStyle,
+} from "@/components/vela/giveaway-emblem-style";
 
 export type DropTestPhase =
   | "idle"
@@ -17,10 +41,6 @@ export type DropTestPhase =
   | "claimed"
   | "turnstile-fail"
   | "error";
-
-const GOLD = "#e0b86a";
-const FG = "#f5ead2";
-const MUTED = "#cbb98f";
 
 function stateLine(snapshot: DropTestSnapshot): string {
   switch (snapshot.state) {
@@ -79,13 +99,15 @@ export function DropTestPageView({
   onClaim: () => void;
 }) {
   const [verifyResult, setVerifyResult] = useState<"match" | "mismatch" | null>(null);
+  const [copied, setCopied] = useState(false);
   const terminal = snapshot?.state === "expired" || snapshot?.state === "claimed-sim" || snapshot?.state === "unclaimed-rollover";
   const progress = snapshot ? Math.min(100, (snapshot.count / snapshot.rangeMax) * 100) : 0;
+  const won = phase === "winner" || phase === "claimed";
   return (
     <main
       style={{
         minHeight: "100dvh",
-        background: "radial-gradient(circle at 50% 12%, #241806 0%, #050403 68%)",
+        background: "radial-gradient(circle at 50% 10%, #2a1d0b 0%, #050403 68%)",
         color: FG,
         padding: "20px 16px 40px",
         boxSizing: "border-box",
@@ -93,55 +115,54 @@ export function DropTestPageView({
       }}
     >
       <div style={{ maxWidth: 430, margin: "0 auto" }}>
-        <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 10px", fontSize: 12, textAlign: "center" }}>
-          SOLPORTAL · GIVEAWAY LINKS
-        </p>
-        <div
-          style={{
-            border: "1px solid rgba(224,184,106,0.45)",
-            borderRadius: 999,
-            padding: "8px 14px",
-            fontSize: 13,
-            color: MUTED,
-            marginBottom: 10,
-            overflowWrap: "anywhere",
-          }}
-        >
-          giveaway.solportalwallet.com
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <GiveawayFlameMedallion size={44} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ color: FG, letterSpacing: 1.5, fontWeight: 800, fontSize: 13, whiteSpace: "nowrap" }}>SOLPORTAL · GIVEAWAY</div>
+              <div style={{ color: MUTED, fontSize: 12, overflowWrap: "anywhere" }}>giveaway.solportalwallet.com</div>
+            </div>
+          </div>
+          <GiveawayPracticePill />
         </div>
+
         <div
           role="alert"
           style={{
             border: `1px solid ${GOLD}`,
-            borderRadius: 10,
-            padding: "9px 12px",
-            background: "rgba(224,184,106,0.12)",
-            fontWeight: 700,
-            fontSize: 13,
-            lineHeight: 1.35,
+            borderRadius: 14,
+            padding: "10px 14px",
+            background: "rgba(224,184,106,0.10)",
+            textAlign: "center",
             marginBottom: 22,
+            boxShadow: "inset 0 1px 0 rgba(245,234,210,0.16)",
           }}
         >
-          PRACTICE — no real prize live. Attorney review pending. Never enter a recovery phrase to enter.
+          <div style={{ fontWeight: 800, fontSize: 15 }}>Practice only — no real prize</div>
+          <div style={{ color: MUTED, fontSize: 13, lineHeight: 1.4 }}>
+            Nothing is signed, sent, or charged. Never enter a recovery phrase to enter.
+          </div>
         </div>
 
-        <p style={{ color: GOLD, letterSpacing: 2, fontWeight: 800, margin: "0 0 6px", fontSize: 12 }}>
+        <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
           {kickerFor(phase, snapshot)}
         </p>
-        <h1 style={{ fontSize: 36, lineHeight: 1.05, margin: "0 0 8px" }}>{headingFor(phase, snapshot)}</h1>
-        <p style={{ color: MUTED, fontSize: 16, lineHeight: 1.45, margin: "0 0 20px" }}>
+        <h1 style={{ ...GIVEAWAY_SERIF, fontSize: 40, lineHeight: 1.05, margin: "0 0 8px", textAlign: "center", fontWeight: 600 }}>
+          {headingFor(phase, snapshot)}
+        </h1>
+        <p style={{ color: MUTED, fontSize: 15, lineHeight: 1.45, margin: "0 0 20px", textAlign: "center" }}>
           {snapshot?.harness
-            ? "Free · one per person · 18+ US. Closed harness drop: the test winner was set by the operator seed for proof only."
-            : "Free · one per person · 18+ US. One sealed entry spot 30–50 opens it."}
+            ? "Free entry · SolPortal fee 0 · one per person · 18+ US. Closed harness drop: the test winner was set by the operator seed for proof only."
+            : "Free entry · SolPortal fee 0 · one per person · 18+ US. One sealed entry spot 30–50 opens it."}
         </p>
 
         {!enabled ? (
-          <section style={cardStyle} aria-label="Test disabled">
+          <section style={giveawayPlaqueStyle} aria-label="Test disabled">
             <h2 style={h2Style}>Test is off</h2>
             <p style={bodyStyle}>This closed counter test is not enabled here. Nothing can be entered and no prize exists.</p>
           </section>
         ) : !snapshot ? (
-          <section style={cardStyle} aria-label="Test unavailable">
+          <section style={giveawayPlaqueStyle} aria-label="Test unavailable">
             <h2 style={h2Style}>{error === "not-found" ? "Test envelope not found" : "Counter unavailable"}</h2>
             <p style={bodyStyle}>
               {error === "not-found"
@@ -151,65 +172,110 @@ export function DropTestPageView({
           </section>
         ) : (
           <>
-            <section style={cardStyle} aria-label="Fake counter">
-              <div
-                aria-hidden="true"
-                style={{
-                  width: 132,
-                  height: 132,
-                  margin: "2px auto 18px",
-                  borderRadius: "50%",
-                  border: `2px solid ${GOLD}`,
-                  outline: "1px solid rgba(224,184,106,0.5)",
-                  outlineOffset: 5,
-                  display: "flex",
-                  flexDirection: "column",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  background: "radial-gradient(circle at 50% 38%, rgba(224,184,106,0.22), rgba(0,0,0,0.55) 72%)",
-                  color: GOLD,
-                }}
-              >
-                <span style={{ fontSize: 10, letterSpacing: 2, fontWeight: 800 }}>SOLPORTAL</span>
-                <span style={{ fontSize: 44, lineHeight: 1.05, fontWeight: 900 }}>
-                  {phase === "winner" || phase === "claimed" ? snapshot.count : 50}
+            <section style={giveawayPlaqueStyle} aria-label="Fake counter">
+              <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
+                {won ? (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      width: 150,
+                      height: 150,
+                      borderRadius: "50%",
+                      border: `3px solid ${GOLD}`,
+                      outline: "1px solid rgba(224,184,106,0.5)",
+                      outlineOffset: 6,
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      background: "radial-gradient(circle at 50% 38%, rgba(224,184,106,0.24), rgba(0,0,0,0.6) 72%)",
+                      color: FG,
+                    }}
+                  >
+                    <span style={{ fontSize: 10, letterSpacing: 3, fontWeight: 800, color: GOLD }}>SOLPORTAL</span>
+                    <span style={{ ...GIVEAWAY_SERIF, fontSize: 56, lineHeight: 1.05, fontWeight: 700 }}>{snapshot.count}</span>
+                    <span style={{ fontSize: 9, letterSpacing: 3, fontWeight: 800, color: GOLD }}>WINNING ENTRY</span>
+                  </div>
+                ) : (
+                  <GiveawayEnvelopeEmblem size={150} />
+                )}
+              </div>
+              <p style={{ textAlign: "center", margin: "0 0 16px" }}>
+                <span
+                  style={{
+                    display: "inline-block",
+                    border: "1px solid rgba(224,184,106,0.55)",
+                    borderRadius: 999,
+                    padding: "6px 14px",
+                    fontWeight: 700,
+                    background: "rgba(0,0,0,0.4)",
+                  }}
+                >
+                  {won ? `Entry ${snapshot.count} opened it` : snapshot.state === "open" ? `${snapshot.count} entered · next entry is #${snapshot.count + 1}` : `${snapshot.count} entered`}
                 </span>
-                <span style={{ fontSize: 9, letterSpacing: 2, fontWeight: 800 }}>
-                  {phase === "winner" || phase === "claimed" ? "WINNING ENTRY" : "OPENS BY ENTRY"}
-                </span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 16 }}>
-                <div>
-                  <div style={{ color: MUTED, fontWeight: 700 }}>Entries</div>
-                  <div style={{ fontSize: 72, lineHeight: 1, fontWeight: 900 }}>{snapshot.count}</div>
-                </div>
-                <div style={{ textAlign: "right", color: MUTED, lineHeight: 1.4 }}>
-                  Opens by
-                  <div style={{ color: FG, fontSize: 34, fontWeight: 900 }}>50</div>
-                  {snapshot.harness ? "Harness test" : "Range 30–50"}
-                </div>
-              </div>
-              <div aria-hidden="true" style={{ height: 12, borderRadius: 999, background: "rgba(255,255,255,0.12)", margin: "20px 0 14px", overflow: "hidden" }}>
-                <div style={{ width: `${progress}%`, height: "100%", background: GOLD, borderRadius: 999 }} />
-              </div>
-              <p style={{ ...bodyStyle, margin: 0 }}>{stateLine(snapshot)}</p>
-              <p style={{ color: MUTED, lineHeight: 1.45, margin: "10px 0 0" }}>
-                Expires {new Date(snapshot.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.
-                {snapshot.claimDeadline && snapshot.state === "opened"
-                  ? ` Fake-claim deadline ${new Date(snapshot.claimDeadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`
-                  : ""}
               </p>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", fontSize: 12, letterSpacing: 2, fontWeight: 800 }}>
+                <span style={{ color: GOLD }}>THE SEALED SPOT</span>
+                <span style={{ color: MUTED, letterSpacing: 0, fontWeight: 600 }}>opens by entry 50</span>
+              </div>
+              <div aria-hidden="true" style={{ position: "relative", height: 12, borderRadius: 999, background: "rgba(255,255,255,0.12)", margin: "10px 0 8px", overflow: "hidden" }}>
+                <div style={{ position: "absolute", left: "58%", right: 0, top: 0, bottom: 0, background: "rgba(224,184,106,0.45)" }} />
+                <div style={{ position: "relative", width: `${progress}%`, height: "100%", background: GOLD, borderRadius: 999 }} />
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: MUTED, marginBottom: 16 }}>
+                <span>Entries 1–29 cannot win</span>
+                <span style={{ color: GOLD, fontWeight: 700 }}>Secret spot: 30–50</span>
+              </div>
+
+              <div style={{ borderTop: "1px solid rgba(224,184,106,0.25)" }}>
+                {[
+                  ["Entries", String(snapshot.count)],
+                  ["Opens by", "Entry 50"],
+                  ["SolPortal fee", "0 — no fee"],
+                  ["Winner gets", "Full prize · pays $0"],
+                  ["State", stateLine(snapshot)],
+                  [
+                    "Expires",
+                    `${new Date(snapshot.expiresAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${
+                      snapshot.claimDeadline && snapshot.state === "opened"
+                        ? ` · fake-claim deadline ${new Date(snapshot.claimDeadline).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+                        : ""
+                    }`,
+                  ],
+                ].map(([label, value]) => (
+                  <div
+                    key={label}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 16,
+                      padding: "9px 0",
+                      borderBottom: "1px solid rgba(224,184,106,0.14)",
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <span style={{ color: MUTED }}>{label}</span>
+                    <span style={{ color: FG, fontWeight: 700, textAlign: "right" }}>{value}</span>
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 16 }}>
+                <GiveawayEntryTrack entered={snapshot.count} />
+              </div>
             </section>
 
             {message ? (
               <p
                 role="status"
                 style={{
-                  border: `1px solid ${phase === "winner" || phase === "claimed" ? GOLD : "rgba(224,184,106,0.45)"}`,
+                  border: `1px solid ${won ? GOLD : "rgba(224,184,106,0.45)"}`,
                   borderRadius: 14,
                   padding: "12px 14px",
                   lineHeight: 1.45,
                   background: "rgba(0,0,0,0.35)",
+                  textAlign: "center",
+                  fontWeight: 700,
                 }}
               >
                 {message}
@@ -218,18 +284,30 @@ export function DropTestPageView({
 
             {snapshot.state === "open" ? (
               <section style={{ marginTop: 18 }} aria-label="Enter test">
+                <div style={{ ...giveawayPlaqueStyle, padding: 16, marginBottom: 14 }}>
+                  <p style={{ margin: "0 0 8px", lineHeight: 1.5 }}>
+                    <span style={{ color: GOLD }} aria-hidden="true">◆ </span>
+                    <strong>Locked before entry 1.</strong>{" "}
+                    <span style={{ color: MUTED }}>The winning spot was sealed first — it cannot move.</span>
+                  </p>
+                  <p style={{ margin: 0, lineHeight: 1.5 }}>
+                    <span style={{ color: GOLD }} aria-hidden="true">◆ </span>
+                    <strong>Winner claims in this same browser.</strong>{" "}
+                    <span style={{ color: MUTED }}>Keep this browser if your entry opens it.</span>
+                  </p>
+                </div>
                 {turnstileSlot}
                 {fakeVerifier ? <p style={{ color: MUTED }}>Local fake verifier is on for this test build.</p> : null}
-                <p style={{ color: MUTED, lineHeight: 1.45, margin: "0 0 12px" }}>
+                <p style={{ color: MUTED, lineHeight: 1.45, margin: "0 0 12px", textAlign: "center" }}>
                   {GIVEAWAY_FOLLOW_ASK}{" "}
                   <a href={GIVEAWAY_FOLLOW_URL} target="_blank" rel="noreferrer" style={{ color: GOLD, fontWeight: 800 }}>
                     Follow @SolPortalWallet
                   </a>
                 </p>
-                <p style={{ color: MUTED, lineHeight: 1.45, margin: "0 0 12px" }}>
-                  Winner claims in this same browser. Preview does not count. Only this tap counts.
+                <p style={{ color: MUTED, lineHeight: 1.45, margin: "0 0 12px", textAlign: "center" }}>
+                  Previewing does not count. Only tapping Enter counts.
                 </p>
-                <button type="button" onClick={onEnter} disabled={!canEnter || phase === "entering"} style={buttonStyle(!canEnter || phase === "entering")}>
+                <button type="button" onClick={onEnter} disabled={!canEnter || phase === "entering"} style={giveawayStampedButtonStyle(!canEnter || phase === "entering")}>
                   {phase === "entering" ? "Counting…" : "Enter free"}
                 </button>
               </section>
@@ -243,99 +321,127 @@ export function DropTestPageView({
                   type="button"
                   onClick={onClaim}
                   disabled={phase === "entering" || canClaim === false}
-                  style={buttonStyle(phase === "entering" || canClaim === false)}
+                  style={giveawayStampedButtonStyle(phase === "entering" || canClaim === false)}
                 >
                   {phase === "entering" ? "Checking…" : "Fake-claim if you opened it"}
                 </button>
-                <p style={{ color: MUTED, lineHeight: 1.45 }}>
+                <p style={{ color: MUTED, lineHeight: 1.45, textAlign: "center" }}>
                   Claim from the same browser that entered. A different browser cannot fake-claim for the winner.
+                  Practice only — no real prize is paid here.
                 </p>
               </section>
             ) : null}
 
-            <section style={{ ...cardStyle, marginTop: 18 }} aria-label="Test rules">
-              <h2 style={h2Style}>Read before you enter</h2>
-              <ul style={{ margin: 0, paddingLeft: 20, lineHeight: 1.55, color: MUTED }}>
+            <section style={{ ...giveawayPlaqueStyle, marginTop: 18 }} aria-label="Test rules">
+              <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 4px", fontSize: 11 }}>RULES · ODDS</p>
+              <h2 style={{ ...GIVEAWAY_SERIF, margin: "0 0 4px", fontSize: 28, fontWeight: 600 }}>Read before you enter</h2>
+              <p style={{ ...bodyStyle, margin: "0 0 12px" }}>Plain version first. Nothing hidden in fine print.</p>
+              <ul style={{ margin: 0, padding: 0, listStyle: "none", lineHeight: 1.55, color: MUTED }}>
                 {GIVEAWAY_PRACTICE_RULES.map((rule) => (
-                  <li key={rule}>{rule}</li>
+                  <li key={rule} style={{ display: "flex", gap: 8, marginBottom: 6 }}>
+                    <span aria-hidden="true" style={{ color: GOLD }}>◆</span>
+                    <span>{rule}</span>
+                  </li>
                 ))}
-                <li>If it has not opened by expiry, the fake prize rolls to the next public envelope in the simulation. It does not return to the sender.</li>
-                <li>Anti-bot checks only. No ad tracking, nothing sold. Test signals deleted within 24 hours.</li>
+                <li style={{ display: "flex", gap: 8, marginBottom: 6 }}>
+                  <span aria-hidden="true" style={{ color: GOLD }}>◆</span>
+                  <span>If it has not opened by expiry, the fake prize rolls to the next public envelope in the simulation. It does not return to the sender.</span>
+                </li>
+                <li style={{ display: "flex", gap: 8 }}>
+                  <span aria-hidden="true" style={{ color: GOLD }}>◆</span>
+                  <span>Anti-bot checks only. No ad tracking, nothing sold. Test signals deleted within 24 hours.</span>
+                </li>
               </ul>
-              <p style={{ color: MUTED, overflowWrap: "anywhere", lineHeight: 1.45 }}>
-                Commitment: <code>{snapshot.commitment.slice(0, 24)}…</code>
-              </p>
-              {terminal && snapshot.reveal ? (
-                <>
-                  <p style={{ color: FG, overflowWrap: "anywhere", lineHeight: 1.45 }}>
-                    Reveal: winning entry {snapshot.reveal.winningEntry}, salt <code>{snapshot.reveal.salt}</code>.
-                  </p>
-                  {verifyResult ? (
-                    <p
-                      role="status"
-                      aria-live="polite"
-                      style={{ color: verifyResult === "match" ? GOLD : "#ff9d8a", fontWeight: 800, lineHeight: 1.45 }}
+              <div style={{ marginTop: 16 }}>
+                <GiveawayEntryTrack entered={snapshot.count} />
+              </div>
+
+              <div style={{ borderTop: "1px solid rgba(224,184,106,0.25)", marginTop: 18, paddingTop: 14 }}>
+                <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 4px", fontSize: 11 }}>VERIFY</p>
+                <h3 style={{ ...GIVEAWAY_SERIF, margin: "0 0 8px", fontSize: 24, fontWeight: 600 }}>
+                  {verifyResult === "match" ? "Commitment match" : "Sealed before entry 1"}
+                </h3>
+                <p style={{ color: MUTED, overflowWrap: "anywhere", lineHeight: 1.45, margin: "0 0 12px" }}>
+                  Commitment: <code>{snapshot.commitment.slice(0, 24)}…</code>
+                </p>
+                <button
+                  type="button"
+                  style={{ ...giveawayStampedButtonStyle(false), minHeight: 50, fontSize: 16, marginBottom: 12 }}
+                  onClick={() => {
+                    void navigator.clipboard
+                      ?.writeText(snapshot.commitment)
+                      .then(() => setCopied(true))
+                      .catch(() => setCopied(false));
+                  }}
+                >
+                  {copied ? "Commitment copied" : "Copy commitment"}
+                </button>
+                {terminal && snapshot.reveal ? (
+                  <>
+                    <p style={{ color: FG, overflowWrap: "anywhere", lineHeight: 1.45 }}>
+                      Reveal: winning entry {snapshot.reveal.winningEntry}, salt <code>{snapshot.reveal.salt}</code>.
+                    </p>
+                    {verifyResult ? (
+                      <p
+                        role="status"
+                        aria-live="polite"
+                        style={{ color: verifyResult === "match" ? GOLD : "#ff9d8a", fontWeight: 800, lineHeight: 1.45 }}
+                      >
+                        {verifyResult === "match"
+                          ? "Commitment match. The winning entry was not moved."
+                          : "Commitment mismatch. Do not trust this drop."}
+                      </p>
+                    ) : null}
+                    <button
+                      type="button"
+                      style={{ ...giveawayStampedButtonStyle(false), minHeight: 50, fontSize: 16 }}
+                      onClick={() =>
+                        setVerifyResult(
+                          verifyDropTestCommitmentHex(
+                            snapshot.id,
+                            snapshot.reveal!.winningEntry,
+                            snapshot.reveal!.salt,
+                            snapshot.commitment,
+                            snapshot.rulesHash,
+                          )
+                            ? "match"
+                            : "mismatch",
+                        )
+                      }
                     >
                       {verifyResult === "match"
-                        ? "Commitment match. The winning entry was not moved."
-                        : "Commitment mismatch. Do not trust this drop."}
+                        ? "Commitment match ✓"
+                        : verifyResult === "mismatch"
+                          ? "Commitment mismatch"
+                          : "Verify commitment"}
+                    </button>
+                    <p style={{ color: MUTED, lineHeight: 1.45, fontSize: 13 }}>
+                      This proves the spot was pre-chosen. It does not prove legal approval. Practice only — no real
+                      prize, nothing signed or sent.
                     </p>
-                  ) : null}
-                  <button
-                    type="button"
-                    style={{ ...buttonStyle(false), minHeight: 48, fontSize: 16 }}
-                    onClick={() =>
-                      setVerifyResult(
-                        verifyDropTestCommitmentHex(
-                          snapshot.id,
-                          snapshot.reveal!.winningEntry,
-                          snapshot.reveal!.salt,
-                          snapshot.commitment,
-                          snapshot.rulesHash,
-                        )
-                          ? "match"
-                          : "mismatch",
-                      )
-                    }
-                  >
-                    {verifyResult === "match"
-                      ? "Commitment match ✓"
-                      : verifyResult === "mismatch"
-                        ? "Commitment mismatch"
-                        : "Verify commitment"}
-                  </button>
-                </>
-              ) : null}
+                  </>
+                ) : (
+                  <p style={{ color: MUTED, lineHeight: 1.45, fontSize: 13, margin: 0 }}>
+                    Copy the commitment now and check the reveal against it after the envelope opens.
+                  </p>
+                )}
+              </div>
             </section>
           </>
         )}
+
+        <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5, fontSize: 13, margin: "22px 0 0" }}>
+          Real prizes need written NJ counsel clearance first.
+          <br />
+          Practice only — no real prize is being offered here.
+        </p>
+        <p style={{ color: GOLD, letterSpacing: 4, fontWeight: 800, textAlign: "center", fontSize: 11, margin: "14px 0 0" }}>
+          ◆ SOLPORTAL ◆
+        </p>
       </div>
     </main>
   );
 }
 
-const cardStyle = {
-  border: "1px solid rgba(224,184,106,0.55)",
-  borderRadius: 20,
-  padding: 20,
-  background: "linear-gradient(180deg, rgba(224,184,106,0.10), rgba(0,0,0,0.42))",
-  boxShadow: "0 18px 50px rgba(0,0,0,0.45)",
-} as const;
-
-const h2Style = { margin: "0 0 10px", fontSize: 24 } as const;
+const h2Style = { ...GIVEAWAY_SERIF, margin: "0 0 10px", fontSize: 26, fontWeight: 600 } as const;
 const bodyStyle = { color: MUTED, lineHeight: 1.5 } as const;
-
-function buttonStyle(disabled: boolean) {
-  return {
-    width: "100%",
-    minHeight: 56,
-    borderRadius: 16,
-    border: `1px solid ${GOLD}`,
-    background: disabled ? "rgba(224,184,106,0.25)" : GOLD,
-    color: disabled ? FG : "#171006",
-    fontSize: 18,
-    fontWeight: 900,
-    cursor: disabled ? "not-allowed" : "pointer",
-    opacity: disabled ? 0.72 : 1,
-  } as const;
-}

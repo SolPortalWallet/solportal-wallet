@@ -56,7 +56,7 @@ describe("giveaway links own spot in Practice More", () => {
     assert.match(sender, /useState\("0\.010"\)/, "default 0.010 SOL");
     assert.match(sender, /parseGiveawayPrizeSol/);
     assert.match(sender, /giveawaySenderSummary/);
-    assert.match(sender, /Review seal/);
+    assert.match(sender, /Review practice seal/);
     assert.match(page, /Practice only/);
     assert.match(page, /no real money/i);
     assert.match(page, /GIVEAWAY_FOLLOW_ASK/);
