@@ -12,11 +12,12 @@ import { Sheets } from "@/components/vela/sheets";
 import { SwapView } from "@/components/vela/swap-view";
 import { UpdateBar } from "@/components/vela/update-bar";
 import { useVela, type Tab } from "@/lib/vela/store";
-import { appGate, mainnetVaultPresent, useWalletNetwork } from "@/lib/vela/network";
+import { appGate, mainnetVaultPresent, useWalletNetwork, writePreference } from "@/lib/vela/network";
+import { demoLinkPlan, withoutDemoParam } from "@/lib/vela/demo-link";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
 import { installKeyboardNav } from "@/lib/vela/keyboard-nav";
-import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab, type TonWalletState } from "@/lib/telegram/mode";
+import { isTelegramMode, telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab, type TonWalletState } from "@/lib/telegram/mode";
 import { coinLinkIdFromSignedStartParam, coinLinkStep } from "@/lib/telegram/coin-link";
 import { decodeTonClaimRequestStartParam, setTonClaimRequestIntent } from "@/lib/vela/ton-claim-request";
 import type { TradableJettonId } from "@/lib/vela/mainnet-core";
@@ -50,6 +51,8 @@ export function VelaApp() {
   const toast = useVela((state) => state.toast);
   const setToast = useVela((state) => state.setToast);
   const browser = useVela((state) => state.browser);
+  const hydrated = useVela((state) => state.hydrated);
+  const setWatchAddress = useVela((state) => state.setWatchAddress);
   const practiceXchainTarget = useVela((state) => state.practiceXchainTarget);
   const clearPracticeXchain = useVela((state) => state.clearPracticeXchain);
   const practiceHoldings = useVela((state) => state.holdings);
@@ -119,6 +122,29 @@ export function VelaApp() {
     void useVela.persist.rehydrate();
   }, []);
 
+  // Practice demo link (/?demo=1, lib/vela/demo-link.ts): consumed once per
+  // page load, after rehydration so a restored watched address cannot win
+  // Home over the demo. It only writes the existing sandbox preference —
+  // the Mainnet Wallet vault is never touched, and the Mainnet pill /
+  // Settings toggle is the way back. The param is stripped from the URL so
+  // returning to Mainnet survives a reload. Telegram ignores it entirely.
+  const [demoIntent, setDemoIntent] = useState(false);
+  const demoConsumed = useRef(false);
+  useEffect(() => {
+    if (demoConsumed.current) return;
+    const plan = demoLinkPlan({ search: window.location.search, telegram: isTelegramMode(), hydrated, watching: Boolean(watchAddress) });
+    if (plan.kind === "wait") return;
+    demoConsumed.current = true;
+    if (plan.kind !== "enter") return;
+    writePreference("sandbox");
+    if (plan.clearWatch) setWatchAddress(null);
+    setTab("home");
+    setMore("root");
+    setDemoIntent(true);
+    setToast("Practice demo · practice funds, no real money");
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${withoutDemoParam(window.location.search)}${window.location.hash}`);
+  }, [hydrated, watchAddress, setWatchAddress, setTab, setMore, setToast]);
+
   // iOS can leave the window scrolled after the keyboard closes, pushing the back bar under the status bar.
   useEffect(() => installShellScrollReset(), []);
 
@@ -161,7 +187,7 @@ export function VelaApp() {
           ) : gate === "telegram-setup" ? (
             <TelegramOnboarding />
           ) : (
-            <Onboarding />
+            <Onboarding demo={demoIntent} />
           )}
         </div>
         {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}

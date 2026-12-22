@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ScanSearch, Send, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
@@ -16,9 +16,15 @@ const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"
 
 type Step = "intro" | "mainnet" | "playground" | "safe" | "phrase" | "verify" | "import" | "watch";
 
-export function Onboarding() {
+export function Onboarding({ demo = false }: { demo?: boolean }) {
   const createWallet = useVela((state) => state.createWallet);
   const [step, setStep] = useState<Step>("intro");
+  // Demo link (/?demo=1): a stranger lands straight on the Practice step.
+  // Only from intro, so a tap already made is never overridden; "Back to
+  // wallet choice" still returns to the real-wallet choice.
+  useEffect(() => {
+    if (demo && step === "intro") setStep("playground");
+  }, [demo, step]);
   const [phrase, setPhrase] = useState<string[]>(() => generatePhrase());
   const [checks, setChecks] = useState<number[]>([]);
   const [round, setRound] = useState(0);
