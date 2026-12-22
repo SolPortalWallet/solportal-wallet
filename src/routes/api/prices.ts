@@ -3,27 +3,37 @@ import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { fetchJupiterPrices } from "@/lib/vela/helius.server";
 import { parseMintList } from "@/lib/vela/market-tickers";
+import { loadNativePrices, type NativePrices } from "@/lib/vela/native-prices.server";
 import { limitPerIp } from "@/lib/api-guard.server";
 
 type Quote = { priceUsd: number | null; change24hPct: number | null };
 const TTL_MS = 10_000;
 const cache = new Map<string, { at: number; value: Record<string, Quote> }>();
 
-/** Batch live prices: GET /api/prices?mints=a,b,c (max 50) → { prices: { [mint]: {priceUsd, change24hPct} } }. */
+/**
+ * Batch live prices: GET /api/prices?mints=a,b,c (max 50) → { prices: { [mint]: {priceUsd, change24hPct} } }.
+ * `&native=1` (mainnet Home) also returns native BNB/GRAM quotes with their fetch times
+ * (native-prices.server.ts, own 45s cache); the client dashes them past the fresh window.
+ */
 export const Route = createFileRoute("/api/prices")({
   server: {
     handlers: {
       GET: async ({ request }) => {
-        const mints = parseMintList(new URL(request.url).searchParams.get("mints")).filter(isSolanaAddress);
+        const params = new URL(request.url).searchParams;
+        const mints = parseMintList(params.get("mints")).filter(isSolanaAddress);
         if (!mints.length) return Response.json({ error: "no valid mints" }, { status: 400 });
+        const native: NativePrices | undefined =
+          params.get("native") === "1" ? await loadNativePrices().catch(() => undefined) : undefined;
+        const respond = (prices: Record<string, Quote>, at: number) =>
+          Response.json({ prices, at, ...(native ? { native } : {}) }, { headers: { "cache-control": "no-store" } });
         const key = [...mints].sort().join(",");
         const now = Date.now();
         const hit = cache.get(key);
-        if (hit && now - hit.at < TTL_MS) return Response.json({ prices: hit.value, at: hit.at });
+        if (hit && now - hit.at < TTL_MS) return respond(hit.value, hit.at);
         const limited = await limitPerIp(request, "prices", 60, 900, now);
-        if (limited) return hit ? Response.json({ prices: hit.value, at: hit.at }) : limited;
+        if (limited) return hit ? respond(hit.value, hit.at) : limited;
         const quotes = await fetchJupiterPrices(mints).catch(() => []);
-        if (!quotes.length && hit) return Response.json({ prices: hit.value, at: hit.at });
+        if (!quotes.length && hit) return respond(hit.value, hit.at);
         const prices: Record<string, Quote> = {};
         for (const mint of mints) {
           const quote = quotes.find((item) => item.mint === mint);
@@ -32,7 +42,7 @@ export const Route = createFileRoute("/api/prices")({
         // Never cache an empty upstream answer: the next poll should try again.
         if (quotes.length) cache.set(key, { at: now, value: prices });
         if (cache.size > 200) cache.delete(cache.keys().next().value!);
-        return Response.json({ prices, at: now }, { headers: { "cache-control": "no-store" } });
+        return respond(prices, now);
       },
     },
   },
