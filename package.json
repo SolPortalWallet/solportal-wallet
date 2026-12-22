@@ -51,7 +51,7 @@
     "@upstash/redis": "^1.41.1",
     "@vitejs/plugin-react": "^5.2.0",
     "@wallet-standard/app": "^1.1.1",
-    "lucide-react": "^0.510.0",
+    "lucide-react": "^1.94.0",
     "micro-ed25519-hdkey": "0.1.2",
     "nitro": "3.0.260610-beta",
     "pg": "^8.16.3",
