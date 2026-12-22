@@ -31,8 +31,12 @@ describe("Solana web More lists each destination once, by job", () => {
   });
 
   it("keeps the same handler or route, once, for each moved destination", () => {
-    for (const route of ["activity", "collectibles", "claim-links", "invite", "watch", "sites", "stake", "buy", "support", "security"])
+    for (const route of ["activity", "collectibles", "claim-links", "invite", "watch", "sites", "buy", "support", "security"])
       assert.equal(count(root, `setMore("${route}")`), 1, route);
+    // Joe 2026-12-22: Staking card fills the empty Practice grid spot beside
+    // Giveaway Links, and the Earn & Buy Stake row stays — two doors, one
+    // existing destination (see staking-card.test.ts for the card gate).
+    assert.equal(count(root, 'setMore("stake")'), 2, "stake grid card + Earn & Buy row");
     for (const path of ["/survival-radar", "/burn"])
       assert.equal(count(root, `window.location.assign("${path}")`), 1, path);
     // Practice sends X-ray/Token Check through the practice return hrefs.
