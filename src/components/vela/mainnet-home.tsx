@@ -303,7 +303,10 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to buy it with Swap.</li>
         ) : null}
       </ul>
-      <HomeTokenSearchResults query={query} knownMints={portfolio.rows.filter((row) => !row.chain).map((row) => row.mint)} />
+      {/* Wider search waits until holdings are known: before that, a held coin would list as "don't hold" with a $0 sheet (never fake 0). Chain rows' wrapped mints are known too, so wrapped ETH/BTC never duplicate the native rows. */}
+      {!loading && solLamports !== null && !error ? (
+        <HomeTokenSearchResults query={query} knownMints={portfolio.rows.map((row) => row.mint).filter(Boolean)} />
+      ) : null}
 
       <div id="incinerator" className="scroll-mt-4">
         <IncineratorCard />

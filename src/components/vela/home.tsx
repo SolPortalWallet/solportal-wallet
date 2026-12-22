@@ -292,7 +292,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap. Other-chain balances are practice-only, from Practice cross-chain swaps.</li>
         ) : null}
       </ul>
-      <HomeTokenSearchResults query={query} knownMints={heldRows.map((token) => token.mint)} />
+      <HomeTokenSearchResults query={query} knownMints={[...walletTokens().map((token) => token.mint), PORTAL_ETH_MINT, PORTAL_BTC_MINT]} />
 
       <div id="incinerator" className="scroll-mt-4">
         <IncineratorCard holdings={holdings} />

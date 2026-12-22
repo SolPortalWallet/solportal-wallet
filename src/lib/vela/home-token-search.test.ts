@@ -64,5 +64,7 @@ describe("home wider token search", () => {
     assert.match(home, /HomeTokenSearchResults/);
     assert.match(home, /More on Solana · verified/);
     assert.match(mainnet, /HomeTokenSearchResults/);
+    // Never fake 0: the section waits until mainnet holdings are known.
+    assert.match(mainnet, /!loading && solLamports !== null && !error/);
   });
 });
