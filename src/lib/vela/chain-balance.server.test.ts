@@ -35,11 +35,11 @@ describe("/api/chain-balance", () => {
     assert.equal(formatUnits(5_000_000_000n, 9), "5");
   });
 
-  it("reads ETH / BNB / Base ETH with eth_getBalance, BTC from mempool.space and TON from toncenter", async () => {
+  it("reads ETH / BNB with eth_getBalance, BTC from mempool.space and TON from toncenter; Base is unsupported", async () => {
     const { calls, f } = fake((url, body) => {
       if (url.includes("publicnode")) {
         assert.deepEqual((body as { params: unknown[] }).params, [EVM, "latest"]);
-        return { json: { jsonrpc: "2.0", id: 1, result: url.includes("bsc") || url.includes("base") ? "0xde0b6b3a7640000" : "0x2386f26fc10000" } };
+        return { json: { jsonrpc: "2.0", id: 1, result: url.includes("bsc") ? "0xde0b6b3a7640000" : "0x2386f26fc10000" } };
       }
       if (url.includes("mempool.space")) return { json: { chain_stats: { funded_txo_sum: 150_000, spent_txo_sum: 50_000 }, mempool_stats: { funded_txo_sum: 1_000, spent_txo_sum: 0 } } };
       if (url.includes("toncenter")) return { json: { ok: true, result: "2500000000" } };
@@ -48,20 +48,20 @@ describe("/api/chain-balance", () => {
     const read = async (q: string) => (await (await handleChainBalance(get(q), { fetch: f, env: {} })).json()) as { balance: string | null; symbol: string };
     assert.deepEqual(await read(`chain=eth&address=${EVM}`).then((r) => [r.symbol, r.balance]), ["ETH", "0.01"]);
     assert.deepEqual(await read(`chain=bsc&address=${EVM}`).then((r) => [r.symbol, r.balance]), ["BNB", "1"]);
-    assert.deepEqual(await read(`chain=base&address=${EVM}`).then((r) => [r.symbol, r.balance]), ["ETH", "1"]);
-    assert.ok(calls.some((u) => u.includes("base-rpc.publicnode.com")), "Base reads the free public RPC");
+    const baseRes = await handleChainBalance(get(`chain=base&address=${EVM}`), { fetch: f, env: {} });
+    assert.equal(baseRes.status, 400, "Base removed: unsupported chain, no upstream read");
     assert.deepEqual(await read(`chain=btc&address=${BTC}`).then((r) => [r.symbol, r.balance]), ["BTC", "0.00101"]);
     assert.deepEqual(await read(`chain=ton&address=${TON}`).then((r) => [r.symbol, r.balance]), ["GRAM", "2.5"]);
-    assert.equal(calls.length, 5);
+    assert.equal(calls.length, 4);
     await read(`chain=eth&address=${EVM}`);
-    assert.equal(calls.length, 5, "served from the 30 s cache");
+    assert.equal(calls.length, 4, "served from the 30 s cache");
   });
 
   it("answers balance null (shown as —) when an endpoint fails, never an error", async () => {
     for (const reply of ["throw", { status: 502, json: {} }, { json: { result: "nonsense" } }, { json: { ok: false } }] as const) {
       clearBalanceCache();
       const { f } = fake(() => reply);
-      for (const q of [`chain=eth&address=${EVM}`, `chain=base&address=${EVM}`, `chain=btc&address=${BTC}`, `chain=ton&address=${TON}`]) {
+      for (const q of [`chain=eth&address=${EVM}`, `chain=bsc&address=${EVM}`, `chain=btc&address=${BTC}`, `chain=ton&address=${TON}`]) {
         const res = await handleChainBalance(get(q), { fetch: f, env: {}, sleep: async () => {} });
         assert.equal(res.status, 200, q);
         assert.equal((await res.json()).balance, null, q);
@@ -73,7 +73,7 @@ describe("/api/chain-balance", () => {
     for (const json of [{ result: 123 }, { result: "0x" }, { result: "-5" }, null, "junk", { chain_stats: { funded_txo_sum: "5" } }]) {
       clearBalanceCache();
       const { f } = fake(() => ({ json }));
-      for (const q of [`chain=base&address=${EVM}`, `chain=btc&address=${BTC}`]) {
+      for (const q of [`chain=eth&address=${EVM}`, `chain=btc&address=${BTC}`]) {
         const res = await handleChainBalance(get(q), { fetch: f, env: {}, sleep: async () => {} });
         assert.equal((await res.json()).balance, null, `${q} ${JSON.stringify(json)}`);
       }

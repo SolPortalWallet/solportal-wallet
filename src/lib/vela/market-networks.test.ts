@@ -12,9 +12,10 @@ describe("Solana-first web Market", () => {
     assert.notEqual(DEFAULT_MARKET_NETWORK, ALL_NETWORK);
     assert.equal(PINNED_NETWORKS.find((network) => network.id === DEFAULT_MARKET_NETWORK)?.name, "Solana");
     assert.ok(PINNED_NETWORKS.some((network) => network.id === ALL_NETWORK), "All stays one tap away");
-    for (const id of ["eth", "bsc", "base", "btc", "ton"]) {
+    for (const id of ["eth", "bsc", "btc", "ton"]) {
       assert.ok(PINNED_NETWORKS.some((network) => network.id === id), `${id} stays in the picker`);
     }
+    assert.ok(!PINNED_NETWORKS.some((network) => network.id === "base"), "Base removed (Joe, 2026-12-22)");
   });
 
   it("a feed renders only under its exact network and tab", () => {

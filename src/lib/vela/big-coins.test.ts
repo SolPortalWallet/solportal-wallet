@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Big coins only (Joe, 2026-12-22): other ecosystems list/buy only the big
- * natives — ETH (Ethereum), BNB (BNB Chain), ETH (Base), BTC, GRAM (TON) —
+ * natives — ETH (Ethereum), BNB (BNB Chain), BTC, GRAM (TON); Base removed —
  * mainnet and Practice. Solana coins stay exactly as they were. Telegram's
  * SOL -> USDT on TON route is its own feature and stays.
  */
@@ -53,8 +53,9 @@ function coin(partial: Partial<MarketCoin> & Pick<MarketCoin, "id" | "network" |
 }
 
 describe("big coins only", () => {
-  it("the big set is exactly the five natives (GRAM under both its ids)", () => {
-    assert.deepEqual([...BIG_XCHAIN_IDS].sort(), ["base.eth", "bsc.bnb", "btc.btc", "eth.eth", "ton.gram", "ton.ton"]);
+  it("the big set is exactly the four natives (GRAM under both its ids)", () => {
+    assert.deepEqual([...BIG_XCHAIN_IDS].sort(), ["bsc.bnb", "btc.btc", "eth.eth", "ton.gram", "ton.ton"]);
+    assert.equal(isBigXchainId("base.eth"), false, "Base removed (Joe, 2026-12-22)");
     assert.equal(isBigXchainId("bsc.cap"), false);
     assert.equal(isBigXchainId("eth.usdt"), false);
     assert.equal(isBigXchainId("ton.usdt"), false);
@@ -97,7 +98,7 @@ describe("big coins only", () => {
     assert.equal(bigXchainDestination({ id: "bsc.cap", chain: "bsc", symbol: "CAP", name: "Cap", native: false }).id, "bsc.bnb");
     assert.equal(bigXchainDestination({ id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether", native: false }).id, "eth.eth");
     assert.equal(bigXchainDestination({ id: "ton.usdt", chain: "ton", symbol: "USDT", name: "Tether", native: false }).id, "ton.gram");
-    assert.equal(bigXchainDestination({ id: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base", native: true }).id, "base.eth");
+    assert.equal(bigXchainDestination({ id: "base.eth", chain: "base" as never, symbol: "ETH", name: "Ether on Base", native: true }).id, "eth.eth", "stale Base hand-over lands on Ethereum ETH");
     const relabelled = bigXchainDestination({ id: "bsc.bnb", chain: "bsc", symbol: "CAP", name: "Cap", native: false });
     assert.equal(relabelled.symbol, "BNB", "a big id with a tampered label re-derives its real label");
   });

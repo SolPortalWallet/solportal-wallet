@@ -162,7 +162,7 @@ export async function runPracticeSwap(
 
 /**
  * One credited practice coin on another chain, keyed by destination id
- * ("eth.eth", "base.eth", "ton.gram"…). `usd` is the simulated value at
+ * ("eth.eth", "btc.btc", "ton.gram"…). `usd` is the simulated value at
  * credit time (illustrative rates above), never a live price.
  */
 export type PracticeChainHolding = {
@@ -179,7 +179,6 @@ export type PracticeChainHoldings = Record<string, PracticeChainHolding>;
 export const PRACTICE_CHAIN_ROWS: Array<{ targetId: string; chain: XchainChainId; symbol: string; name: string; icon: string }> = [
   { targetId: "eth.eth", chain: "eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
   { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb.svg" },
-  { targetId: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base", icon: "/tokens/eth.webp" },
   { targetId: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp" },
   { targetId: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram on TON", icon: "/tokens/ton.svg" },
 ];
@@ -189,7 +188,6 @@ const CHAIN_ICON: Record<XchainChainId, string> = {
   eth: "/tokens/eth.webp",
   bsc: "/tokens/bnb.svg",
   btc: "/tokens/btc.webp",
-  base: "/tokens/base.svg",
 };
 
 /** Holdings key for a destination: the internal ton.ton id credits the one GRAM row, never a second TON row. */

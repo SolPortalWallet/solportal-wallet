@@ -16,6 +16,6 @@ it("picker lists only networks Swap to other chains can open", () => {
     token({ network: "doge", symbol: "DOGE", native: true }),
   ]);
   const ids = pickerNetworks(index).map((n) => n.id);
-  for (const id of ["all", "sol", "eth", "bsc", "base", "btc", "ton"]) assert.ok(ids.includes(id), id);
-  for (const id of ["arb", "worldchain", "doge"]) assert.ok(!ids.includes(id), id);
+  for (const id of ["all", "sol", "eth", "bsc", "btc", "ton"]) assert.ok(ids.includes(id), id);
+  for (const id of ["arb", "worldchain", "doge", "base"]) assert.ok(!ids.includes(id), id);
 });

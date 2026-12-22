@@ -8,7 +8,7 @@ const ids = (q: string) => matchTonCoins(q).map((t) => t.id);
 
 describe("xchain targets whitelist", () => {
   it("is exactly the verified Instaswap ids, with GRAM the default", () => {
-    assert.deepEqual([...XCHAIN_TARGET_IDS], ["ton.gram", "ton.ton", "ton.usdt", "eth.eth", "eth.usdc", "eth.usdt", "bsc.bnb", "bsc.usdt", "bsc.usdc", "btc.btc", "base.eth"]);
+    assert.deepEqual([...XCHAIN_TARGET_IDS], ["ton.gram", "ton.ton", "ton.usdt", "eth.eth", "eth.usdc", "eth.usdt", "bsc.bnb", "bsc.usdt", "bsc.usdc", "btc.btc"]);
     for (const id of XCHAIN_TARGET_IDS) assert.equal(XCHAIN_TARGETS[id].chain, id.split(".")[0], id);
     assert.equal(DEFAULT_XCHAIN_TARGET, "ton.gram");
     assert.equal(XCHAIN_TO, "ton.gram", "back-compat export unchanged");
@@ -65,8 +65,6 @@ describe("xchain targets whitelist", () => {
     assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"], "Telegram chips unchanged");
     assert.deepEqual(targetsOnChain("btc").map((t) => t.id), ["btc.btc"]);
-    assert.deepEqual(targetsOnChain("base").map((t) => t.id), ["base.eth"]);
-    assert.equal(XCHAIN_CHAINS.base.addressKind, "evm");
     assert.equal(XCHAIN_CHAINS.btc.addressKind, "btc");
   });
 
@@ -79,7 +77,7 @@ describe("xchain targets whitelist", () => {
     assert.deepEqual(validateXchainRecipient("btc", BTC.toUpperCase()), { ok: true, address: BTC, needsServerCheck: false });
     assert.equal(validateXchainRecipient("btc", "bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297").ok, true, "taproot (BIP350 vector)");
     assert.deepEqual(validateXchainRecipient("ton", TON), { ok: true, address: TON, needsServerCheck: false });
-    for (const [chain, v] of [["eth", TON], ["eth", BTC], ["btc", EVM], ["ton", EVM], ["base", "0x123"], ["btc", "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv"], ["btc", "bc1QCR8te4kr609gcawutmrza0j4xv80jy8z306fyu"]] as const)
+    for (const [chain, v] of [["eth", TON], ["eth", BTC], ["btc", EVM], ["ton", EVM], ["btc", "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv"], ["btc", "bc1QCR8te4kr609gcawutmrza0j4xv80jy8z306fyu"]] as const)
       assert.equal(validateXchainRecipient(chain, v).ok, false, `${chain} ${v}`);
   });
 });
@@ -104,14 +102,14 @@ describe("matchTonCoins", () => {
 describe("matchOtherChainCoins", () => {
   const other = (q: string) => matchOtherChainCoins(q).map((t) => t.id);
   it("finds only the big natives, labelled by network", () => {
-    assert.deepEqual(other("eth"), ["eth.eth", "base.eth"]);
+    assert.deepEqual(other("eth"), ["eth.eth"]);
     assert.deepEqual(other("ethereum"), ["eth.eth"]);
     assert.deepEqual(other("bnb"), ["bsc.bnb"]);
     assert.deepEqual(other("btc"), ["btc.btc"]);
     assert.deepEqual(other("Bitcoin"), ["btc.btc"]);
     assert.deepEqual(other("usdt"), [], "stablecoins are not offered");
     assert.deepEqual(other("usdc"), []);
-    assert.deepEqual(other("base"), ["base.eth"]);
+    assert.deepEqual(other("base"), [], "Base removed: no search row");
   });
   it("never returns TON coins and ignores short or unrelated queries", () => {
     for (const q of ["", "e", "ton", "gram", "sol", "bonk", "ethx"]) assert.deepEqual(other(q), [], q);

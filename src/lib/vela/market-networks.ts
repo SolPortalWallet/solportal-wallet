@@ -41,7 +41,6 @@ export const PINNED_NETWORKS: MarketNetworkInfo[] = [
   { id: "sol", name: "Solana", icon: "/networks/sol.svg", gecko: "solana", dex: "solana" },
   { id: "eth", name: "Ethereum", icon: "/tokens/eth.webp", gecko: "eth", dex: "ethereum" },
   { id: "bsc", name: "BNB Chain", icon: "/tokens/bnb.svg", gecko: "bsc", dex: "bsc" },
-  { id: "base", name: "Base", icon: "/tokens/base.svg", gecko: "base", dex: "base" },
   { id: "btc", name: "Bitcoin", icon: "/tokens/btc.webp", gecko: null, dex: null },
   { id: "ton", name: "TON", icon: "/tokens/ton.svg", gecko: "ton", dex: "ton" },
 ];
@@ -90,11 +89,14 @@ export function dexChain(id: string): string | null {
 }
 
 /** Pinned networks first, then any other Instaswap network by name. */
+/** Removed networks (Joe, 2026-12-22): the Instaswap catalog must never re-add the Base tab. */
+const REMOVED_NETWORK_IDS = new Set(["base"]);
+
 export function mergeNetworks(extra: Array<{ id: string; name: string }>): MarketNetworkInfo[] {
   const seen = new Set(PINNED_IDS);
   const rest: MarketNetworkInfo[] = [];
   for (const network of extra) {
-    if (!isNetworkId(network.id) || seen.has(network.id)) continue;
+    if (!isNetworkId(network.id) || seen.has(network.id) || REMOVED_NETWORK_IDS.has(network.id)) continue;
     seen.add(network.id);
     rest.push({
       id: network.id,
@@ -109,4 +111,4 @@ export function mergeNetworks(extra: Array<{ id: string; name: string }>): Marke
 }
 
 /** Chains fetched together for "All networks" (Solana unfiltered, the rest filtered). */
-export const ALL_NETWORK_PARTS = ["sol", "eth", "bsc", "base", "ton", "btc"] as const;
+export const ALL_NETWORK_PARTS = ["sol", "eth", "bsc", "ton", "btc"] as const;

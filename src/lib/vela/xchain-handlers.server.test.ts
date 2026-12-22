@@ -269,7 +269,7 @@ describe("/api/xchain handlers", () => {
     assert.equal(rec.affiliateUsd, 0.13);
   });
 
-  it("swap: delivers to the user's own address on Ethereum, BNB Chain, Bitcoin and Base", async () => {
+  it("swap: delivers to the user's own address on Ethereum, BNB Chain and Bitcoin; Base refuses pre-order", async () => {
     const EVM = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
     const BTC = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
     const cases: Array<[string, string]> = [
@@ -277,7 +277,6 @@ describe("/api/xchain handlers", () => {
       ["bsc.bnb", EVM],
       ["btc.btc", BTC],
       ["btc.btc", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"],
-      ["base.eth", EVM],
     ];
     for (const [i, [to, addr]] of cases.entries()) {
       clearXchainCaches();
@@ -307,7 +306,6 @@ describe("/api/xchain handlers", () => {
       ["btc.btc", "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"],
       ["btc.btc", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN3"],
       ["ton.ton", "0x9858EfFD232B4033E47d90003D41EC34EcaEda94"],
-      ["base.eth", ""],
     ];
     for (const [i, [to, addr]] of bad.entries()) {
       const h = { "sec-fetch-site": "same-origin", "x-forwarded-for": `198.51.100.${120 + i}` };

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * BNB/GRAM Home graphs (Joe, 2026-12-22): real 24h series or no line.
+ * ETH/BNB/BTC/GRAM Home graphs (Joe, 2026-12-22): real 24h series or no line.
  * BNB reads WBNB's proven pools on BNB Chain through the same shared
  * GeckoTerminal budget/cooldown as Solana rows; GRAM reuses the pinned
  * DeDust pool route. Sparse/malformed/stale = blank, never a fake line.
@@ -33,10 +33,11 @@ const deps = (get: SolSparkDeps["get"], extra: Partial<SolSparkDeps> = {}): SolS
 describe("native BNB/GRAM graphs", () => {
   beforeEach(() => clearSolSparkCache());
 
-  it("only the two exact native ids are accepted", () => {
-    assert.deepEqual([...NATIVE_SPARK_IDS], ["native-bnb", "native-gram"]);
-    assert.equal(isNativeSparkId("native-bnb"), true);
-    assert.equal(isNativeSparkId("native-eth"), false);
+  it("only the four exact native ids are accepted", () => {
+    assert.deepEqual([...NATIVE_SPARK_IDS], ["native-eth", "native-bnb", "native-btc", "native-gram"]);
+    assert.equal(isNativeSparkId("native-eth"), true);
+    assert.equal(isNativeSparkId("native-btc"), true);
+    assert.equal(isNativeSparkId("native-base"), false);
     assert.equal(isNativeSparkId("bsc.bnb"), false);
   });
 

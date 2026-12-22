@@ -375,55 +375,70 @@ export async function loadSparklines(mints: string[]): Promise<Record<string, Sp
   return (await loadSparklinesDetailed(mints)).sparks;
 }
 
-const BSC_GECKO = "https://api.geckoterminal.com/api/v2/networks/bsc";
 export const NATIVE_BNB_SPARK_ID = "native-bnb";
 
 /**
- * BNB's real 24h Home graph: WBNB (wrapped native, price == BNB, the exact
- * contract native-prices.ts pins) top pools on BNB Chain, proven side only,
- * cascaded like Solana rows, through the SAME getJson — one shared chart
- * budget, per-IP miss allowance and 429 cooldown across every surface.
- * Series/miss caching shares the Solana maps under the native id (60m real,
- * 10m remembered miss, stale real kept on transient failure). Sparse,
- * malformed or unproven-side data is a blank, never a fake line.
+ * Pinned wrapped contracts whose proven pools draw the ETH/BNB/BTC Home
+ * graphs (Joe, 2026-12-22): WETH (wrapped native, price == ETH) and WBTC
+ * (custodied BTC wrapper, price tracks BTC) on Ethereum, WBNB on BNB Chain
+ * (the exact contract native-prices.ts pins). Identity is the contract,
+ * never a symbol; the row prices themselves are unchanged.
  */
-export async function loadNativeBnbSparkline(
+export const NATIVE_EVM_SPARK_SOURCES = {
+  "native-eth": { network: "eth", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" },
+  "native-bnb": { network: "bsc", address: NATIVE_PRICE_SOURCES.bnb.address },
+  "native-btc": { network: "eth", address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599" },
+} as const;
+export type NativeEvmSparkId = keyof typeof NATIVE_EVM_SPARK_SOURCES;
+
+/**
+ * A big coin's real 24h Home graph: its pinned wrapped contract's top pools,
+ * proven side only, cascaded like Solana rows, through the SAME getJson —
+ * one shared chart budget, per-IP miss allowance and 429 cooldown across
+ * every surface. Series/miss caching shares the Solana maps under the native
+ * id (60m real, 10m remembered miss, stale real kept on transient failure).
+ * Sparse, malformed or unproven-side data is a blank, never a fake line.
+ */
+export async function loadNativeEvmSparkline(
+  id: NativeEvmSparkId,
   deps: SolSparkDeps = defaultDeps,
   ip?: string,
 ): Promise<{ points: SparkPoint[]; retryMs: number }> {
+  const source = NATIVE_EVM_SPARK_SOURCES[id];
+  const gecko = `https://api.geckoterminal.com/api/v2/networks/${source.network}`;
   const now = deps.now ?? Date.now;
-  const hit = seriesCache.get(NATIVE_BNB_SPARK_ID);
+  const hit = seriesCache.get(id);
   if (hit && now() - hit.at < (hit.points.length >= 2 ? SOL_SPARK_TTL_MS : MISS_TTL_MS)) {
     return { points: hit.points, retryMs: 0 };
   }
-  const pending = inflight.get(NATIVE_BNB_SPARK_ID);
+  const pending = inflight.get(id);
   if (pending) {
     const r = await pending;
     return { points: r.points, retryMs: r.transient && r.points.length < 2 ? Math.max(r.waitMs, 5_000) : 0 };
   }
   const job = (async (): Promise<MintResult> => {
     const deadline = now() + BUDGET_MS;
-    const stale = seriesCache.get(NATIVE_BNB_SPARK_ID)?.points ?? [];
+    const stale = seriesCache.get(id)?.points ?? [];
     const settle = (r: MintResult): MintResult => {
-      if (r.points.length >= 2) seriesCache.set(NATIVE_BNB_SPARK_ID, { at: now(), points: r.points });
-      else if (!r.transient && stale.length < 2) seriesCache.set(NATIVE_BNB_SPARK_ID, { at: now(), points: [] });
+      if (r.points.length >= 2) seriesCache.set(id, { at: now(), points: r.points });
+      else if (!r.transient && stale.length < 2) seriesCache.set(id, { at: now(), points: [] });
       return r.points.length >= 2 ? r : { ...r, points: stale, transient: r.transient && stale.length < 2 };
     };
-    let refs = poolCache.get(NATIVE_BNB_SPARK_ID)?.value;
-    if (!refs || now() - (poolCache.get(NATIVE_BNB_SPARK_ID)?.at ?? 0) >= POOL_TTL_MS) {
-      const address = NATIVE_PRICE_SOURCES.bnb.address;
-      const res = await getJson(`${BSC_GECKO}/tokens/multi/${encodeURIComponent(address)}?include=top_pools`, deadline, deps, ip);
+    let refs = poolCache.get(id)?.value;
+    if (!refs || now() - (poolCache.get(id)?.at ?? 0) >= POOL_TTL_MS) {
+      const address = source.address;
+      const res = await getJson(`${gecko}/tokens/multi/${encodeURIComponent(address)}?include=top_pools`, deadline, deps, ip);
       if (!res.ok) return settle({ points: [], transient: res.transient, waitMs: res.waitMs });
       const found = parseGeckoTopPools(res.body);
       // EVM addresses come back in either case; identity is the pinned contract, case-insensitively.
       const key = Object.keys(found).find((k) => k.toLowerCase() === address.toLowerCase());
       refs = key ? found[key] : undefined;
       if (!refs?.length) return settle({ points: [], transient: false, waitMs: 0 });
-      poolCache.set(NATIVE_BNB_SPARK_ID, { at: now(), value: refs });
+      poolCache.set(id, { at: now(), value: refs });
     }
     for (const ref of refs) {
       const res = await getJson(
-        `${BSC_GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
+        `${gecko}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
         deadline,
         deps,
         ip,
@@ -434,16 +449,24 @@ export async function loadNativeBnbSparkline(
       }
       const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
       if (points.length < 2) continue;
-      poolCache.set(NATIVE_BNB_SPARK_ID, { at: now(), value: [ref, ...refs.filter((r) => r.pool !== ref.pool)] });
+      poolCache.set(id, { at: now(), value: [ref, ...refs.filter((r) => r.pool !== ref.pool)] });
       return settle({ points, transient: false, waitMs: 0 });
     }
     return settle({ points: [], transient: false, waitMs: 0 });
   })();
-  inflight.set(NATIVE_BNB_SPARK_ID, job);
+  inflight.set(id, job);
   try {
     const r = await job;
     return { points: r.points, retryMs: r.transient && r.points.length < 2 ? Math.max(r.waitMs, 5_000) : 0 };
   } finally {
-    inflight.delete(NATIVE_BNB_SPARK_ID);
+    inflight.delete(id);
   }
+}
+
+/** BNB's graph, kept as the named entry the #437 tests pin. */
+export async function loadNativeBnbSparkline(
+  deps: SolSparkDeps = defaultDeps,
+  ip?: string,
+): Promise<{ points: SparkPoint[]; retryMs: number }> {
+  return loadNativeEvmSparkline(NATIVE_BNB_SPARK_ID, deps, ip);
 }

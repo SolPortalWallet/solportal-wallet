@@ -247,7 +247,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         {chainRows.map((row) => (
           <AssetRow
             key={row.targetId}
-            sparkId={row.targetId === "bsc.bnb" ? "native-bnb" : row.targetId === "ton.gram" || row.targetId === "ton.ton" ? "native-gram" : undefined}
+            sparkId={row.targetId === "eth.eth" ? "native-eth" : row.targetId === "bsc.bnb" ? "native-bnb" : row.targetId === "btc.btc" ? "native-btc" : row.targetId === "ton.gram" || row.targetId === "ton.ton" ? "native-gram" : undefined}
             symbol={row.symbol}
             name={`${row.name} · practice`}
             image={row.icon}
@@ -559,7 +559,7 @@ export function AssetRow({
   onClick,
 }: {
   mint?: string;
-  /** Graph series id when the coin has no Solana mint (native-bnb / native-gram Home rows). */
+  /** Graph series id when the coin has no Solana mint (native-eth/bnb/btc/gram Home rows). */
   sparkId?: string;
   symbol: string;
   name: string;

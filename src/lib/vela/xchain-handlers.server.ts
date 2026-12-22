@@ -5,7 +5,7 @@
  * sends SOL to the deposit address through the normal mainnet Send path.
  *
  * Instaswap walletless API v1.15 (base https://walletlessapi.instaswap.com):
- *   `to` is a big native only (ton.gram default; eth.eth, bsc.bnb, btc.btc, base.eth, plus
+ *   `to` is a big native only (ton.gram default; eth.eth, bsc.bnb, btc.btc, plus
  *   Telegram's ton.usdt). recipientAddress is checked for that
  *   network (validateXchainRecipient + strictRecipientCheck); anything else is 400 bad_target.
  *   POST /quote-lite  {affiliateId, from, to, amount, recipientAddress?, minMaxInfo}
