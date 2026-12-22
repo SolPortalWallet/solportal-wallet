@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-export type CardSkinId = "skull-king" | "portal-dragon" | "moon" | "classic";
+export type CardSkinId = "cathedral-guard" | "mountain-flight" | "temple-coin" | "rooftop-moon" | "classic";
 
 export type CardSkin = {
   id: CardSkinId;
@@ -9,15 +9,23 @@ export type CardSkin = {
   tone: "light" | "dark";
 };
 
+/** Joe's four Solomon wallet cards (2026-12-22), in his order. The picker is exactly these. */
 export const CARD_SKINS: CardSkin[] = [
-  { id: "skull-king", name: "Skull King", src: "/skins/skull-king.webp", tone: "light" },
-  { id: "portal-dragon", name: "Portal Dragon", src: "/skins/portal-dragon.webp", tone: "dark" },
-  { id: "moon", name: "Moon", src: "/skins/moon.webp", tone: "dark" },
-  { id: "classic", name: "Classic", src: null, tone: "dark" },
+  { id: "cathedral-guard", name: "Cathedral Guard", src: "/skins/cathedral-guard.svg", tone: "light" },
+  { id: "mountain-flight", name: "Mountain Flight", src: "/skins/mountain-flight.svg", tone: "dark" },
+  { id: "temple-coin", name: "Temple Coin", src: "/skins/temple-coin.svg", tone: "dark" },
+  { id: "rooftop-moon", name: "Rooftop Moon", src: "/skins/rooftop-moon.svg", tone: "dark" },
 ];
 
-export const DEFAULT_CARD_SKIN: CardSkinId = "skull-king";
-export const DEFAULT_CARD_SKIN_SRC = "/skins/skull-king.webp";
+/**
+ * Plain gold-on-dark fallback for artwork that cannot load. Not a picker card anymore —
+ * Joe replaced the card set with the four Solomon cards above — so a saved "classic" (or any
+ * replaced id) resolves to the default, and only an art-load failure draws this.
+ */
+const CLASSIC_SKIN: CardSkin = { id: "classic", name: "Classic", src: null, tone: "dark" };
+
+export const DEFAULT_CARD_SKIN: CardSkinId = "cathedral-guard";
+export const DEFAULT_CARD_SKIN_SRC = "/skins/cathedral-guard.svg";
 
 /** Key used when no account exists yet (fresh install). */
 export const GLOBAL_SKIN_KEY = "_global";
@@ -42,7 +50,7 @@ export function resolveCardSkin(map: Record<string, string> | undefined, account
  */
 export function cardSkinAfterArtError(skin: CardSkin, failedSrc: string | null): CardSkin {
   if (!skin.src || skin.src !== failedSrc) return skin;
-  return cardSkinById("classic");
+  return CLASSIC_SKIN;
 }
 
 /**

@@ -39,7 +39,7 @@ export const Route = createRootRoute({
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
       { rel: "stylesheet", href: appCss },
       // Default Home balance-card skin; the card itself loads eagerly with high fetch priority.
-      { rel: "preload", as: "image", type: "image/webp", href: DEFAULT_CARD_SKIN_SRC, fetchPriority: "high" },
+      { rel: "preload", as: "image", type: "image/svg+xml", href: DEFAULT_CARD_SKIN_SRC, fetchPriority: "high" },
       // Brand fonts are self-hosted (see @font-face in styles.css); preload the body face.
       { rel: "preload", as: "font", type: "font/woff2", href: "/fonts/outfit-latin-var.woff2", crossOrigin: "anonymous" },
       { rel: "manifest", href: "/__grok/manifest.webmanifest" },
