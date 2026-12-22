@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isBusyUpstream, isRetryableQuoteError, validateXchainRecipient } from "./xchain.ts";
+import { isBusyUpstream, isRetryableQuoteError, parseXchainAmount, validateXchainRecipient } from "./xchain.ts";
 import { XchainError, fetchXchainQuoteRetrying, quoteErrorText } from "./xchain-client.ts";
 import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, runPracticeSwap, simulatedPracticeEstimate } from "./xchain-practice.ts";
 import { practiceChartAllowed } from "./practice-pitch.ts";
@@ -154,12 +154,46 @@ describe("Playground practice swap to other chains", () => {
     for (const s of [PRACTICE_LABEL, PRACTICE_DONE]) assert.ok(!/free/i.test(s));
   });
 
-  it("checks the amount against the cap and the Playground's practice SOL", () => {
+  it("no practice cap: balance is the only bound (Joe 2026-12-22)", () => {
     assert.deepEqual(checkPracticeAmount("0.5", 10), { ok: true, amount: "0.5" });
-    assert.equal(checkPracticeAmount("", 10).ok, false);
-    assert.equal(checkPracticeAmount("abc", 10).ok, false);
-    assert.equal(checkPracticeAmount("5", 10).ok, false, "over the beta cap");
+    assert.deepEqual(checkPracticeAmount("5", 10), { ok: true, amount: "5" }, "over the old 1 SOL practice cap");
+    assert.deepEqual(checkPracticeAmount("18.42", 18.42), { ok: true, amount: "18.42" }, "full starter balance");
+    assert.deepEqual(checkPracticeAmount(".5", 10), { ok: true, amount: "0.5" });
+    assert.deepEqual(checkPracticeAmount("5.50", 10), { ok: true, amount: "5.5" });
     const poor = checkPracticeAmount("0.5", 0.1);
     assert.ok(!poor.ok && /Not enough practice SOL/.test(poor.reason));
+    const over = checkPracticeAmount("18.43", 18.42);
+    assert.ok(!over.ok && /Not enough practice SOL/.test(over.reason), "over balance still refused");
+  });
+
+  it("uncapped does not mean unparsed: malformed amounts refused", () => {
+    for (const bad of ["abc", "-1", "1e3", "0", "0.0000000001", "5.", "1,000", "+5", "Infinity", "NaN"]) {
+      const r = checkPracticeAmount(bad, 100);
+      assert.ok(!r.ok && r.reason === "Enter a valid amount.", bad);
+    }
+    const blank = checkPracticeAmount("", 10);
+    assert.ok(!blank.ok && blank.reason === "Enter an amount.");
+  });
+
+  it("unknown practice balance fails closed, never uncapped-unknown", () => {
+    for (const bal of [null, Number.NaN, Number.POSITIVE_INFINITY]) {
+      const r = checkPracticeAmount("0.5", bal);
+      assert.ok(!r.ok && /Not enough practice SOL/.test(r.reason), String(bal));
+    }
+  });
+
+  it("shared mainnet parser stays capped at 1 SOL (pin)", () => {
+    assert.equal(parseXchainAmount("1"), "1");
+    assert.equal(parseXchainAmount("1.01"), null);
+    assert.equal(parseXchainAmount("5"), null);
+    const src = readFileSync(new URL("./xchain-practice.ts", import.meta.url), "utf8");
+    assert.ok(!src.includes("parseXchainAmount"), "practice parser must not use the shared capped parser");
+  });
+
+  it("copy: no practice limit label; mainnet beta-cap disclosure stays", () => {
+    const sheet = readFileSync(new URL("../../components/vela/practice-xchain.tsx", import.meta.url), "utf8");
+    assert.match(sheet, /label="Amount \(practice SOL\)"/);
+    assert.doesNotMatch(sheet, /practice SOL, up to/);
+    assert.match(sheet, /beta cap \{XCHAIN_MAX_SOL\} SOL/);
   });
 });

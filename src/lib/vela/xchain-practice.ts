@@ -9,7 +9,7 @@
  *
  * Keep this module free of the swap-creation and send paths; xchain-practice.test.ts checks for them.
  */
-import { XCHAIN_STEPS, parseXchainAmount } from "@/lib/vela/xchain";
+import { XCHAIN_STEPS } from "@/lib/vela/xchain";
 import type { XchainChainId } from "@/lib/vela/xchain-targets";
 
 /** Plain label shown on every practice screen. */
@@ -24,14 +24,33 @@ export const PRACTICE_STEP_MS = 1_200;
 export type PracticeCheck = { ok: true; amount: string } | { ok: false; reason: string };
 
 /**
- * Pure rule for the practice form: a readable amount, up to the same per-swap cap as the real sheet,
- * and no more than the Playground's simulated SOL.
+ * Practice-only amount parser: plain decimal, max 9 decimals, > 0, normalized
+ * ("5.50" -> "5.5", ".5" -> "0.5"), else null. Deliberately NOT the shared
+ * mainnet parser in xchain.ts — that one enforces the real 1 SOL beta cap for
+ * quote/swap/send and must never be loosened for the demo. Practice has no
+ * cap (Joe 2026-12-22); the practice balance is the only bound.
+ */
+function parsePracticeAmount(input: string): string | null {
+  const s = input.trim();
+  if (!/^\d{1,15}(\.\d{1,9})?$/.test(s) && !/^\.\d{1,9}$/.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  const [whole = "0", frac = ""] = s.split(".");
+  const w = String(Number(whole || "0"));
+  const f = frac.replace(/0+$/, "");
+  return f ? `${w}.${f}` : w;
+}
+
+/**
+ * Pure rule for the practice form: a readable amount and no more than the
+ * Playground's simulated SOL. An unknown balance fails closed.
  */
 export function checkPracticeAmount(input: string, simulatedSol: number | null): PracticeCheck {
   if (!input.trim()) return { ok: false, reason: "Enter an amount." };
-  const amount = parseXchainAmount(input);
-  if (!amount) return { ok: false, reason: "Enter an amount up to the beta send limit." };
-  if (simulatedSol !== null && Number(amount) > simulatedSol) return { ok: false, reason: "Not enough practice SOL in this Playground wallet." };
+  const amount = parsePracticeAmount(input);
+  if (!amount) return { ok: false, reason: "Enter a valid amount." };
+  if (simulatedSol === null || !Number.isFinite(simulatedSol) || Number(amount) > simulatedSol)
+    return { ok: false, reason: "Not enough practice SOL in this Playground wallet." };
   return { ok: true, amount };
 }
 

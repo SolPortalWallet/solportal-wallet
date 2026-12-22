@@ -175,7 +175,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
           <p className="mt-2 text-xs text-muted">
             Try a swap from practice SOL to {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}. The estimate is simulated on this device; nothing is sent and no order is made. Your Playground balance stays as it is. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
           </p>
-          <Field label={`Amount (practice SOL, up to ${XCHAIN_MAX_SOL})`}>
+          <Field label="Amount (practice SOL)">
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />
           </Field>
           {amount && !check.ok ? <p className="mt-1.5 text-xs text-danger">{check.reason}</p> : null}

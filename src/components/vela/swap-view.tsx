@@ -58,7 +58,6 @@ import {
   PRACTICE_SWAP_SUBTITLE,
   practiceChartAllowed,
   practiceCoinSheetBalances,
-  practiceSwapOverCap,
 } from "@/lib/vela/practice-pitch";
 import { tokenByMint } from "@/lib/vela/tokens";
 
@@ -325,14 +324,6 @@ export function SwapView() {
   // Dust output (a few base units or < $0.001): "Amount too small to swap"; price impact is meaningless there.
   const dust = Boolean(shown) && amountIn > 0 && !tooMuch && isDustOutput(shown?.outUi ?? 0, outTok.decimals, outLive.priceUsd);
   const overCapIn = onMainnet && solInputOverCap(inTok.mint, rawIn);
-  const practiceOverCap =
-    !onMainnet &&
-    practiceSwapOverCap({
-      amountIn,
-      inputIsSol: inTok.mint === WSOL_MINT,
-      inputPriceUsd: inLive.priceUsd,
-      solPriceUsd: market.tokens.SOL?.priceUsd ?? null,
-    });
   const slippageTooHigh = onMainnet && slippageBps > MAINNET_MAX_SLIPPAGE_BPS;
   const inIsSol = inTok.mint === WSOL_MINT;
   const solBalanceLamports = mainnetHoldings.solLamports;
@@ -361,7 +352,7 @@ export function SwapView() {
       (!budget && !accountStateFailed) ||
       Boolean(budgetMsg) ||
       dust
-    : viewOnly || !wallet || !shown || tooMuch || dust || practiceOverCap;
+    : viewOnly || !wallet || !shown || tooMuch || dust;
   // A balance problem or dust outranks the price-impact warning.
   const impact = shown && !dust && !tooMuch ? impactLevel(shown.impactPct) : "ok";
   const outPrice = outLive.priceUsd > 0 ? outLive.priceUsd : shown && shown.outUi > 0 ? (shown.inUi * inLive.priceUsd) / (shown.outUi + shown.feeUi) : 0;
@@ -408,7 +399,7 @@ export function SwapView() {
       void reviewMainnet();
       return;
     }
-    if (!shown || !wallet || practiceOverCap) return;
+    if (!shown || !wallet) return;
     const isNew = !tokenLookup(outTok.symbol);
     const intent: TxIntent = {
       kind: "swap",
@@ -774,9 +765,7 @@ export function SwapView() {
                           : !shown
                             ? "Fetching quote…"
                             : "Review mainnet swap"
-            : practiceOverCap
-              ? "Over the practice limit (2 SOL)"
-              : viewOnly
+            : viewOnly
               ? "View only"
               : tooMuch
                 ? "Not enough balance"
