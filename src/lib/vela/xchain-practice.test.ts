@@ -199,7 +199,7 @@ describe("Playground practice swap to other chains", () => {
       const a = practicePercentAmount(0.000000003, pct);
       assert.ok(a === null || Number(a) <= 0.000000003, `${pct}% never above balance`);
     }
-    for (const bal of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(practicePercentAmount(bal, 50), null, String(bal));
+    for (const bal of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 728_592_851_258.748]) assert.equal(practicePercentAmount(bal, 50), null, String(bal));
     for (const pct of [0, 10, 101, Number.NaN]) assert.equal(practicePercentAmount(18.42, pct), null, String(pct));
   });
 

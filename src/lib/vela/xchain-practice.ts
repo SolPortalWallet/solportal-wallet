@@ -64,7 +64,7 @@ export function checkPracticeAmount(input: string, simulatedSol: number | null):
  * never exceed the balance; unknown/empty balance fails closed (null).
  */
 export function practicePercentAmount(simulatedSol: number | null, pct: number): string | null {
-  if (simulatedSol === null || !Number.isFinite(simulatedSol) || simulatedSol <= 0) return null;
+  if (simulatedSol === null || !Number.isFinite(simulatedSol) || simulatedSol <= 0 || simulatedSol > 1_000_000) return null; // absurd/tampered balance fails closed, never hangs the decrement loop
   if (![25, 50, 75, 100].includes(pct)) return null;
   let units = Math.floor(((simulatedSol * pct) / 100 + 1e-12) * 1e9);
   while (units > 0 && units / 1e9 > simulatedSol) units -= 1;
