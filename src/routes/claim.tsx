@@ -23,7 +23,7 @@ export const Route = createFileRoute("/claim")({
       { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "Seal SOL in a link. DM it to one person." },
+      { property: "og:image:alt", content: "Solomon the SolPortal mail carrier beside the words Send SOL by DM. Seal it in a private link; they claim it into their wallet." },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:image", content: `https://app.solportalwallet.com${CLAIM_OG_PATH}` },
     ],
