@@ -143,7 +143,7 @@ describe("Practice shell, reset and stale copy guards", () => {
     assert.match(app, /net\.network === "sandbox"/);
     assert.doesNotMatch(home, /BackupNudge/);
     assert.match(home, /PracticeClaimBanner/);
-    assert.match(home, /HomeBanners practice/);
+    assert.match(home, /<HomeBanners\s+practice\s+leadingSlide=/);
   });
 
   it("reset keeps the wallet, restores demo state, clears banner dismissals", () => {

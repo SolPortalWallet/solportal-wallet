@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { useVisibility } from "@/lib/telegram/mode";
@@ -70,7 +70,7 @@ function useBanners(practice = false): Banner[] {
 }
 
 /** Home banners for both Mainnet and Playground. The Daily rewards banner was removed (Dec 2026). */
-export function HomeBanners(props: { mainnet?: boolean; practice?: boolean } = {}) {
+export function HomeBanners(props: { mainnet?: boolean; practice?: boolean; leadingSlide?: ReactNode } = {}) {
   const banners = useHomeBanners(props.practice === true);
   const visibility = useVisibility();
   // Promo banners point at Solana cleanup, X-ray and Token Check: never inside Telegram, wherever
@@ -79,6 +79,7 @@ export function HomeBanners(props: { mainnet?: boolean; practice?: boolean } = {
   return (
     <BannerCarousel
       banners={banners}
+      leadingSlide={props.leadingSlide}
       storageKey="solportal-home-banners-dismissed"
       className="-mx-5 mt-6"
       autoAdvance
@@ -166,18 +167,27 @@ function BannerImage({ src, first }: { src: string; first: boolean }) {
 
 function BannerCarousel({
   banners,
+  leadingSlide,
   storageKey,
   className,
   autoAdvance,
   compact,
 }: {
   banners: Banner[];
+  /**
+   * Optional first slide rendered as-is (Practice Claim Links banner, Joe
+   * 2026-12-22): grouped with the other banners instead of standalone, while
+   * its art stays in its own lazy chunk. Absent = carousel unchanged.
+   */
+  leadingSlide?: ReactNode;
   storageKey: string;
   className: string;
   autoAdvance?: boolean;
   /** Explore only: shorter card, so coins are visible sooner. Home/Telegram unchanged. */
   compact?: boolean;
 }) {
+  const total = banners.length + (leadingSlide ? 1 : 0);
+  const slideOffset = leadingSlide ? 1 : 0;
   const [paused, setPaused] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [index, setIndex] = useState(0);
@@ -205,7 +215,7 @@ function BannerCarousel({
   };
 
   useEffect(() => {
-    if (!autoAdvance || paused || hidden || banners.length < 2 || prefersReducedMotion()) return;
+    if (!autoAdvance || paused || hidden || total < 2 || prefersReducedMotion()) return;
     const timer = window.setInterval(() => {
       if (document.hidden) return;
       const el = track.current;
@@ -213,12 +223,12 @@ function BannerCarousel({
       const card = el.firstElementChild as HTMLElement | null;
       const step = card ? card.offsetWidth + 12 : el.clientWidth;
       const current = Math.round(el.scrollLeft / step);
-      scrollToSlide(current >= banners.length - 1 ? 0 : current + 1);
+      scrollToSlide(current >= total - 1 ? 0 : current + 1);
     }, AUTO_ADVANCE_MS);
     return () => window.clearInterval(timer);
-  }, [autoAdvance, paused, hidden, banners.length]);
+  }, [autoAdvance, paused, hidden, total]);
 
-  if (hidden || banners.length === 0) return null;
+  if (hidden || total === 0) return null;
 
   const pause = () => {
     setPaused(true);
@@ -234,7 +244,7 @@ function BannerCarousel({
     if (!el) return;
     const card = el.firstElementChild as HTMLElement | null;
     const step = card ? card.offsetWidth + 12 : el.clientWidth;
-    setIndex(Math.max(0, Math.min(banners.length - 1, Math.round(el.scrollLeft / step))));
+    setIndex(Math.max(0, Math.min(total - 1, Math.round(el.scrollLeft / step))));
   };
 
   const dismiss = () => {
@@ -262,12 +272,22 @@ function BannerCarousel({
         onPointerCancel={resumeLater}
         className="-my-4 flex snap-x snap-mandatory scroll-px-5 gap-3 overflow-x-auto px-5 py-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
+        {leadingSlide ? (
+          <div
+            className="relative w-full shrink-0 snap-start"
+            aria-roledescription="slide"
+            aria-label={`1 of ${total}`}
+          >
+            <span aria-hidden className="banner-glow pointer-events-none absolute inset-0 rounded-[1.5rem]" />
+            {leadingSlide}
+          </div>
+        ) : null}
         {banners.map((banner, i) => (
           <div
             key={banner.id}
             className="relative w-full shrink-0 snap-start"
             aria-roledescription="slide"
-            aria-label={`${i + 1} of ${banners.length}`}
+            aria-label={`${i + slideOffset + 1} of ${total}`}
           >
             {/* Soft gold halo outside the card; only its opacity animates. */}
             <span
@@ -279,7 +299,7 @@ function BannerCarousel({
               type="button"
               onClick={banner.go}
               aria-label={`${banner.title}. ${banner.body} ${banner.cta}`}
-              aria-current={i === index ? "true" : undefined}
+              aria-current={i + slideOffset === index ? "true" : undefined}
               className={`group relative block ${compact ? "h-[9.25rem]" : "aspect-[1000/558] min-h-[11.75rem]"} w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none`}
             >
               <BannerImage key={banner.image} src={banner.image} first={i === 0} />
@@ -319,12 +339,12 @@ function BannerCarousel({
       <div className={`${compact ? "mt-1" : "mt-3"} grid grid-cols-[2.25rem_1fr_2.25rem] items-center px-5`}>
         <span aria-hidden />
         <div className="flex justify-center gap-1">
-          {banners.length > 1
-            ? banners.map((banner, i) => (
+          {total > 1
+            ? Array.from({ length: total }, (_, i) => (
                 <button
-                  key={banner.id}
+                  key={i}
                   type="button"
-                  aria-label={`Show highlight ${i + 1} of ${banners.length}`}
+                  aria-label={`Show highlight ${i + 1} of ${total}`}
                   aria-current={i === index ? "true" : undefined}
                   onClick={() => {
                     pause();
