@@ -1,12 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ScanSearch, Send, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
-import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
+import { generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
 import { useVela, type WalletMode } from "@/lib/vela/store";
 import { engravedGoldButton, engravedGoldCard, engravedGhostButton, engravedKicker, GhostButton, Mark, PrimaryButton, SectionLabel } from "@/components/vela/ui";
-import { BackupPrompt } from "@/components/vela/backup";
 import { WatchAddressForm } from "@/components/vela/watch-address";
 import { PageBar } from "@/components/vela/more-ui";
 
@@ -14,7 +13,7 @@ import { PageBar } from "@/components/vela/more-ui";
 // uses, so keys and vault logic live in one place; loaded only when the user picks Mainnet.
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
 
-type Step = "intro" | "mainnet" | "playground" | "safe" | "phrase" | "verify" | "import" | "watch";
+type Step = "intro" | "mainnet" | "playground" | "import" | "watch";
 
 export function Onboarding({ demo = false }: { demo?: boolean }) {
   const createWallet = useVela((state) => state.createWallet);
@@ -25,28 +24,10 @@ export function Onboarding({ demo = false }: { demo?: boolean }) {
   useEffect(() => {
     if (demo && step === "intro") setStep("playground");
   }, [demo, step]);
-  const [phrase, setPhrase] = useState<string[]>(() => generatePhrase());
-  const [checks, setChecks] = useState<number[]>([]);
-  const [round, setRound] = useState(0);
   const [importText, setImportText] = useState("");
   const [ack, setAck] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-
-  // Bumped after a wrong pick so that round gets fresh decoys in a new order.
-  const [attempt, setAttempt] = useState(0);
-  const [wrong, setWrong] = useState<string | null>(null);
-
-  const quiz = useMemo(() => {
-    return checks.map((index) => {
-      const answer = phrase[index] ?? "keel";
-      const pool = WORDLIST.filter((word) => word !== answer && !phrase.includes(word));
-      const decoys = shuffle(pool).slice(0, 3);
-      return { index, answer, options: shuffle([answer, ...decoys]) };
-    });
-    // attempt is a deliberate dependency: a wrong pick reshuffles the options.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [checks, phrase, attempt]);
 
   async function finish(mode: WalletMode, words: string[] | null, backedUp?: boolean) {
     setBusy(true);
@@ -59,35 +40,12 @@ export function Onboarding({ demo = false }: { demo?: boolean }) {
     }
   }
 
+  // Practice only: no phrase shown, no backup prompt, no verify quiz. The
+  // sandbox words are generated and stored on-device exactly as before;
+  // they control no real funds. Mainnet creation is MainnetPage, untouched.
   function startCreate() {
-    const next = generatePhrase();
-    const positions = [2, 6, 10];
-    setPhrase(next);
-    setChecks(positions);
-    setRound(0);
-    setAck(false);
-    setStep("safe");
-  }
-
-  function pick(option: string) {
-    const current = quiz[round];
-    if (!current) return;
-    if (wrong) return;
-    if (option !== current.answer) {
-      setError(`Word ${current.index + 1} does not match. Try again, or go back to check your phrase.`);
-      setWrong(option);
-      window.setTimeout(() => {
-        setWrong(null);
-        setAttempt((value) => value + 1);
-      }, 700);
-      return;
-    }
-    setError("");
-    if (round + 1 >= quiz.length) {
-      void finish("seed", phrase);
-      return;
-    }
-    setRound(round + 1);
+    if (busy) return;
+    void finish("seed", generatePhrase(), false);
   }
 
   function submitImport() {
@@ -205,7 +163,7 @@ export function Onboarding({ demo = false }: { demo?: boolean }) {
               icon={<FlaskConical className="size-5" aria-hidden />}
               title="Start the demo"
               badge={null}
-              detail="Make a practice wallet with practice balances in a few seconds. No phrase shown unless you choose backup."
+              detail="Make a practice wallet with practice balances in a few seconds. No recovery phrase needed."
               onClick={startCreate}
             />
             <ChoiceCard
@@ -217,84 +175,12 @@ export function Onboarding({ demo = false }: { demo?: boolean }) {
               onClick={() => setStep("watch")}
             />
           </div>
+          {error ? <p className="mt-4 text-sm text-danger">{error}</p> : null}
           <button className="mt-4 h-11 text-sm text-muted" onClick={() => setStep("import")}>
             Import practice words
           </button>
           <button className="h-11 text-sm text-muted" onClick={() => setStep("intro")}>
             Back to wallet choice
-          </button>
-        </>
-      ) : null}
-
-      {step === "safe" ? (
-        <BackupPrompt busy={busy} onBackup={() => setStep("phrase")} onSkip={() => void finish("seed", phrase, false)} />
-      ) : null}
-
-      {step === "phrase" ? (
-        <>
-          <SectionLabel>Write it down</SectionLabel>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">12 practice words</h1>
-          <p className="mt-3 text-sm leading-relaxed text-pretty text-muted">
-            Not a real recovery phrase. These words open this demo on this device and hold no funds.
-          </p>
-          <ol className="mt-5 grid grid-cols-2 gap-2">
-            {phrase.map((word, index) => (
-              <li key={`${word}-${index}`} className="flex items-baseline gap-2 rounded-control border border-line bg-surface px-3 py-2">
-                <span className="font-mono text-xs text-muted">{index + 1}</span>
-                <span className="font-medium">{word}</span>
-              </li>
-            ))}
-          </ol>
-          <div className="mt-6 flex flex-col gap-3">
-            <PrimaryButton
-              onClick={() => {
-                setRound(0);
-                setError("");
-                setStep("verify");
-              }}
-            >
-              I wrote it down
-            </PrimaryButton>
-            <GhostButton onClick={() => setStep("playground")}>Back</GhostButton>
-          </div>
-        </>
-      ) : null}
-
-      {step === "verify" && quiz[round] ? (
-        <>
-          <SectionLabel>Confirm</SectionLabel>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">
-            Select word {quiz[round].index + 1}
-          </h1>
-          <p className="mt-3 text-sm text-muted">
-            Check {round + 1} of {quiz.length}
-          </p>
-          <div className="mt-5 grid grid-cols-2 gap-2">
-            {quiz[round].options.map((option) => (
-              <button
-                key={`${attempt}-${option}`}
-                className={`h-12 rounded-control border font-medium transition-colors ${
-                  wrong === option ? "animate-pulse border-danger bg-danger/15 text-danger" : "border-line bg-surface"
-                }`}
-                onClick={() => pick(option)}
-                disabled={busy || Boolean(wrong)}
-              >
-                {option}
-              </button>
-            ))}
-          </div>
-          {error ? <p className="mt-4 text-sm text-danger">{error}</p> : null}
-          <button
-            type="button"
-            className="mt-4 text-sm text-accent"
-            onClick={() => {
-              setError("");
-              setRound(0);
-              setAttempt((value) => value + 1);
-              setStep("phrase");
-            }}
-          >
-            Show my phrase again
           </button>
         </>
       ) : null}

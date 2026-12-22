@@ -25,6 +25,8 @@ const market = read("../../components/vela/market-view.tsx");
 const home = read("../../components/vela/home.tsx");
 const app = read("../../components/vela/app.tsx");
 const store = read("./store.ts");
+const onboarding = read("../../components/vela/onboarding.tsx");
+const walletsSheet = read("../../components/vela/wallets-sheet.tsx");
 
 describe("Practice claim is simulated only", () => {
   it("link carries no fragment or secret", () => {
@@ -160,5 +162,29 @@ describe("Practice shell, reset and stale copy guards", () => {
     assert.equal(isPracticeReturn("?from=practice"), true);
     assert.equal(isPracticeReturn("?from=mainnet"), false);
     assert.equal(isPracticeReturn(""), false);
+  });
+});
+
+describe("Practice creation skips the phrase (Joe 2026-12-22)", () => {
+  it("onboarding Start demo creates directly: no backup prompt, phrase, or verify step", () => {
+    assert.match(onboarding, /finish\("seed", generatePhrase\(\), false\)/);
+    assert.match(onboarding, /No recovery phrase needed/);
+    assert.doesNotMatch(onboarding, /BackupPrompt|step === "safe"|step === "phrase"|step === "verify"/);
+  });
+
+  it("Add wallet Create creates directly: no phrase display or verify quiz", () => {
+    assert.match(walletsSheet, /createWallet\("seed", generatePhrase\(\), name, false\)/);
+    assert.match(walletsSheet, /Practice wallet created\. No phrase needed\./);
+    assert.doesNotMatch(walletsSheet, /Verify phrase|Your recovery phrase|buildQuiz|step === "phrase"|step === "verify"/);
+  });
+
+  it("mainnet doors stay: real wallet setup and encrypted import note untouched", () => {
+    assert.match(onboarding, /choose-mainnet/);
+    assert.match(onboarding, /MainnetPage/);
+    assert.match(walletsSheet, /RealKeyNote/);
+    assert.match(walletsSheet, /Mainnet Wallet \(encrypted\)/);
+    // Importing practice words is still the user's explicit choice, with its warning.
+    assert.match(walletsSheet, /Do not paste a real recovery phrase/);
+    assert.match(onboarding, /Import practice words/);
   });
 });
