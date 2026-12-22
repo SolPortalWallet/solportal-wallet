@@ -2,7 +2,7 @@
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clearSolSparkCache, loadSparklinesDetailed, type SolSparkDeps, type SolSparkStore } from "./sparklines.server.ts";
+import { clearSolSparkCache, loadNativeEvmSparkline, loadSparklinesDetailed, NATIVE_EVM_SPARK_SOURCES, type SolSparkDeps, type SolSparkStore } from "./sparklines.server.ts";
 import type { GeckoPoolRef, SparkPoint } from "./sparklines.ts";
 
 const SOL = "So11111111111111111111111111111111111111112";
@@ -120,6 +120,37 @@ describe("graphs still flat after #447: cold-instance budget burn", () => {
     const r = await loadSparklinesDetailed([SOL], d);
     assert.deepEqual(r.sparks, {});
     assert.equal(r.retryMs, 0);
+  });
+
+  it("settled miss clears the stored stale series so it cannot resurrect after the miss window", async () => {
+    const { store, series } = memStore();
+    series.set(SOL, Array.from({ length: 25 }, (_, i) => ({ t: NOW - 27 * H + i * H, p: 50 })));
+    const sparse = deps(async (url) => ({ status: 200, body: url.includes("tokens/multi") ? poolsBody(SOL) : candles(4) }), { store });
+    assert.deepEqual((await loadSparklinesDetailed([SOL], sparse)).sparks, {});
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(series.get(SOL), [], "stored stale cleared on settled miss");
+  });
+
+  it("native dead stored pool self-heals with one fresh lookup instead of locking in a miss", async () => {
+    const { store, pools } = memStore();
+    const dead = "0x1111111111111111111111111111111111111111";
+    const live = "0x2222222222222222222222222222222222222222";
+    pools.set("native-eth", [{ pool: dead, side: "base" }]);
+    const addr = NATIVE_EVM_SPARK_SOURCES["native-eth"].address;
+    const urls: string[] = [];
+    const d = deps(async (url) => {
+      urls.push(url);
+      if (url.includes("tokens/multi")) return { status: 200, body: {
+        data: [{ attributes: { address: addr }, relationships: { top_pools: { data: [{ id: `eth_${live}` }] } } }],
+        included: [{ id: `eth_${live}`, type: "pool", attributes: { address: live },
+          relationships: { base_token: { data: { id: `eth_${addr}` } }, quote_token: { data: { id: "eth_Other" } } } }],
+      } };
+      return { status: 200, body: url.includes(`/pools/${live}/`) ? candles() : candles(4) };
+    }, { store });
+    const r = await loadNativeEvmSparkline("native-eth", d);
+    assert.ok(r.points.length >= 12);
+    assert.equal(urls.filter((u) => u.includes("tokens/multi")).length, 1, "exactly one healing lookup");
+    assert.equal(pools.get("native-eth")?.[0]?.pool, live, "healed winner persisted");
   });
 
   it("budget keys and limits are unchanged", () => {
