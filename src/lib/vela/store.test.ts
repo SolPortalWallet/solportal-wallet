@@ -306,3 +306,67 @@ describe("cross-chain panel return", () => {
     assert.equal(useVela.getState().xchainDirection, null);
   });
 });
+
+describe("practice cross-chain credit", () => {
+  const ethCredit = (id = "practice-store1") => ({
+    id,
+    amountSol: "1",
+    target: { id: "eth.eth", chain: "eth" as const, symbol: "ETH", name: "Ether" },
+    estimatedOut: 0.0198,
+    estimatedOutUsd: 59.4,
+    toPracticeAddress: true,
+  });
+
+  it("credits Practice Home, debits practice SOL, records activity, replay counts once", async () => {
+    await useVela.getState().createWallet("imported", PHRASE);
+    assert.equal(useVela.getState().applyPracticeXchain(ethCredit()), "credited");
+    const after = useVela.getState();
+    assert.equal(after.holdings.SOL, STARTER_HOLDINGS.SOL - 1);
+    assert.ok(Math.abs((after.practiceChainHoldings["eth.eth"]?.amount ?? 0) - 0.0198) < 1e-12);
+    assert.match(after.activity[0]?.title ?? "", /Swapped practice SOL/);
+    assert.equal(useVela.getState().applyPracticeXchain(ethCredit()), "duplicate");
+    assert.equal(useVela.getState().holdings.SOL, STARTER_HOLDINGS.SOL - 1, "replay does not debit again");
+    assert.ok(Math.abs((useVela.getState().practiceChainHoldings["eth.eth"]?.amount ?? 0) - 0.0198) < 1e-12);
+  });
+
+  it("persists credits so they survive reload, and reset demo / restore clears them", async () => {
+    await useVela.getState().createWallet("imported", PHRASE);
+    useVela.getState().applyPracticeXchain(ethCredit());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const saved = JSON.parse(memory.get("vela-sandbox-v1") ?? "{}") as {
+      state?: { practiceChainHoldings?: Record<string, { amount: number }>; practiceXchainAppliedIds?: string[] };
+    };
+    assert.ok((saved.state?.practiceChainHoldings?.["eth.eth"]?.amount ?? 0) > 0, "credit persisted");
+    assert.deepEqual(saved.state?.practiceXchainAppliedIds, ["practice-store1"]);
+    useVela.getState().resetDemoForRecording();
+    assert.deepEqual(useVela.getState().practiceChainHoldings, {}, "reset demo clears credits");
+    assert.deepEqual(useVela.getState().practiceXchainAppliedIds, []);
+    assert.equal(useVela.getState().holdings.SOL, STARTER_HOLDINGS.SOL);
+    useVela.getState().applyPracticeXchain(ethCredit("practice-store2"));
+    assert.ok((useVela.getState().practiceChainHoldings["eth.eth"]?.amount ?? 0) > 0);
+    useVela.getState().restoreSandbox();
+    assert.deepEqual(useVela.getState().practiceChainHoldings, {}, "restore practice funds clears credits");
+  });
+
+  it("refuses with no Playground wallet and while watching; balances untouched", async () => {
+    assert.equal(useVela.getState().applyPracticeXchain(ethCredit()), "refused");
+    await useVela.getState().createWallet("imported", PHRASE);
+    useVela.getState().addWatchAccount("11111111111111111111111111111111");
+    const sol = useVela.getState().holdings.SOL;
+    assert.equal(useVela.getState().applyPracticeXchain(ethCredit()), "refused");
+    assert.equal(useVela.getState().holdings.SOL, sol);
+    assert.deepEqual(useVela.getState().practiceChainHoldings, {});
+  });
+
+  it("credits stay with their Playground wallet across account switches", async () => {
+    await useVela.getState().createWallet("imported", PHRASE);
+    const firstId = useVela.getState().activeAccountId;
+    useVela.getState().applyPracticeXchain(ethCredit());
+    await useVela.getState().createWallet("imported", "blade birch beach basin august atlas armor apple anchor amber arch atom".split(" "));
+    assert.deepEqual(useVela.getState().practiceChainHoldings, {}, "new wallet starts with no credits");
+    assert.equal(useVela.getState().holdings.SOL, STARTER_HOLDINGS.SOL);
+    useVela.getState().switchAccount(firstId!);
+    assert.ok((useVela.getState().practiceChainHoldings["eth.eth"]?.amount ?? 0) > 0, "first wallet keeps its credit");
+    assert.equal(useVela.getState().holdings.SOL, STARTER_HOLDINGS.SOL - 1);
+  });
+});

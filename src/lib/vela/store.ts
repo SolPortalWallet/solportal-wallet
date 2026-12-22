@@ -5,7 +5,7 @@ import { openSealedPhrases, sealedPhraseStorage, type SealedPhrase } from "@/lib
 import { GLOBAL_SKIN_KEY, type CardSkinId } from "@/lib/vela/card-skins";
 import { addressFromPhrase, fakeSignature, randomAddress } from "@/lib/vela/crypto";
 import { dappById } from "@/lib/vela/dapps";
-import { uid } from "@/lib/vela/format";
+import { formatAmt, uid } from "@/lib/vela/format";
 import { bridgeAllowedForUrl, liveLoadAllowed, planExternalOpen } from "@/lib/vela/browser-gate";
 import type { TxIntent } from "@/lib/vela/provider";
 import type { NativeStakePosition } from "@/lib/vela/stake";
@@ -14,6 +14,14 @@ import type { XchainDestination, XchainDirection } from "@/lib/vela/xchain-targe
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
 import { toastInstance } from "@/lib/vela/toast";
 import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
+import {
+  applyPracticeXchainCredit,
+  sanitizePracticeAppliedIds,
+  sanitizePracticeChainHoldings,
+  type PracticeChainHoldings,
+  type PracticeXchainCredit,
+  type PracticeXchainOutcome,
+} from "@/lib/vela/xchain-practice";
 import {
   holdingKeyFor,
   setCustomTokens,
@@ -148,6 +156,10 @@ export type AccountKind = WalletMode | "watch";
 
 export type AccountSnapshot = {
   holdings: Record<string, number>;
+  /** Credited practice coins on other chains (Practice Home only; never a real balance). */
+  practiceChainHoldings: PracticeChainHoldings;
+  /** Simulated cross-chain run ids already mirrored, so a replay never double-credits. */
+  practiceXchainAppliedIds: string[];
   nfts: Nft[];
   activity: ActivityItem[];
   connected: ConnectedSite[];
@@ -201,6 +213,8 @@ type Persisted = {
   accounts: Account[];
   activeAccountId: string | null;
   holdings: Record<string, number>;
+  practiceChainHoldings: PracticeChainHoldings;
+  practiceXchainAppliedIds: string[];
   nfts: Nft[];
   activity: ActivityItem[];
   connected: ConnectedSite[];
@@ -296,6 +310,13 @@ type Actions = {
   setPracticeClaimPhase: (phase: PracticeClaimPhase) => void;
   /** Mirror a simulated Practice claim in practice holdings/activity. No signer, no server. */
   applyPracticeClaim: (kind: "seal" | "claim" | "take-back") => void;
+  /**
+   * Mirror a finished simulated cross-chain swap in Practice balances: debit
+   * practice SOL once and credit the practice coin on Practice Home.
+   * Idempotent by run id; refused whole on replay mismatch, unknown units,
+   * insufficient practice SOL, watching, or no Playground wallet.
+   */
+  applyPracticeXchain: (credit: PracticeXchainCredit) => PracticeXchainOutcome;
   /** Reset demo for recording: fresh holdings/activity/banners state, wallet kept, no phrase shown. */
   resetDemoForRecording: () => void;
 };
@@ -359,6 +380,8 @@ function applyDeltas(holdings: Record<string, number>, deltas: Record<string, nu
 function snapshotOf(state: Persisted): AccountSnapshot {
   return {
     holdings: state.holdings,
+    practiceChainHoldings: state.practiceChainHoldings,
+    practiceXchainAppliedIds: state.practiceXchainAppliedIds,
     nfts: state.nfts,
     activity: state.activity,
     connected: state.connected,
@@ -379,6 +402,8 @@ function captureLive(state: Persisted): Account[] {
 function freshSnapshot(now: number): AccountSnapshot {
   return {
     holdings: { ...STARTER_HOLDINGS },
+    practiceChainHoldings: {},
+    practiceXchainAppliedIds: [],
     nfts: [...STARTER_NFTS],
     activity: seedActivity(now),
     connected: [],
@@ -432,6 +457,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       accounts: [],
       activeAccountId: null,
       holdings: { ...STARTER_HOLDINGS },
+      practiceChainHoldings: {},
+      practiceXchainAppliedIds: [],
       nfts: [...STARTER_NFTS],
       activity: [],
       connected: [],
@@ -577,6 +604,10 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           activeAccountId: id,
           wallet: target.wallet,
           ...snapshot,
+          // Snapshots saved before practice chain credits existed carry neither
+          // field; default empty so the previous wallet's credits never leak across.
+          practiceChainHoldings: sanitizePracticeChainHoldings(snapshot.practiceChainHoldings),
+          practiceXchainAppliedIds: sanitizePracticeAppliedIds(snapshot.practiceXchainAppliedIds),
           watchAddress: null,
           tab: "home",
           more: "root",
@@ -621,6 +652,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           accounts: [],
           activeAccountId: null,
           holdings: { ...STARTER_HOLDINGS },
+          practiceChainHoldings: {},
+          practiceXchainAppliedIds: [],
           nfts: [...STARTER_NFTS],
           activity: [],
           connected: [],
@@ -640,6 +673,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       restoreSandbox: () =>
         set({
           holdings: { ...STARTER_HOLDINGS },
+          practiceChainHoldings: {},
+          practiceXchainAppliedIds: [],
           nfts: [...STARTER_NFTS],
           nativeStakes: [],
           incineratedMints: [],
@@ -665,6 +700,32 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
             usd: 0,
           }),
         });
+      },
+
+      applyPracticeXchain: (credit) => {
+        const state = get();
+        if (!state.wallet || state.watchAddress) return "refused";
+        const result = applyPracticeXchainCredit(
+          { sol: state.holdings.SOL ?? null, chainHoldings: state.practiceChainHoldings, appliedIds: state.practiceXchainAppliedIds },
+          credit,
+        );
+        if (result.outcome !== "credited" && result.outcome !== "debited") return result.outcome;
+        const symbol = credit.target.symbol.toUpperCase();
+        set({
+          holdings: { ...state.holdings, SOL: result.sol ?? 0 },
+          practiceChainHoldings: result.chainHoldings,
+          practiceXchainAppliedIds: result.appliedIds,
+          activity: pushActivity(state.activity, {
+            kind: "swap",
+            title: `Swapped practice SOL \u2192 ${symbol}`,
+            detail:
+              result.outcome === "credited"
+                ? `Practice \u00b7 ${credit.amountSol} SOL \u2192 ${formatAmt(credit.estimatedOut ?? 0)} ${symbol} on Practice Home \u00b7 simulated, nothing broadcasts`
+                : `Practice \u00b7 ${credit.amountSol} SOL \u2192 ${symbol} at the address entered \u00b7 simulated, nothing broadcasts`,
+            usd: 0,
+          }),
+        });
+        return result.outcome;
       },
 
       resetDemoForRecording: () => {
@@ -1048,6 +1109,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         accounts: state.accounts,
         activeAccountId: state.activeAccountId,
         holdings: state.holdings,
+        practiceChainHoldings: state.practiceChainHoldings,
+        practiceXchainAppliedIds: state.practiceXchainAppliedIds,
         nfts: state.nfts,
         activity: state.activity,
         connected: state.connected,
@@ -1075,7 +1138,18 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           if (incinerated.has(token.mint)) continue;
           holdings[symbol] = amount;
         }
-        let accounts = saved.accounts ?? [];
+        let accounts = (saved.accounts ?? []).map((account) =>
+          account.snapshot
+            ? {
+                ...account,
+                snapshot: {
+                  ...account.snapshot,
+                  practiceChainHoldings: sanitizePracticeChainHoldings(account.snapshot.practiceChainHoldings),
+                  practiceXchainAppliedIds: sanitizePracticeAppliedIds(account.snapshot.practiceXchainAppliedIds),
+                },
+              }
+            : account,
+        );
         let activeAccountId = saved.activeAccountId ?? null;
         if (saved.wallet && accounts.length === 0) {
           // Upgrade from the single-wallet build: the existing wallet becomes "Main Wallet".
@@ -1099,6 +1173,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           activeAccountId,
           watchAddress: active?.kind === "watch" ? active.address : null,
           holdings,
+          practiceChainHoldings: sanitizePracticeChainHoldings(saved.practiceChainHoldings),
+          practiceXchainAppliedIds: sanitizePracticeAppliedIds(saved.practiceXchainAppliedIds),
           incineratedMints: saved.incineratedMints ?? [],
           watchlist: Array.isArray(saved.watchlist) ? saved.watchlist : [],
           customTokens,
