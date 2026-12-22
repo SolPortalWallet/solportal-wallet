@@ -4,7 +4,7 @@
  * 2026-12-22: screenshots showed no card; the sender was mounted only on
  * the operator-only /drop-test-seed route, which 404s in production).
  * Practice/demo only: mainnet and Telegram must never show or open it,
- * real prizes stay flag-off until written NJ counsel clearance.
+ * real prizes stay flag-off.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -56,7 +56,7 @@ describe("giveaway links own spot in Practice More", () => {
     assert.match(sender, /useState\("0\.010"\)/, "default 0.010 SOL");
     assert.match(sender, /parseGiveawayPrizeSol/);
     assert.match(sender, /giveawaySenderSummary/);
-    assert.match(sender, /Review seal/);
+    assert.match(sender, /Review practice seal/);
     assert.match(page, /Practice only/);
     assert.match(page, /no real money/i);
     assert.match(page, /GIVEAWAY_FOLLOW_ASK/);
