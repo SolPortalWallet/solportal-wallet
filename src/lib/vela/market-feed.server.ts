@@ -247,10 +247,16 @@ async function build(network: string, tab: MarketTab): Promise<MarketCoinFeed> {
       for (const coin of bigNatives) priceByTarget[coin.xchainTarget!] = coin.priceUsd;
       const { stats, caps } = await loadBigNativeStats(bigNatives.map((c) => c.xchainTarget!), priceByTarget);
       const enriched = enrichBigNativeCoins(rows, stats, caps);
-      if (enriched.some((c, i) => c !== rows[i])) {
-        if (Object.values(caps).some((v) => v !== null)) sources.add("coingecko");
-        sources.add("geckoterminal");
-      }
+      // Attribute each source only for the fields it actually filled.
+      enriched.forEach((c, i) => {
+        const before = rows[i]!;
+        if (c === before) return;
+        if (c.marketCapUsd !== before.marketCapUsd) sources.add("coingecko");
+        if (
+          c.volume1hUsd !== before.volume1hUsd || c.volume24hUsd !== before.volume24hUsd ||
+          c.change1hPct !== before.change1hPct || c.change24hPct !== before.change24hPct
+        ) sources.add("geckoterminal");
+      });
       rows = enriched;
     } catch {
       // Stats are decoration on a priced row: dash, never a broken feed.

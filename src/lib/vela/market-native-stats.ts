@@ -16,6 +16,11 @@
  *   a CoinGecko cap must pass an implied-supply guard (cap / price inside
  *   the coin's real supply range) plus price cross-check and freshness.
  * Anything malformed, stale or unproven is null — the row keeps its dash.
+ *
+ * Mixed definitions, disclosed: MC is the coin's true global market cap,
+ * while Vol is the pinned wrapped contract's DEX volume (the same volume
+ * definition every other Market row shows), NOT global spot volume. The two
+ * fields come from different sources by design; neither poses as the other.
  */
 import { asArray, asRecord, asString } from "@/lib/vela/helius-parse";
 import { NATIVE_PRICE_SOURCES } from "@/lib/vela/native-prices";
