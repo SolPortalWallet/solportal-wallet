@@ -120,8 +120,8 @@ describe("telegram market", () => {
   it("web Market unchanged: all tabs, pinned network order and All-networks default parts", () => {
     assert.deepEqual([...telegramVisibility(false).tabs], ["home", "market", "swap", "explore", "more"]);
     assert.equal(ALL_NETWORK, "all");
-    assert.deepEqual(PINNED_NETWORKS.map((n) => n.id), ["all", "sol", "eth", "bsc", "base", "btc", "ton"]);
-    assert.deepEqual([...ALL_NETWORK_PARTS], ["sol", "eth", "bsc", "base", "ton", "btc"]);
+    assert.deepEqual(PINNED_NETWORKS.map((n) => n.id), ["all", "sol", "eth", "bsc", "btc", "ton"]);
+    assert.deepEqual([...ALL_NETWORK_PARTS], ["sol", "eth", "bsc", "ton", "btc"]);
   });
 
   it("Home market: GRAM + all twelve tradable, exactly thirteen rows; search filters them only", () => {

@@ -231,7 +231,6 @@ test("other-chain coins open the Swap to other chains targets with bundled icons
     [
       ["eth", "ETH", "eth.eth"],
       ["bsc", "BNB", "bsc.bnb"],
-      ["base", "ETH", "base.eth"],
       ["btc", "BTC", "btc.btc"],
       ["ton", "GRAM", "ton.gram"],
     ],
@@ -244,7 +243,7 @@ test("other-chain coins open the Swap to other chains targets with bundled icons
   assert.match(NO_PHRASE_NOTE, /recovery-phrase wallet/);
 });
 
-test("BNB, Base ETH and GRAM rows: all priced, Base merged with ETH in the chart, no double-count", () => {
+test("BNB and GRAM rows: all priced, chart sums to the total, no double-count", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
@@ -253,16 +252,14 @@ test("BNB, Base ETH and GRAM rows: all priced, Base merged with ETH in the chart
     otherChains: [
       { chain: "eth", amount: 0.5, quote: { priceUsd: 3000, icon: null, change24hPct: 2 } },
       { chain: "bsc", amount: 2, quote: { priceUsd: 442, icon: null, change24hPct: 0.85 } },
-      { chain: "base", amount: 0.25, quote: { priceUsd: 3000, icon: null, change24hPct: 2 } },
       { chain: "btc", amount: 0, quote: { priceUsd: 90000, icon: null, change24hPct: null } },
       { chain: "ton", amount: 40, quote: { priceUsd: 0.75, icon: null, change24hPct: -1.83 } },
     ],
   });
-  // 100 SOL + 1500 ETH + 884 BNB + 750 Base ETH + 30 GRAM, each chain counted exactly once.
-  assert.equal(p.totalUsd, 100 + 1500 + 884 + 750 + 30);
+  // 100 SOL + 1500 ETH + 884 BNB + 30 GRAM, each chain counted exactly once.
+  assert.equal(p.totalUsd, 100 + 1500 + 884 + 30);
   const byChain = Object.fromEntries(p.rows.filter((r) => r.chain).map((r) => [r.chain, r]));
-  assert.equal(byChain.base!.name, "Ether on Base");
-  assert.equal(byChain.base!.usd, 750);
+  assert.equal(byChain.base, undefined, "no Base row (Joe, 2026-12-22)");
   assert.equal(byChain.bsc!.amount, 2);
   assert.equal(byChain.bsc!.priceUsd, 442);
   assert.equal(byChain.bsc!.usd, 884);
@@ -272,11 +269,11 @@ test("BNB, Base ETH and GRAM rows: all priced, Base merged with ETH in the chart
   assert.equal(byChain.ton!.priceUsd, 0.75);
   assert.equal(byChain.ton!.usd, 30);
   assert.equal(byChain.ton!.change24hPct, -1.83);
-  // Chart: ETH+Base merge under the Portal mint; BNB/GRAM ride flat under native ids so the
+  // Chart: ETH under the Portal mint; BNB/GRAM ride flat under native ids so the
   // line sums to the total without faking a gain or a price history.
   assert.deepEqual(p.chartHoldings, [
     { mint: SOL_MINT, amount: 1, price: 100 },
-    { mint: PORTAL_ETH_MINT, amount: 0.75, price: 3000 },
+    { mint: PORTAL_ETH_MINT, amount: 0.5, price: 3000 },
     { mint: "native-bnb", amount: 2, price: 442 },
     { mint: "native-gram", amount: 40, price: 0.75 },
   ]);
@@ -317,26 +314,26 @@ test("BNB/GRAM without a fresh price dash and stay outside the total, never fake
 });
 
 test("mergeEvidencedHolds: >0 evidences, known 0 clears, unknown keeps evidence only for the same wallet", () => {
-  const held = { eth: true, bsc: false, base: true, btc: false, ton: false };
+  const held = { eth: true, bsc: false, btc: true, ton: false };
   const failed = { ...NO_OTHER_CHAIN_AMOUNTS };
   assert.deepEqual(mergeEvidencedHolds(held, true, failed), held, "failed re-read, same wallet: evidenced rows stay as —");
   assert.deepEqual(mergeEvidencedHolds(held, false, failed), NO_EVIDENCED_HOLDS, "wallet switch/lock: evidence cleared, nothing invented");
   assert.deepEqual(
-    mergeEvidencedHolds(held, true, { eth: 0, bsc: 2, base: null, btc: 0, ton: 0.000000001 }),
-    { eth: false, bsc: true, base: true, btc: false, ton: true },
+    mergeEvidencedHolds(held, true, { eth: 0, bsc: 2, btc: null, ton: 0.000000001 }),
+    { eth: false, bsc: true, btc: true, ton: true },
     "known 0 clears (spent), dust evidences, unknown keeps prior evidence",
   );
   assert.deepEqual(mergeEvidencedHolds(null, false, { ...failed, eth: 0 }), NO_EVIDENCED_HOLDS, "first read 0 evidences nothing");
 });
 
 test("otherChainHomeNote: held-only states are honest and zero/not-held needs no line", () => {
-  const all = { eth: 0, bsc: 0, base: 0, btc: 0, ton: 0 };
+  const all = { eth: 0, bsc: 0, btc: 0, ton: 0 };
   assert.match(otherChainHomeNote({ status: "locked", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Unlock with your SolPortal password/);
   assert.equal(otherChainHomeNote({ status: "no-phrase", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS }), NO_PHRASE_NOTE);
   assert.equal(otherChainHomeNote({ status: null, loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS }), null, "loading invents no wall of text");
   assert.equal(otherChainHomeNote({ status: "ok", loading: true, amounts: NO_OTHER_CHAIN_AMOUNTS }), null);
   assert.equal(
-    otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, base: null } }),
+    otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, btc: null } }),
     null,
     "unknown with no evidenced hold: hidden row, no note, never fake 0",
   );
@@ -344,10 +341,10 @@ test("otherChainHomeNote: held-only states are honest and zero/not-held needs no
     otherChainHomeNote({
       status: "ok",
       loading: false,
-      amounts: { ...all, eth: null, base: null },
-      evidenced: { ...NO_EVIDENCED_HOLDS, eth: true, base: true },
+      amounts: { ...all, eth: null, btc: null },
+      evidenced: { ...NO_EVIDENCED_HOLDS, eth: true, btc: true },
     })!,
-    /Couldn't read your ETH, Base ETH balances.*not 0/,
+    /Couldn't read your ETH, BTC balances.*not 0/,
   );
   assert.match(
     otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: [] })!,

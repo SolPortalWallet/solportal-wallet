@@ -3,7 +3,10 @@
  * Coins on other chains SolPortal can deliver through the Instaswap SOL -> X route ("Swap to other chains").
  *
  * Big coins only (Joe, 2026-12-22): web/Practice lists and buy paths carry only the big
- * natives below (BIG_XCHAIN_IDS). A random other-chain token (CAP on BNB Chain) bought in
+ * natives below (BIG_XCHAIN_IDS) — ETH, BNB, BTC, GRAM. Base was removed the same day
+ * ("Just get rid of base"): its native coin is ETH, so it only duplicated the ETH row.
+ * A held Base balance is hidden, not moved — EVM derivation/keys are untouched and the
+ * same address still holds it for recovery-phrase import in another wallet. A random other-chain token (CAP on BNB Chain) bought in
  * Practice never showed in balances, and transferred random coins are invisible until token
  * detection exists — so they are not offered at all, mainnet or Practice. Solana coins are
  * unchanged. The one exception is Telegram's SOL -> USDT on TON route (ton.usdt), a
@@ -22,7 +25,6 @@ export const XCHAIN_TARGET_IDS = [
   "bsc.usdt",
   "bsc.usdc",
   "btc.btc",
-  "base.eth",
 ] as const;
 export type XchainTargetId = (typeof XCHAIN_TARGET_IDS)[number];
 
@@ -30,7 +32,7 @@ export type XchainTargetId = (typeof XCHAIN_TARGET_IDS)[number];
 export const DEFAULT_XCHAIN_TARGET: XchainTargetId = "ton.gram";
 
 /** The big natives, the only other-ecosystem coins web/Practice lists or buys (GRAM under both ids). */
-export const BIG_XCHAIN_IDS = ["ton.gram", "ton.ton", "eth.eth", "bsc.bnb", "btc.btc", "base.eth"] as const;
+export const BIG_XCHAIN_IDS = ["ton.gram", "ton.ton", "eth.eth", "bsc.bnb", "btc.btc"] as const;
 export type BigXchainId = (typeof BIG_XCHAIN_IDS)[number];
 
 export function isBigXchainId(v: unknown): v is BigXchainId {
@@ -43,11 +45,10 @@ export const BIG_NATIVE_BY_CHAIN: Record<XchainChainId, XchainTargetId> = {
   eth: "eth.eth",
   bsc: "bsc.bnb",
   btc: "btc.btc",
-  base: "base.eth",
 };
 
 /** Destination networks, in the order the screens group them. */
-export const XCHAIN_CHAIN_IDS = ["ton", "eth", "bsc", "btc", "base"] as const;
+export const XCHAIN_CHAIN_IDS = ["ton", "eth", "bsc", "btc"] as const;
 export type XchainChainId = (typeof XCHAIN_CHAIN_IDS)[number];
 
 /** Which address format a network takes: EVM (0x…), Bitcoin or TON. */
@@ -70,7 +71,6 @@ export const XCHAIN_CHAIN_ICONS: Record<XchainChainId, string> = {
   eth: "/tokens/eth.webp",
   bsc: "/tokens/bnb.svg",
   btc: "/tokens/btc.webp",
-  base: "/tokens/base.svg",
 };
 
 export const XCHAIN_CHAINS: Record<XchainChainId, XchainChain> = {
@@ -78,7 +78,6 @@ export const XCHAIN_CHAINS: Record<XchainChainId, XchainChain> = {
   eth: { id: "eth", name: "Ethereum", tag: "ETH", addressKind: "evm", placeholder: "0x…" },
   bsc: { id: "bsc", name: "BNB Chain", tag: "BNB", addressKind: "evm", placeholder: "0x…" },
   btc: { id: "btc", name: "Bitcoin", tag: "BTC", addressKind: "btc", placeholder: "bc1…" },
-  base: { id: "base", name: "Base", tag: "BASE", addressKind: "evm", placeholder: "0x…" },
 };
 
 export type XchainTarget = {
@@ -108,7 +107,6 @@ export const XCHAIN_TARGETS: Record<XchainTargetId, XchainTarget> = {
   "bsc.usdt": { id: "bsc.usdt", chain: "bsc", symbol: "USDT", name: "Tether USD on BNB Chain", icon: USDT_ICON, aliases: ["usdt", "tether", "bsc", "bnb chain", "usdt on bnb", "usdt bsc"], native: false },
   "bsc.usdc": { id: "bsc.usdc", chain: "bsc", symbol: "USDC", name: "USD Coin on BNB Chain", icon: null, aliases: ["usdc", "usd coin", "bsc", "bnb chain", "usdc on bnb", "usdc bsc"], native: false },
   "btc.btc": { id: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp", aliases: ["btc", "bitcoin"], native: true },
-  "base.eth": { id: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base", icon: "/tokens/eth.webp", aliases: ["eth", "ether", "base", "eth on base", "base eth"], native: true },
 };
 
 export function isXchainTarget(v: unknown): v is XchainTargetId {
@@ -287,8 +285,16 @@ export function targetSymbol(id: unknown): string {
 }
 
 /** Network of a stored target id (old local swaps carry none: TON). */
+/**
+ * History-only label for swaps made before Base was removed: an old record
+ * must still read "ETH on Base", never be relabelled onto a live chain.
+ * Not in XCHAIN_CHAIN_IDS, so no list, quote or order can reach it.
+ */
+const LEGACY_BASE_CHAIN: XchainChain = { id: "base" as XchainChainId, name: "Base", tag: "BASE", addressKind: "evm", placeholder: "0x…" };
+
 export function targetChain(id: unknown): XchainChain {
   if (typeof id !== "string") return XCHAIN_CHAINS.ton;
+  if (id.trim().toLowerCase().startsWith("base.")) return LEGACY_BASE_CHAIN;
   return XCHAIN_CHAINS[chainForXchainId(id) ?? "ton"];
 }
 
@@ -313,7 +319,9 @@ export function targetsOnChain(chain: XchainChainId, telegram = false): XchainTa
  * chain's big native, so it can never reach a quote, order or practice credit.
  */
 export function bigXchainDestination(picked: XchainDestination): XchainDestination {
-  return destinationForTarget(isBigXchainId(picked.id) ? picked.id : BIG_NATIVE_BY_CHAIN[picked.chain]);
+  // A stale hand-over from a removed chain (Base) has no native here: land on
+  // Ethereum ETH, the same coin, never a quote for the removed chain.
+  return destinationForTarget(isBigXchainId(picked.id) ? picked.id : (BIG_NATIVE_BY_CHAIN[picked.chain] ?? "eth.eth"));
 }
 
 function matchCoins(query: string, pick: (t: XchainTarget) => boolean): XchainTarget[] {
@@ -344,7 +352,7 @@ export function matchTonCoins(query: string): XchainTarget[] {
 
 /**
  * Big natives on the other (non-TON) networks, same matching rules: "eth" / "ethereum" ->
- * ETH (+ Base ETH), "bnb" -> BNB, "btc" / "bitcoin" -> BTC. Stablecoins match nothing.
+ * ETH, "bnb" -> BNB, "btc" / "bitcoin" -> BTC. Stablecoins and Base match nothing.
  */
 export function matchOtherChainCoins(query: string): XchainTarget[] {
   return matchCoins(query, (t) => t.chain !== "ton" && isBigXchainId(t.id));

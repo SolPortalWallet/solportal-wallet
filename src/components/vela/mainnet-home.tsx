@@ -41,8 +41,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
-  // Native coins on other chains (ETH, BNB, Base ETH, BTC, GRAM): balances from this wallet's
-  // phrase-derived addresses; ETH/Base/BTC priced from the Solana wrapped (Portal) mints,
+  // Native coins on other chains (ETH, BNB, BTC, GRAM): balances from this wallet's
+  // phrase-derived addresses; ETH/BTC priced from the Solana wrapped (Portal) mints,
   // BNB/GRAM from the native price source (fresh-window checked, stale dashes).
   const [chainRefresh, setChainRefresh] = useState(0);
   const otherChains = useOtherChainBalances(address, chainRefresh);
@@ -232,7 +232,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             <AssetRow
               key={row.key}
               mint={row.mint || undefined}
-              sparkId={row.chain === "bsc" ? "native-bnb" : row.chain === "ton" ? "native-gram" : undefined}
+              sparkId={row.chain === "eth" ? "native-eth" : row.chain === "bsc" ? "native-bnb" : row.chain === "btc" ? "native-btc" : row.chain === "ton" ? "native-gram" : undefined}
               symbol={row.symbol}
               name={row.name}
               image={row.icon}

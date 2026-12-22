@@ -2,7 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isNativeSparkId, SPARK_BATCH_SIZE, uniqueMints, type SparkPoint } from "@/lib/vela/sparklines";
-import { loadNativeBnbSparkline, loadSparklinesDetailed } from "@/lib/vela/sparklines.server";
+import { loadNativeEvmSparkline, loadSparklinesDetailed, type NativeEvmSparkId } from "@/lib/vela/sparklines.server";
 import { loadPinnedCoinCandles } from "@/lib/telegram/ton-sparklines.server";
 import { marketSpark24h } from "@/lib/telegram/coin-chart";
 import { limitPerIp } from "@/lib/api-guard.server";
@@ -10,8 +10,8 @@ import { clientIp } from "@/lib/rate-store";
 
 /**
  * Batched 24h sparklines: GET /api/sparklines?mints=a,b,c (up to SPARK_BATCH_SIZE).
- * Solana mints plus the exact native ids (native-bnb / native-gram) for the
- * BNB/GRAM Home rows — never a client network, token or pool. Coins without a
+ * Solana mints plus the exact native ids (native-eth/bnb/btc/gram) for the
+ * other-chain Home rows — never a client network, token or pool. Coins without a
  * real series are left out; transient blanks carry retryMs.
  */
 export async function handleSparklines(request: Request): Promise<Response> {
@@ -28,22 +28,27 @@ export async function handleSparklines(request: Request): Promise<Response> {
   const ip = clientIp(request);
   const sparks: Record<string, SparkPoint[]> = {};
   let retryMs = 0;
-  // All three loads in parallel: in series their upstream deadlines stacked
+  // All loads in parallel: in series their upstream deadlines stacked
   // past the serverless budget and one slow leg lost every graph in the batch.
-  const [sol, bnb, gramOut] = await Promise.all([
+  const evmIds = natives.filter((id): id is NativeEvmSparkId => id !== "native-gram");
+  const [sol, evm, gramOut] = await Promise.all([
     mints.length ? loadSparklinesDetailed(mints, undefined, clientIp(request)) : null,
-    natives.includes("native-bnb")
-      ? loadNativeBnbSparkline(undefined, ip).catch(() => ({ points: [] as SparkPoint[], retryMs: 5_000 }))
-      : null,
+    Promise.all(
+      evmIds.map((id) =>
+        loadNativeEvmSparkline(id, undefined, ip)
+          .then((r) => [id, r] as const)
+          .catch(() => [id, { points: [] as SparkPoint[], retryMs: 5_000 }] as const),
+      ),
+    ),
     natives.includes("native-gram") ? loadPinnedCoinCandles("gram", "15m", undefined, ip).catch(() => null) : null,
   ]);
   if (sol) {
     Object.assign(sparks, sol.sparks);
     retryMs = Math.max(retryMs, sol.retryMs);
   }
-  if (bnb) {
-    if (bnb.points.length >= 2) sparks["native-bnb"] = bnb.points;
-    retryMs = Math.max(retryMs, bnb.retryMs);
+  for (const [id, r] of evm) {
+    if (r.points.length >= 2) sparks[id] = r.points;
+    retryMs = Math.max(retryMs, r.retryMs);
   }
   if (natives.includes("native-gram")) {
     // GRAM's pinned DeDust pool, same loader/budget as Telegram Market. A

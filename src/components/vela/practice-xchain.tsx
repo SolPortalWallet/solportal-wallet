@@ -35,7 +35,6 @@ const CHAIN_ICON: Record<XchainChainId, string> = {
   eth: "/tokens/eth.webp",
   bsc: "/tokens/bnb.svg",
   btc: "/tokens/btc.webp",
-  base: "/tokens/base.svg",
 };
 
 type Stage = { kind: "form" } | { kind: "review"; amount: string; estimate: PracticeEstimate } | { kind: "running"; amount: string; estimate: PracticeEstimate; step: number } | { kind: "done"; result: PracticeResult; outcome: PracticeXchainOutcome };

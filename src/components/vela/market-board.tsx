@@ -49,7 +49,6 @@ const SORTS: Array<{ id: MarketSortKey; label: string }> = [
 
 const LOCAL_COIN: Partial<Record<string, string>> = {
   "eth.eth": "/tokens/eth.webp",
-  "base.eth": "/tokens/eth.webp",
   "btc.btc": "/tokens/btc.webp",
   "bsc.bnb": "/tokens/bnb.svg",
   "ton.ton": "/tokens/ton.svg",

@@ -126,7 +126,8 @@ describe("Other networks section", () => {
     assert.deepEqual(ids("btc"), ["btc.btc"]);
     assert.deepEqual(ids("bitcoin"), ["btc.btc"]);
     assert.deepEqual(ids("ethereum"), ["eth.eth"]);
-    assert.ok(ids("eth").includes("base.eth"));
+    assert.deepEqual(ids("eth"), ["eth.eth"], "no Base row");
+    assert.deepEqual(ids("base"), []);
     assert.equal(ids("bnb")[0], "bsc.bnb");
     assert.deepEqual(ids("usdt"), []);
     assert.deepEqual(ids("usdc"), []);
@@ -165,7 +166,7 @@ describe("TON-only picker", () => {
   it("leaves the web picker unchanged when TON-only is off", () => {
     assert.deepEqual(tonPickerRows("out", "gram", false).map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(tonPickerRows("out", "usdt", false).map((t) => t.id), []);
-    assert.deepEqual(otherChainPickerRows("out", "eth", false).map((t) => t.id), ["eth.eth", "base.eth"]);
+    assert.deepEqual(otherChainPickerRows("out", "eth", false).map((t) => t.id), ["eth.eth"]);
     assert.deepEqual(otherChainPickerRows("out", "btc", false).map((t) => t.id), ["btc.btc"]);
   });
 });

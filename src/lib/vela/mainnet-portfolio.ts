@@ -27,7 +27,7 @@ export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string;
 export const PORTAL_ETH_MINT = "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs";
 export const PORTAL_BTC_MINT = "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh";
 
-export type OtherChainId = "eth" | "bsc" | "base" | "btc" | "ton";
+export type OtherChainId = "eth" | "bsc" | "btc" | "ton";
 
 /** Chart holding ids for natively-priced coins (no mint history to replay; flat at today's price). */
 export const NATIVE_CHART_IDS: Partial<Record<OtherChainId, string>> = { bsc: "native-bnb", ton: "native-gram" };
@@ -36,7 +36,7 @@ export const NATIVE_CHART_IDS: Partial<Record<OtherChainId, string>> = { bsc: "n
  * Native coins on other chains that can appear on mainnet Home, held-only (see
  * otherChainRowVisible). The balance is read from this wallet's own address on that chain
  * (recovery-phrase wallets only); price and 24h change come from the Solana wrapped mint
- * (ETH/Base/BTC) or the native price source (BNB/GRAM, native-prices.ts). Tapping a held one
+ * (ETH/BTC) or the native price source (BNB/GRAM, native-prices.ts). Tapping a held one
  * opens "Swap to other chains" with its Instaswap target; buying one is also reachable from
  * Home search and Swap when no row is shown.
  */
@@ -49,12 +49,11 @@ export const MAINNET_OTHER_CHAINS: Array<{
   /** Native price source (native-prices.ts) for coins with no pinned wrapped mint. */
   nativePrice?: NativePriceId;
   icon: string;
-  xchain: "eth.eth" | "bsc.bnb" | "base.eth" | "btc.btc" | "ton.gram";
+  xchain: "eth.eth" | "bsc.bnb" | "btc.btc" | "ton.gram";
   decimals: number;
 }> = [
   { chain: "eth", symbol: "ETH", name: "Ethereum", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "eth.eth", decimals: 18 },
   { chain: "bsc", symbol: "BNB", name: "BNB Chain", priceMint: null, nativePrice: "bnb", icon: "/tokens/bnb.svg", xchain: "bsc.bnb", decimals: 18 },
-  { chain: "base", symbol: "ETH", name: "Ether on Base", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "base.eth", decimals: 18 },
   { chain: "btc", symbol: "BTC", name: "Bitcoin", priceMint: PORTAL_BTC_MINT, icon: "/tokens/btc.webp", xchain: "btc.btc", decimals: 8 },
   { chain: "ton", symbol: "GRAM", name: "TON", priceMint: null, nativePrice: "gram", icon: "/tokens/ton.svg", xchain: "ton.gram", decimals: 9 },
 ];
@@ -219,7 +218,7 @@ export function mainnetPortfolio(input: {
   if (input.solLamports !== null && !(solRow && (solRow.amount ?? 0) > 0 && solRow.usd === null)) {
     totalUsd = rows.reduce((sum, row) => sum + (row.usd ?? 0), 0);
   }
-  // ETH on Ethereum and Base share one price mint: merge so the chart replays their sum once.
+  // One row per price mint: merge so the chart replays a coin once, never twice.
   // BNB/GRAM have no mint to replay history from: they ride flat at today's price under a
   // native id (the no-history pattern), so the line sums to the total with no faked gain.
   const chartByMint = new Map<string, { mint: string; amount: number; price: number }>();
@@ -237,11 +236,11 @@ export function mainnetPortfolio(input: {
 
 export type OtherChainAmounts = Record<OtherChainId, number | null>;
 
-export const NO_OTHER_CHAIN_AMOUNTS: OtherChainAmounts = { eth: null, bsc: null, base: null, btc: null, ton: null };
+export const NO_OTHER_CHAIN_AMOUNTS: OtherChainAmounts = { eth: null, bsc: null, btc: null, ton: null };
 
 export type EvidencedHolds = Record<OtherChainId, boolean>;
 
-export const NO_EVIDENCED_HOLDS: EvidencedHolds = { eth: false, bsc: false, base: false, btc: false, ton: false };
+export const NO_EVIDENCED_HOLDS: EvidencedHolds = { eth: false, bsc: false, btc: false, ton: false };
 
 /**
  * Session memory of evidenced holds, keyed by the caller to one exact derived-address set.
@@ -277,11 +276,9 @@ export function otherChainHomeNote(input: {
   evidenced?: EvidencedHolds;
 }): string | null {
   if (input.status === "no-phrase") return NO_PHRASE_NOTE;
-  if (input.status === "locked") return "Unlock with your SolPortal password to see your ETH, BNB, Base ETH, BTC and GRAM balances here.";
+  if (input.status === "locked") return "Unlock with your SolPortal password to see your ETH, BNB, BTC and GRAM balances here.";
   if (input.status === null || input.loading) return null;
-  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null && input.evidenced?.[c.chain]).map((c) =>
-    c.chain === "base" ? "Base ETH" : c.symbol,
-  );
+  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null && input.evidenced?.[c.chain]).map((c) => c.symbol);
   if (unknown.length > 0) return `Couldn't read your ${unknown.join(", ")} balance${unknown.length > 1 ? "s" : ""} just now — shown as —, not 0. Tap refresh to try again.`;
   const amountOnly = MAINNET_OTHER_CHAINS.filter(
     (c) => c.nativePrice && (input.amounts[c.chain] ?? 0) > 0 && !(input.quotedChains ?? []).includes(c.chain),

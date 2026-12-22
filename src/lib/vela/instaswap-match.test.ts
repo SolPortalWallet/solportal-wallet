@@ -49,7 +49,7 @@ describe("instaswap matching", () => {
     assert.equal(xchainTargetFor(matchInstaswapCoin({ network: "bsc", contract: null, symbol: "BNB" }, index)), "bsc.bnb");
     assert.equal(xchainTargetFor(matchInstaswapCoin({ network: "btc", contract: "", symbol: "btc" }, index)), "btc.btc");
     assert.equal(xchainTargetFor(matchInstaswapCoin({ network: "ton", contract: "0x0000000000000000000000000000000000000000", symbol: "TON" }, index)), "ton.ton");
-    assert.equal(xchainTargetFor(matchInstaswapCoin({ network: "base", contract: null, symbol: "ETH" }, index)), "base.eth");
+    assert.equal(xchainTargetFor(matchInstaswapCoin({ network: "base", contract: null, symbol: "ETH" }, index)), null, "Base removed: catalog row opens nothing");
     const weth = matchInstaswapCoin(
       { network: "eth", contract: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", symbol: "ETH" },
       index,

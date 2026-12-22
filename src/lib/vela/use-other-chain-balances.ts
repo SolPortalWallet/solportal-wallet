@@ -29,14 +29,14 @@ export type OtherChainBalances = {
   loading: boolean;
 };
 
-/** Which derived address each Home coin is read from: one EVM address serves ETH, BNB Chain and Base. */
-const ADDRESS_OF: Record<OtherChainId, "evm" | "btc" | "ton"> = { eth: "evm", bsc: "evm", base: "evm", btc: "btc", ton: "ton" };
+/** Which derived address each Home coin is read from: one EVM address serves ETH and BNB Chain. */
+const ADDRESS_OF: Record<OtherChainId, "evm" | "btc" | "ton"> = { eth: "evm", bsc: "evm", btc: "btc", ton: "ton" };
 
 /** One bounded retry for chains whose first read came back unknown, so a brief blip does not hide a held coin. */
 const RETRY_DELAY_MS = 1_000;
 
 /**
- * Read-only native balances (ETH, BNB, Base ETH, BTC, GRAM) of the unlocked recovery-phrase
+ * Read-only native balances (ETH, BNB, BTC, GRAM) of the unlocked recovery-phrase
  * wallet's own addresses, for mainnet Home. Re-reads when `refreshKey` changes (the Home refresh
  * button). Private-key wallets get no addresses; a wallet switch clears the previous wallet's
  * balances and evidenced holds instead of showing them for the new one. A failed re-read is

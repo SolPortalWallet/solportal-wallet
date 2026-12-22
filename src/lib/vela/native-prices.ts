@@ -2,7 +2,7 @@
 /**
  * Honest USD prices for the native BNB and GRAM coins on mainnet Home.
  *
- * ETH/Base/BTC price from their Solana Portal wrapped mints (Jupiter). No
+ * ETH/BTC price from their Solana Portal wrapped mints (Jupiter). No
  * wrapped BNB/GRAM mint is pinned in this repo, and guessing one is the
  * copycat problem, so these two price from GeckoTerminal's free keyless
  * simple-price endpoint by exact identity: the WBNB contract on BNB Chain

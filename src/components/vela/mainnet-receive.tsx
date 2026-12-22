@@ -32,7 +32,7 @@ export type ReceiveChain = "sol" | "eth" | "bsc" | "btc" | "ton";
 type ChainInfo = { id: ReceiveChain; name: string; symbol: string; pick: (a: MultichainAddresses) => string; explorer: (addr: string) => string; note?: string };
 
 const OTHER: ChainInfo[] = [
-  { id: "eth", name: "Ethereum", symbol: "ETH", pick: (a) => a.evm, explorer: (x) => `https://etherscan.io/address/${x}`, note: "Same address as on BNB Chain and Base." },
+  { id: "eth", name: "Ethereum", symbol: "ETH", pick: (a) => a.evm, explorer: (x) => `https://etherscan.io/address/${x}`, note: "Same address as on BNB Chain." },
   { id: "bsc", name: "BNB Chain", symbol: "BNB", pick: (a) => a.evm, explorer: (x) => `https://bscscan.com/address/${x}`, note: "BNB Smart Chain (BEP-20). Same address as on Ethereum." },
   { id: "btc", name: "Bitcoin", symbol: "BTC", pick: (a) => a.btc, explorer: (x) => `https://mempool.space/address/${x}`, note: "Native SegWit (bc1q…)." },
   { id: "ton", name: "TON", symbol: "GRAM", pick: (a) => a.ton, explorer: (x) => `https://tonviewer.com/${x}`, note: "Wallet v4R2, non-bounceable. Exchanges asking for a memo need their own deposit address instead." },

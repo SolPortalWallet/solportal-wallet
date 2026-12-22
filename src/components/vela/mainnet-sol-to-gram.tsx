@@ -77,7 +77,6 @@ const CHAIN_ICON: Record<XchainChainId, string> = {
   eth: "/tokens/eth.webp",
   bsc: "/tokens/bnb.svg",
   btc: "/tokens/btc.webp",
-  base: "/tokens/base.svg",
 };
 
 /** Coin logo for the receive pill: the curated target's bundled icon, else the letter mark. */

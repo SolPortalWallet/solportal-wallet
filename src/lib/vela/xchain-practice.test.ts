@@ -106,14 +106,14 @@ describe("Playground practice swap to other chains", () => {
   });
 
   it("practice address auto-fills per chain, is clearly fake, and never validates as real", () => {
-    for (const chain of ["ton", "eth", "bsc", "btc", "base"] as const) {
+    for (const chain of ["ton", "eth", "bsc", "btc"] as const) {
       const addr = practiceAddress(chain);
       assert.match(addr, /PRACTICE|practice/);
       assert.equal(isPracticeAddress(chain, addr), true);
       assert.equal(isPracticeAddress(chain, "0x0000000000000000000000000000000000000000"), false);
       assert.equal(validateXchainRecipient(chain, addr).ok, false, `${chain} practice address must never validate as real`);
     }
-    assert.equal(practiceAddress("eth"), practiceAddress("base"), "one practice EVM address, like mainnet derivation");
+    assert.equal(practiceAddress("eth"), practiceAddress("bsc"), "one practice EVM address, like mainnet derivation");
   });
 
   it("door gate: practice only for web sandbox wallet not watching; mainnet/watch/telegram keep today", () => {
@@ -230,7 +230,6 @@ describe("Practice cross-chain credit (Practice Home)", () => {
     const targets = [
       { id: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether" },
       { id: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB" },
-      { id: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base" },
       { id: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin" },
       { id: "ton.ton", chain: "ton", symbol: "GRAM", name: "Gram" },
     ] as const;
@@ -239,7 +238,7 @@ describe("Practice cross-chain credit (Practice Home)", () => {
       assert.equal(r.outcome, "credited", target.id);
       state = { sol: r.sol ?? 0, chainHoldings: r.chainHoldings, appliedIds: r.appliedIds };
     });
-    assert.equal(state.sol, 13.42);
+    assert.equal(state.sol, 14.42);
     assert.ok(!("ton.ton" in state.chainHoldings), "no second TON row");
     assert.ok((state.chainHoldings["ton.gram"]?.amount ?? 0) > 0);
     assert.ok(practiceChainHomeRows(state.chainHoldings).every((row) => row.amount > 0));
