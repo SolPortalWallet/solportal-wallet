@@ -1,6 +1,15 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Share card for the Practice demo link: app.solportalwallet.com/?demo=1
+ * Share card for the Practice demo link: app.solportalwallet.com/?demo=1&v=2
+ *
+ * v=2 exists for X: X cached the generic app card for plain ?demo=1 from
+ * its fetch before this card shipped (#427), and the demo head then
+ * canonicalised to the root while og:url pointed at ?demo=1, so the share
+ * object collapsed toward the cached generic card. The v2 URL is a fresh
+ * object whose canonical, og:url and og:image all agree (see index.tsx).
+ * Same approved art bytes — the endpoint ignores the query. A future card
+ * change bumps v again and shares the new URL; plain ?demo=1 may stay
+ * cached generic on X.
  *
  * Pure rules only. The root route's head switches to this card only for the
  * exact demo link (#425: exactly one demo param, exact value "1"); every
@@ -9,8 +18,8 @@
  * visitor, their wallet or their device can be personalised into it.
  */
 
-export const DEMO_OG_IMAGE = "https://app.solportalwallet.com/api/demo/og?v=1";
-export const DEMO_OG_URL = "https://app.solportalwallet.com/?demo=1";
+export const DEMO_OG_IMAGE = "https://app.solportalwallet.com/api/demo/og?v=2";
+export const DEMO_OG_URL = "https://app.solportalwallet.com/?demo=1&v=2";
 export const DEMO_OG_TITLE = "SolPortal Demo · Try the Solana Wallet Free, No Sign-Up";
 export const DEMO_OG_DESCRIPTION =
   "Try the SolPortal Solana wallet with practice money. No sign-up, no recovery phrase and no real funds at risk — let us prove it to you before you deposit.";

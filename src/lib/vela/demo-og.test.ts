@@ -9,6 +9,7 @@ import {
   DEMO_OG_DESCRIPTION,
   DEMO_OG_IMAGE,
   DEMO_OG_TITLE,
+  DEMO_OG_URL,
   demoShareMeta,
   isDemoShareSearch,
 } from "./demo-og.ts";
@@ -49,7 +50,8 @@ test("demo card only for the exact demo link, as the router parsed it", () => {
 });
 
 test("demo share meta is the versioned Solomon OG, complete for X", () => {
-  assert.equal(DEMO_OG_IMAGE, "https://app.solportalwallet.com/api/demo/og?v=1");
+  assert.equal(DEMO_OG_IMAGE, "https://app.solportalwallet.com/api/demo/og?v=2");
+  assert.equal(DEMO_OG_URL, "https://app.solportalwallet.com/?demo=1&v=2");
   const meta = demoShareMeta();
   const byKey = new Map(
     meta.map((m) => [("property" in m ? m.property : m.name) as string, m.content]),
@@ -59,7 +61,8 @@ test("demo share meta is the versioned Solomon OG, complete for X", () => {
   assert.equal(byKey.get("og:site_name"), "SolPortal");
   assert.equal(byKey.get("og:title"), DEMO_OG_TITLE);
   assert.equal(byKey.get("og:description"), DEMO_OG_DESCRIPTION);
-  assert.equal(byKey.get("og:url"), "https://app.solportalwallet.com/?demo=1");
+  assert.equal(byKey.get("og:url"), "https://app.solportalwallet.com/?demo=1&v=2");
+  assert.equal(byKey.get("og:url"), DEMO_OG_URL);
   assert.equal(byKey.get("og:image"), DEMO_OG_IMAGE);
   assert.equal(byKey.get("og:image:secure_url"), DEMO_OG_IMAGE);
   assert.equal(byKey.get("og:image:type"), "image/jpeg");
@@ -92,9 +95,11 @@ test("root route switches head only for demo; non-demo root keeps generic card",
   // Search params pass through exactly as parsed: ref/install/other params
   // riding the root URL are never stripped or re-serialised by this route.
   assert.match(route, /validateSearch: \(search: Record<string, unknown>\) => search/);
-  // Canonical stays the root in both cases, so ?demo=1 never splits indexing.
-  assert.match(route, /rel: "canonical", href: `\$\{SITE\}\/`/);
-  assert.ok(!route.includes("canonical\", href: `${SITE}/?demo=1`"), "demo URL is not canonical");
+  // Demo canonical aligns with og:url (DEMO_OG_URL, ?demo=1&v=2) so X sees
+  // one fresh object, not the root generic card it cached for plain
+  // ?demo=1; the non-demo canonical stays the root, unchanged.
+  assert.match(route, /rel: "canonical", href: demo \? DEMO_OG_URL : `\$\{SITE\}\/`/);
+  assert.match(route, /DEMO_OG_URL,/);
   // The generic card is the injector's job for non-demo visits: this route
   // must not hard-code /og.jpg or a share-card opt-out outside the demo meta.
   assert.ok(!route.includes("/og.jpg"), "generic card stays with the platform injector");
