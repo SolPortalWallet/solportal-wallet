@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { isBusyUpstream, isRetryableQuoteError, parseXchainAmount, validateXchainRecipient } from "./xchain.ts";
 import { XchainError, fetchXchainQuoteRetrying, quoteErrorText } from "./xchain-client.ts";
-import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, applyPracticeXchainCredit, checkPracticeAmount, isPracticeAddress, practiceAddress, practiceChainHomeRows, practiceChainUsd, runPracticeSwap, sanitizePracticeAppliedIds, sanitizePracticeChainHoldings, simulatedPracticeEstimate, type PracticeChainHoldings, type PracticeXchainCredit } from "./xchain-practice.ts";
+import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, applyPracticeXchainCredit, checkPracticeAmount, isPracticeAddress, practiceAddress, practiceChainHomeRows, practiceChainUsd, practicePercentAmount, runPracticeSwap, sanitizePracticeAppliedIds, sanitizePracticeChainHoldings, simulatedPracticeEstimate, type PracticeChainHoldings, type PracticeXchainCredit } from "./xchain-practice.ts";
 import { practiceChartAllowed } from "./practice-pitch.ts";
 
 const QUOTE = { estimatedOut: 52.5, estimatedOutUsd: 42.1, depositAmountUsd: 42.4, feeUsd: 0.31, affiliateUsd: 0.13, subFeeUsd: null, etaSeconds: 300, minAmountSol: 0.01, minAmountUsd: 1 };
@@ -190,10 +190,28 @@ describe("Playground practice swap to other chains", () => {
     assert.ok(!src.includes("parseXchainAmount"), "practice parser must not use the shared capped parser");
   });
 
-  it("copy: no practice limit label; mainnet beta-cap disclosure stays", () => {
+  it("percent chips: share of practice balance only, never above it, unknown fails closed", () => {
+    assert.equal(practicePercentAmount(18.42, 25), "4.605");
+    assert.equal(practicePercentAmount(18.42, 50), "9.21");
+    assert.equal(practicePercentAmount(18.42, 75), "13.815");
+    assert.equal(practicePercentAmount(18.42, 100), "18.42");
+    for (const pct of [25, 50, 75, 100]) {
+      const a = practicePercentAmount(0.000000003, pct);
+      assert.ok(a === null || Number(a) <= 0.000000003, `${pct}% never above balance`);
+    }
+    for (const bal of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, 728_592_851_258.748]) assert.equal(practicePercentAmount(bal, 50), null, String(bal));
+    for (const pct of [0, 10, 101, Number.NaN]) assert.equal(practicePercentAmount(18.42, pct), null, String(pct));
+  });
+
+  it("copy: Practice sheet matches mainnet layout, simulated wording stays", () => {
     const sheet = readFileSync(new URL("../../components/vela/practice-xchain.tsx", import.meta.url), "utf8");
-    assert.match(sheet, /label="Amount \(practice SOL\)"/);
-    assert.doesNotMatch(sheet, /practice SOL, up to/);
+    assert.match(sheet, />You pay</);
+    assert.match(sheet, />You receive</);
+    assert.match(sheet, /\[25, 50, 75, 100\]/);
+    assert.match(sheet, /Balance \{formatAmt\(simulatedSol\)\} practice SOL/);
+    assert.match(sheet, /Estimated, not guaranteed · simulated estimate, not a live quote/);
+    assert.doesNotMatch(sheet, /live Instaswap quote/);
+    assert.doesNotMatch(sheet, /label="Amount \(practice SOL\)"/);
     assert.match(sheet, /beta cap \{XCHAIN_MAX_SOL\} SOL/);
   });
 });
