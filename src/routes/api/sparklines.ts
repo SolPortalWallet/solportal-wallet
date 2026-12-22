@@ -31,7 +31,7 @@ export async function handleSparklines(request: Request): Promise<Response> {
   // All three loads in parallel: in series their upstream deadlines stacked
   // past the serverless budget and one slow leg lost every graph in the batch.
   const [sol, bnb, gramOut] = await Promise.all([
-    mints.length ? loadSparklinesDetailed(mints, undefined, ip) : null,
+    mints.length ? loadSparklinesDetailed(mints, undefined, clientIp(request)) : null,
     natives.includes("native-bnb")
       ? loadNativeBnbSparkline(undefined, ip).catch(() => ({ points: [] as SparkPoint[], retryMs: 5_000 }))
       : null,
