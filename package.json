@@ -61,7 +61,7 @@
     "satori": "0.64.3",
     "tailwindcss": "^4.3.0",
     "tweetnacl": "1.0.3",
-    "typescript": "^5.7.0",
+    "typescript": "^7.1.2",
     "uqr": "^0.1.3",
     "vite": "^8.4.1",
     "zustand": "^5.1.0"
