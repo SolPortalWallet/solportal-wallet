@@ -91,7 +91,7 @@ describe("Base removed, big four remain", () => {
       "base.eth": { targetId: "base.eth", chain: "base" as never, symbol: "ETH", name: "Ether on Base", amount: 1, usd: 3000 },
       "eth.eth": { targetId: "eth.eth", chain: "eth" as const, symbol: "ETH", name: "Ethereum", amount: 1, usd: 3000 },
     };
-    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth"]);
+    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"], "Base never lists; big four always do");
     assert.equal(practiceChainUsd(holdings), 3000);
     assert.deepEqual(Object.keys(sanitizePracticeChainHoldings(holdings)), ["eth.eth"], "persisted Base practice holding drops on load");
   });

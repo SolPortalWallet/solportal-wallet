@@ -175,7 +175,7 @@ export type PracticeChainHolding = {
 };
 export type PracticeChainHoldings = Record<string, PracticeChainHolding>;
 
-/** Native practice coins that can appear on Practice Home, held-only like mainnet (Joe 2026-12-22). */
+/** Native practice coins always listed on Practice Home (Joe 2026-12-22: big four are fixtures, zero included). */
 export const PRACTICE_CHAIN_ROWS: Array<{ targetId: string; chain: XchainChainId; symbol: string; name: string; icon: string }> = [
   { targetId: "eth.eth", chain: "eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
   { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb.svg" },
@@ -198,22 +198,23 @@ export function practiceCreditTargetId(targetId: string): string {
 export type PracticeChainHomeRow = PracticeChainHolding & { icon: string; native: boolean };
 
 /**
- * Rows Practice Home lists, held-only like mainnet (Joe 2026-12-22: cross-chain
- * coins only show up if you buy them): a native practice coin appears only after
- * a credit lands >0, then any other credited practice coin (e.g. USDC on
- * Ethereum) by simulated value. Zero/missing/invalid invents no row.
+ * Rows Practice Home lists: the big four always (Joe 2026-12-22), at zero on a
+ * fresh/reset wallet and filled by a credit when one lands, then any other
+ * credited big practice coin by simulated value. A malformed credited amount
+ * reads as the zero fixture row, never as invented units.
  */
 export function practiceChainHomeRows(holdings: PracticeChainHoldings): PracticeChainHomeRow[] {
   const nativeIds = new Set(PRACTICE_CHAIN_ROWS.map((row) => row.targetId));
-  const rows: PracticeChainHomeRow[] = PRACTICE_CHAIN_ROWS.filter((row) => otherChainRowVisible(holdings[row.targetId]?.amount ?? null, false)).map((row) => {
+  const rows: PracticeChainHomeRow[] = PRACTICE_CHAIN_ROWS.map((row) => {
     const held = holdings[row.targetId];
+    const amount = held && Number.isFinite(held.amount) && held.amount > 0 ? held.amount : 0;
     return {
       targetId: row.targetId,
       chain: row.chain,
       symbol: row.symbol,
       name: row.name,
-      amount: held?.amount ?? 0,
-      usd: held?.usd ?? 0,
+      amount,
+      usd: amount > 0 && Number.isFinite(held?.usd) && held!.usd >= 0 ? held!.usd : 0,
       icon: row.icon,
       native: true,
     };
@@ -225,9 +226,23 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
   return [...rows, ...extra];
 }
 
-/** Simulated USD value of every credited practice coin, for the Practice Home total. */
-export function practiceChainUsd(holdings: PracticeChainHoldings): number {
-  return Object.values(holdings).reduce((sum, held) => sum + (isBigXchainId(held.targetId) ? held.usd : 0), 0); // non-big practice holdings are not listed, so not counted
+/**
+ * USD value of every credited practice coin, for the Practice Home total. A live
+ * price (keyed by target id) values the row at amount × price, like the Solana
+ * practice rows; without one the simulated credit value stands. Non-big practice
+ * holdings are not listed, so not counted.
+ */
+export function practiceChainUsd(
+  holdings: PracticeChainHoldings,
+  livePrices?: Record<string, number | null | undefined>,
+): number {
+  return Object.values(holdings).reduce((sum, held) => {
+    if (!isBigXchainId(held.targetId)) return sum;
+    if (!Number.isFinite(held.amount) || held.amount <= 0) return sum; // malformed credit counts nothing, like its zero row
+    const price = livePrices?.[practiceCreditTargetId(held.targetId)];
+    const simulated = Number.isFinite(held.usd) && held.usd >= 0 ? held.usd : 0;
+    return sum + (typeof price === "number" && Number.isFinite(price) && price > 0 ? held.amount * price : simulated);
+  }, 0);
 }
 
 export type PracticeXchainCredit = {

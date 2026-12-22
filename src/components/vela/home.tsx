@@ -26,6 +26,11 @@ import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { practiceChainHomeRows, practiceChainUsd } from "@/lib/vela/xchain-practice";
+import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
+import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
+
+/** Wrapped-mint price legs for the Practice big-four rows (ETH/BTC); BNB/GRAM ride the native leg. */
+const PRACTICE_CHAIN_PRICE_MINTS = [PORTAL_ETH_MINT, PORTAL_BTC_MINT];
 
 // Loaded on demand: the TON Home reads the wallet's phrase-derived addresses, which live in the keystore
 // chunk that must stay out of the startup graph (scripts/key-bundle.test.mjs).
@@ -109,13 +114,29 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   const customTokens = useVela((state) => state.customTokens);
   const refreshCustomPrices = useVela((state) => state.refreshCustomPrices);
   const market = useMarket();
+  // Big four are always listed, priced and graphed (Joe 2026-12-22): the same budgeted
+  // price source as mainnet Home. Prices are real; balances stay practice-only.
+  const { mintQuotes, nativeQuotes } = useHomeOtherChainPrices(PRACTICE_CHAIN_PRICE_MINTS);
+  const chainQuoteOf = (targetId: string) =>
+    targetId === "eth.eth"
+      ? mintQuotes[PORTAL_ETH_MINT]
+      : targetId === "btc.btc"
+        ? mintQuotes[PORTAL_BTC_MINT]
+        : targetId === "bsc.bnb"
+          ? nativeQuotes.bnb
+          : targetId === "ton.gram" || targetId === "ton.ton"
+            ? nativeQuotes.gram
+            : undefined;
+  const chainLivePrices = Object.fromEntries(
+    ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"].map((id) => [id, chainQuoteOf(id)?.priceUsd ?? null]),
+  );
   useEffect(() => {
     void refreshCustomPrices();
     const timer = window.setInterval(() => void refreshCustomPrices(), 60_000);
     return () => window.clearInterval(timer);
   }, [refreshCustomPrices, customTokens.length]);
   const prices = Object.fromEntries(Object.entries(market.tokens).map(([symbol, quote]) => [symbol, quote.priceUsd]));
-  const total = holdingsUsd(holdings, prices) + practiceChainUsd(practiceChainHoldings);
+  const total = holdingsUsd(holdings, prices) + practiceChainUsd(practiceChainHoldings, chainLivePrices);
   const chartHoldings = useMemo(
     () =>
       Object.entries(holdings)
@@ -138,10 +159,10 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     return !isDeadCoin({ symbol: token.symbol, mint: token.mint, amount, valueUsd });
   });
   const rows = heldRows.filter((token) => matchesQuery(query, token));
-  // Practice coins on other chains, credited by finished Practice cross-chain
-  // swaps, held-only like mainnet (Joe 2026-12-22): no row until a credit lands.
-  // Practice-only state: mainnet Home reads real chain balances and never sees
-  // these rows; Practice never reads a real balance for them.
+  // Practice coins on other chains: the big four always list (Joe 2026-12-22), at zero
+  // until a finished Practice cross-chain swap credits one. Practice-only state: mainnet
+  // Home reads real chain balances and never sees these rows; Practice never reads a
+  // real balance for them (only the real price/graph legs above).
   const chainRows = practiceChainHomeRows(practiceChainHoldings).filter((row) =>
     matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.targetId }),
   );
@@ -244,21 +265,29 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             );
           })
         )}
-        {chainRows.map((row) => (
-          <AssetRow
-            key={row.targetId}
-            sparkId={row.targetId === "eth.eth" ? "native-eth" : row.targetId === "bsc.bnb" ? "native-bnb" : row.targetId === "btc.btc" ? "native-btc" : row.targetId === "ton.gram" || row.targetId === "ton.ton" ? "native-gram" : undefined}
-            symbol={row.symbol}
-            name={`${row.name} · practice`}
-            image={row.icon}
-            amount={row.amount}
-            usd={row.usd}
-            change24hPct={null}
-            onClick={() => openPracticeXchain({ id: row.targetId, chain: row.chain, symbol: row.symbol, name: row.name, native: row.native })}
-          />
-        ))}
+        {chainRows.map((row) => {
+          const chainQuote = chainQuoteOf(row.targetId);
+          const chainPrice =
+            chainQuote && typeof chainQuote.priceUsd === "number" && Number.isFinite(chainQuote.priceUsd) && chainQuote.priceUsd > 0
+              ? chainQuote.priceUsd
+              : null;
+          return (
+            <AssetRow
+              key={row.targetId}
+              sparkId={row.targetId === "eth.eth" ? "native-eth" : row.targetId === "bsc.bnb" ? "native-bnb" : row.targetId === "btc.btc" ? "native-btc" : row.targetId === "ton.gram" || row.targetId === "ton.ton" ? "native-gram" : undefined}
+              symbol={row.symbol}
+              name={`${row.name} · practice`}
+              image={row.icon}
+              amount={row.amount}
+              usd={row.amount === 0 ? 0 : chainPrice !== null ? row.amount * chainPrice : row.usd}
+              priceUsd={chainPrice}
+              change24hPct={chainPrice === null ? null : (chainQuote?.change24hPct ?? null)}
+              onClick={() => openPracticeXchain({ id: row.targetId, chain: row.chain, symbol: row.symbol, name: row.name, native: row.native })}
+            />
+          );
+        })}
         {rows.length > 0 || chainRows.length > 0 ? (
-          <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap. Other-chain rows are practice balances from Practice cross-chain swaps.</li>
+          <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap. Other-chain balances are practice-only, from Practice cross-chain swaps.</li>
         ) : null}
       </ul>
 
