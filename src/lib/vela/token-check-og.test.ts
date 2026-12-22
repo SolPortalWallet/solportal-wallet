@@ -11,16 +11,23 @@ const ogRoute = read("../../routes/api/token-check_.og.ts");
 const og = read("./token-check-og.server.ts");
 
 test("token-check share card is the versioned Solomon OG, not generic flame shield", () => {
-  assert.match(route, /\/api\/token-check\/og\?v=1/);
+  assert.match(route, /\/api\/token-check\/og\?v=2/);
   assert.ok(!route.includes("/og.jpg"), "generic flame-shield card must not return");
   assert.match(route, /og:image:alt/);
+  assert.match(route, /twitter:image:alt/);
+  assert.match(route, /og:image:secure_url/);
+  assert.match(route, /"image\/jpeg"/);
   assert.match(route, /Solomon/);
   assert.match(route, /share-card/);
+  const description = route.match(/const DESCRIPTION =\s*"([^"]+)"/)?.[1] ?? "";
+  assert.ok(description.length >= 140 && description.length <= 155, `description ${description.length} chars`);
 });
 
-test("og endpoint is generic: request never read, no token personalisation", () => {
+test("og endpoint serves approved JPEG bytes directly, no re-render", () => {
   assert.match(ogRoute, /handleTokenCheckOg/);
   assert.ok(!/request|searchParams|address/.test(ogRoute.replace(/The request is never read.*/, "")), "no request input");
   assert.match(og, /TOKEN_CHECK_OG_DATA_URL/);
-  assert.match(og, /OG_CACHE_SIGNED/);
+  assert.match(og, /image\/jpeg/);
+  assert.ok(!/renderCardPng|satori|Resvg|xray-og/.test(og.replace(/satori\/Resvg/, "")), "no PNG re-render");
+  assert.match(og, /max-age=31536000.*immutable/);
 });

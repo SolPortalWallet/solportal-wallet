@@ -5,8 +5,10 @@ import { TokenCheckView } from "@/components/vela/token-check-view";
 const SITE = "https://app.solportalwallet.com";
 const TITLE = "Solana Token Scam Checker · Is this token safe? · SolPortal";
 const DESCRIPTION =
-  "Check any Solana token before you swap: liquidity, mint and freeze authority, top holders, pool age and sell pressure, in plain English, with market data from CoinGecko. Free, no wallet needed.";
-const OG_IMAGE = `${SITE}/api/token-check/og?v=1`;
+  "Check any Solana token before you swap: liquidity, mint and freeze authority, top holders and sell pressure, with CoinGecko data. Free, no wallet needed.";
+const OG_IMAGE = `${SITE}/api/token-check/og?v=2`;
+const OG_ALT =
+  "Solomon the SolPortal dragon beside the words Check the token before you swap. Liquidity, mint and freeze, top holders, in plain English. Signals, not a safety guarantee.";
 
 export const Route = createFileRoute("/token-check")({
   validateSearch: (search: Record<string, unknown>): { address?: string } =>
@@ -23,14 +25,16 @@ export const Route = createFileRoute("/token-check")({
       { property: "og:description", content: DESCRIPTION },
       { property: "og:url", content: `${SITE}/token-check` },
       { property: "og:image", content: OG_IMAGE },
-      { property: "og:image:type", content: "image/png" },
-      { property: "og:image:alt", content: "Solomon the SolPortal dragon beside the words Check the token before you swap. Liquidity, mint and freeze, top holders, in plain English. Signals, not a safety guarantee." },
+      { property: "og:image:secure_url", content: OG_IMAGE },
+      { property: "og:image:type", content: "image/jpeg" },
+      { property: "og:image:alt", content: OG_ALT },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: TITLE },
       { name: "twitter:description", content: DESCRIPTION },
       { name: "twitter:image", content: OG_IMAGE },
+      { name: "twitter:image:alt", content: OG_ALT },
     ],
     links: [{ rel: "canonical", href: `${SITE}/token-check` }],
   }),
