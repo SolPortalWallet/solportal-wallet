@@ -1,17 +1,19 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Big-four Market MC/Vol (Joe, 2026-12-22): ETH/BNB rows showed price with
- * "MC — · Vol —". Vol/change come from the pinned wrapped contract's
- * GeckoTerminal token stats; MC is true global market cap from CoinGecko
- * only. A wrapped FDV/mcap must never pose as the native coin's MC, and
- * malformed/stale/budget-denied answers stay dash, never fake numbers.
+ * Big-four Market price/MC/Vol (Joe, 2026-12-22): ETH/BNB rows showed an
+ * hour-cached catalog price beside fresh MC, change dashed. Vol/change come
+ * from the pinned wrapped contract's GeckoTerminal token stats; a proven
+ * fresh CoinGecko quote (same budgeted call as MC) supplies price + true
+ * global MC and change only as fallback. A wrapped FDV/mcap must never pose
+ * as the native coin, and malformed/stale/budget-denied answers fall back
+ * to the catalog price / dash, never fake numbers.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   BIG_NATIVE_STAT_SOURCES,
   enrichBigNativeCoins,
-  parseCoinGeckoMarketCaps,
+  parseCoinGeckoNativeQuotes,
   parseGeckoTokenStats,
   type BigNativeStats,
 } from "./market-native-stats.ts";
@@ -109,45 +111,45 @@ describe("gecko token stats (vol/change)", () => {
   });
 });
 
-describe("coingecko market caps (true global MC only)", () => {
+describe("coingecko quotes (fresh price + true global MC only)", () => {
   const prices = { "eth.eth": 1469.56, "bsc.bnb": 442.25, "btc.btc": 90_000, "ton.gram": 0.72 };
 
-  it("accepts real global caps for the big four", () => {
-    const caps = parseCoinGeckoMarketCaps(cgPayload(), prices, NOW);
-    assert.equal(caps["eth.eth"], 177_000_000_000);
-    assert.equal(caps["bsc.bnb"], 60_000_000_000);
-    assert.equal(caps["btc.btc"], 1_790_000_000_000);
-    assert.equal(caps["ton.gram"], 3_700_000_000);
+  it("accepts real global quotes for the big four", () => {
+    const quotes = parseCoinGeckoNativeQuotes(cgPayload(), prices, NOW);
+    assert.deepEqual(quotes["eth.eth"], { priceUsd: 1469.56, marketCapUsd: 177_000_000_000, change24hPct: -2.3 });
+    assert.equal(quotes["bsc.bnb"]!.marketCapUsd, 60_000_000_000);
+    assert.equal(quotes["btc.btc"]!.marketCapUsd, 1_790_000_000_000);
+    assert.equal(quotes["ton.gram"]!.marketCapUsd, 3_700_000_000);
   });
 
   it("wrapped-mcap pose is rejected by the implied-supply guard", () => {
     // WETH's ~$3B wrapped cap at ETH's price implies ~2M ETH — not ETH's supply.
-    const caps = parseCoinGeckoMarketCaps(cgPayload({ usd_market_cap: 3_000_000_000 }), prices, NOW);
-    assert.equal(caps["eth.eth"], null);
+    const quotes = parseCoinGeckoNativeQuotes(cgPayload({ usd_market_cap: 3_000_000_000 }), prices, NOW);
+    assert.equal(quotes["eth.eth"], null);
     // WBTC-scale cap posing as BTC, WBNB-scale posing as BNB.
-    const caps2 = parseCoinGeckoMarketCaps({
+    const quotes2 = parseCoinGeckoNativeQuotes({
       bitcoin: { usd: 90_000, usd_market_cap: 12_000_000_000, last_updated_at: NOW / 1000 - 60 },
       binancecoin: { usd: 442.25, usd_market_cap: 2_000_000_000, last_updated_at: NOW / 1000 - 60 },
     }, prices, NOW);
-    assert.equal(caps2["btc.btc"], null);
-    assert.equal(caps2["bsc.bnb"], null);
+    assert.equal(quotes2["btc.btc"], null);
+    assert.equal(quotes2["bsc.bnb"], null);
   });
 
-  it("stale, future, price-mismatched, missing-price and malformed caps dash", () => {
-    assert.equal(parseCoinGeckoMarketCaps(cgPayload({ last_updated_at: NOW / 1000 - 7200 }), prices, NOW)["eth.eth"], null);
-    assert.equal(parseCoinGeckoMarketCaps(cgPayload({ last_updated_at: NOW / 1000 + 7200 }), prices, NOW)["eth.eth"], null);
-    assert.equal(parseCoinGeckoMarketCaps(cgPayload({ usd: 15 }), prices, NOW)["eth.eth"], null);
-    assert.equal(parseCoinGeckoMarketCaps(cgPayload(), { ...prices, "eth.eth": null }, NOW)["eth.eth"], null);
-    assert.equal(parseCoinGeckoMarketCaps(cgPayload({ usd_market_cap: "junk" }), prices, NOW)["eth.eth"], null);
-    assert.equal(parseCoinGeckoMarketCaps(null, prices, NOW)["eth.eth"], null);
-    assert.equal(parseCoinGeckoMarketCaps(cgPayload({ usd_market_cap: -1 }), prices, NOW)["eth.eth"], null);
+  it("stale, future, price-mismatched, missing-price and malformed quotes dash", () => {
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ last_updated_at: NOW / 1000 - 7200 }), prices, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ last_updated_at: NOW / 1000 + 7200 }), prices, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ usd: 15 }), prices, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload(), { ...prices, "eth.eth": null }, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ usd_market_cap: "junk" }), prices, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes(null, prices, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ usd_market_cap: -1 }), prices, NOW)["eth.eth"], null);
   });
 
-  it("NaN/Infinity never parse as a cap, price, timestamp, volume or change", () => {
+  it("NaN/Infinity never parse as a quote, price, timestamp, volume or change", () => {
     for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
-      assert.equal(parseCoinGeckoMarketCaps(cgPayload({ usd_market_cap: bad }), prices, NOW)["eth.eth"], null);
-      assert.equal(parseCoinGeckoMarketCaps(cgPayload({ usd: bad }), prices, NOW)["eth.eth"], null);
-      assert.equal(parseCoinGeckoMarketCaps(cgPayload({ last_updated_at: bad }), prices, NOW)["eth.eth"], null);
+      assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ usd_market_cap: bad }), prices, NOW)["eth.eth"], null);
+      assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ usd: bad }), prices, NOW)["eth.eth"], null);
+      assert.equal(parseCoinGeckoNativeQuotes(cgPayload({ last_updated_at: bad }), prices, NOW)["eth.eth"], null);
       const s = parseGeckoTokenStats(
         geckoPayload({ volume_usd: { h24: bad } }, { volume_usd: { h1: bad }, price_change_percentage: { h1: bad, h24: bad } }),
         WETH,
@@ -156,26 +158,27 @@ describe("coingecko market caps (true global MC only)", () => {
     }
   });
 
-  it("GRAM wrapped-scale pose dashes; ton.ton alias reads the same GRAM cap", () => {
+  it("GRAM wrapped-scale pose dashes; ton.ton alias reads the same GRAM quote", () => {
     const pose = { "the-open-network": { usd: 0.72, usd_market_cap: 200_000_000, last_updated_at: NOW / 1000 - 60 } };
-    assert.equal(parseCoinGeckoMarketCaps(pose, { ...prices, "ton.ton": 0.72 }, NOW)["ton.gram"], null);
-    const caps = parseCoinGeckoMarketCaps(cgPayload(), { ...prices, "ton.ton": 0.72 }, NOW);
-    assert.equal(caps["ton.ton"], 3_700_000_000);
-    assert.equal(caps["ton.ton"], caps["ton.gram"]);
+    assert.equal(parseCoinGeckoNativeQuotes(pose, { ...prices, "ton.ton": 0.72 }, NOW)["ton.gram"], null);
+    const quotes = parseCoinGeckoNativeQuotes(cgPayload(), { ...prices, "ton.ton": 0.72 }, NOW);
+    assert.equal(quotes["ton.ton"]!.marketCapUsd, 3_700_000_000);
+    assert.deepEqual(quotes["ton.ton"], quotes["ton.gram"]);
   });
 });
 
 describe("enrichment scope", () => {
   const stats = { "eth.eth": { volume1hUsd: 1, volume24hUsd: 2, change1hPct: 0.1, change24hPct: -0.2 } };
-  const caps = { "eth.eth": 177_000_000_000 };
+  const quotes = { "eth.eth": { priceUsd: 1471.25, marketCapUsd: 177_000_000_000, change24hPct: -2.3 } };
 
-  it("fills only null fields on big native rows; Solana and pool rows untouched", () => {
+  it("fresh quote price replaces catalog price, fills nulls; Solana and pool rows untouched", () => {
     const sol = coin({ id: "sol:x", network: "sol", symbol: "SOL", xchainTarget: null, native: false });
     const poolRow = coin({ id: "eth:0xpool", native: false, volume24hUsd: 99, marketCapUsd: 88 });
-    const [eth, solOut, poolOut] = enrichBigNativeCoins([coin({}), sol, poolRow], stats, caps);
+    const [eth, solOut, poolOut] = enrichBigNativeCoins([coin({}), sol, poolRow], stats, quotes);
+    assert.equal(eth!.priceUsd, 1471.25); // fresh CoinGecko, not catalog 1469.56
     assert.equal(eth!.marketCapUsd, 177_000_000_000);
     assert.equal(eth!.volume24hUsd, 2);
-    assert.equal(eth!.change24hPct, -0.2);
+    assert.equal(eth!.change24hPct, -0.2); // GeckoTerminal change beats the CoinGecko fallback
     assert.equal(solOut, sol);
     assert.equal(poolOut, poolRow);
   });
@@ -187,10 +190,107 @@ describe("enrichment scope", () => {
   });
 });
 
+describe("price freshness (catalog lag vs proven CoinGecko quote)", () => {
+  it("baseline: catalog-lagged ETH price loses to fresh quote; dashed change falls back", () => {
+    // Joe's screenshot shape: ETH $1,463.55 catalog, change —, fresh MC.
+    const eth = coin({ priceUsd: 1463.55, volume24hUsd: 496_000_000 });
+    const payload = {
+      ethereum: { usd: 1469.56, usd_market_cap: 178_000_000_000, usd_24h_change: -2.3, last_updated_at: NOW / 1000 - 60 },
+    };
+    const quotes = parseCoinGeckoNativeQuotes(payload, { "eth.eth": eth.priceUsd }, NOW);
+    const gtDashed = { "eth.eth": { volume1hUsd: null, volume24hUsd: 496_000_000, change1hPct: null, change24hPct: null } };
+    const [out] = enrichBigNativeCoins([eth], gtDashed, quotes);
+    assert.equal(out!.priceUsd, 1469.56);
+    assert.equal(out!.change24hPct, -2.3);
+    assert.equal(out!.marketCapUsd, 178_000_000_000);
+  });
+
+  it("BNB/BTC/GRAM fresh prices replace catalog lag the same way", () => {
+    const rows = [
+      coin({ id: "bsc:native:BNB", network: "bsc", symbol: "BNB", name: "BNB", priceUsd: 440.2, xchainTarget: "bsc.bnb" }),
+      coin({ id: "btc:native:BTC", network: "btc", symbol: "BTC", name: "Bitcoin", priceUsd: 45_067, xchainTarget: "btc.btc" }),
+      coin({ id: "ton:native:GRAM", network: "ton", symbol: "GRAM", name: "Gram", priceUsd: 0.71, xchainTarget: "ton.gram" }),
+    ];
+    const payload = {
+      binancecoin: { usd: 442.25, usd_market_cap: 58_000_000_000, usd_24h_change: 0.8, last_updated_at: NOW / 1000 - 30 },
+      bitcoin: { usd: 45_341, usd_market_cap: 910_000_000_000, usd_24h_change: 0.06, last_updated_at: NOW / 1000 - 30 },
+      "the-open-network": { usd: 0.72, usd_market_cap: 3_700_000_000, usd_24h_change: -1.1, last_updated_at: NOW / 1000 - 30 },
+    };
+    const quotes = parseCoinGeckoNativeQuotes(payload,
+      { "bsc.bnb": 440.2, "btc.btc": 45_067, "ton.gram": 0.71 }, NOW);
+    const out = enrichBigNativeCoins(rows, {}, quotes);
+    assert.deepEqual(out.map((c) => c.priceUsd), [442.25, 45_341, 0.72]);
+    assert.deepEqual(out.map((c) => c.change24hPct), [0.8, 0.06, -1.1]);
+  });
+
+  it("change fallback only when GeckoTerminal dashes; the row's own change wins over both", () => {
+    const quotes = { "eth.eth": { priceUsd: 1471.25, marketCapUsd: 177_000_000_000, change24hPct: -2.3 } };
+    const gt = { "eth.eth": { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: -2.31 } };
+    assert.equal(enrichBigNativeCoins([coin({})], gt, quotes)[0]!.change24hPct, -2.31);
+    assert.equal(enrichBigNativeCoins([coin({ change24hPct: 5 })], gt, quotes)[0]!.change24hPct, 5);
+    const gtDashed = { "eth.eth": { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null } };
+    assert.equal(enrichBigNativeCoins([coin({})], gtDashed, quotes)[0]!.change24hPct, -2.3);
+  });
+
+  it("stale or future CoinGecko price is rejected; catalog price and dash stay", () => {
+    const eth = coin({ priceUsd: 1463.55 });
+    for (const at of [NOW / 1000 - 3601, NOW / 1000 + 301]) {
+      const quotes = parseCoinGeckoNativeQuotes(cgPayload({ last_updated_at: at }), { "eth.eth": 1463.55 }, NOW);
+      assert.equal(quotes["eth.eth"], null);
+      const [out] = enrichBigNativeCoins([eth], {}, quotes);
+      assert.equal(out, eth); // untouched: catalog price, change dash
+      assert.equal(out!.priceUsd, 1463.55);
+      assert.equal(out!.change24hPct, null);
+    }
+    // Exactly at the #442 serve-time bound still counts as fresh.
+    const edge = parseCoinGeckoNativeQuotes(cgPayload({ last_updated_at: NOW / 1000 - 3600 }), { "eth.eth": 1463.55 }, NOW);
+    assert.equal(edge["eth.eth"]!.priceUsd, 1469.56);
+  });
+
+  it("cross-check and implied-supply guard trips reject the whole quote", () => {
+    const eth = coin({ priceUsd: 1463.55 });
+    // CoinGecko price 2x / 0.5x the catalog row: not proven the same coin.
+    for (const usd of [2927.1, 731.78]) {
+      const quotes = parseCoinGeckoNativeQuotes(cgPayload({ usd }), { "eth.eth": 1463.55 }, NOW);
+      assert.equal(quotes["eth.eth"], null);
+      assert.equal(enrichBigNativeCoins([eth], {}, quotes)[0], eth);
+    }
+    // Fresh price but wrapped-scale cap: implied supply trips, price not taken.
+    const pose = parseCoinGeckoNativeQuotes(cgPayload({ usd_market_cap: 3_000_000_000 }), { "eth.eth": 1463.55 }, NOW);
+    assert.equal(pose["eth.eth"], null);
+    assert.equal(enrichBigNativeCoins([eth], {}, pose)[0]!.priceUsd, 1463.55);
+    // No catalog price = no cross-check = no quote, never a price from nothing.
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload(), { "eth.eth": null }, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes(cgPayload(), {}, NOW)["eth.eth"], null);
+  });
+
+  it("malformed fields: bad price/cap/timestamp kill the quote, bad change nulls only itself", () => {
+    for (const over of [
+      { usd: "junk" }, { usd: 0 }, { usd: -5 }, { usd: Number.NaN },
+      { usd_market_cap: "junk" }, { last_updated_at: "junk" }, { last_updated_at: null },
+    ]) {
+      assert.equal(parseCoinGeckoNativeQuotes(cgPayload(over), { "eth.eth": 1463.55 }, NOW)["eth.eth"], null, JSON.stringify(over));
+    }
+    for (const badChange of ["junk", Number.NaN, 99_999, null]) {
+      const q = parseCoinGeckoNativeQuotes(cgPayload({ usd_24h_change: badChange }), { "eth.eth": 1463.55 }, NOW)["eth.eth"];
+      assert.equal(q!.priceUsd, 1469.56); // proven price/MC stand
+      assert.equal(q!.change24hPct, null); // change dashes, never invented
+    }
+    assert.equal(parseCoinGeckoNativeQuotes(null, { "eth.eth": 1463.55 }, NOW)["eth.eth"], null);
+    assert.equal(parseCoinGeckoNativeQuotes({ ethereum: "junk" }, { "eth.eth": 1463.55 }, NOW)["eth.eth"], null);
+  });
+
+  it("no proven quote and no stats: catalog row returned untouched (same object)", () => {
+    const eth = coin({ priceUsd: 1463.55 });
+    assert.equal(enrichBigNativeCoins([eth], {}, { "eth.eth": null })[0], eth);
+    assert.equal(enrichBigNativeCoins([eth], {}, {})[0], eth);
+  });
+});
+
 describe("server loader (budget, cache, stale bounds)", () => {
   const prices = { "eth.eth": 1469.56 };
 
-  it("budget-denied CoinGecko dashes MC but keyless Gecko vol/change survive", async () => {
+  it("budget-denied CoinGecko dashes quote (catalog price stays) but Gecko vol/change survive", async () => {
     clearBigNativeStatsCache();
     const out = await loadBigNativeStats(["eth.eth"], prices, {
       now: () => NOW,
@@ -198,11 +298,39 @@ describe("server loader (budget, cache, stale bounds)", () => {
       spendCoinGecko: async () => false,
       spendGecko: async () => true,
     });
-    assert.equal(out.caps["eth.eth"], null);
+    assert.equal(out.quotes["eth.eth"], null);
     assert.equal(out.stats["eth.eth"]!.volume24hUsd, 812_345_678);
   });
 
-  it("budget-denied GeckoTerminal dashes vol/change; MC still lands", async () => {
+
+  it("price/MC/change ride one budgeted call: extra fields, zero extra spends", async () => {
+    clearBigNativeStatsCache();
+    let cgSpends = 0;
+    const cgUrls: string[] = [];
+    const deps = {
+      now: () => NOW,
+      fetchJson: async (url: string) => {
+        if (url.includes("geckoterminal")) return geckoPayload();
+        cgUrls.push(url);
+        return cgPayload();
+      },
+      spendCoinGecko: async () => { cgSpends += 1; return true; },
+      spendGecko: async () => true,
+    };
+    const out = await loadBigNativeStats(["eth.eth"], { "eth.eth": 1463.55 }, deps);
+    assert.equal(cgSpends, 1);
+    assert.equal(cgUrls.length, 1);
+    assert.ok(cgUrls[0]!.includes("include_market_cap=true"), cgUrls[0]);
+    assert.ok(cgUrls[0]!.includes("include_24h_change=true"), cgUrls[0]);
+    assert.ok(cgUrls[0]!.includes("include_last_updated_at=true"), cgUrls[0]);
+    assert.deepEqual(out.quotes["eth.eth"],
+      { priceUsd: 1469.56, marketCapUsd: 177_000_000_000, change24hPct: -2.3 });
+    await loadBigNativeStats(["eth.eth"], { "eth.eth": 1463.55 }, deps);
+    assert.equal(cgSpends, 1); // cached within TTL: still no extra spend
+    assert.equal(cgUrls.length, 1);
+  });
+
+  it("budget-denied GeckoTerminal dashes vol/change; quote still lands", async () => {
     clearBigNativeStatsCache();
     const out = await loadBigNativeStats(["eth.eth"], prices, {
       now: () => NOW,
@@ -211,7 +339,7 @@ describe("server loader (budget, cache, stale bounds)", () => {
       spendGecko: async () => false,
     });
     assert.equal(out.stats["eth.eth"]!.volume24hUsd, null);
-    assert.equal(out.caps["eth.eth"], 177_000_000_000);
+    assert.equal(out.quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000);
   });
 
   it("caches within TTL and serves bounded stale on failure, then dashes", async () => {
@@ -229,15 +357,15 @@ describe("server loader (budget, cache, stale bounds)", () => {
       spendGecko: async () => true,
     });
     const first = await loadBigNativeStats(["eth.eth"], prices, deps(NOW));
-    assert.equal(first.caps["eth.eth"], 177_000_000_000);
+    assert.equal(first.quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000);
     const afterFirst = calls;
     await loadBigNativeStats(["eth.eth"], prices, deps(NOW + 60_000));
     assert.equal(calls, afterFirst); // cached, no new upstream spend
     fail = true;
     const stale = await loadBigNativeStats(["eth.eth"], prices, deps(NOW + 20 * 60_000));
-    assert.equal(stale.caps["eth.eth"], 177_000_000_000); // bounded stale-on-failure
+    assert.equal(stale.quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000); // bounded stale-on-failure
     const dashed = await loadBigNativeStats(["eth.eth"], prices, deps(NOW + 3 * 60 * 60_000));
-    assert.equal(dashed.caps["eth.eth"], null); // past the bound: dash, never ancient
+    assert.equal(dashed.quotes["eth.eth"]?.marketCapUsd ?? null, null); // past the bound: dash, never ancient
     assert.equal(dashed.stats["eth.eth"]!.volume24hUsd, null);
   });
 
@@ -259,13 +387,13 @@ describe("server loader (budget, cache, stale bounds)", () => {
         spendCoinGecko: async () => { cgSpends += 1; return true; },
         spendGecko: async () => true,
       });
-      assert.equal(out.caps["eth.eth"], null);
+      assert.equal(out.quotes["eth.eth"], null);
     }
     assert.ok(cgSpends <= 12, `expected <=12 CoinGecko spends in 3h of failures, got ${cgSpends}`);
     assert.equal(cgCalls, cgSpends); // every spend is one call, no hidden extra attempts
   });
 
-  it("M1: caps spends carry a day sub-ceiling under the shared CoinGecko budget", () => {
+  it("M1: CoinGecko spends carry a day sub-ceiling under the shared CoinGecko budget", () => {
     const ops = marketMcBudgetOps("demo");
     const day = ops.find((op) => op.key === "cg:marketmc:day");
     assert.ok(day, "cg:marketmc:day sub-ceiling missing");
@@ -296,10 +424,10 @@ describe("server loader (budget, cache, stale bounds)", () => {
     const outs = await Promise.all(builds);
     assert.equal(cgSpends, 1);
     assert.equal(cgCalls, 1);
-    for (const out of outs) assert.equal(out.caps["eth.eth"], 177_000_000_000);
+    for (const out of outs) assert.equal(out.quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000);
   });
 
-  it("L4: a build joining a failing caps refresh gets bounded stale, not a dash", async () => {
+  it("L4: a build joining a failing CoinGecko refresh gets bounded stale, not a dash", async () => {
     clearBigNativeStatsCache();
     const ok = {
       now: () => NOW,
@@ -307,7 +435,7 @@ describe("server loader (budget, cache, stale bounds)", () => {
       spendCoinGecko: async () => true,
       spendGecko: async () => true,
     };
-    assert.equal((await loadBigNativeStats(["eth.eth"], prices, ok)).caps["eth.eth"], 177_000_000_000);
+    assert.equal((await loadBigNativeStats(["eth.eth"], prices, ok)).quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000);
     let reject!: (e: Error) => void;
     const gate = new Promise<unknown>((_resolve, rej) => { reject = rej; });
     const failing = {
@@ -320,14 +448,14 @@ describe("server loader (budget, cache, stale bounds)", () => {
     const joiner = loadBigNativeStats(["eth.eth"], prices, failing);
     reject(new Error("down"));
     const [ownerOut, joinerOut] = await Promise.all([owner, joiner]);
-    assert.equal(ownerOut.caps["eth.eth"], 177_000_000_000);
-    assert.equal(joinerOut.caps["eth.eth"], 177_000_000_000);
+    assert.equal(ownerOut.quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000);
+    assert.equal(joinerOut.quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000);
   });
 
-  it("L1: total displayed cap age stays within 60m, fetch lag included", async () => {
+  it("L1: total displayed quote age stays within 60m, fetch lag included", async () => {
     clearBigNativeStatsCache();
     // CoinGecko timestamp already 55m old at fetch: accepted then, but a
-    // stale-serve 10m later would display a 65m-old cap — must dash.
+    // stale-serve 10m later would display a 65m-old price/MC — must dash.
     const oldPayload = cgPayload({ last_updated_at: NOW / 1000 - 55 * 60 });
     let fail = false;
     const deps = (at: number) => ({
@@ -340,10 +468,10 @@ describe("server loader (budget, cache, stale bounds)", () => {
       spendCoinGecko: async () => true,
       spendGecko: async () => true,
     });
-    assert.equal((await loadBigNativeStats(["eth.eth"], prices, deps(NOW))).caps["eth.eth"], 177_000_000_000);
+    assert.equal((await loadBigNativeStats(["eth.eth"], prices, deps(NOW))).quotes["eth.eth"]?.marketCapUsd ?? null, 177_000_000_000);
     fail = true;
     const later = await loadBigNativeStats(["eth.eth"], prices, deps(NOW + 10 * 60_000));
-    assert.equal(later.caps["eth.eth"], null);
+    assert.equal(later.quotes["eth.eth"]?.marketCapUsd ?? null, null);
   });
 
   it("L2: enrichment is time-boxed — a hung upstream dashes instead of blocking the feed", async () => {
@@ -360,7 +488,7 @@ describe("server loader (budget, cache, stale bounds)", () => {
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 1_000)),
     ]);
     assert.notEqual(out, null, "loadBigNativeStats blocked past its deadline");
-    assert.equal(out!.caps["eth.eth"], null);
+    assert.equal(out!.quotes["eth.eth"]?.marketCapUsd ?? null, null);
     assert.equal(out!.stats["eth.eth"]!.volume24hUsd, null);
     clearBigNativeStatsCache();
   });
