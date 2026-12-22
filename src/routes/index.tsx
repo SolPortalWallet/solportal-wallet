@@ -1,6 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { VelaApp } from "@/components/vela/app";
+import {
+  DEMO_OG_DESCRIPTION,
+  DEMO_OG_TITLE,
+  demoShareMeta,
+  isDemoShareSearch,
+} from "@/lib/vela/demo-og";
 
 const SITE = "https://app.solportalwallet.com";
 const TITLE = "SolPortal Wallet · Non-Custodial Solana Wallet, Swaps & Wallet X-ray";
@@ -21,11 +27,30 @@ const JSON_LD = {
 };
 
 export const Route = createFileRoute("/")({
-  head: () => ({
-    meta: [{ title: TITLE }, { name: "description", content: DESCRIPTION }],
-    links: [{ rel: "canonical", href: `${SITE}/` }],
-    scripts: [{ type: "application/ld+json", children: JSON.stringify(JSON_LD) }],
-  }),
+  // Pass every param through exactly as parsed: ref/install/other params
+  // riding the root URL must never be stripped or re-serialised here
+  // (claim-links lesson: converting values makes the router 307 the link).
+  validateSearch: (search: Record<string, unknown>) => search,
+  loaderDeps: ({ search }) => ({ demo: isDemoShareSearch(search) }),
+  loader: ({ deps }) => deps.demo,
+  head: ({ loaderData }) => {
+    // The exact ?demo=1 share link gets the Demo card; every other root
+    // visit keeps today's head, so the platform injector still serves the
+    // generic app card. Canonical stays the root either way, so the demo
+    // URL never splits indexing.
+    const demo = Boolean(loaderData);
+    return {
+      meta: demo
+        ? [
+            { title: DEMO_OG_TITLE },
+            { name: "description", content: DEMO_OG_DESCRIPTION },
+            ...demoShareMeta(),
+          ]
+        : [{ title: TITLE }, { name: "description", content: DESCRIPTION }],
+      links: [{ rel: "canonical", href: `${SITE}/` }],
+      scripts: [{ type: "application/ld+json", children: JSON.stringify(JSON_LD) }],
+    };
+  },
   component: Home,
 });
 
