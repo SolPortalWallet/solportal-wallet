@@ -6,7 +6,7 @@ Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA,
 
 ## Colosseum Eternal: try the demo wallet
 
-SolPortal is built for **Colosseum Eternal**. Start with the demo wallet — no sign-up, no real money, and no recovery phrase:
+For **Colosseum Eternal**, start with the demo wallet — no sign-up, no real money, and no recovery phrase:
 
 - **Demo wallet:** https://app.solportalwallet.com/?demo=1&v=2
 - **Token Check:** https://app.solportalwallet.com/token-check
