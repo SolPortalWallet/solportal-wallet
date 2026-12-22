@@ -284,7 +284,6 @@ export function targetSymbol(id: unknown): string {
   return sym ? sym.toUpperCase() : "GRAM";
 }
 
-/** Network of a stored target id (old local swaps carry none: TON). */
 /**
  * History-only label for swaps made before Base was removed: an old record
  * must still read "ETH on Base", never be relabelled onto a live chain.
@@ -292,6 +291,7 @@ export function targetSymbol(id: unknown): string {
  */
 const LEGACY_BASE_CHAIN: XchainChain = { id: "base" as XchainChainId, name: "Base", tag: "BASE", addressKind: "evm", placeholder: "0x…" };
 
+/** Network of a stored target id (old local swaps carry none: TON). */
 export function targetChain(id: unknown): XchainChain {
   if (typeof id !== "string") return XCHAIN_CHAINS.ton;
   if (id.trim().toLowerCase().startsWith("base.")) return LEGACY_BASE_CHAIN;
