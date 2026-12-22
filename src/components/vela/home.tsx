@@ -529,13 +529,16 @@ export function AssetRow({
   priceUsd,
   change24hPct,
   token2022,
+  amountText,
   onClick,
 }: {
   mint?: string;
   symbol: string;
   name: string;
   image?: string | null;
-  amount: number;
+  /** null when the balance is unknown: shown as — (or amountText while loading), never 0. */
+  amount: number | null;
+  amountText?: string;
   usd: number | null;
   /** Live price of one coin. When given, it replaces the name line so the price is always visible. */
   priceUsd?: number | null;
@@ -564,7 +567,7 @@ export function AssetRow({
       </div>
       {mint ? <Sparkline mint={mint} change24hPct={change24hPct} /> : null}
       <div className="min-w-[5.5rem] text-right">
-        <p className="tabular-nums">{formatAmt(amount, symbol === "BONK" ? 0 : 4)}</p>
+        <p className="tabular-nums">{amount === null ? (amountText ?? "—") : formatAmt(amount, symbol === "BONK" ? 0 : 4)}</p>
         <p className="text-xs text-muted tabular-nums">{usd === null ? "—" : formatUsd(usd)}</p>
         {change24hPct !== null ? (
           <p className={`text-xs tabular-nums ${change24hPct >= 0 ? "text-accent" : "text-danger"}`}>

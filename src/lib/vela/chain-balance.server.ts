@@ -1,9 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * GET /api/chain-balance?chain=eth|bsc|btc|ton&address=…: read-only native balance of one of the
+ * GET /api/chain-balance?chain=eth|bsc|base|btc|ton&address=…: read-only native balance of one of the
  * wallet's own receive addresses on another chain, through free public endpoints:
  *   eth  eth_getBalance  ETH_RPC_URL  (default https://ethereum-rpc.publicnode.com)
  *   bsc  eth_getBalance  BSC_RPC_URL  (default https://bsc-rpc.publicnode.com)
+ *   base eth_getBalance  BASE_RPC_URL (default https://base-rpc.publicnode.com)
  *   btc  mempool.space   GET /api/address/{addr} (confirmed + mempool)
  *   ton  toncenter       GET /api/v2/getAddressBalance (anonymous tier, 1 rps; TONCENTER_API_KEY optional)
  * Proxied (not fetched by the browser) so the page's CSP stays as it is and one cache serves everyone.
@@ -20,11 +21,11 @@ import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { parseToncenterBalance } from "@/lib/vela/ton-parse";
 
-export const BALANCE_CHAINS = ["eth", "bsc", "btc", "ton"] as const;
+export const BALANCE_CHAINS = ["eth", "bsc", "base", "btc", "ton"] as const;
 export type BalanceChain = (typeof BALANCE_CHAINS)[number];
 
-const SYMBOL: Record<BalanceChain, string> = { eth: "ETH", bsc: "BNB", btc: "BTC", ton: "GRAM" }; // coin renamed Gram/GRAM 2026-06-15; chain id stays "ton"
-const DECIMALS: Record<BalanceChain, number> = { eth: 18, bsc: 18, btc: 8, ton: 9 };
+const SYMBOL: Record<BalanceChain, string> = { eth: "ETH", bsc: "BNB", base: "ETH", btc: "BTC", ton: "GRAM" }; // coin renamed Gram/GRAM 2026-06-15; chain id stays "ton"
+const DECIMALS: Record<BalanceChain, number> = { eth: 18, bsc: 18, base: 18, btc: 8, ton: 9 };
 const TIMEOUT_MS = 6_000;
 const CACHE_MS = 30_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
@@ -40,10 +41,16 @@ export function formatUnits(units: bigint, decimals: number): string {
   return frac ? `${whole}.${frac}` : whole.toString();
 }
 
-function rpcUrl(chain: "eth" | "bsc", env: NodeJS.Dict<string>): string {
-  const v = (chain === "eth" ? env.ETH_RPC_URL : env.BSC_RPC_URL)?.trim();
-  if (v && /^https:\/\//.test(v)) return v;
-  return chain === "eth" ? "https://ethereum-rpc.publicnode.com" : "https://bsc-rpc.publicnode.com";
+const EVM_RPC: Record<"eth" | "bsc" | "base", { env: string; fallback: string }> = {
+  eth: { env: "ETH_RPC_URL", fallback: "https://ethereum-rpc.publicnode.com" },
+  bsc: { env: "BSC_RPC_URL", fallback: "https://bsc-rpc.publicnode.com" },
+  base: { env: "BASE_RPC_URL", fallback: "https://base-rpc.publicnode.com" },
+};
+
+function rpcUrl(chain: "eth" | "bsc" | "base", env: NodeJS.Dict<string>): string {
+  const { env: name, fallback } = EVM_RPC[chain];
+  const v = env[name]?.trim();
+  return v && /^https:\/\//.test(v) ? v : fallback;
 }
 
 async function getJson(f: typeof fetch, url: string, init?: RequestInit): Promise<unknown> {
@@ -57,7 +64,7 @@ export async function fetchNativeUnits(chain: BalanceChain, address: string, dep
   const f = deps.fetch ?? fetch;
   const env = deps.env ?? process.env;
   try {
-    if (chain === "eth" || chain === "bsc") {
+    if (chain === "eth" || chain === "bsc" || chain === "base") {
       const j = (await getJson(f, rpcUrl(chain, env), {
         method: "POST",
         headers: { "content-type": "application/json" },
