@@ -10,7 +10,8 @@
  * Keep this module free of the swap-creation and send paths; xchain-practice.test.ts checks for them.
  */
 import { XCHAIN_STEPS } from "@/lib/vela/xchain";
-import type { XchainChainId } from "@/lib/vela/xchain-targets";
+import type { XchainChainId, XchainTargetId } from "@/lib/vela/xchain-targets";
+import { otherChainRowVisible } from "@/lib/vela/other-chain-visibility";
 
 /** Plain label shown on every practice screen. */
 export const PRACTICE_LABEL = "Practice — no real coins move";
@@ -149,4 +150,39 @@ export async function runPracticeSwap(
     await sleep(PRACTICE_STEP_MS, opts.signal);
   }
   return { id: `practice-${Date.now().toString(36)}`, amountSol: input.amountSol, to: input.to, estimatedOut: input.estimatedOut, simulated: true };
+}
+
+/**
+ * Native cross-chain coins that can appear on Practice Home, held-only like mainnet
+ * (otherChainRowVisible). Practice holdings are a local symbol-keyed record; a cross-chain
+ * credit is keyed by its Instaswap target id ("eth.eth", "base.eth", …) so it can never
+ * collide with a Solana token symbol. On main today nothing credits these keys yet (the
+ * simulated panel above touches no balances), so no row shows until a Practice buy/credit
+ * lands in holdings — zero, missing or invalid amounts invent no row.
+ */
+export const PRACTICE_OTHER_CHAINS: Array<{ target: XchainTargetId; symbol: string; name: string; icon: string }> = [
+  { target: "eth.eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
+  { target: "bsc.bnb", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb.svg" },
+  { target: "base.eth", symbol: "ETH", name: "Ether on Base", icon: "/tokens/eth.webp" },
+  { target: "btc.btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp" },
+  { target: "ton.gram", symbol: "GRAM", name: "TON", icon: "/tokens/ton.svg" },
+];
+
+export type PracticeOtherChainRow = (typeof PRACTICE_OTHER_CHAINS)[number] & { amount: number };
+
+/**
+ * Held-only Practice cross-chain rows from local holdings: known >0 shows, everything else
+ * hides. Accepts a plain amount or a credited-holding object ({ amount }) per target id, so
+ * the parallel Practice-credit lane's holdings shape filters through the same rule on rebase
+ * instead of growing a second visibility rule.
+ */
+export function practiceOtherChainRows(holdings: Record<string, number | { amount: number } | undefined>): PracticeOtherChainRow[] {
+  const rows: PracticeOtherChainRow[] = [];
+  for (const coin of PRACTICE_OTHER_CHAINS) {
+    const raw = holdings[coin.target];
+    const value = typeof raw === "number" ? raw : raw?.amount;
+    const amount = typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+    if (amount !== null && otherChainRowVisible(amount, false)) rows.push({ ...coin, amount });
+  }
+  return rows;
 }

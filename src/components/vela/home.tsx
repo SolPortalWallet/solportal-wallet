@@ -9,6 +9,8 @@ import type { FungibleHolding, NftHolding, WatchedWallet } from "@/lib/vela/heli
 import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
 import { customTokenLookup, holdingsUsd, tokenLookup, walletTokens } from "@/lib/vela/tokens";
+import { practiceOtherChainRows } from "@/lib/vela/xchain-practice";
+import { destinationForTarget } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
 import { SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Sparkline } from "@/components/vela/sparkline";
@@ -101,6 +103,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   const setSheet = useVela((state) => state.setSheet);
   const setMore = useVela((state) => state.setMore);
   const openSwap = useVela((state) => state.openSwap);
+  const openPracticeXchain = useVela((state) => state.openPracticeXchain);
   const setToast = useVela((state) => state.setToast);
   const restoreSandbox = useVela((state) => state.restoreSandbox);
   const customTokens = useVela((state) => state.customTokens);
@@ -135,6 +138,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     return !isDeadCoin({ symbol: token.symbol, mint: token.mint, amount, valueUsd });
   });
   const rows = heldRows.filter((token) => matchesQuery(query, token));
+  // Cross-chain Practice coins are held-only like mainnet: a row appears only after a
+  // Practice buy/credit lands in holdings (keyed by target id); nothing is seeded.
+  const otherRows = practiceOtherChainRows(holdings).filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: "" }));
   const sol = holdings.SOL ?? 0;
 
   return (
@@ -196,7 +202,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
       <AssetSearch value={query} onChange={setQuery} />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
         <TokenAddressResult query={query} knownMints={heldRows.map((token) => token.mint)} />
-        {rows.length === 0 ? (
+        {rows.length === 0 && otherRows.length === 0 ? (
           query.trim() ? (
             isSolanaAddress(query) ? null : <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
           ) : (
@@ -234,7 +240,21 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             );
           })
         )}
-        {rows.length > 0 ? <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap.</li> : null}
+        {otherRows.map((row) => (
+          <AssetRow
+            key={row.target}
+            symbol={row.symbol}
+            name={`${row.name} · practice`}
+            image={row.icon}
+            amount={row.amount}
+            usd={null}
+            change24hPct={null}
+            onClick={() => openPracticeXchain(destinationForTarget(row.target))}
+          />
+        ))}
+        {rows.length > 0 || otherRows.length > 0 ? (
+          <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap.</li>
+        ) : null}
       </ul>
 
       <div id="incinerator" className="scroll-mt-4">

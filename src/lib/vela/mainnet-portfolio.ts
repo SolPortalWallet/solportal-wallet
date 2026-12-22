@@ -5,6 +5,8 @@
  * feed / Jupiter metadata. A token with no price counts as unpriced (no USD), never as a guess.
  */
 
+import { otherChainRowVisible } from "./other-chain-visibility.ts";
+
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
@@ -27,9 +29,11 @@ export const PORTAL_BTC_MINT = "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh";
 export type OtherChainId = "eth" | "bsc" | "base" | "btc" | "ton";
 
 /**
- * Native coins on other chains listed on mainnet Home. The balance is read from this wallet's own
- * address on that chain (recovery-phrase wallets only); price and 24h change come from the Solana
- * wrapped mint. Tapping one opens "Swap to other chains" with its Instaswap target.
+ * Native coins on other chains that can appear on mainnet Home, held-only (see
+ * otherChainRowVisible). The balance is read from this wallet's own address on that chain
+ * (recovery-phrase wallets only); price and 24h change come from the Solana wrapped mint.
+ * Tapping a held one opens "Swap to other chains" with its Instaswap target; buying one is
+ * also reachable from Home search and Swap when no row is shown.
  */
 export const MAINNET_OTHER_CHAINS: Array<{
   chain: OtherChainId;
@@ -60,7 +64,15 @@ export function parseChainAmount(value: string | null): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-export type OtherChainInput = { chain: OtherChainId; amount: number | null; quote: MainnetPinnedQuote | null | undefined };
+export type OtherChainInput = {
+  chain: OtherChainId;
+  amount: number | null;
+  quote: MainnetPinnedQuote | null | undefined;
+  /** This session already saw a >0 balance for this exact wallet+chain (or a buy/credit evidences one). */
+  evidencedHold?: boolean;
+};
+
+export { otherChainRowVisible } from "./other-chain-visibility.ts";
 
 export type MainnetPinnedQuote = { priceUsd: number | null; icon: string | null; change24hPct: number | null };
 
@@ -106,7 +118,7 @@ export function mainnetPortfolio(input: {
   meta: Record<string, MainnetMetaInput | undefined>;
   pinned?: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }>;
   pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
-  /** Native coins on other chains. Listed after held Solana tokens; priced held amounts count in the total and chart. */
+  /** Native coins on other chains, held-only (otherChainRowVisible). Priced held amounts count in the total and chart. */
   otherChains?: OtherChainInput[];
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
@@ -152,6 +164,7 @@ export function mainnetPortfolio(input: {
       const got = input.otherChains.find((c) => c.chain === coin.chain);
       if (!got) continue;
       const amount = typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
+      if (!otherChainRowVisible(amount, got.evidencedHold === true)) continue;
       const price = coin.priceMint ? priced(got.quote?.priceUsd) : null;
       rows.push({
         key: `chain:${coin.chain}`,
@@ -215,33 +228,47 @@ export type OtherChainAmounts = Record<OtherChainId, number | null>;
 
 export const NO_OTHER_CHAIN_AMOUNTS: OtherChainAmounts = { eth: null, bsc: null, base: null, btc: null, ton: null };
 
+export type EvidencedHolds = Record<OtherChainId, boolean>;
+
+export const NO_EVIDENCED_HOLDS: EvidencedHolds = { eth: false, bsc: false, base: false, btc: false, ton: false };
+
 /**
- * Merge a fresh other-chain read over the last one. A failed re-read keeps the last good amount
- * ONLY for the exact same derived addresses (`sameAddresses`); after a wallet switch the previous
- * wallet's balances are dropped, never shown for the new wallet.
+ * Session memory of evidenced holds, keyed by the caller to one exact derived-address set.
+ * A fresh known >0 evidences a hold; a fresh known 0 clears it (spent/sold — the row hides and
+ * a later failed read must not resurrect it); a fresh unknown keeps the prior evidence ONLY for
+ * the same addresses. A wallet switch or lock drops all evidence, so no row is ever invented
+ * for a wallet that has not been seen holding the coin.
  */
-export function mergeOtherChainAmounts(prev: OtherChainAmounts | null, sameAddresses: boolean, fresh: OtherChainAmounts): OtherChainAmounts {
-  const out = { ...NO_OTHER_CHAIN_AMOUNTS };
+export function mergeEvidencedHolds(prev: EvidencedHolds | null, sameAddresses: boolean, fresh: OtherChainAmounts): EvidencedHolds {
+  const out = { ...NO_EVIDENCED_HOLDS };
   for (const coin of MAINNET_OTHER_CHAINS) {
-    out[coin.chain] = fresh[coin.chain] ?? (sameAddresses && prev ? prev[coin.chain] : null);
+    const amount = fresh[coin.chain];
+    if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0) out[coin.chain] = amount > 0;
+    else out[coin.chain] = Boolean(sameAddresses && prev?.[coin.chain]);
   }
   return out;
 }
 
 /**
- * The one honest line Home shows under Assets about other-chain balances, or null when every
- * balance read cleanly. Locked / private-key wallets have no derived addresses to read, a failed
- * read is "—" (never 0), and amount-only coins held are named as outside the USD total.
+ * The one honest line Home shows under Assets about other-chain balances, or null when there is
+ * nothing to explain. Held-only rows mean zero/not-held coins need no line at all: locked and
+ * private-key wallets keep their existing explanation (no derived addresses to read, no rows
+ * invented), loading shows no wall of text, and a failed read is named only for a coin whose
+ * row is actually shown as — (evidenced hold), never as 0. Amount-only coins held are named
+ * as outside the USD total.
  */
 export function otherChainHomeNote(input: {
   status: "ok" | "no-phrase" | "locked" | null;
   loading: boolean;
   amounts: OtherChainAmounts;
+  evidenced?: EvidencedHolds;
 }): string | null {
   if (input.status === "no-phrase") return NO_PHRASE_NOTE;
   if (input.status === "locked") return "Unlock with your SolPortal password to see your ETH, BNB, Base ETH, BTC and GRAM balances here.";
-  if (input.status === null || input.loading) return "Loading your ETH, BNB, Base ETH, BTC and GRAM balances…";
-  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null).map((c) => (c.chain === "base" ? "Base ETH" : c.symbol));
+  if (input.status === null || input.loading) return null;
+  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null && input.evidenced?.[c.chain]).map((c) =>
+    c.chain === "base" ? "Base ETH" : c.symbol,
+  );
   if (unknown.length > 0) return `Couldn't read your ${unknown.join(", ")} balance${unknown.length > 1 ? "s" : ""} just now — shown as —, not 0. Tap refresh to try again.`;
   const amountOnly = MAINNET_OTHER_CHAINS.filter((c) => !c.priceMint && (input.amounts[c.chain] ?? 0) > 0).map((c) => c.symbol);
   if (amountOnly.length > 0) return `${amountOnly.join(" and ")} ${amountOnly.length > 1 ? "are" : "is"} shown by amount only and not counted in the USD total above.`;

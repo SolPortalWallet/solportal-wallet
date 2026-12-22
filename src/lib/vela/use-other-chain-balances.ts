@@ -5,9 +5,11 @@ import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import type { MultichainResult } from "@/lib/vela/mainnet";
 import {
   MAINNET_OTHER_CHAINS,
-  mergeOtherChainAmounts,
+  mergeEvidencedHolds,
+  NO_EVIDENCED_HOLDS,
   NO_OTHER_CHAIN_AMOUNTS,
   parseChainAmount,
+  type EvidencedHolds,
   type OtherChainAmounts,
   type OtherChainId,
 } from "@/lib/vela/mainnet-portfolio";
@@ -17,6 +19,12 @@ export type OtherChainBalances = {
   status: MultichainResult["kind"] | null;
   /** Native balances in whole coins; null when unknown (no phrase, locked, loading or the read failed). */
   amounts: OtherChainAmounts;
+  /**
+   * Chains this session has seen held (>0) by this exact wallet. Home is held-only: an unknown
+   * balance keeps its row (shown as —) only with this evidence; without it no row is invented.
+   * Cleared on wallet switch and on lock (no derived addresses, no evidence, no rows).
+   */
+  evidenced: EvidencedHolds;
   /** True while the current wallet's balances are still being read. */
   loading: boolean;
 };
@@ -24,34 +32,53 @@ export type OtherChainBalances = {
 /** Which derived address each Home coin is read from: one EVM address serves ETH, BNB Chain and Base. */
 const ADDRESS_OF: Record<OtherChainId, "evm" | "btc" | "ton"> = { eth: "evm", bsc: "evm", base: "evm", btc: "btc", ton: "ton" };
 
+/** One bounded retry for chains whose first read came back unknown, so a brief blip does not hide a held coin. */
+const RETRY_DELAY_MS = 1_000;
+
 /**
  * Read-only native balances (ETH, BNB, Base ETH, BTC, GRAM) of the unlocked recovery-phrase
  * wallet's own addresses, for mainnet Home. Re-reads when `refreshKey` changes (the Home refresh
  * button). Private-key wallets get no addresses; a wallet switch clears the previous wallet's
- * balances instead of showing them for the new one.
+ * balances and evidenced holds instead of showing them for the new one. A failed re-read is
+ * unknown (null, shown as — on an evidenced row), never a stale amount and never a fake 0.
  */
 export function useOtherChainBalances(solAddress: string, refreshKey: number): OtherChainBalances {
   const multi = useLazyMultichainAddresses(solAddress);
   const addresses = multi?.kind === "ok" ? multi.addresses : null;
   const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.ton}` : "";
   const key = `${addrKey}|${refreshKey}`;
-  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts } | null>(null);
+  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; evidenced: EvidencedHolds } | null>(null);
 
   useEffect(() => {
     if (!addresses) return;
     const ctrl = new AbortController();
-    void Promise.all(MAINNET_OTHER_CHAINS.map((coin) => fetchChainBalance(coin.chain, addresses[ADDRESS_OF[coin.chain]], ctrl.signal))).then((values) => {
+    const read = async (chains: typeof MAINNET_OTHER_CHAINS) => {
+      const values = await Promise.all(chains.map((coin) => fetchChainBalance(coin.chain, addresses[ADDRESS_OF[coin.chain]], ctrl.signal)));
+      const out = { ...NO_OTHER_CHAIN_AMOUNTS };
+      chains.forEach((coin, i) => {
+        out[coin.chain] = parseChainAmount(values[i] ?? null);
+      });
+      return out;
+    };
+    void (async () => {
+      const fresh = await read(MAINNET_OTHER_CHAINS);
       if (ctrl.signal.aborted) return;
-      const fresh = { ...NO_OTHER_CHAIN_AMOUNTS };
-      MAINNET_OTHER_CHAINS.forEach((coin, i) => {
-        fresh[coin.chain] = parseChainAmount(values[i] ?? null);
-      });
+      const unknown = MAINNET_OTHER_CHAINS.filter((coin) => fresh[coin.chain] === null);
+      if (unknown.length > 0) {
+        await new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, RETRY_DELAY_MS);
+          ctrl.signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
+        });
+        if (ctrl.signal.aborted) return;
+        const retry = await read(unknown);
+        if (ctrl.signal.aborted) return;
+        for (const coin of unknown) fresh[coin.chain] = retry[coin.chain];
+      }
       setState((prev) => {
-        // A failed re-read keeps the last good amount for the same addresses rather than flashing "—".
         const sameAddresses = Boolean(prev && addrKey && prev.key.startsWith(`${addrKey}|`));
-        return { key, amounts: mergeOtherChainAmounts(prev?.amounts ?? null, sameAddresses, fresh) };
+        return { key, amounts: fresh, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, fresh) };
       });
-    });
+    })();
     return () => ctrl.abort();
     // addresses is rebuilt only when the derived set changes; addrKey is its content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -61,6 +88,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
   return {
     status: multi?.kind ?? null,
     amounts: current ? current.amounts : NO_OTHER_CHAIN_AMOUNTS,
+    evidenced: current ? current.evidenced : NO_EVIDENCED_HOLDS,
     loading: multi?.kind === "ok" && (!current || current.key !== key),
   };
 }

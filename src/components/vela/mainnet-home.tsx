@@ -49,9 +49,15 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const otherInput = MAINNET_OTHER_CHAINS.map((coin) => ({
     chain: coin.chain,
     amount: otherChains.amounts[coin.chain],
+    evidencedHold: otherChains.evidenced[coin.chain],
     quote: coin.priceMint && otherQuotes[coin.priceMint] ? { ...otherQuotes[coin.priceMint]!, icon: null } : null,
   }));
-  const otherNote = otherChainHomeNote({ status: otherChains.status, loading: otherChains.loading, amounts: otherChains.amounts });
+  const otherNote = otherChainHomeNote({
+    status: otherChains.status,
+    loading: otherChains.loading,
+    amounts: otherChains.amounts,
+    evidenced: otherChains.evidenced,
+  });
   const market = useMarket();
   const held = tokens.filter((t) => t.amountRaw !== "0");
   const meta = useTokenMeta([...held.map((t) => t.mint), ...MAINNET_PINNED.map((p) => p.mint)]);
