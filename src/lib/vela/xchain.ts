@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * SOL -> coins on other chains (GRAM on TON by default; also TON, USDT on TON, ETH / USDC / USDT on
- * Ethereum, BNB / USDT / USDC on BNB Chain, BTC and ETH on Base) through the Instaswap walletless API.
+ * SOL -> big native coins on other chains (GRAM on TON by default; ETH, BNB, BTC, ETH on
+ * Base; Telegram also SOL -> USDT on TON) through the Instaswap walletless API.
  *
  * Pure helpers shared by the /api/xchain/* routes, the "Swap to other chains" screen and the tests.
  * Custodial in the middle: Instaswap hands out a one-time Solana deposit address, SolPortal signs a plain SOL
@@ -23,12 +23,16 @@ export {
   TON_TO_SOL_TO_ID,
   XCHAIN_DIRECTIONS,
   TON_ONLY_XCHAIN_ID,
+  BIG_NATIVE_BY_CHAIN,
+  BIG_XCHAIN_IDS,
   XCHAIN_CHAINS,
   XCHAIN_CHAIN_IDS,
   XCHAIN_FROM_ID,
   XCHAIN_TARGETS,
   XCHAIN_TARGET_IDS,
+  bigXchainDestination,
   chainForXchainId,
+  isBigXchainId,
   isTelegramXchainForwardId,
   isTelegramXchainReverseFromId,
   destinationForTarget,

@@ -48,17 +48,22 @@ describe("xchain targets whitelist", () => {
     assert.equal(parseXchainToId(undefined), "ton.gram");
     assert.equal(parseXchainToId(" ETH.PEPE "), "eth.pepe");
     for (const bad of ["sol.sol", "tron.usdt", "arb.usdc", "ton", "eth", "eth.", 5, {}]) assert.equal(parseXchainToId(bad), null, String(bad));
-    const list = new Set(["eth.pepe", "eth.dai", "ton.gram"]);
-    assert.equal(resolveXchainTo("eth.pepe", list), "eth.pepe");
-    assert.equal(resolveXchainTo("eth.usdt", list), null, "USDT is real but this list does not carry it");
-    assert.equal(resolveXchainTo("eth.usdt", null), "eth.usdt", "no list: curated targets still pass");
-    assert.equal(resolveXchainTo("eth.pepe", null), null, "no list: anything else waits for the list");
+    const list = new Set(["eth.pepe", "eth.dai", "ton.gram", "eth.eth", "ton.usdt"]);
+    assert.equal(resolveXchainTo("eth.pepe", list), null, "big coins only: listed random coins refuse");
+    assert.equal(resolveXchainTo("eth.eth", list), "eth.eth");
+    assert.equal(resolveXchainTo("eth.usdt", list), null, "stablecoins refuse on web even when listed");
+    assert.equal(resolveXchainTo("ton.usdt", list), "ton.usdt", "Telegram SOL -> USDT on TON stays");
+    assert.equal(resolveXchainTo("eth.usdt", null), null, "no list: curated stables no longer pass");
+    assert.equal(resolveXchainTo("eth.eth", null), "eth.eth", "no list: big natives still pass");
+    assert.equal(resolveXchainTo("eth.pepe", null), null);
     assert.deepEqual(destinationForTarget("eth.usdt"), { id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether USD on Ethereum", native: false });
   });
 
   it("groups targets by network", () => {
-    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
-    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb", "bsc.usdt", "bsc.usdc"]);
+    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth"]);
+    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"]);
+    assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
+    assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"], "Telegram chips unchanged");
     assert.deepEqual(targetsOnChain("btc").map((t) => t.id), ["btc.btc"]);
     assert.deepEqual(targetsOnChain("base").map((t) => t.id), ["base.eth"]);
     assert.equal(XCHAIN_CHAINS.base.addressKind, "evm");
@@ -80,14 +85,14 @@ describe("xchain targets whitelist", () => {
 });
 
 describe("matchTonCoins", () => {
-  it("finds the real TON coins by symbol, name or alias", () => {
+  it("finds GRAM by symbol, name or alias; USDT on TON stays Telegram-only", () => {
     assert.deepEqual(ids("ton"), ["ton.gram"]);
     assert.deepEqual(ids("TONCOIN"), ["ton.gram"]);
     assert.deepEqual(ids("gram"), ["ton.gram"]);
     assert.deepEqual(ids("$GRAM"), ["ton.gram"]);
-    assert.deepEqual(ids("usdt"), ["ton.usdt"]);
-    assert.deepEqual(ids("tether"), ["ton.usdt"]);
-    assert.deepEqual(ids("usdt  on ton"), ["ton.usdt"]);
+    assert.deepEqual(ids("usdt"), [], "USDT on TON is Telegram-only, never offered on web");
+    assert.deepEqual(ids("tether"), []);
+    assert.deepEqual(ids("usdt  on ton"), []);
     assert.deepEqual(ids("gr"), ["ton.gram"]);
   });
 
@@ -98,14 +103,14 @@ describe("matchTonCoins", () => {
 
 describe("matchOtherChainCoins", () => {
   const other = (q: string) => matchOtherChainCoins(q).map((t) => t.id);
-  it("finds ETH, BNB, BTC and the stablecoins, labelled by network", () => {
-    assert.deepEqual(other("eth"), ["eth.eth", "base.eth", "eth.usdc", "eth.usdt"], "exact symbol first, then Ethereum stablecoins");
-    assert.deepEqual(other("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
-    assert.deepEqual(other("bnb"), ["bsc.bnb", "bsc.usdt", "bsc.usdc"]);
+  it("finds only the big natives, labelled by network", () => {
+    assert.deepEqual(other("eth"), ["eth.eth", "base.eth"]);
+    assert.deepEqual(other("ethereum"), ["eth.eth"]);
+    assert.deepEqual(other("bnb"), ["bsc.bnb"]);
     assert.deepEqual(other("btc"), ["btc.btc"]);
     assert.deepEqual(other("Bitcoin"), ["btc.btc"]);
-    assert.deepEqual(other("usdt"), ["eth.usdt", "bsc.usdt"]);
-    assert.deepEqual(other("usdc"), ["eth.usdc", "bsc.usdc"]);
+    assert.deepEqual(other("usdt"), [], "stablecoins are not offered");
+    assert.deepEqual(other("usdc"), []);
     assert.deepEqual(other("base"), ["base.eth"]);
   });
   it("never returns TON coins and ignores short or unrelated queries", () => {

@@ -11,6 +11,17 @@
 
 export type SparkPoint = { t: number; p: number };
 
+/**
+ * Home graph ids for the natively-priced coins (no Solana mint to chart):
+ * BNB reads WBNB's proven pools on BNB Chain, GRAM the pinned DeDust pool.
+ * Exact ids only — never a client-supplied network, token or pool.
+ */
+export const NATIVE_SPARK_IDS = ["native-bnb", "native-gram"] as const;
+export type NativeSparkId = (typeof NATIVE_SPARK_IDS)[number];
+export function isNativeSparkId(v: unknown): v is NativeSparkId {
+  return typeof v === "string" && (NATIVE_SPARK_IDS as readonly string[]).includes(v);
+}
+
 /** How long a fetched series is reused before it is fetched again (client and server). */
 export const SPARK_TTL_MS = 5 * 60_000;
 /** How long a mint with no series is left alone before it is tried again. */

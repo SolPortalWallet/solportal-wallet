@@ -247,6 +247,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         {chainRows.map((row) => (
           <AssetRow
             key={row.targetId}
+            sparkId={row.targetId === "bsc.bnb" ? "native-bnb" : row.targetId === "ton.gram" || row.targetId === "ton.ton" ? "native-gram" : undefined}
             symbol={row.symbol}
             name={`${row.name} · practice`}
             image={row.icon}
@@ -545,6 +546,7 @@ function WatchBanner({ address }: { address: string }) {
 
 export function AssetRow({
   mint,
+  sparkId,
   symbol,
   name,
   image,
@@ -557,6 +559,8 @@ export function AssetRow({
   onClick,
 }: {
   mint?: string;
+  /** Graph series id when the coin has no Solana mint (native-bnb / native-gram Home rows). */
+  sparkId?: string;
   symbol: string;
   name: string;
   image?: string | null;
@@ -589,7 +593,7 @@ export function AssetRow({
           <p className="truncate text-xs text-muted">{name}</p>
         )}
       </div>
-      {mint ? <Sparkline mint={mint} change24hPct={change24hPct} /> : null}
+      {(sparkId ?? mint) ? <Sparkline mint={(sparkId ?? mint)!} change24hPct={change24hPct} /> : null}
       <div className="min-w-[5.5rem] text-right">
         <p className="tabular-nums">{amount === null ? (amountText ?? "—") : formatAmt(amount, symbol === "BONK" ? 0 : 4)}</p>
         <p className="text-xs text-muted tabular-nums">{usd === null ? "—" : formatUsd(usd)}</p>

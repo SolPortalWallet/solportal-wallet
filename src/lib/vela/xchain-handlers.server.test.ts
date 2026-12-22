@@ -238,20 +238,18 @@ describe("/api/xchain handlers", () => {
     assert.ok(!calls.some((c) => c.url.endsWith("/quote-lite") || c.url.endsWith("/swap-lite")), "no quote or swap was created");
   });
 
-  it("quote and swap: accept any Instaswap token id from the cached list", async () => {
-    const TOKENS = { tokens: [{ id: "eth.pepe" }, { id: "eth.dai" }, { id: "base.usdc" }, { id: "ton.gram" }] };
-    const { calls, f } = upstream({ "/tokens-lite": { json: TOKENS }, "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
-    const q = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "eth.pepe" }), { fetch: f, env, now: 1 });
-    assert.equal(q.status, 200);
-    const quoteCall = calls.find((c) => c.url.endsWith("/quote-lite"))!;
-    assert.equal(quoteCall.body!.to, "eth.pepe");
+  it("quote and swap: big coins only — random tokens and web stablecoins refuse before any upstream order", async () => {
+    const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    for (const to of ["eth.pepe", "eth.dai", "base.usdc", "bsc.cap", "eth.usdt", "bsc.usdc"]) {
+      const q = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to }), { fetch: f, env, now: 1 });
+      assert.equal(q.status, 400, to);
+    }
     const EVM = "0x9858effd232b4033e47d90003d41ec34ecaeda94";
     const s = await handleSwap(post("/api/xchain/swap", { amount: "0.5", to: "eth.dai", recipientAddress: EVM, refundAddress: SOL_SELF }), { fetch: f, env, now: 2 });
-    assert.equal(s.status, 200);
-    const swapCall = calls.find((c) => c.url.endsWith("/swap-lite"))!;
-    assert.equal(swapCall.body!.to, "eth.dai");
-    assert.equal(swapCall.body!.recipientAddress, EVM);
-    assert.equal(calls.filter((c) => c.url.endsWith("/tokens-lite")).length, 1, "the list was fetched once and cached");
+    assert.equal(s.status, 400);
+    assert.ok(!calls.some((c) => c.url.endsWith("/quote-lite") || c.url.endsWith("/swap-lite")), "no quote or swap was created");
+    const ok = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "bsc.bnb" }), { fetch: f, env, now: 3 });
+    assert.equal(ok.status, 200, "big native still quotes");
   });
 
   it("swap: creates a USDT-on-TON order with the same ref, refund and sub-affiliate handling, and logs the target", async () => {
@@ -276,11 +274,7 @@ describe("/api/xchain handlers", () => {
     const BTC = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
     const cases: Array<[string, string]> = [
       ["eth.eth", EVM],
-      ["eth.usdc", EVM.toLowerCase()],
-      ["eth.usdt", EVM],
       ["bsc.bnb", EVM],
-      ["bsc.usdt", EVM],
-      ["bsc.usdc", EVM],
       ["btc.btc", BTC],
       ["btc.btc", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"],
       ["base.eth", EVM],
@@ -307,7 +301,7 @@ describe("/api/xchain handlers", () => {
       ["eth.eth", "0x9858EfFD232B4033E47d90003D41EC34EcaEda95"],
       ["eth.eth", "0x9858efFD232B4033E47d90003D41EC34EcaEda94"],
       ["bsc.bnb", "0x0000000000000000000000000000000000000000"],
-      ["bsc.usdt", SOL_SELF],
+      ["bsc.bnb", SOL_SELF],
       ["btc.btc", "0x9858EfFD232B4033E47d90003D41EC34EcaEda94"],
       ["btc.btc", "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv"],
       ["btc.btc", "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"],

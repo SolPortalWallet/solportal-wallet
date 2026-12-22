@@ -231,7 +231,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           visibleRows.map((row) => (
             <AssetRow
               key={row.key}
-              mint={row.mint}
+              mint={row.mint || undefined}
+              sparkId={row.chain === "bsc" ? "native-bnb" : row.chain === "ton" ? "native-gram" : undefined}
               symbol={row.symbol}
               name={row.name}
               image={row.icon}

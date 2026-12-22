@@ -17,6 +17,7 @@ import {
   XCHAIN_MAX_SOL,
   XCHAIN_STEPS,
   XCHAIN_TARGETS,
+  bigXchainDestination,
   destinationForTarget,
   formatXchainMinimumSol,
   isFinalState,
@@ -139,10 +140,11 @@ export function SolToGramPanel({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [picked, setPicked] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
-  // Derived from the pick, so a stale pick or hand-over can never reach a quote or an order in
-  // TON-only mode: Telegram canonicalises to ton.ton | ton.usdt. Memoised because the quote and
+  // Derived from the pick, so a stale pick or hand-over can never reach a quote or an order:
+  // Telegram canonicalises to ton.ton | ton.usdt, web to the big natives (a handed-over CAP
+  // or stablecoin becomes its chain's native). Memoised because the quote and
   // minimum effects key on it — a fresh object every render would re-quote in a loop.
-  const target = useMemo(() => (tonOnly ? telegramXchainForwardDestination(picked) : picked), [picked, tonOnly]);
+  const target = useMemo(() => (tonOnly ? telegramXchainForwardDestination(picked) : bigXchainDestination(picked)), [picked, tonOnly]);
   /** Telegram only; the web panel only ever runs forward. The opening direction reads the RAW pick, not the canonicalised target, so another chain's intent cannot become native GRAM reverse by canonicalisation. */
   const [direction, setDirection] = useState<XchainDirection>(() =>
     xchainInitialDirection({ tonOnly, targetId: picked.id, requested: initialDirection }),
@@ -158,8 +160,7 @@ export function SolToGramPanel({
   const chain = target.chain;
   const net = XCHAIN_CHAINS[chain];
   /** Coin chips for this network: the curated targets, plus the Market coin that opened the sheet when it is not one of them. */
-  const chipDests: XchainDestination[] = targetsOnChain(chain).map((t) => destinationForTarget(t.id));
-  if (!isXchainTarget(target.id) && target.chain === chain) chipDests.push(target);
+  const chipDests: XchainDestination[] = targetsOnChain(chain, tonOnly).map((t) => destinationForTarget(t.id));
   const [amount, setAmount] = useState("");
   const [recipient, setRecipient] = useState("");
   /** Last address filled in automatically, so a chain change replaces it but never a pasted one. */

@@ -3,7 +3,7 @@ import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Search, ShieldCheck, X } from "lucide-react";
 import { formatCompactUsd } from "@/lib/vela/format";
-import { coinFromWatchItem, defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
+import { coinFromWatchItem, defaultSort, isBigWatchItem, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, PINNED_NETWORKS, marketFeedMatches, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { useVela } from "@/lib/vela/store";
 import { useLivePrices } from "@/lib/vela/use-live";
@@ -150,7 +150,7 @@ export function MarketBoard({
   const networks = feed?.networks?.length ? feed.networks : PINNED_NETWORKS;
   const current = networks.find((item) => item.id === network) ?? PINNED_NETWORKS[0]!;
   const watched = useMemo(
-    () => watchlist.filter((item) => network === ALL_NETWORK || (item.network && item.network !== "sol" ? item.network : "sol") === network),
+    () => watchlist.filter((item) => isBigWatchItem(item) && (network === ALL_NETWORK || (item.network && item.network !== "sol" ? item.network : "sol") === network)),
     [watchlist, network],
   );
   const watchedSolMints = useMemo(() => watched.filter((item) => !item.network || item.network === "sol").map((item) => item.mint), [watched]);
