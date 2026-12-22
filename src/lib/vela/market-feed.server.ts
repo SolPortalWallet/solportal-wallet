@@ -235,26 +235,34 @@ async function build(network: string, tab: MarketTab): Promise<MarketCoinFeed> {
     if (!result.coins.length && !index && parts.length === 1 && parts[0] !== "sol") unavailable = true;
   }
   if (network !== "sol" && network !== ALL_NETWORK && !index) unavailable = true;
-  // Big-four native rows carry price only from the Instaswap catalog; enrich
-  // MC/Vol/change from honest budgeted sources (dash when unknown). Web feed
-  // only — Telegram prices its own GRAM row and stays untouched. Solana rows
-  // are never enriched. Same feed, so mainnet and Practice agree.
+  // Big-four native rows carry price only from the hour-cached Instaswap
+  // catalog; enrich with a proven fresh CoinGecko price/MC (same budgeted
+  // call, catalog fallback) plus GeckoTerminal Vol/change (dash when
+  // unknown, CoinGecko change only as fallback). Web feed only — Telegram
+  // prices its own GRAM row and stays untouched. Solana rows are never
+  // enriched. Same feed, so mainnet and Practice agree.
   let rows = dedupe(coins).slice(0, 80);
   const bigNatives = rows.filter((c) => c.native && c.xchainTarget && BIG_NATIVE_STAT_SOURCES[c.xchainTarget]);
   if (bigNatives.length) {
     try {
       const priceByTarget: Record<string, number | null> = {};
       for (const coin of bigNatives) priceByTarget[coin.xchainTarget!] = coin.priceUsd;
-      const { stats, caps } = await loadBigNativeStats(bigNatives.map((c) => c.xchainTarget!), priceByTarget);
-      const enriched = enrichBigNativeCoins(rows, stats, caps);
-      // Attribute each source only for the fields it actually filled.
+      const { stats, quotes } = await loadBigNativeStats(bigNatives.map((c) => c.xchainTarget!), priceByTarget);
+      const enriched = enrichBigNativeCoins(rows, stats, quotes);
+      // Attribute each source only for the fields it actually filled: a
+      // 24h change GeckoTerminal dashed and CoinGecko filled is CoinGecko's.
       enriched.forEach((c, i) => {
         const before = rows[i]!;
         if (c === before) return;
-        if (c.marketCapUsd !== before.marketCapUsd) sources.add("coingecko");
+        const gtChange24h = c.xchainTarget ? stats[c.xchainTarget]?.change24hPct ?? null : null;
+        if (
+          c.priceUsd !== before.priceUsd || c.marketCapUsd !== before.marketCapUsd ||
+          (c.change24hPct !== before.change24hPct && gtChange24h === null)
+        ) sources.add("coingecko");
         if (
           c.volume1hUsd !== before.volume1hUsd || c.volume24hUsd !== before.volume24hUsd ||
-          c.change1hPct !== before.change1hPct || c.change24hPct !== before.change24hPct
+          c.change1hPct !== before.change1hPct ||
+          (c.change24hPct !== before.change24hPct && gtChange24h !== null)
         ) sources.add("geckoterminal");
       });
       rows = enriched;

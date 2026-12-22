@@ -2,20 +2,22 @@
 /**
  * Server loader for big-four native Market stats (see market-native-stats.ts).
  * Volume/change: keyless GeckoTerminal, spent through the shared upstream
- * budget like every other GeckoTerminal call. Market cap: one CoinGecko
- * simple/price call for all four ids through the existing coingeckoConfig +
- * shared CoinGecko budget, cached 10 minutes. NOTE: CoinGecko Analyst
- * credits end 2026-12-31; if keyless simple/price then fails, MC dashes
- * again until the saved CoinGecko backup lands — volume/change survive.
- * Failures serve bounded stale (stats 30m, caps 60m total age), then dash.
- * No new key, env or paid API.
+ * budget like every other GeckoTerminal call. Price/MC/change-fallback: one
+ * CoinGecko simple/price call for all four ids through the existing
+ * coingeckoConfig + shared CoinGecko budget, cached 10 minutes — the same
+ * call that already supplied MC, with extra fields requested, so price
+ * freshness adds zero upstream spends. NOTE: CoinGecko Analyst credits end
+ * 2026-12-31; if keyless simple/price then fails, price falls back to the
+ * catalog and MC dashes until the saved CoinGecko backup lands —
+ * volume/change survive. Failures serve bounded stale (stats 30m, quote
+ * 60m total age at serve time), then catalog/dash. No new key, env or
+ * paid API.
  *
- * Budget safety (review M1): caps are decoration on a priced row, so they
- * must never starve Token Check/Radar on the shared CoinGecko budget. A
- * failed caps refresh backs off 20 minutes (not 60s), the caps call is not
- * retried (one budget spend = one upstream call), and a cg:marketmc day
- * sub-ceiling bounds total caps spends across instances even if every
- * per-instance cache is cold.
+ * Budget safety (review M1): this lane must never starve Token Check/Radar
+ * on the shared CoinGecko budget. A failed refresh backs off 20 minutes
+ * (not 60s), the call is not retried (one budget spend = one upstream
+ * call), and a cg:marketmc day sub-ceiling bounds total spends across
+ * instances even if every per-instance cache is cold.
  */
 import { getRateStore, type RateConsume } from "@/lib/rate-store";
 import { withTransientRetry } from "@/lib/retry-429.server";
@@ -24,18 +26,19 @@ import { coingeckoConfig, type CoinGeckoConfig } from "@/lib/vela/token-check.se
 import {
   BIG_NATIVE_STAT_SOURCES,
   NO_BIG_NATIVE_STATS,
-  parseCoinGeckoMarketCaps,
+  parseCoinGeckoNativeQuotes,
   parseGeckoTokenStats,
   type BigNativeStats,
+  type CoinGeckoNativeQuote,
 } from "@/lib/vela/market-native-stats";
 
 const STATS_TTL_MS = 5 * 60_000;
 const STATS_STALE_MS = 30 * 60_000;
-const CAPS_TTL_MS = 10 * 60_000;
-const CAPS_STALE_MS = 60 * 60_000;
+const CG_TTL_MS = 10 * 60_000;
+const CG_STALE_MS = 60 * 60_000;
 const FAIL_RETRY_MS = 60_000;
-/** Caps failure backoff: at most ~3 shared-budget spends/hour while CoinGecko is down. */
-const CAPS_FAIL_RETRY_MS = 20 * 60_000;
+/** CoinGecko failure backoff: at most ~3 shared-budget spends/hour while CoinGecko is down. */
+const CG_FAIL_RETRY_MS = 20 * 60_000;
 /** Enrichment deadline: decoration never blocks the priced feed past this. */
 const DEFAULT_DEADLINE_MS = 4_000;
 
@@ -53,10 +56,11 @@ export type BigNativeStatsDeps = {
 };
 
 /**
- * Every budget counter one caps call spends: a minute burst guard, a day
- * sub-ceiling for this decoration lane alone (success cadence is ~144/day at
- * the 10m TTL, failure cadence ~72/day at the 20m backoff; 180 bounds both
- * across instances), then the shared CoinGecko hour/day ceilings.
+ * Every budget counter one CoinGecko call spends: a minute burst guard, a
+ * day sub-ceiling for this lane alone (success cadence is ~144/day at the
+ * 10m TTL, failure cadence ~72/day at the 20m backoff; 180 bounds both
+ * across instances), then the shared CoinGecko hour/day ceilings. Keys and
+ * limits are exactly the #442 ones — price/change ride the same call.
  */
 export function marketMcBudgetOps(plan: string): RateConsume[] {
   return [
@@ -70,14 +74,14 @@ type Stamp<T> = { at: number; value: T; failAt: number };
 
 const statsCache = new Map<string, Stamp<BigNativeStats>>();
 const statsInflight = new Map<string, Promise<BigNativeStats>>();
-let capsCache: Stamp<unknown> | null = null;
-let capsInflight: Promise<unknown> | null = null;
+let cgCache: Stamp<unknown> | null = null;
+let cgInflight: Promise<unknown> | null = null;
 
 export function clearBigNativeStatsCache(): void {
   statsCache.clear();
   statsInflight.clear();
-  capsCache = null;
-  capsInflight = null;
+  cgCache = null;
+  cgInflight = null;
 }
 
 async function defaultFetchJson(url: string, headers: Record<string, string>, attempts = 3): Promise<unknown> {
@@ -114,7 +118,7 @@ function safeConfig(deps: BigNativeStatsDeps): CoinGeckoConfig | null {
   try {
     return coingeckoConfig();
   } catch {
-    return null; // bad base-url env: MC dashes, key never sent anywhere odd
+    return null; // bad base-url env: catalog price + MC dash, key never sent anywhere odd
   }
 }
 
@@ -145,19 +149,19 @@ async function loadStats(target: string, deps: BigNativeStatsDeps, now: number):
   return job;
 }
 
-/** Bounded-stale caps payload, or null (dash). Freshness is re-judged at parse time. */
-function staleCapsPayload(now: number): unknown {
-  return capsCache && capsCache.value && now - capsCache.at < CAPS_STALE_MS ? capsCache.value : null;
+/** Bounded-stale CoinGecko payload, or null (catalog/dash). Freshness is re-judged at parse time. */
+function staleCgPayload(now: number): unknown {
+  return cgCache && cgCache.value && now - cgCache.at < CG_STALE_MS ? cgCache.value : null;
 }
 
 /** Raw CoinGecko payload (parsed per call against live row prices), or null. */
-async function loadCapsPayload(deps: BigNativeStatsDeps, now: number): Promise<unknown> {
-  if (capsCache && now - capsCache.at < CAPS_TTL_MS) return capsCache.value;
-  if (capsCache && now - capsCache.failAt < CAPS_FAIL_RETRY_MS) return staleCapsPayload(now);
-  if (capsInflight) {
+async function loadCgPayload(deps: BigNativeStatsDeps, now: number): Promise<unknown> {
+  if (cgCache && now - cgCache.at < CG_TTL_MS) return cgCache.value;
+  if (cgCache && now - cgCache.failAt < CG_FAIL_RETRY_MS) return staleCgPayload(now);
+  if (cgInflight) {
     // Joiner gets the same bounded stale as the owner when the refresh fails.
-    const payload = await capsInflight;
-    return payload ?? staleCapsPayload(now);
+    const payload = await cgInflight;
+    return payload ?? staleCgPayload(now);
   }
   const job = (async (): Promise<unknown> => {
     const cfg = safeConfig(deps);
@@ -171,51 +175,51 @@ async function loadCapsPayload(deps: BigNativeStatsDeps, now: number): Promise<u
       });
     if (!(await spend())) throw new Error("budget");
     const ids = [...new Set(Object.values(BIG_NATIVE_STAT_SOURCES).map((s) => s.coinGeckoId))].join(",");
-    const url = `${cfg.baseUrl}/simple/price?ids=${ids}&vs_currencies=usd&include_market_cap=true&include_last_updated_at=true`;
-    // No retries for caps: one budget spend must equal one upstream call, and
-    // a transient failure just dashes MC until the 20m backoff expires.
+    const url = `${cfg.baseUrl}/simple/price?ids=${ids}&vs_currencies=usd&include_market_cap=true&include_24h_change=true&include_last_updated_at=true`;
+    // No retries: one budget spend must equal one upstream call, and a
+    // transient failure just serves catalog/dash until the 20m backoff ends.
     const fetchJson = deps.fetchJson ?? ((u: string, h: Record<string, string>) => defaultFetchJson(u, h, 1));
     const payload = await fetchJson(url, cfg.headers);
     if (!payload || typeof payload !== "object") throw new Error("empty");
-    capsCache = { at: now, value: payload, failAt: 0 };
+    cgCache = { at: now, value: payload, failAt: 0 };
     return payload;
   })()
     .catch(() => {
-      if (capsCache) capsCache = { ...capsCache, failAt: now };
-      else capsCache = { at: 0, value: null, failAt: now };
+      if (cgCache) cgCache = { ...cgCache, failAt: now };
+      else cgCache = { at: 0, value: null, failAt: now };
       return null;
     })
     .finally(() => {
-      capsInflight = null;
+      cgInflight = null;
     });
-  capsInflight = job;
+  cgInflight = job;
   const payload = await job;
-  return payload ?? staleCapsPayload(now);
+  return payload ?? staleCgPayload(now);
 }
 
 /**
- * Stats + caps for the big native targets actually on screen. Never throws
- * and never blocks past the deadline: every failure path is a dash for that
- * field, not a broken or hung Market feed.
+ * Stats + proven CoinGecko quotes for the big native targets actually on
+ * screen. Never throws and never blocks past the deadline: every failure
+ * path is catalog price / dash for that field, not a broken or hung feed.
  */
 export async function loadBigNativeStats(
   targets: string[],
   priceByTarget: Record<string, number | null | undefined>,
   deps: BigNativeStatsDeps = {},
-): Promise<{ stats: Record<string, BigNativeStats>; caps: Record<string, number | null> }> {
+): Promise<{ stats: Record<string, BigNativeStats>; quotes: Record<string, CoinGeckoNativeQuote | null> }> {
   const now = (deps.now ?? Date.now)();
   const deadlineMs = deps.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const wanted = [...new Set(targets.filter((t) => BIG_NATIVE_STAT_SOURCES[t]))];
-  const [statRows, capsPayload] = await Promise.all([
+  const [statRows, cgPayload] = await Promise.all([
     Promise.all(
       wanted.map(async (t) => [t, await bounded(loadStats(t, deps, now), NO_BIG_NATIVE_STATS, deadlineMs)] as const),
     ),
-    wanted.length ? bounded(loadCapsPayload(deps, now), null, deadlineMs) : Promise.resolve(null),
+    wanted.length ? bounded(loadCgPayload(deps, now), null, deadlineMs) : Promise.resolve(null),
   ]);
   return {
     stats: Object.fromEntries(statRows),
     // Freshness is judged at serve time, so fetch lag + stale-serve together
-    // can never display a cap older than the parser's 60m age bound.
-    caps: parseCoinGeckoMarketCaps(capsPayload, priceByTarget, now),
+    // can never display a price/MC/change older than the parser's 60m bound.
+    quotes: parseCoinGeckoNativeQuotes(cgPayload, priceByTarget, now),
   };
 }

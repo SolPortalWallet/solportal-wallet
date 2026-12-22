@@ -1,8 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Real MC / volume / change for the big-four native Market rows (ETH, BNB,
- * BTC, GRAM), whose Instaswap catalog rows carry price only (Joe, 2026-12-22:
- * "MC — · Vol —" on mainnet and Practice, same feed).
+ * Real price / MC / volume / change for the big-four native Market rows
+ * (ETH, BNB, BTC, GRAM). Their Instaswap catalog rows carry price only, and
+ * the catalog is cached an hour, so that price lags the market (Joe,
+ * 2026-12-22: ETH $1,463.55 / BTC $45,067 with fresh MC beside them, change
+ * dashed on ETH/BNB — mainnet and Practice, same feed).
  *
  * Two honest sources, never mixed up:
  * - Volume + change: GeckoTerminal token stats for the pinned wrapped
@@ -10,12 +12,16 @@
  *   DEX-volume definition every other Market row shows. Change only from a
  *   top pool where the pinned contract is the proven base side; a quote-side
  *   pool's price_change_percentage is the other coin's move.
- * - Market cap: true global market cap from CoinGecko simple/price only.
- *   The wrapped token's own fdv/market_cap (WETH ~$3B) must never pose as
- *   ETH's MC (~$180B), so GeckoTerminal cap fields are never read here, and
- *   a CoinGecko cap must pass an implied-supply guard (cap / price inside
- *   the coin's real supply range) plus price cross-check and freshness.
- * Anything malformed, stale or unproven is null — the row keeps its dash.
+ * - Price + market cap (+ 24h change fallback): CoinGecko simple/price, the
+ *   same budgeted call that already supplied MC. A proven fresh quote's
+ *   price replaces the catalog-lagged price; its 24h change fills only when
+ *   GeckoTerminal change dashes. The wrapped token's own fdv/market_cap
+ *   (WETH ~$3B) must never pose as ETH's MC (~$180B), so GeckoTerminal cap
+ *   fields are never read here, and a CoinGecko quote must pass an
+ *   implied-supply guard (cap / its own price inside the coin's real supply
+ *   range) plus a cross-check against the catalog price and freshness.
+ * Anything malformed, stale or unproven is null — price falls back to the
+ * catalog, other fields keep their dash. Never a faked number.
  *
  * Mixed definitions, disclosed: MC is the coin's true global market cap,
  * while Vol is the pinned wrapped contract's DEX volume (the same volume
@@ -95,9 +101,12 @@ const MAX_VOLUME_USD = 1e13;
 const MAX_CHANGE_PCT = 1_000;
 const MIN_MARKET_CAP_USD = 1e8;
 const MAX_MARKET_CAP_USD = 5e13;
-/** CoinGecko's own timestamp may lag the fetch a little, never an hour. */
-const MAX_CAP_AGE_MS = 60 * 60_000;
-const MAX_CAP_FUTURE_MS = 5 * 60_000;
+/** CoinGecko's own timestamp may lag the fetch a little, never an hour.
+ * Judged at serve time for price, MC and change alike (the #442 bound), so
+ * fetch lag + stale serving together can never display an older quote. The
+ * payload cache TTL is 10m, so a healthy quote is normally far fresher. */
+const MAX_QUOTE_AGE_MS = 60 * 60_000;
+const MAX_QUOTE_FUTURE_MS = 5 * 60_000;
 
 /** A plain decimal string or finite number; hex/exponent/comma junk is unknown. */
 function decimal(value: unknown): number | null {
@@ -172,21 +181,33 @@ export function parseGeckoTokenStats(payload: unknown, address: string): BigNati
   return { volume1hUsd, volume24hUsd, change1hPct, change24hPct };
 }
 
+/** A CoinGecko quote that passed every guard: fresh price + true global MC,
+ * plus its 24h change when that field alone is well-formed (else null). */
+export type CoinGeckoNativeQuote = {
+  priceUsd: number;
+  marketCapUsd: number;
+  change24hPct: number | null;
+};
+
 /**
- * CoinGecko `simple/price?include_market_cap=true&include_last_updated_at=true`
- * -> target id -> true global market cap, or null (dash). A cap is accepted
- * only when CoinGecko's price agrees with the row's own price, its timestamp
- * is fresh, and cap/price implies a supply inside the coin's real range —
- * so a wrapped cap (WETH ~$3B at ETH's price implies ~2M ETH) can never
- * display as the native coin's MC, whoever sent it.
+ * CoinGecko `simple/price?include_market_cap=true&include_24h_change=true&
+ * include_last_updated_at=true` -> target id -> proven quote, or null.
+ * A quote is accepted only when CoinGecko's price agrees with the row's
+ * catalog price (same coin, catalog lag and all), its timestamp is fresh at
+ * serve time, and cap / its own price implies a supply inside the coin's
+ * real range — so a wrapped cap (WETH ~$3B at ETH's price implies ~2M ETH)
+ * can never display as the native coin, whoever sent it. No catalog price
+ * means no cross-check, so no quote: the row keeps its dash, never a price
+ * proven against nothing. A malformed/absurd 24h change nulls only itself;
+ * the proven price and MC still stand.
  */
-export function parseCoinGeckoMarketCaps(
+export function parseCoinGeckoNativeQuotes(
   payload: unknown,
   priceByTarget: Record<string, number | null | undefined>,
   now: number,
-): Record<string, number | null> {
+): Record<string, CoinGeckoNativeQuote | null> {
   const root = asRecord(payload);
-  const out: Record<string, number | null> = {};
+  const out: Record<string, CoinGeckoNativeQuote | null> = {};
   for (const [target, source] of Object.entries(BIG_NATIVE_STAT_SOURCES)) {
     out[target] = null;
     const row = asRecord(root?.[source.coinGeckoId]);
@@ -198,38 +219,44 @@ export function parseCoinGeckoMarketCaps(
     if (cgPrice === null || cgPrice <= 0 || cap === null || updatedAt === null) continue;
     if (cap < MIN_MARKET_CAP_USD || cap > MAX_MARKET_CAP_USD) continue;
     const ageMs = now - updatedAt * 1000;
-    if (ageMs > MAX_CAP_AGE_MS || ageMs < -MAX_CAP_FUTURE_MS) continue;
+    if (ageMs > MAX_QUOTE_AGE_MS || ageMs < -MAX_QUOTE_FUTURE_MS) continue;
     const ratio = cgPrice / price;
     if (ratio < 0.8 || ratio > 1.25) continue; // not the same coin the row prices
-    const impliedSupply = cap / price;
+    const impliedSupply = cap / cgPrice;
     if (impliedSupply < source.supplyMin || impliedSupply > source.supplyMax) continue;
-    out[target] = cap;
+    out[target] = { priceUsd: cgPrice, marketCapUsd: cap, change24hPct: change(row.usd_24h_change) };
   }
   return out;
 }
 
 /**
- * Fill only the missing stats on big native rows. Solana rows, pool rows and
- * any field a source already priced are returned untouched (same object).
+ * Enrich big native rows: a proven fresh CoinGecko quote's price replaces
+ * the catalog-lagged price and fills MC; volume/change fill from
+ * GeckoTerminal, with the quote's 24h change only as fallback when
+ * GeckoTerminal change dashes. No proven quote = catalog price untouched.
+ * Solana rows, pool rows and non-big rows are returned untouched (same
+ * object), as is a big native row nothing enriched.
  */
 export function enrichBigNativeCoins(
   coins: MarketCoin[],
   statsByTarget: Record<string, BigNativeStats | undefined>,
-  capByTarget: Record<string, number | null | undefined>,
+  quoteByTarget: Record<string, CoinGeckoNativeQuote | null | undefined>,
 ): MarketCoin[] {
   return coins.map((coin) => {
     if (!coin.native || !coin.xchainTarget || !BIG_NATIVE_STAT_SOURCES[coin.xchainTarget]) return coin;
     const stats = statsByTarget[coin.xchainTarget];
-    const cap = capByTarget[coin.xchainTarget] ?? null;
+    const quote = quoteByTarget[coin.xchainTarget] ?? null;
     const next: MarketCoin = {
       ...coin,
+      priceUsd: quote?.priceUsd ?? coin.priceUsd,
       change1hPct: coin.change1hPct ?? stats?.change1hPct ?? null,
-      change24hPct: coin.change24hPct ?? stats?.change24hPct ?? null,
+      change24hPct: coin.change24hPct ?? stats?.change24hPct ?? quote?.change24hPct ?? null,
       volume1hUsd: coin.volume1hUsd ?? stats?.volume1hUsd ?? null,
       volume24hUsd: coin.volume24hUsd ?? stats?.volume24hUsd ?? null,
-      marketCapUsd: coin.marketCapUsd ?? cap,
+      marketCapUsd: coin.marketCapUsd ?? quote?.marketCapUsd ?? null,
     };
     const changed =
+      next.priceUsd !== coin.priceUsd ||
       next.change1hPct !== coin.change1hPct || next.change24hPct !== coin.change24hPct ||
       next.volume1hUsd !== coin.volume1hUsd || next.volume24hUsd !== coin.volume24hUsd ||
       next.marketCapUsd !== coin.marketCapUsd;
