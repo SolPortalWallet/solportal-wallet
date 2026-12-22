@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Solana Survival Radar (/survival-radar): sampled launch survival analytics from
- * CoinGecko's on-chain Megafilter. Long Tail Analytics, Data & Media, built Dec 11 2026.
+ * CoinGecko's on-chain Megafilter.
  * Separate from Token Check: this page never grades one token and has no buy or swap action.
  * Original CSS/SVG only, dark engraved gold, reduced motion respected.
  */
@@ -539,10 +539,10 @@ export function SurvivalRadarView() {
 
             <section
               className={`${PANEL} mt-8 p-5 sm:p-6`}
-              aria-label="Today's Long Tail daily report"
+              aria-label="Today's Survival Radar daily report"
             >
               <ArtBanner src="/token-check-art/check-liquidity.svg" />
-              <h2 className="text-2xl font-extrabold tracking-tight">Today's Long Tail</h2>
+              <h2 className="text-2xl font-extrabold tracking-tight">Today's Survival Radar</h2>
               <pre className="mt-3 font-sans text-sm whitespace-pre-wrap text-muted">{report}</pre>
               <div className="mt-4 grid grid-cols-3 gap-2">
                 <button

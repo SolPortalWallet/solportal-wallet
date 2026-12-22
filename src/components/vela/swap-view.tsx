@@ -117,7 +117,7 @@ export function SwapView() {
   const [mintCheck, setMintCheck] = useState<{ key: string; error: string | null } | null>(null);
   const [mintCheckTick, setMintCheckTick] = useState(0);
   const mainnetAddress = onMainnet ? net.mainnetAddress : null;
-  // Token Check (Long Tail hackathon): CoinGecko on-chain safety check of the token being received.
+  // Token Check: CoinGecko on-chain safety check of the token being received.
   const tokenCheck = useTokenCheck(outTok.mint);
   const [checkOpen, setCheckOpen] = useState(false);
   // Coin sheet (2026-12-16): bound to the exact receive mint it opened for, or closed.

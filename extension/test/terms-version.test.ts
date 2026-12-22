@@ -43,12 +43,15 @@ test("Terms disclose cross-chain affiliate/partner fees and devnet bearer claim 
   assert.match(t, /approval cap, which counts the network and priority fee/);
 });
 
-test("README judge door is at top and local key limits are honest", () => {
+test("README Eternal demo door is at top and local key limits are honest", () => {
   const r = read("README.md");
-  assert.ok(r.indexOf("Judge quick start") < r.indexOf("## What's live"));
+  assert.ok(r.indexOf("Colosseum Eternal: try the demo wallet") < r.indexOf("## What's live"));
+  assert.match(r, /https:\/\/app\.solportalwallet\.com\/\?demo=1&v=2/);
+  assert.doesNotMatch(r, /Judge quick start|Long Tail|Superteam|Consumer Apps track|Analytics, Data & Media/);
+  assert.match(r, /open beta and is not independently audited, so mainnet beta caps stay/);
   assert.match(r, /https:\/\/app\.solportalwallet\.com\/token-check/);
   assert.match(r, /https:\/\/app\.solportalwallet\.com\/survival-radar/);
-  assert.match(r, /live versions need no wallet, key, or funds/);
+  assert.match(r, /demo and live tools need no wallet, key, or funds/);
   assert.match(r, /Analyst-or-above CoinGecko key or shows a clean unavailable/);
   assert.doesNotMatch(r, /\(0\.85% platform fee\)|mainnet, 0\.85% of each swap/);
 });

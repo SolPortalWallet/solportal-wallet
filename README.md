@@ -4,12 +4,15 @@ A Solana wallet with cleanup built in. The **Incinerator** finds dust, dead toke
 
 Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA, add it to your home screen). The marketing site is https://solportalwallet.com. The Vercel alias https://solportal-wallet.vercel.app still works.
 
-## Judge quick start (no wallet, no key)
+## Colosseum Eternal: try the demo wallet
 
+For **Colosseum Eternal**, start with the demo wallet — no sign-up, no real money, and no recovery phrase:
+
+- **Demo wallet:** https://app.solportalwallet.com/?demo=1&v=2
 - **Token Check:** https://app.solportalwallet.com/token-check
 - **Survival Radar:** https://app.solportalwallet.com/survival-radar
 
-The live versions need no wallet, key, or funds. Running locally is optional: Token Check works with a free CoinGecko Demo key, while local Survival Radar needs an Analyst-or-above CoinGecko key or shows a clean unavailable state. Setup is below.
+The demo and live tools need no wallet, key, or funds. SolPortal is in open beta and is not independently audited, so mainnet beta caps stay in place. Running locally is optional: Token Check works with a free CoinGecko Demo key, while local Survival Radar needs an Analyst-or-above CoinGecko key or shows a clean unavailable state. Setup is below.
 
 ## What's live
 
@@ -24,9 +27,9 @@ On a device with a Mainnet wallet, the Playground is tucked behind Practice mode
 
 **Template leftovers:** the project started from an app-builder template. Database helpers and multiplayer/OG helpers are unused by the wallet. The Better Auth sign-in scaffold and its unused auth migration were removed (internal review finding M7; not an independent audit).
 
-## Long Tail hackathon: Token Check (built from Dec 1 2026)
+## Token Check
 
-**"Check before you swap."** A new, separate feature for the CoinGecko x Superteam *Long Tail* hackathon (Consumer Apps track). Token Check was built on the `longtail-token-check` branch from Dec 1 2026, with the Trap Map update below added during the hackathon; the rest of SolPortal existed before.
+**"Check before you swap."** Token Check is SolPortal's plain-English token check, with the Trap Map update below.
 
 Newcomers on Solana usually find out a token was a trap *after* they buy it. Token Check reads CoinGecko's on-chain data for the token you're about to receive and answers in plain English: **Looks OK**, **Be careful** or **High risk**, with 3–6 short reasons ("Only $2,368 of liquidity — a $500 buy could move the price about 102%", "Pool is 1 hour old", "Top 10 holders own 78%", "Mint authority still on", "More sells than buys in the last 24h"). Every term is explained in the same sentence.
 
@@ -101,9 +104,9 @@ Captured on a local dev build against live CoinGecko data (Analyst key) on Dec 3
 | ![BONK looks OK](docs/longtail/03-token-check-bonk-looks-ok.png) | ![Token Check card in Swap](docs/longtail/04-swap-token-check-card.png) |
 | ![Extra confirm before a High risk swap](docs/longtail/05-swap-high-risk-confirm.png) | |
 
-## Long Tail hackathon: Solana Survival Radar (built Dec 11 2026)
+## Solana Survival Radar
 
-**"How many new pools are still active?"** A labeled sample of different launch days, not the same pools followed over time and never a census. A second, genuinely separate Long Tail project for the **Analytics, Data & Media** track, built Dec 11 2026. Token Check above is the Consumer Apps entry and answers "is this one token a trap?" Survival Radar never grades one token and has no buy or swap action: it is a sampled data story about launch survival. It is also not the older GeckoTerminal Market/memecoin feed renamed — no GeckoTerminal data feeds it, as core or fallback.
+**"How many new pools are still active?"** A labeled sample of different launch days, not the same pools followed over time and never a census. Token Check above answers "is this one token a trap?" Survival Radar never grades one token and has no buy or swap action: it is a sampled data story about launch survival. It is also not the older GeckoTerminal Market/memecoin feed renamed — no GeckoTerminal data feeds it, as core or fallback.
 
 **Live route:** `/survival-radar`, backed by `GET /api/survival-radar`. Code: `src/lib/vela/survival-radar.ts` (pure cohort maths), `src/lib/vela/survival-radar.server.ts` (CoinGecko client), `src/lib/vela/survival-radar-api.server.ts`, `src/components/vela/survival-radar-view.tsx`, `src/routes/survival-radar.tsx`, `src/routes/api/survival-radar.ts`, tests in `src/lib/vela/survival-radar.test.ts`.
 
@@ -119,7 +122,7 @@ CoinGecko on-chain data is the whole product. All calls are server-side to **Meg
 - The denominator is **pools CoinGecko Megafilter still returns** for the stated window, deduped by exact pool address. It is not every Solana launch: CoinGecko guarantees no total count, archive completeness, or retention of inactive pools, and one token can have several pools.
 - States use current data only, and are SolPortal's own labels, not CoinGecko fields. **Alive:** at least $10,000 liquidity and at least $1,000 of 24h volume. **Dead or dormant:** under $1,000 liquidity or under $10 of 24h volume. **Thin:** in between. **Unknown:** liquidity or volume missing. CoinGecko documents no initial liquidity, so no decline-from-launch is calculated.
 - Cohorts are different launch days compared side by side, not the same pools followed over time. Older cohorts can look healthier than reality if dead pools stop being returned; the deterministic insight text says so when the numbers point that way, and never hardcodes "most launches die".
-- Insight over numbers: an alive-share heartline, state shares including unknowns, median liquidity/volume, top-10 liquidity concentration, DEX breakdowns from documented DEX identifiers only (launchpads are never guessed from names or suffixes), a shareable "Today's Long Tail" daily report with copy/share/PNG card, and an explorable sample. Analytics, not financial advice. A single-pool liquidity above $1B is treated as unknown, because CoinGecko CLMM reserves can be implausibly inflated.
+- Insight over numbers: an alive-share heartline, state shares including unknowns, median liquidity/volume, top-10 liquidity concentration, DEX breakdowns from documented DEX identifiers only (launchpads are never guessed from names or suffixes), a shareable "Today's Survival Radar" daily report with copy/share/PNG card, and an explorable sample. Analytics, not financial advice. A single-pool liquidity above $1B is treated as unknown, because CoinGecko CLMM reserves can be implausibly inflated.
 
 ## SOL to GRAM (TON) with partner ref links
 
