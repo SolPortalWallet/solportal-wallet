@@ -22,7 +22,6 @@ import {
   giveawayPlaqueStyle,
   giveawayStampedButtonStyle,
 } from "@/components/vela/giveaway-emblem-style";
-import { GiveawayTurnstile } from "@/components/vela/giveaway-turnstile";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { formatGiveawaySol, parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
@@ -32,6 +31,24 @@ import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 
 type Status = { enabled: boolean; paused: boolean; siteKey: string | null };
 type Sealed = { id: string; entryUrl: string; prizeLamports: number };
+/** Pending seal persisted locally (id + signature only, never a secret) so
+ * a reload after the transfer landed can resume fund-confirm. */
+type PendingSeal = { id: string; entryUrl: string; prizeLamports: number; signature: string | null };
+const PENDING_KEY = "sp-giveaway-pending-v1";
+function loadPending(): PendingSeal | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingSeal;
+    return typeof parsed.id === "string" && typeof parsed.entryUrl === "string" ? parsed : null;
+  } catch { return null; }
+}
+function savePending(pending: PendingSeal | null) {
+  try {
+    if (pending) window.localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+    else window.localStorage.removeItem(PENDING_KEY);
+  } catch { /* storage-partitioned webview: server state still holds */ }
+}
 
 async function postJson(path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
   const response = await fetch(path, {
@@ -46,10 +63,9 @@ async function postJson(path: string, body: unknown): Promise<{ status: number; 
 export default function GiveawayMainnetSenderPage() {
   const { vault, keypair, ready } = useWalletNetwork();
   const [status, setStatus] = useState<Status | null>(null);
-  const [prizeText, setPrizeText] = useState("0.010");
+  const [prizeText, setPrizeText] = useState("0.001");
   const [reviewed, setReviewed] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
-  const [turnstileReset, setTurnstileReset] = useState(0);
+  const [pending, setPending] = useState<PendingSeal | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sealed, setSealed] = useState<Sealed | null>(null);
@@ -76,6 +92,30 @@ export default function GiveawayMainnetSenderPage() {
   }, []);
 
   useEffect(() => {
+    const stored = loadPending();
+    if (!stored) return;
+    setPending(stored);
+    if (!stored.signature) return;
+    let cancelled = false;
+    void (async () => {
+      for (let attempt = 0; attempt < 8 && !cancelled; attempt++) {
+        const fund = await postJson(`/api/giveaway/${encodeURIComponent(stored.id)}/fund`, { signature: stored.signature }).catch(() => null);
+        if (fund?.status === 200) {
+          savePending(null);
+          if (!cancelled) {
+            setPending(null);
+            setSealed({ id: stored.id, entryUrl: String(fund.body.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports });
+          }
+          return;
+        }
+        if (fund && fund.body.error !== "tx-not-confirmed") return;
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
     if (!sealed) return;
     let cancelled = false;
     const tick = async () => {
@@ -98,14 +138,13 @@ export default function GiveawayMainnetSenderPage() {
   }, [sealed]);
 
   const seal = useCallback(async () => {
-    if (!sender || prizeLamports === null || !token || busy) return;
+    if (!sender || prizeLamports === null || busy) return;
     setBusy(true);
     setError(null);
     try {
       const intent = await postJson("/api/giveaway/intent", {
         sender,
         prizeSol: prizeText.trim(),
-        turnstileToken: token,
       });
       if (intent.status !== 201) {
         throw new Error(
@@ -116,6 +155,14 @@ export default function GiveawayMainnetSenderPage() {
               : "The seal could not be created. Nothing was signed or sent.",
         );
       }
+      const pendingSeal: PendingSeal = {
+        id: String(intent.body.id),
+        entryUrl: String(intent.body.entryUrl ?? ""),
+        prizeLamports: Number(prizeLamports),
+        signature: null,
+      };
+      savePending(pendingSeal);
+      setPending(pendingSeal);
       const plan = {
         sender,
         envelope: String(intent.body.envelope),
@@ -145,6 +192,8 @@ export default function GiveawayMainnetSenderPage() {
       const signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) =>
         checkGiveawayFundingInstructions(TransactionMessage.decompile(v.message).instructions, plan),
       );
+      savePending({ ...pendingSeal, signature });
+      setPending({ ...pendingSeal, signature });
       // Server verifies the landed transaction before entries open.
       let entryUrl = String(intent.body.entryUrl ?? "");
       for (let attempt = 0; attempt < 8; attempt++) {
@@ -160,15 +209,15 @@ export default function GiveawayMainnetSenderPage() {
         }
         await new Promise((resolve) => setTimeout(resolve, 2_000));
       }
+      savePending(null);
+      setPending(null);
       setSealed({ id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) });
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally {
       setBusy(false);
-      setToken(null);
-      setTurnstileReset((n) => n + 1);
     }
-  }, [sender, prizeLamports, prizeText, token, busy]);
+  }, [sender, prizeLamports, prizeText, busy]);
 
   return (
     <div>
@@ -237,6 +286,13 @@ export default function GiveawayMainnetSenderPage() {
               <p style={{ color: MUTED, lineHeight: 1.5, margin: "0 0 18px", textAlign: "center" }}>
                 The prize sits in a sealed envelope until one secret spot 30–50 opens it. Entries 1–29 cannot win.
               </p>
+              {pending ? (
+                <p role="alert" style={{ color: "#ffcf87", textAlign: "center", lineHeight: 1.5 }}>
+                  {pending.signature
+                    ? "A seal transfer already landed. Finishing opening entries — do not seal again."
+                    : "A seal was started on this device. Do not seal again until it expires (15 minutes) or entries open."}
+                </p>
+              ) : null}
               {status.paused ? (
                 <p role="alert" style={{ color: "#ff9d8a", textAlign: "center", lineHeight: 1.5 }}>
                   New giveaways are paused right now. Nothing can be sealed.
@@ -264,7 +320,7 @@ export default function GiveawayMainnetSenderPage() {
                       }}
                       inputMode="decimal"
                       autoComplete="off"
-                      placeholder="0.010"
+                      placeholder="0.001"
                       style={{
                         width: "100%", minHeight: 60, borderRadius: 14,
                         border: "1px solid rgba(224,184,106,0.65)", background: "rgba(0,0,0,0.55)",
@@ -326,12 +382,11 @@ export default function GiveawayMainnetSenderPage() {
                     </button>
                   ) : (
                     <>
-                      <GiveawayTurnstile siteKey={status.siteKey} action="giveaway-seal" resetSignal={turnstileReset} onToken={setToken} />
                       <button
                         type="button"
-                        disabled={!token || busy || totals === null}
+                        disabled={busy || totals === null}
                         onClick={() => void seal()}
-                        style={giveawayStampedButtonStyle(!token || busy || totals === null)}
+                        style={giveawayStampedButtonStyle(busy || totals === null)}
                       >
                         {busy ? "Sealing…" : `Seal ${totals ? formatGiveawaySol(totals.transferLamports) : ""} SOL`}
                       </button>

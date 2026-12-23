@@ -110,7 +110,7 @@ function fakeRpc(over: Partial<FakeRpc> = {}): FakeRpc {
     getBalance: async () => 0,
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 999 }),
     sendRawTransaction: async () => "payout-sig",
-    signatureStatus: async () => ({ err: null, confirmationStatus: "confirmed" }),
+    signatureStatus: async () => ({ err: null, confirmationStatus: "finalized" }),
     getBlockHeight: async () => 500,
     ...over,
   };
@@ -244,7 +244,8 @@ describe("giveaway mainnet pure rules", () => {
       prizeLamports: 1_000_000, count: 5, winningEntry: 37, salt: "s".repeat(32), ipSalt: "i".repeat(32),
       commitment: "c".repeat(64), rulesHash: "r".repeat(64), createdAt: NOW, intentExpiresAt: NOW + 1,
       entryExpiresAt: NOW + 100_000, claimDeadline: null, fundingSig: "sig", payoutSig: null,
-      payoutAddress: null, winnerCookieHash: null, claimTokenHash: null, claimRotations: 0,
+      payoutAddress: null,
+      payoutLamports: null, winnerCookieHash: null, claimTokenHash: null, claimRotations: 0,
       envelopeCipher: "{}", payoutLastValidBlockHeight: null,
     } satisfies GiveawayMainnetInternal;
     const snap = publicGiveawaySnapshot(internal, NOW);
@@ -275,7 +276,7 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     }
   });
 
-  it("intent validates prize range, $25 cap, price missing, sender, turnstile server-side", async () => {
+  it("intent validates prize range, $25 cap, price missing, sender server-side (no seal Turnstile)", async () => {
     const bad = ["0.0009", "0.1001", "1e-3", " 0.01", "0.01 ", "-0.01", "abc", "0.0010000001", ""];
     for (const prizeSol of bad) {
       const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol, turnstileToken: "t" }), deps());
@@ -298,7 +299,7 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
       req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }),
       deps({ verifier: async () => false }),
     );
-    assert.equal(noTurnstile.status, 403);
+    assert.equal(noTurnstile.status, 201); // seal is signature-bound; no Turnstile in wallet CSP
   });
 
   it("concurrent cap 1: second intent refused while first live; aggregate counted", async () => {
@@ -477,5 +478,149 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     assert.deepEqual(await status.json(), { enabled: false, paused: false, siteKey: null });
     const intent = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
     assert.equal(intent.status, 503);
+  });
+});
+
+describe("giveaway mainnet fix round (reviewer High/Mediums)", () => {
+  async function winnerSetup(d: GiveawayMainnetDeps) {
+    const { id, envelope } = await sealOpen(d);
+    const store = d.store as MemoryGiveawayStore;
+    for (let i = 0; i < 29; i++) {
+      await store.enter({ id, now: NOW, cookieHash: `c${i}`, ipHash: `ip${i}`, idempotencyKey: `seed-key-${i}-0000`, claimTokenHash: null });
+    }
+    const cookie = "sp_giveaway=" + "w".repeat(43);
+    const win = await enter(d, id, cookie, "winner-key-00001");
+    assert.equal(win.body.winner, true);
+    return { id, envelope, cookie, claimToken: String(win.body.claimToken), store };
+  }
+
+  it("HIGH: stale payout resume cannot clear a newer live payout sig or double-pay", async () => {
+    const store = new MemoryGiveawayStore();
+    let sends = 0;
+    const d = deps({
+      store,
+      rpc: fakeRpc({
+        getBalance: async () => 1_008_000,
+        sendRawTransaction: async () => { sends++; return "sent"; },
+      }),
+    });
+    const { id, cookie, claimToken } = await winnerSetup(d);
+    // First claim locks + records sig S1, broadcast outcome unknown (paying).
+    (d.rpc as FakeRpc).sendRawTransaction = async () => { sends++; throw new Error("lost"); };
+    const first = await handleGiveawayEntry(
+      req(`/api/giveaway/${id}/entry`, { action: "claim", idempotencyKey: "claim-key-000001", turnstileToken: "t", claimToken, address: WINNER_ADDR }, cookie),
+      id, d,
+    );
+    assert.equal(first.status, 202);
+    const s1 = (await store.get(id))?.payoutSig;
+    assert.ok(s1);
+    // Concurrent resume: while stale handler reads S1 status (err), a newer
+    // live sig S2 gets recorded. Stale clear must not wipe S2.
+    const s2 = "7".repeat(88);
+    (d.rpc as FakeRpc).signatureStatus = async (sig: string) => {
+      if (sig === s1) {
+        const rec = await store.get(id);
+        if (rec && rec.payoutSig === s1) {
+          await store.transition(id, ["revealed"], "revealed", { payoutSig: s2, payoutLastValidBlockHeight: 9999 });
+        }
+        return { err: { InstructionError: [0, "Custom"] }, confirmationStatus: "confirmed" };
+      }
+      return { err: null, confirmationStatus: "confirmed" };
+    };
+    sends = 0;
+    const stale = await handleGiveawayEntry(
+      req(`/api/giveaway/${id}/entry`, { action: "claim", idempotencyKey: "claim-key-000002", turnstileToken: "t", claimToken, address: WINNER_ADDR }, cookie),
+      id, d,
+    );
+    const after = await store.get(id);
+    assert.equal(after?.payoutSig, s2, "stale resume wiped newer live sig");
+    assert.equal(sends, 0, "stale resume broadcast a second payout");
+    assert.notEqual(stale.status, 500);
+  });
+
+  it("MEDIUM reserve squat: expired unpaid intent settles on next intent, retry succeeds", async () => {
+    const store = new MemoryGiveawayStore();
+    const d = deps({ store, rpc: fakeRpc({ getBalance: async () => 0 }) });
+    const first = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001" }), d);
+    assert.equal(first.status, 201);
+    const later = { ...d, now: NOW + 16 * 60_000 };
+    const second = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001" }), later);
+    assert.equal(second.status, 201, JSON.stringify(await second.clone().json()));
+  });
+
+  it("MEDIUM reserve squat: create-throw after reserve releases the slot", async () => {
+    class FlakyStore extends MemoryGiveawayStore {
+      private failed = false;
+      async create(record: GiveawayMainnetInternal): Promise<boolean> {
+        if (!this.failed) { this.failed = true; throw new Error("redis down"); }
+        return super.create(record);
+      }
+    }
+    const d = deps({ store: new FlakyStore() });
+    const first = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001" }), d);
+    assert.equal(first.status, 503);
+    const second = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001" }), d);
+    assert.equal(second.status, 201, JSON.stringify(await second.clone().json()));
+  });
+
+  it("MEDIUM seal intent needs no Turnstile token (signature-bound, rate+reserve bounded)", async () => {
+    const d = deps({ verifier: async () => false });
+    const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001" }), d);
+    assert.equal(res.status, 201, JSON.stringify(await res.clone().json()));
+  });
+
+  it("MEDIUM winner token loss: reissue works in opened and revealed, claim then pays", async () => {
+    const store = new MemoryGiveawayStore();
+    const d = deps({ store, rpc: fakeRpc({ getBalance: async () => 1_008_000 }) });
+    const { id, cookie, claimToken } = await winnerSetup(d);
+    const reissue1 = await handleGiveawayEntry(
+      req(`/api/giveaway/${id}/entry`, { action: "reissue", idempotencyKey: "reissue-key-0001", turnstileToken: "t" }, cookie),
+      id, d,
+    );
+    assert.equal(reissue1.status, 200);
+    const token2 = String(((await reissue1.json()) as Record<string, unknown>).claimToken);
+    assert.ok(token2 && token2 !== claimToken);
+    // Lock into revealed with broadcast lost, then lose token2: reissue again.
+    (d.rpc as FakeRpc).sendRawTransaction = async () => { throw new Error("lost"); };
+    const claim1 = await handleGiveawayEntry(
+      req(`/api/giveaway/${id}/entry`, { action: "claim", idempotencyKey: "claim-key-000001", turnstileToken: "t", claimToken: token2, address: WINNER_ADDR }, cookie),
+      id, d,
+    );
+    assert.equal(claim1.status, 202);
+    assert.equal((await store.get(id))?.state, "revealed");
+    const reissue2 = await handleGiveawayEntry(
+      req(`/api/giveaway/${id}/entry`, { action: "reissue", idempotencyKey: "reissue-key-0002", turnstileToken: "t" }, cookie),
+      id, d,
+    );
+    assert.equal(reissue2.status, 200, JSON.stringify(await reissue2.clone().json()));
+  });
+
+  it("LOW funding-expired snapshot does not reveal spot or salt", async () => {
+    const store = new MemoryGiveawayStore();
+    const d = deps({ store, rpc: fakeRpc({ getBalance: async () => 0 }) });
+    const intentRes = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001" }), d);
+    const intent = (await intentRes.json()) as Record<string, unknown>;
+    const later = { ...d, now: NOW + 16 * 60_000 };
+    const counter = await handleGiveawayCounter(req(`/api/giveaway/${String(intent.id)}/counter`), String(intent.id), later);
+    const body = (await counter.json()) as { snapshot: { state: string; reveal: unknown } };
+    assert.equal(body.snapshot.state, "funding-expired");
+    assert.equal(body.snapshot.reveal, null);
+  });
+});
+
+describe("giveaway mainnet lows", () => {
+  it("preview env cannot arm even with custody env copied", () => {
+    assert.equal(giveawayMainnetConfig({ ...ENV, VERCEL_ENV: "preview" }, "app.solportalwallet.com"), null);
+    assert.ok(giveawayMainnetConfig(ENV, "app.solportalwallet.com"));
+  });
+  it("funding verify requires meta.err present-null and bounded priority", () => {
+    const base = parsedTx({ from: SENDER, to: WINNER_ADDR, lamports: 1_008_000 }) as Record<string, any>;
+    assert.equal(verifyGiveawayFundingTx(base, { sender: SENDER, envelope: WINNER_ADDR, lamports: 1_008_000 }), true);
+    const noErr = structuredClone(base); delete noErr.meta.err;
+    assert.equal(verifyGiveawayFundingTx(noErr, { sender: SENDER, envelope: WINNER_ADDR, lamports: 1_008_000 }), false);
+    const greedy = structuredClone(base);
+    greedy.transaction.message.instructions[0].parsed.info.units = 60_000;
+    greedy.transaction.message.instructions[1].parsed.info.microLamports = 2_000_000;
+    assert.equal(verifyGiveawayFundingTx(greedy, { sender: SENDER, envelope: WINNER_ADDR, lamports: 1_008_000 }), false);
   });
 });

@@ -22,6 +22,7 @@ import {
   decideGiveawaySeal,
 } from "@/lib/vela/giveaway-custody";
 import {
+  GIVEAWAY_DROPS_KEY,
   giveawayCustodyEnabled,
   isGiveawayDropId,
   releaseGiveawayCustody,
@@ -97,7 +98,9 @@ export function giveawayMainnetConfig(
   const vercel = trim(env, "VERCEL_ENV");
   if (vercel === "production") {
     if (hostname !== APP_HOST && hostname !== GIVEAWAY_HOST) return null;
-  } else if (vercel && vercel !== "preview") {
+  } else if (vercel) {
+    // Enablement env is Production-only: a preview deployment with copied
+    // custody env must never arm real prizes.
     return null;
   } else if (!vercel && trim(env, "NODE_ENV") === "production") {
     return null;
@@ -126,7 +129,7 @@ function defaultRpc(): GiveawayRpc {
     getTransaction: async (signature) => {
       const rpc = (await heliusRpc("getTransaction", [
         signature,
-        { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+        { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "finalized" },
       ])) as { result?: unknown } | null;
       return rpc?.result ?? null;
     },
@@ -181,7 +184,7 @@ async function defaultPriceCents(): Promise<bigint | null> {
   }
 }
 
-export type GiveawayTurnstileAction = "giveaway-seal" | "giveaway-entry" | "giveaway-claim";
+export type GiveawayTurnstileAction = "giveaway-entry" | "giveaway-claim";
 export type GiveawayVerifier = (args: {
   token: string;
   ip: string;
@@ -242,6 +245,8 @@ export type GiveawayClaimLockResult = {
 export interface GiveawayStore {
   reserve(id: string, prizeLamports: number): Promise<string>;
   release(id: string): Promise<void>;
+  /** Drop ids currently holding a custody reserve (squat sweep). */
+  reservedIds(): Promise<string[]>;
   create(record: GiveawayMainnetInternal): Promise<boolean>;
   get(id: string): Promise<GiveawayMainnetInternal | null>;
   replay(id: string, key: string, cookieHash: string): Promise<GiveawayEnterResult | null>;
@@ -269,7 +274,9 @@ export interface GiveawayStore {
   }): Promise<GiveawayClaimLockResult>;
   rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string): Promise<boolean>;
   /** Atomic: record payout signature only while none is recorded. */
-  recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number): Promise<boolean>;
+  recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number, payoutLamports: number): Promise<boolean>;
+  /** Atomic compare-and-clear: clears only if payoutSig still equals expected. */
+  clearPayoutSig(id: string, expectedSig: string): Promise<boolean>;
   audit(id: string, event: string): Promise<void>;
 }
 
@@ -303,6 +310,9 @@ export class MemoryGiveawayStore implements GiveawayStore {
   }
   async release(id: string): Promise<void> {
     this.reserved.delete(id);
+  }
+  async reservedIds(): Promise<string[]> {
+    return [...this.reserved.keys()];
   }
   async create(record: GiveawayMainnetInternal): Promise<boolean> {
     if (this.records.has(record.id)) return false;
@@ -424,19 +434,28 @@ export class MemoryGiveawayStore implements GiveawayStore {
   }
   async rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string): Promise<boolean> {
     const record = this.records.get(id);
-    if (!record || record.state !== "opened") return false;
-    if (record.claimDeadline !== null && now >= record.claimDeadline) return false;
+    if (!record || (record.state !== "opened" && record.state !== "revealed")) return false;
+    if (record.state === "opened" && record.claimDeadline !== null && now >= record.claimDeadline) return false;
     if (!sameHash(record.winnerCookieHash, cookieHash)) return false;
     if (record.claimRotations >= MAX_CLAIM_ROTATIONS) return false;
     record.claimTokenHash = newHash;
     record.claimRotations++;
     return true;
   }
-  async recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number): Promise<boolean> {
+  async recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number, payoutLamports: number): Promise<boolean> {
     const record = this.records.get(id);
     if (!record || record.state !== "revealed" || record.payoutSig) return false;
     record.payoutSig = signature;
     record.payoutLastValidBlockHeight = lastValidBlockHeight;
+    record.payoutLamports = payoutLamports;
+    return true;
+  }
+  async clearPayoutSig(id: string, expectedSig: string): Promise<boolean> {
+    const record = this.records.get(id);
+    if (!record || record.state !== "revealed" || record.payoutSig !== expectedSig) return false;
+    record.payoutSig = null;
+    record.payoutLastValidBlockHeight = null;
+    record.payoutLamports = null;
     return true;
   }
   async audit(id: string, event: string): Promise<void> {
@@ -461,7 +480,7 @@ function gkeys(id: string) {
 const RECORD_FIELDS = [
   "id", "state", "sender", "envelope", "prizeLamports", "count", "winningEntry", "salt", "ipSalt",
   "commitment", "rulesHash", "createdAt", "intentExpiresAt", "entryExpiresAt", "claimDeadline",
-  "fundingSig", "payoutSig", "payoutAddress", "payoutLastValidBlockHeight", "winnerCookieHash",
+  "fundingSig", "payoutSig", "payoutAddress", "payoutLamports", "payoutLastValidBlockHeight", "winnerCookieHash",
   "claimTokenHash", "claimRotations", "envelopeCipher",
 ] as const;
 
@@ -503,6 +522,7 @@ function parseRecord(raw: unknown): GiveawayMainnetInternal | null {
     fundingSig: nullable("fundingSig"),
     payoutSig: nullable("payoutSig"),
     payoutAddress: nullable("payoutAddress"),
+    payoutLamports: num("payoutLamports") > 0 ? num("payoutLamports") : null,
     payoutLastValidBlockHeight: num("payoutLastValidBlockHeight") > 0 ? num("payoutLastValidBlockHeight") : null,
     winnerCookieHash: nullable("winnerCookieHash"),
     claimTokenHash: nullable("claimTokenHash"),
@@ -643,9 +663,10 @@ local now = tonumber(ARGV[1])
 local cookieHash = ARGV[2]
 local newHash = ARGV[3]
 local maxRotations = tonumber(ARGV[4])
-if redis.call("HGET", KEYS[1], "state") ~= "opened" then return 0 end
+local rotateState = redis.call("HGET", KEYS[1], "state")
+if rotateState ~= "opened" and rotateState ~= "revealed" then return 0 end
 local claimDeadline = tonumber(redis.call("HGET", KEYS[1], "claimDeadline") or "0")
-if claimDeadline > 0 and now >= claimDeadline then return 0 end
+if rotateState == "opened" and claimDeadline > 0 and now >= claimDeadline then return 0 end
 if (redis.call("HGET", KEYS[1], "winnerCookieHash") or "") ~= cookieHash then return 0 end
 local rotations = tonumber(redis.call("HGET", KEYS[1], "claimRotations") or "0")
 if rotations >= maxRotations then return 0 end
@@ -657,7 +678,14 @@ export const GIVEAWAY_RECORD_SIG_LUA = `
 if redis.call("HGET", KEYS[1], "state") ~= "revealed" then return 0 end
 local existing = redis.call("HGET", KEYS[1], "payoutSig") or ""
 if existing ~= "" then return 0 end
-redis.call("HSET", KEYS[1], "payoutSig", ARGV[1], "payoutLastValidBlockHeight", ARGV[2])
+redis.call("HSET", KEYS[1], "payoutSig", ARGV[1], "payoutLastValidBlockHeight", ARGV[2], "payoutLamports", ARGV[3])
+return 1
+`;
+
+export const GIVEAWAY_CLEAR_SIG_LUA = `
+if redis.call("HGET", KEYS[1], "state") ~= "revealed" then return 0 end
+if (redis.call("HGET", KEYS[1], "payoutSig") or "") ~= ARGV[1] then return 0 end
+redis.call("HSET", KEYS[1], "payoutSig", "", "payoutLastValidBlockHeight", "", "payoutLamports", "")
 return 1
 `;
 
@@ -704,6 +732,10 @@ export class RedisGiveawayStore implements GiveawayStore {
   }
   async release(id: string): Promise<void> {
     await releaseGiveawayCustody((script, keys, args) => this.eval(script, keys, args), id);
+  }
+  async reservedIds(): Promise<string[]> {
+    const raw = await this.eval("return redis.call('HKEYS', KEYS[1])", [GIVEAWAY_DROPS_KEY], []);
+    return Array.isArray(raw) ? raw.map(String).filter(isGiveawayDropId) : [];
   }
   async create(record: GiveawayMainnetInternal): Promise<boolean> {
     const raw = await this.eval(GIVEAWAY_CREATE_LUA, [gkeys(record.id).state], [RECORD_TTL_MS, ...recordToFields(record)]);
@@ -788,8 +820,12 @@ export class RedisGiveawayStore implements GiveawayStore {
     const raw = await this.eval(GIVEAWAY_ROTATE_LUA, [gkeys(id).state], [now, cookieHash, newHash, MAX_CLAIM_ROTATIONS]);
     return Number(raw) === 1;
   }
-  async recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number): Promise<boolean> {
-    const raw = await this.eval(GIVEAWAY_RECORD_SIG_LUA, [gkeys(id).state], [signature, lastValidBlockHeight]);
+  async recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number, payoutLamports: number): Promise<boolean> {
+    const raw = await this.eval(GIVEAWAY_RECORD_SIG_LUA, [gkeys(id).state], [signature, lastValidBlockHeight, payoutLamports]);
+    return Number(raw) === 1;
+  }
+  async clearPayoutSig(id: string, expectedSig: string): Promise<boolean> {
+    const raw = await this.eval(GIVEAWAY_CLEAR_SIG_LUA, [gkeys(id).state], [expectedSig]);
     return Number(raw) === 1;
   }
   async audit(id: string, event: string): Promise<void> {
@@ -972,16 +1008,11 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
   if (!isSolanaAddress(sender) || typeof prizeSol !== "string") return json({ error: "invalid-request" }, 400);
   const prizeLamports = parseGiveawayPrizeSol(prizeSol);
   if (prizeLamports === null) return json({ error: "invalid-prize" }, 400);
-  const verifier = deps.verifier ?? ((args) => verifyGiveawayTurnstile(args));
-  const verified = await verifier({
-    token: typeof body?.turnstileToken === "string" ? body.turnstileToken : "",
-    ip: clientIp(request),
-    hostname: hostnameOf(request) ?? "",
-    idempotencyKey: `seal-${hash(sender + String(now)).slice(0, 32)}`,
-    action: "giveaway-seal",
-    config,
-  });
-  if (!verified) return json({ error: "turnstile-failed" }, 403);
+  // No seal Turnstile: the challenge script cannot load inside the wallet
+  // document CSP, and widening wallet-origin CSP for a third-party script
+  // beside keys is worse. Intent alone moves no money — only the sender's
+  // exact signed transfer opens entries. Spam bound: first-party + rate
+  // limits + concurrent-1 reserve with settle-sweep on the next intent.
   const priceCents = await (deps.priceCents ?? defaultPriceCents)();
   if (priceCents === null) return unavailable();
   const decision = decideGiveawaySeal({
@@ -1022,23 +1053,44 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
     fundingSig: null,
     payoutSig: null,
     payoutAddress: null,
+    payoutLamports: null,
     payoutLastValidBlockHeight: null,
     winnerCookieHash: null,
     claimTokenHash: null,
     claimRotations: 0,
     envelopeCipher: JSON.stringify(envelopeCipher),
   };
+  let reservedOk = false;
   try {
-    const reserved = await store.reserve(id, record.prizeLamports);
+    let reserved = await store.reserve(id, record.prizeLamports);
+    if (reserved === "too-many-drops" || reserved === "aggregate-cap") {
+      // Squat sweep: settle every reserved drop (expired unpaid releases
+      // only after envelope proven empty; orphan reserve with no record
+      // was never returned to a sender, so it cannot have been funded),
+      // then retry once. A live/held drop keeps its reserve and 409s.
+      for (const reservedId of await store.reservedIds().catch(() => [] as string[])) {
+        if (reservedId === id) continue;
+        const existing = await store.get(reservedId).catch(() => null);
+        if (!existing) {
+          await store.release(reservedId).catch(() => {});
+        } else {
+          await settleTimeTransitions(deps, store, existing, now).catch(() => existing);
+        }
+      }
+      reserved = await store.reserve(id, record.prizeLamports);
+    }
     if (reserved !== "reserved") {
       return json({ error: reserved }, reserved === "invalid" ? 400 : 409);
     }
+    reservedOk = true;
     if (!(await store.create(record))) {
       await store.release(id).catch(() => {});
+      reservedOk = false;
       return json({ error: "duplicate" }, 409);
     }
     await store.audit(id, `intent|${record.prizeLamports}|${now}`).catch(() => {});
   } catch {
+    if (reservedOk) await store.release(id).catch(() => {});
     return unavailable();
   }
   const totals = giveawaySenderTotals(prizeLamports);
@@ -1187,34 +1239,34 @@ async function runPayout(
 
   if (current.payoutSig) {
     const status = await rpc.signatureStatus(current.payoutSig).catch(() => null);
-    if (status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
+    if (status && !status.err && status.confirmationStatus === "finalized") {
       const txResult = await rpc.getTransaction(current.payoutSig).catch(() => null);
       const verified = verifyGiveawayPayoutTx(txResult, {
         envelope: current.envelope,
         destination: current.payoutAddress ?? "",
-        lamports: current.prizeLamports,
+        lamports: current.payoutLamports ?? current.prizeLamports,
       });
       if (!verified) return { outcome: "held", payoutSig: current.payoutSig };
       return finishClaimed(current.payoutSig);
     }
     if (status?.err) {
-      const cleared = await store.transition(current.id, ["revealed"], "revealed", {
-        payoutSig: null,
-        payoutLastValidBlockHeight: null,
-      });
-      if (!cleared) return { outcome: "paying", payoutSig: current.payoutSig };
-      current = cleared;
+      const expected = current.payoutSig;
+      if (!(await store.clearPayoutSig(current.id, expected))) {
+        const fresh = await store.get(current.id).catch(() => null);
+        return { outcome: "paying", payoutSig: fresh?.payoutSig ?? expected };
+      }
+      current = { ...current, payoutSig: null, payoutLastValidBlockHeight: null, payoutLamports: null };
     } else {
       const height = await rpc.getBlockHeight().catch(() => null);
       if (height === null || current.payoutLastValidBlockHeight === null || height <= current.payoutLastValidBlockHeight) {
         return { outcome: "paying", payoutSig: current.payoutSig };
       }
-      const cleared = await store.transition(current.id, ["revealed"], "revealed", {
-        payoutSig: null,
-        payoutLastValidBlockHeight: null,
-      });
-      if (!cleared) return { outcome: "paying", payoutSig: current.payoutSig };
-      current = cleared;
+      const expected = current.payoutSig;
+      if (!(await store.clearPayoutSig(current.id, expected))) {
+        const fresh = await store.get(current.id).catch(() => null);
+        return { outcome: "paying", payoutSig: fresh?.payoutSig ?? expected };
+      }
+      current = { ...current, payoutSig: null, payoutLastValidBlockHeight: null, payoutLamports: null };
     }
   }
 
@@ -1235,6 +1287,9 @@ async function runPayout(
     return { outcome: "held", payoutSig: null };
   }
   const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash();
+  // Sweep envelope dust above prize+reserve to the winner too, so the
+  // envelope drains to exactly zero instead of stranding lamports.
+  const payoutLamports = balance - Number(GIVEAWAY_PAYOUT_FEE_LAMPORTS);
   const tx = new Transaction({ feePayer: keypair.publicKey, blockhash, lastValidBlockHeight });
   tx.add(
     ComputeBudgetProgram.setComputeUnitLimit({ units: GIVEAWAY_PAYOUT_CU_LIMIT }),
@@ -1242,7 +1297,7 @@ async function runPayout(
     SystemProgram.transfer({
       fromPubkey: keypair.publicKey,
       toPubkey: new PublicKey(current.payoutAddress),
-      lamports: current.prizeLamports,
+      lamports: payoutLamports,
     }),
   );
   tx.sign(keypair);
@@ -1250,10 +1305,11 @@ async function runPayout(
   // Record the exact base58 signature before broadcast, so a lost
   // response can resume by checking this signature, never by resending.
   const sigBase58 = base58Encode(tx.signature ?? new Uint8Array());
-  if (!(await store.recordPayoutSig(current.id, sigBase58, lastValidBlockHeight))) {
-    return { outcome: "paying", payoutSig: sigBase58 };
+  if (!(await store.recordPayoutSig(current.id, sigBase58, lastValidBlockHeight, payoutLamports))) {
+    const fresh = await store.get(current.id).catch(() => null);
+    return { outcome: "paying", payoutSig: fresh?.payoutSig ?? sigBase58 };
   }
-  current = { ...current, payoutSig: sigBase58, payoutLastValidBlockHeight: lastValidBlockHeight };
+  current = { ...current, payoutSig: sigBase58, payoutLastValidBlockHeight: lastValidBlockHeight, payoutLamports };
   await store.audit(current.id, `payout-sig|${sigBase58}|${now}`).catch(() => {});
   try {
     await rpc.sendRawTransaction(Buffer.from(raw).toString("base64"));
@@ -1263,7 +1319,7 @@ async function runPayout(
   }
   for (let attempt = 0; attempt < 12; attempt++) {
     const status = await rpc.signatureStatus(sigBase58).catch(() => null);
-    if (status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
+    if (status && !status.err && status.confirmationStatus === "finalized") {
       return finishClaimed(sigBase58);
     }
     if (status?.err) return { outcome: "paying", payoutSig: sigBase58 };
@@ -1310,7 +1366,6 @@ export async function handleGiveawayEntry(request: Request, id: string, deps: Gi
   const existingCookie = cookieValue(request);
   const bytes = deps.randomBytes ?? randomBytes;
   const cookie = existingCookie ?? Buffer.from(bytes(32)).toString("base64url");
-  const cookieHash = hash(cookie);
   const cookieHeader: Record<string, string> = existingCookie ? {} : { "set-cookie": setCookie(request, cookie) };
   const verifier = deps.verifier ?? ((args) => verifyGiveawayTurnstile(args));
   const verify = (turnstileAction: GiveawayTurnstileAction) =>
@@ -1324,6 +1379,11 @@ export async function handleGiveawayEntry(request: Request, id: string, deps: Gi
     });
 
   try {
+    const earlyRecord = await store.get(id);
+    if (!earlyRecord) return notFound();
+    // Per-drop salted cookie hash: audit/store rows cannot link the same
+    // browser across drops. Cookie itself stays Path=/ (page + API paths).
+    const cookieHash = createHmac("sha256", earlyRecord.ipSalt).update(`giveaway-cookie-v1|${cookie}`).digest("hex");
     if (action === "enter") {
       const replay = await store.replay(id, idempotencyKey, cookieHash);
       if (replay) {
@@ -1335,9 +1395,7 @@ export async function handleGiveawayEntry(request: Request, id: string, deps: Gi
       }
       if (config.paused) return json({ ok: false, outcome: "paused" }, 503);
       if (!(await verify("giveaway-entry"))) return json({ ok: false, outcome: "turnstile-failed" }, 403);
-      const record = await store.get(id);
-      if (!record) return notFound();
-      const settled = await settleTimeTransitions(deps, store, record, now);
+      const settled = await settleTimeTransitions(deps, store, earlyRecord, now);
       if (settled.state !== "open") {
         const outcome = settled.state === "expired-unopened" ? "closed-expired" : "closed-opened";
         return json({ ok: false, outcome, state: settled.state, count: settled.count }, 409, cookieHeader);
@@ -1381,8 +1439,7 @@ export async function handleGiveawayEntry(request: Request, id: string, deps: Gi
       return json({ ok: false, outcome: "not-winner" }, 403);
     }
     if (!isSolanaAddress(address)) return json({ ok: false, outcome: "invalid-address" }, 400);
-    const record = await store.get(id);
-    if (!record) return notFound();
+    const record = earlyRecord;
     if (address === record.envelope) return json({ ok: false, outcome: "invalid-address" }, 400);
     const lock = await store.claimLock({ id, now, cookieHash, claimTokenHash: hash(claimToken), address });
     if (lock.outcome === "not-found") return notFound();

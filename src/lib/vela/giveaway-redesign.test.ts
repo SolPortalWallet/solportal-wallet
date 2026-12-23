@@ -9,7 +9,8 @@
  * must never hardcode as real — counts come from the snapshot.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { describe, it } from "node:test";
 import { DROP_TEST_DESCRIPTION, DROP_TEST_OG_PATH, DROP_TEST_TITLE } from "./drop-test.ts";
 
@@ -25,8 +26,9 @@ const emblem = read("../../components/vela/giveaway-emblem.tsx") + read("../../c
 describe("giveaway redesign (approved stills, Practice only)", () => {
   it("sender header is the centered flame medallion only, serif title, stamped button, entry track", () => {
     // Joe 2026-12-22: "Get rid of the gold envelope" from the sender
-    // paired header. The envelope stays on the More card, the entry
-    // surface (standalone) and the OG banner — pinned below.
+    // paired header. The envelope stays on the entry surface
+    // (standalone) and the OG banner — pinned below. The More card
+    // moved to the ticket-and-chest emblem the same evening.
     assert.match(emblem, /\/more-art\/claimlinks\.webp/, "existing gold envelope emblem, not a redraw");
     assert.match(emblem, /\/solportal-mark\.jpg/, "real SolPortal flame mark");
     assert.doesNotMatch(sender, /GiveawayEnvelopeEmblem|claimlinks\.webp/, "no gold envelope in sender header");
@@ -80,9 +82,30 @@ describe("giveaway redesign (approved stills, Practice only)", () => {
     }
   });
 
-  it("More card keeps the gold envelope emblem Joe pointed at", () => {
+  it("More card wears Joe's approved ticket-and-chest emblem, envelope stays on entry/OG only", () => {
+    // Joe 2026-12-22 19:26 EST approved the exact still: golden ticket
+    // with flame seal rising from an open black treasure chest, black
+    // edges, no coin/white. More card only — the sender header flame
+    // (#462), entry envelope and OG banner envelope are pinned above
+    // and in the banner suite, untouched by this swap.
     assert.match(moreView, /title="Giveaway Links"/);
-    assert.match(moreView, /art="claimlinks\.webp"[^>]*title="Giveaway Links"|title="Giveaway Links"[^>]*art="claimlinks\.webp"/s);
+    assert.match(moreView, /art="giveaway\.svg"[^>]*title="Giveaway Links"|title="Giveaway Links"[^>]*art="giveaway\.svg"/s);
+    assert.doesNotMatch(moreView, /art="claimlinks\.webp"[^>]*title="Giveaway Links"|title="Giveaway Links"[^>]*art="claimlinks\.webp"/s, "gold envelope off the More card");
+    // Sibling card-art convention: 192px emblem, phone-sized file,
+    // inert SVG wrapper around the optimized WebP (binary push path).
+    const file = new URL("../../../public/more-art/giveaway.svg", import.meta.url);
+    const svg = readFileSync(file, "utf8");
+    assert.match(svg, /^<svg[^>]*width="192" height="192"/);
+    assert.doesNotMatch(svg, /<text|<script|href="http/);
+    assert.ok(statSync(file).size < 16_000, "giveaway.svg stays phone-sized");
+    const embedded = svg.match(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/);
+    assert.ok(embedded, "embedded WebP emblem");
+    const bytes = Buffer.from(embedded[1], "base64");
+    assert.equal(
+      createHash("sha256").update(bytes).digest("hex"),
+      "d3bd0e51ad7e3711535d89bcec2d03d26b567fc2b4eeb4e47fba9201482dd187",
+      "approved emblem bytes, resized only — any art swap needs a new Joe approval",
+    );
   });
 });
 

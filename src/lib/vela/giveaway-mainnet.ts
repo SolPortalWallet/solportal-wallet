@@ -178,6 +178,8 @@ export type GiveawayMainnetInternal = {
   fundingSig: string | null;
   payoutSig: string | null;
   payoutAddress: string | null;
+  /** Exact payout transfer lamports (prize + any envelope dust swept). */
+  payoutLamports: number | null;
   payoutLastValidBlockHeight: number | null;
   winnerCookieHash: string | null;
   claimTokenHash: string | null;
@@ -221,7 +223,8 @@ export function deriveGiveawayState(
 
 export function publicGiveawaySnapshot(internal: GiveawayMainnetInternal, now: number): GiveawayMainnetSnapshot {
   const state = deriveGiveawayState(internal.state, now, internal.entryExpiresAt, internal.claimDeadline);
-  const terminal = state === "claimed" || state === "expired-unopened" || state === "unclaimed" || state === "funding-expired";
+  // funding-expired never opened entries: spot+salt stay sealed.
+  const terminal = state === "claimed" || state === "expired-unopened" || state === "unclaimed";
   return {
     id: internal.id,
     state,
@@ -316,7 +319,7 @@ export function verifyExactSolTransferTx(
   const tx = asRecord(root?.transaction);
   const message = asRecord(tx?.message);
   if (!root || !meta || !tx || !message) return false;
-  if (meta.err !== null && meta.err !== undefined) return false;
+  if (!("err" in meta) || meta.err !== null) return false;
   const inner = meta.innerInstructions;
   if (Array.isArray(inner) && inner.some((row) => Array.isArray(asRecord(row)?.instructions) && (asRecord(row)!.instructions as unknown[]).length > 0)) {
     return false;
@@ -330,7 +333,11 @@ export function verifyExactSolTransferTx(
   if (feePayerKey !== expect.from) return false;
   const instructions = message.instructions;
   if (!Array.isArray(instructions) || instructions.length === 0 || instructions.length > 3) return false;
+  const fee = Number(meta.fee);
+  if (!Number.isSafeInteger(fee) || fee < 5_000 || fee > 55_000) return false;
   let transfers = 0;
+  let cuLimit = 0;
+  let cuMicro = 0;
   for (const raw of instructions) {
     const ix = asRecord(raw) as ParsedIx | null;
     if (!ix) return false;
@@ -340,8 +347,10 @@ export function verifyExactSolTransferTx(
       const info = ix.parsed?.info ?? {};
       const units = Number(info.units ?? 0);
       const micro = Number(info.microLamports ?? 0);
-      if (type === "setComputeUnitLimit" && (!Number.isSafeInteger(units) || units <= 0 || units > 200_000)) return false;
-      if (type === "setComputeUnitPrice" && (!Number.isSafeInteger(micro) || micro < 0 || micro > 1_000_000)) return false;
+      if (type === "setComputeUnitLimit" && (!Number.isSafeInteger(units) || units <= 0 || units > 60_000)) return false;
+      if (type === "setComputeUnitLimit") cuLimit = units;
+      if (type === "setComputeUnitPrice" && (!Number.isSafeInteger(micro) || micro < 0 || micro > 2_000_000)) return false;
+      if (type === "setComputeUnitPrice") cuMicro = micro;
       continue;
     }
     if (ix.programId !== "11111111111111111111111111111111" || ix.parsed?.type !== "transfer") return false;
@@ -350,6 +359,7 @@ export function verifyExactSolTransferTx(
     if (Number(info.lamports) !== expect.lamports) return false;
     transfers++;
   }
+  if (Math.ceil((cuLimit * cuMicro) / 1_000_000) > 50_000) return false;
   return transfers === 1;
 }
 

@@ -28,11 +28,11 @@ describe("mainnet More cards", () => {
   it("mainnet Giveaway card: mainnet-gated, honest copy, existing art/route, Practice card exact", () => {
     assert.match(
       moreView,
-      /ready && onMainnet \? <SolanaToolCard art="claimlinks\.webp" icon=\{Gift\} title="Giveaway Links" subtitle="Seal a SOL prize for your post, fee 0" onClick=\{\(\) => setMore\("giveaway-links"\)\} \/> : null\}/,
+      /ready && onMainnet \? <SolanaToolCard art="giveaway\.svg" icon=\{Gift\} title="Giveaway Links" subtitle="Seal a SOL prize when live, fee 0" onClick=\{\(\) => setMore\("giveaway-links"\)\} \/> : null\}/,
     );
     assert.match(
       moreView,
-      /ready && !onMainnet \? <SolanaToolCard art="claimlinks\.webp" icon=\{Gift\} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick=\{\(\) => setMore\("giveaway-links"\)\} \/> : null\}/,
+      /ready && !onMainnet \? <SolanaToolCard art="giveaway\.svg" icon=\{Gift\} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick=\{\(\) => setMore\("giveaway-links"\)\} \/> : null\}/,
     );
     // Two doors (Practice + mainnet), one route, page chosen by network.
     assert.equal(moreView.split('setMore("giveaway-links")').length - 1, 2);
@@ -91,4 +91,25 @@ describe("giveaway entry CSP", () => {
   assert.match(server, /giveawayMainnetEnabled\(process\.env/);
   assert.match(server, /DROP_TEST_TURNSTILE_SITE_KEY/);
 });
+});
+
+describe("fix round guards", () => {
+  it("mainnet card subtitle does not imply sealable while flag-off; emblem is giveaway.svg", () => {
+    const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
+    assert.match(more, /art="giveaway\.svg"[^>]*title="Giveaway Links" subtitle="Seal a SOL prize when live, fee 0"/);
+    assert.doesNotMatch(more, /title="Giveaway Links" subtitle="Seal a SOL prize for your post/);
+  });
+  it("sender: no Turnstile in wallet document, default 0.001, pending seal persisted + resumed", () => {
+    const sender = readFileSync(new URL("../../components/vela/giveaway-mainnet-sender.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(sender, /GiveawayTurnstile|giveaway-seal/);
+    assert.match(sender, /useState\("0\.001"\)/);
+    assert.match(sender, /sp-giveaway-pending-v1/);
+    assert.match(sender, /loadPending\(\)/);
+    assert.match(sender, /signature: stored\.signature/);
+  });
+  it("entry: claim/reissue visible to opened/revealed returners without token", () => {
+    const entry = readFileSync(new URL("../../components/vela/giveaway-mainnet-entry.tsx", import.meta.url), "utf8");
+    assert.match(entry, /snapshot\.state === "opened" \|\| snapshot\.state === "revealed"/);
+    assert.doesNotMatch(entry, /snapshot\.state === "opened" && hasClaimToken/);
+  });
 });

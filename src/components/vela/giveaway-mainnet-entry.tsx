@@ -288,7 +288,9 @@ export function GiveawayMainnetEntryView({
               </section>
             ) : null}
 
-            {(won && phase !== "claimed") || (snapshot.state === "opened" && hasClaimToken) ? (
+            {/* Returning winner who lost the claim code still sees claim + reissue:
+                server verifies cookie + token, so showing it to everyone is safe. */}
+            {(won && phase !== "claimed") || snapshot.state === "opened" || snapshot.state === "revealed" ? (
               <section style={{ ...giveawayPlaqueStyle, marginTop: 16 }} aria-label="Winner claim">
                 <h2 style={h2Style}>Claim your {prize} SOL</h2>
                 <p style={bodyStyle}>
