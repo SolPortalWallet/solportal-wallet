@@ -23,11 +23,15 @@ const moreView = read("../../components/vela/more-view.tsx");
 const emblem = read("../../components/vela/giveaway-emblem.tsx") + read("../../components/vela/giveaway-emblem-style.ts");
 
 describe("giveaway redesign (approved stills, Practice only)", () => {
-  it("sender uses the gold envelope emblem + flame medallion, serif title, stamped button, entry track", () => {
+  it("sender header is the centered flame medallion only, serif title, stamped button, entry track", () => {
+    // Joe 2026-12-22: "Get rid of the gold envelope" from the sender
+    // paired header. The envelope stays on the More card, the entry
+    // surface (standalone) and the OG banner — pinned below.
     assert.match(emblem, /\/more-art\/claimlinks\.webp/, "existing gold envelope emblem, not a redraw");
     assert.match(emblem, /\/solportal-mark\.jpg/, "real SolPortal flame mark");
-    assert.match(sender, /GiveawayEnvelopeEmblem/);
+    assert.doesNotMatch(sender, /GiveawayEnvelopeEmblem|claimlinks\.webp/, "no gold envelope in sender header");
     assert.match(sender, /GiveawayFlameMedallion/);
+    assert.match(sender, /justifyContent: "center"[\s\S]{0,200}?<GiveawayFlameMedallion/, "flame medallion centered");
     assert.match(emblem, /Georgia/, "serif title per stills");
     assert.match(sender, /GIVEAWAY_SERIF/);
     assert.match(sender, /Seal a giveaway/);

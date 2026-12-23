@@ -4,17 +4,15 @@
  * page and the Practice More page. Preview only: nothing is sealed,
  * signed, sent, or broadcast here, and there is no fee. Real prizes
  * stay flag-off. Redesign per
- * Joe-approved stills 2026-12-22: gold envelope emblem + flame
- * medallion, serif title, prize plaque ledger, entry track 1-50,
- * engraved gold #e0b86a.
+ * Joe-approved stills 2026-12-22, header per Joe 2026-12-22 ("Get
+ * rid of the gold envelope"): centered flame medallion only, serif
+ * title, prize plaque ledger, entry track 1-50, engraved gold
+ * #e0b86a. The envelope stays on the More card, entry surface and
+ * OG banner.
  */
 import { useState } from "react";
 import { formatGiveawaySol, giveawaySenderSummary, parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
-import {
-  GiveawayEntryTrack,
-  GiveawayEnvelopeEmblem,
-  GiveawayFlameMedallion,
-} from "@/components/vela/giveaway-emblem";
+import { GiveawayEntryTrack, GiveawayFlameMedallion } from "@/components/vela/giveaway-emblem";
 import {
   GIVEAWAY_FG as FG,
   GIVEAWAY_GOLD as GOLD,
@@ -30,9 +28,8 @@ export function GiveawayPracticeSender() {
   const prizeLamports = parseGiveawayPrizeSol(prizeText);
   return (
     <section style={{ ...giveawayPlaqueStyle, color: FG }} aria-label="Practice sender">
-      <div style={{ display: "flex", justifyContent: "center", gap: 14, alignItems: "center", marginBottom: 14 }}>
+      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", marginBottom: 14 }}>
         <GiveawayFlameMedallion size={104} />
-        <GiveawayEnvelopeEmblem size={104} />
       </div>
       <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
         SENDER · CREATE
