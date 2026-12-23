@@ -41,6 +41,19 @@ type PendingSeal = {
   intentExpiresAt?: number;
 };
 const PENDING_KEY = "sp-giveaway-pending-v1";
+/** Entry links only ever point at SolPortal giveaway pages for this drop. */
+function validEntryUrl(id: string, entryUrl: string): boolean {
+  try {
+    const url = new URL(entryUrl);
+    const allowedHost =
+      url.hostname === "app.solportalwallet.com" ||
+      url.hostname === "giveaway.solportalwallet.com" ||
+      url.hostname.endsWith(".solportalwallet.com");
+    return url.protocol === "https:" && allowedHost && url.pathname === `/giveaway/${id}` && !url.search && !url.hash;
+  } catch {
+    return false;
+  }
+}
 const SEALED_KEY = "sp-giveaway-live-v1";
 function loadSealed(): Sealed | null {
   try {
@@ -49,9 +62,7 @@ function loadSealed(): Sealed | null {
     const parsed = JSON.parse(raw) as Sealed;
     if (typeof parsed.id !== "string" || typeof parsed.entryUrl !== "string") return null;
     if (!Number.isInteger(parsed.prizeLamports) || parsed.prizeLamports <= 0) return null;
-    const url = new URL(parsed.entryUrl);
-    const allowedHost = url.hostname === "app.solportalwallet.com" || url.hostname === "giveaway.solportalwallet.com";
-    return url.protocol === "https:" && allowedHost && url.pathname === `/giveaway/${parsed.id}` ? parsed : null;
+    return validEntryUrl(parsed.id, parsed.entryUrl) ? parsed : null;
   } catch { return null; }
 }
 function saveSealed(sealed: Sealed | null) {
@@ -65,7 +76,9 @@ function loadPending(): PendingSeal | null {
     const raw = window.localStorage.getItem(PENDING_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PendingSeal;
-    return typeof parsed.id === "string" && typeof parsed.entryUrl === "string" ? parsed : null;
+    if (typeof parsed.id !== "string" || typeof parsed.entryUrl !== "string") return null;
+    if (!Number.isInteger(parsed.prizeLamports) || parsed.prizeLamports <= 0) return null;
+    return validEntryUrl(parsed.id, parsed.entryUrl) ? parsed : null;
   } catch { return null; }
 }
 function savePending(pending: PendingSeal | null) {
@@ -137,6 +150,7 @@ export default function GiveawayMainnetSenderPage() {
   const [sealed, setSealed] = useState<Sealed | null>(null);
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [count, setCount] = useState<number | null>(null);
   const [dropState, setDropState] = useState<string | null>(null);
 
@@ -511,11 +525,18 @@ export default function GiveawayMainnetSenderPage() {
                   boxSizing: "border-box",
                 }}
                 onClick={() => {
-                  void navigator.clipboard?.writeText(sealed.entryUrl).then(() => setCopied(true)).catch(() => setCopied(false));
+                  void navigator.clipboard?.writeText(sealed.entryUrl)
+                    .then(() => { setCopied(true); setCopyFailed(false); })
+                    .catch(() => { setCopied(false); setCopyFailed(true); });
                 }}
               >
                 {copied ? "Link copied" : "Copy entry link"}
               </button>
+              {copyFailed ? (
+                <p style={{ color: MUTED, lineHeight: 1.5, textAlign: "center", overflowWrap: "anywhere", userSelect: "all" }}>
+                  Copy did not work — press and hold to copy: {sealed.entryUrl}
+                </p>
+              ) : null}
               <button
                 type="button"
                 style={{
