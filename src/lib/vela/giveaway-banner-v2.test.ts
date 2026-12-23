@@ -29,6 +29,12 @@ test("banner serves approved generic 1200x630 jpeg, no envelope tile, no request
   assert.equal(res.status, 200);
   assert.equal(res.headers.get("content-type"), "image/jpeg");
   const bytes = Buffer.from(await res.arrayBuffer());
+  const { createHash } = await import("node:crypto");
+  assert.equal(
+    createHash("sha256").update(bytes).digest("hex"),
+    "c1da3e26e86b6010160c1d880cd1d2458c337301597fc757c45221c3c6796ae2",
+    "approved banner 1 bytes — any art swap needs a new Joe approval + version bump",
+  );
   assert.equal(bytes[0], 0xff);
   assert.equal(bytes[1], 0xd8, "jpeg magic");
   // Walk jpeg segments to SOF0/SOF2 for dimensions.
@@ -61,4 +67,14 @@ test("sender live state: headline, entries card, Post on X primary, Copy seconda
   assert.doesNotMatch(sender, /api\.x\.com|twitter\.com\/intent\/tweet.*fetch|postTweet/i);
   // Fee/caps copy untouched.
   assert.match(sender, /fee 0/);
+});
+
+test("live chrome binds to server state; stored link validated and display derived", () => {
+  assert.match(sender, /dropState === "open"/);
+  assert.match(sender, /status\?\.enabled/);
+  assert.match(sender, /no longer open for entries/);
+  assert.match(sender, /giveaway\.solportalwallet\.com/);
+  assert.match(sender, /sealedDisplayUrl/);
+  assert.doesNotMatch(sender, />\s*app\.solportalwallet\.com\/giveaway\/…/);
+  assert.match(sender, /Number\.isInteger\(parsed\.prizeLamports\)/);
 });

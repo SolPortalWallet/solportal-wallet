@@ -47,7 +47,11 @@ function loadSealed(): Sealed | null {
     const raw = window.localStorage.getItem(SEALED_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Sealed;
-    return typeof parsed.id === "string" && typeof parsed.entryUrl === "string" ? parsed : null;
+    if (typeof parsed.id !== "string" || typeof parsed.entryUrl !== "string") return null;
+    if (!Number.isInteger(parsed.prizeLamports) || parsed.prizeLamports <= 0) return null;
+    const url = new URL(parsed.entryUrl);
+    const allowedHost = url.hostname === "app.solportalwallet.com" || url.hostname === "giveaway.solportalwallet.com";
+    return url.protocol === "https:" && allowedHost && url.pathname === `/giveaway/${parsed.id}` ? parsed : null;
   } catch { return null; }
 }
 function saveSealed(sealed: Sealed | null) {
@@ -134,6 +138,7 @@ export default function GiveawayMainnetSenderPage() {
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [count, setCount] = useState<number | null>(null);
+  const [dropState, setDropState] = useState<string | null>(null);
 
   const prizeLamports = parseGiveawayPrizeSol(prizeText);
   const totals = prizeLamports !== null ? giveawaySenderTotals(prizeLamports) : null;
@@ -197,8 +202,15 @@ export default function GiveawayMainnetSenderPage() {
         const response = await fetch(`/api/giveaway/${encodeURIComponent(sealed.id)}/counter`, {
           headers: { accept: "application/json" },
         });
-        const body = (await response.json().catch(() => null)) as { snapshot?: { count?: number } } | null;
-        if (!cancelled && typeof body?.snapshot?.count === "number") setCount(body.snapshot.count);
+        const body = (await response.json().catch(() => null)) as {
+          snapshot?: { count?: number; state?: string };
+        } | null;
+        if (cancelled) return;
+        const nextCount = body?.snapshot?.count;
+        if (typeof nextCount === "number" && Number.isInteger(nextCount) && nextCount >= 0 && nextCount <= 50) {
+          setCount(nextCount);
+        }
+        if (typeof body?.snapshot?.state === "string") setDropState(body.snapshot.state);
       } catch {
         /* counter is display only */
       }
@@ -300,6 +312,11 @@ export default function GiveawayMainnetSenderPage() {
     }
   }, [sender, prizeLamports, prizeText, busy]);
 
+  const live = Boolean(sealed && status?.enabled && dropState === "open");
+  const sealedDisplayUrl = sealed
+    ? `${new URL(sealed.entryUrl).hostname}/giveaway/…${sealed.id.slice(-6)}`
+    : "";
+
   return (
     <div>
       <PageBar title="Giveaway Links" />
@@ -346,7 +363,7 @@ export default function GiveawayMainnetSenderPage() {
             </p>
           )}
           <h2 style={{ ...GIVEAWAY_SERIF, fontSize: 34, lineHeight: 1.05, margin: "0 0 8px", textAlign: "center", fontWeight: 600 }}>
-            {sealed ? "Your giveaway is live" : "Seal a giveaway"}
+            {live ? "Your giveaway is live" : sealed ? "Your giveaway" : "Seal a giveaway"}
           </h2>
 
           {status === null ? (
@@ -360,6 +377,45 @@ export default function GiveawayMainnetSenderPage() {
                 Nothing can be sealed or signed here yet. Practice mode has the full preview with practice funds.
                 SolPortal fee: 0 — no fee.
               </p>
+              {sealed ? (
+                <button
+                  type="button"
+                  style={giveawayStampedButtonStyle(false)}
+                  onClick={() => {
+                    saveSealed(null);
+                    setSealed(null);
+                    setCount(null);
+                    setDropState(null);
+                    setCopied(false);
+                  }}
+                >
+                  Done — seal another
+                </button>
+              ) : null}
+            </>
+          ) : sealed && dropState === null ? (
+            <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>Checking your giveaway…</p>
+          ) : sealed && !live ? (
+            <>
+              <p style={{ color: FG, lineHeight: 1.5, textAlign: "center", fontWeight: 700 }}>
+                This giveaway is no longer open for entries.
+              </p>
+              <p style={{ color: MUTED, lineHeight: 1.5, textAlign: "center" }}>
+                {count !== null ? `Entries: ${count} / 50. ` : ""}The entry page shows the final state.
+              </p>
+              <button
+                type="button"
+                style={giveawayStampedButtonStyle(false)}
+                onClick={() => {
+                  saveSealed(null);
+                  setSealed(null);
+                  setCount(null);
+                  setDropState(null);
+                  setCopied(false);
+                }}
+              >
+                Done — seal another
+              </button>
             </>
           ) : sealed ? (
             <>
@@ -417,7 +473,7 @@ export default function GiveawayMainnetSenderPage() {
                   margin: "0 0 14px",
                 }}
               >
-                app.solportalwallet.com/giveaway/…
+                {sealedDisplayUrl}
               </p>
               <a
                 href={`https://x.com/intent/post?${new URLSearchParams({
@@ -477,6 +533,7 @@ export default function GiveawayMainnetSenderPage() {
                   saveSealed(null);
                   setSealed(null);
                   setCount(null);
+                  setDropState(null);
                   setCopied(false);
                 }}
               >
@@ -648,7 +705,7 @@ export default function GiveawayMainnetSenderPage() {
           )}
         </section>
 
-        {sealed ? (
+        {live ? (
           <section
             aria-label="Giveaway summary"
             style={{
@@ -659,10 +716,13 @@ export default function GiveawayMainnetSenderPage() {
             <p style={{ color: FG, lineHeight: 1.55, margin: 0, fontWeight: 700 }}>
               One sealed spot 30–50 · entries 1–29 cannot win · winner gets the full prize
             </p>
+            <p style={{ color: MUTED, lineHeight: 1.55, margin: "8px 0 0", fontSize: 14 }}>
+              18+ US invited · winner claim window 48 hours · no take-back after entry 1.
+            </p>
           </section>
         ) : null}
 
-        {!sealed ? (
+        {!live ? (
         <section
           aria-label="Giveaway rules"
           style={{
