@@ -350,7 +350,7 @@ function MoreRoot() {
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign(onMainnet ? "/token-check" : PRACTICE_TOKEN_CHECK_USDC)} /> : null}
               {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
               {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
-              {ready && !onMainnet ? <SolanaToolCard art="claimlinks.webp" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
+              {ready && !onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && !onMainnet && show.solanaStake && wallet ? <SolanaToolCard art="stake.webp" icon={Layers} title="Staking" subtitle="Practice: simulated SOL staking" onClick={() => setMore("stake")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
