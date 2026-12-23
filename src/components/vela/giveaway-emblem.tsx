@@ -1,13 +1,15 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Giveaway Links redesign primitives (Joe-approved stills 2026-12-22).
- * The gold envelope emblem is the existing More-card art Joe pointed at
- * ("This") — preserved, never redrawn. The flame medallion is the real
- * SolPortal mark. Engraved gold #e0b86a only; Practice/flag-off surfaces.
+ * The gold envelope emblem Joe pointed at ("This") stays on the entry
+ * surface and OG banner, preserved, never redrawn; the More card moved
+ * to Joe's ticket-and-chest emblem (public/more-art/giveaway.svg) the
+ * same evening. The flame medallion is the real SolPortal mark.
+ * Engraved gold #e0b86a only; Practice/flag-off surfaces.
  */
 import { GIVEAWAY_FG, GIVEAWAY_GOLD, GIVEAWAY_MUTED } from "@/components/vela/giveaway-emblem-style";
 
-/** Existing gold envelope emblem (More card art). */
+/** Existing gold envelope emblem (entry surface; More card has its own). */
 export function GiveawayEnvelopeEmblem({ size = 132 }: { size?: number }) {
   return (
     <img
