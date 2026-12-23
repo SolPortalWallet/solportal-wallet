@@ -63,7 +63,7 @@ function validEntryUrl(id: string, entryUrl: string): boolean {
 }
 const SEALED_KEY = "sp-giveaway-live-v1";
 /** Server entry URL if it validates, else the canonical app link for this drop. */
-function safeEntryUrl(id: string, entryUrl: string | null | undefined): string {
+function entryUrlFor(id: string, entryUrl: string | null | undefined): string {
   return entryUrl && validEntryUrl(id, entryUrl) ? entryUrl : `https://app.solportalwallet.com/giveaway/${id}`;
 }
 function loadSealed(): Sealed | null {
@@ -209,7 +209,7 @@ export default function GiveawayMainnetSenderPage() {
       if (result.ok) {
         savePending(null);
         setPending(null);
-        const next = { id: stored.id, entryUrl: safeEntryUrl(stored.id, result.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports };
+        const next = { id: stored.id, entryUrl: entryUrlFor(stored.id, result.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports };
         saveSealed(next);
         setSealed(next);
       } else if (result.error !== "cancelled") {
@@ -319,7 +319,7 @@ export default function GiveawayMainnetSenderPage() {
       if (!result.ok) {
         throw new Error(fundErrorText(result.error));
       }
-      const entryUrl = safeEntryUrl(String(intent.body.id), result.entryUrl ?? String(intent.body.entryUrl ?? ""));
+      const entryUrl = entryUrlFor(String(intent.body.id), result.entryUrl ?? String(intent.body.entryUrl ?? ""));
       savePending(null);
       setPending(null);
       const nextSealed = { id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) };
@@ -339,7 +339,7 @@ export default function GiveawayMainnetSenderPage() {
 
   const live = Boolean(sealed && status?.enabled && !status.paused && dropState === "open");
   const sealedDisplayUrl = sealed
-    ? `${safeEntryUrl(sealed.id, sealed.entryUrl).split("/")[2]}/giveaway/…${sealed.id.slice(-6)}`
+    ? `${entryUrlFor(sealed.id, sealed.entryUrl).split("/")[2]}/giveaway/…${sealed.id.slice(-6)}`
     : "";
 
   return (
