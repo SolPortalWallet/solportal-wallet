@@ -43,7 +43,7 @@ export const GIVEAWAY_PAYOUT_CU_PRICE_MICRO = 50_000;
 /** Unpaid seal intent lifetime; reserve releases only after expiry + empty-envelope proof. */
 export const GIVEAWAY_INTENT_TTL_MS = 15 * 60_000;
 export const GIVEAWAY_HELD_OUTCOME = "held-pending-published-outcome";
-export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=1";
+export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=2";
 export const GIVEAWAY_MAINNET_TITLE = "SolPortal Giveaway Links — free entry, fee 0";
 export const GIVEAWAY_MAINNET_DESCRIPTION =
   "Free entry, SolPortal fee 0, winner gets the full prize and pays $0. One sealed spot 30-50 opens it, entries 1-29 cannot win. 18+ US invited.";
