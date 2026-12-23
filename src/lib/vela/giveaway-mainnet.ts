@@ -176,6 +176,9 @@ export type GiveawayMainnetInternal = {
   entryExpiresAt: number;
   claimDeadline: number | null;
   fundingSig: string | null;
+  /** Public funding signature recorded on first fund call, before finalized
+   * verification, so recovery never depends on the sender page staying open. */
+  pendingFundingSig: string | null;
   payoutSig: string | null;
   payoutAddress: string | null;
   /** Exact payout transfer lamports (prize + any envelope dust swept). */

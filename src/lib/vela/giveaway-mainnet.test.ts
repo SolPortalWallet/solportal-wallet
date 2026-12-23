@@ -67,6 +67,7 @@ function parsedTx(args: {
   err?: unknown;
   inner?: unknown[];
   feePayer?: string;
+  blockTimeSec?: number;
 }) {
   const transfer = {
     program: "system",
@@ -75,7 +76,7 @@ function parsedTx(args: {
   };
   return {
     slot: 123,
-    blockTime: Math.floor(NOW / 1000),
+    blockTime: args.blockTimeSec ?? Math.floor(NOW / 1000),
     meta: { err: args.err ?? null, fee: 8000, innerInstructions: args.inner ?? [] },
     transaction: {
       signatures: ["5".repeat(88)],
@@ -243,7 +244,7 @@ describe("giveaway mainnet pure rules", () => {
       id: "a".repeat(32), state: "open", sender: SENDER, envelope: WINNER_ADDR,
       prizeLamports: 1_000_000, count: 5, winningEntry: 37, salt: "s".repeat(32), ipSalt: "i".repeat(32),
       commitment: "c".repeat(64), rulesHash: "r".repeat(64), createdAt: NOW, intentExpiresAt: NOW + 1,
-      entryExpiresAt: NOW + 100_000, claimDeadline: null, fundingSig: "sig", payoutSig: null,
+      entryExpiresAt: NOW + 100_000, claimDeadline: null, fundingSig: "sig", pendingFundingSig: null, payoutSig: null,
       payoutAddress: null,
       payoutLamports: null, winnerCookieHash: null, claimTokenHash: null, claimRotations: 0,
       envelopeCipher: "{}", payoutLastValidBlockHeight: null,
@@ -357,6 +358,81 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     assert.equal(body.snapshot.held, true);
     const next = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), later);
     assert.equal(next.status, 409); // reserve still held
+  });
+
+  it("entries-open rescue: funded in-window but confirmed late opens after intent expiry, spot rotated if revealed", async () => {
+    const d = deps({ rpc: fakeRpc({ getBalance: async () => 1_008_000 }) });
+    const intentRes = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const intent = (await intentRes.json()) as Record<string, unknown>;
+    const id = String(intent.id);
+    // Client poll window missed finalized; counter past expiry held it loud + revealed spot.
+    const later = { ...d, now: NOW + 16 * 60_000 };
+    const counter = await handleGiveawayCounter(req(`/api/giveaway/${id}/counter`), id, later);
+    const held = (await counter.json()) as { snapshot: { state: string; commitment: string; reveal: unknown } };
+    assert.equal(held.snapshot.state, "expired-unopened");
+    assert.ok(held.snapshot.reveal);
+    // Exact transfer landed inside the intent window (blockTime = NOW).
+    (d.rpc as FakeRpc).getTransaction = async () =>
+      parsedTx({ from: SENDER, to: String(intent.envelope), lamports: 1_008_000 });
+    const fund = await handleGiveawayFund(req(`/api/giveaway/${id}/fund`, { signature: "5".repeat(88) }), id, later);
+    assert.equal(fund.status, 200, JSON.stringify(await fund.clone().json()));
+    const after = await handleGiveawayCounter(req(`/api/giveaway/${id}/counter`), id, later);
+    const snap = ((await after.json()) as { snapshot: { state: string; commitment: string; reveal: unknown; fundingSig: string } }).snapshot;
+    assert.equal(snap.state, "open");
+    assert.equal(snap.reveal, null);
+    assert.notEqual(snap.commitment, held.snapshot.commitment); // revealed spot rotated before entry 1
+    const rotated = await (d.store as MemoryGiveawayStore).get(id);
+    assert.notEqual(rotated?.winningEntry, 30); // never redraw the revealed spot
+    assert.equal(snap.fundingSig, "5".repeat(88));
+  });
+
+  it("entries-open rescue refuses a transfer that landed after intent expiry (held loud stands)", async () => {
+    const d = deps({ rpc: fakeRpc({ getBalance: async () => 1_008_000 }) });
+    const intentRes = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const intent = (await intentRes.json()) as Record<string, unknown>;
+    const id = String(intent.id);
+    const later = { ...d, now: NOW + 16 * 60_000 };
+    await handleGiveawayCounter(req(`/api/giveaway/${id}/counter`), id, later);
+    (d.rpc as FakeRpc).getTransaction = async () =>
+      parsedTx({ from: SENDER, to: String(intent.envelope), lamports: 1_008_000, blockTimeSec: Math.floor((NOW + 16 * 60_000) / 1000) });
+    const fund = await handleGiveawayFund(req(`/api/giveaway/${id}/fund`, { signature: "5".repeat(88) }), id, later);
+    assert.equal(fund.status, 409);
+    const after = await handleGiveawayCounter(req(`/api/giveaway/${id}/counter`), id, later);
+    assert.equal(((await after.json()) as { snapshot: { state: string } }).snapshot.state, "expired-unopened");
+  });
+
+  it("pending funding signature is recorded server-side; counter settle opens without the sender page", async () => {
+    const d = deps({ rpc: fakeRpc({ getBalance: async () => 1_008_000 }) });
+    const intentRes = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const intent = (await intentRes.json()) as Record<string, unknown>;
+    const id = String(intent.id);
+    // First fund call: not finalized yet. Signature must be remembered.
+    const early = await handleGiveawayFund(req(`/api/giveaway/${id}/fund`, { signature: "5".repeat(88) }), id, d);
+    assert.equal(early.status, 409);
+    const record = await (d.store as MemoryGiveawayStore).get(id);
+    assert.equal((record as unknown as { pendingFundingSig: string | null }).pendingFundingSig, "5".repeat(88));
+    // Page closed; finalized lands; a plain counter read past expiry opens it.
+    (d.rpc as FakeRpc).getTransaction = async () =>
+      parsedTx({ from: SENDER, to: String(intent.envelope), lamports: 1_008_000 });
+    const later = { ...d, now: NOW + 16 * 60_000 };
+    const counter = await handleGiveawayCounter(req(`/api/giveaway/${id}/counter`), id, later);
+    const snap = ((await counter.json()) as { snapshot: { state: string; fundingSig: string } }).snapshot;
+    assert.equal(snap.state, "open");
+    assert.equal(snap.fundingSig, "5".repeat(88));
+  });
+
+  it("poisoned pending signature cannot squat the reserve past the rescue grace window", async () => {
+    const d = deps(); // balance 0, tx never finalizes
+    const intentRes = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const intent = (await intentRes.json()) as Record<string, unknown>;
+    const id = String(intent.id);
+    const poison = await handleGiveawayFund(req(`/api/giveaway/${id}/fund`, { signature: "7".repeat(88) }), id, d);
+    assert.equal(poison.status, 409);
+    const muchLater = { ...d, now: NOW + 24 * 60 * 60_000 };
+    const counter = await handleGiveawayCounter(req(`/api/giveaway/${id}/counter`), id, muchLater);
+    assert.equal(((await counter.json()) as { snapshot: { state: string } }).snapshot.state, "funding-expired");
+    const next = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), muchLater);
+    assert.equal(next.status, 201); // reserve released, future giveaways unblocked
   });
 
   it("entry flow: dedupe, idempotent replay, winner at 30, claim pays exact prize once", async () => {

@@ -33,8 +33,29 @@ type Status = { enabled: boolean; paused: boolean; siteKey: string | null };
 type Sealed = { id: string; entryUrl: string; prizeLamports: number };
 /** Pending seal persisted locally (id + signature only, never a secret) so
  * a reload after the transfer landed can resume fund-confirm. */
-type PendingSeal = { id: string; entryUrl: string; prizeLamports: number; signature: string | null };
+type PendingSeal = {
+  id: string;
+  entryUrl: string;
+  prizeLamports: number;
+  signature: string | null;
+  intentExpiresAt?: number;
+};
 const PENDING_KEY = "sp-giveaway-pending-v1";
+const SEALED_KEY = "sp-giveaway-live-v1";
+function loadSealed(): Sealed | null {
+  try {
+    const raw = window.localStorage.getItem(SEALED_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Sealed;
+    return typeof parsed.id === "string" && typeof parsed.entryUrl === "string" ? parsed : null;
+  } catch { return null; }
+}
+function saveSealed(sealed: Sealed | null) {
+  try {
+    if (sealed) window.localStorage.setItem(SEALED_KEY, JSON.stringify(sealed));
+    else window.localStorage.removeItem(SEALED_KEY);
+  } catch { /* storage-partitioned webview */ }
+}
 function loadPending(): PendingSeal | null {
   try {
     const raw = window.localStorage.getItem(PENDING_KEY);
@@ -60,6 +81,47 @@ async function postJson(path: string, body: unknown): Promise<{ status: number; 
   return { status: response.status, body: parsed ?? {} };
 }
 
+const FUND_RETRYABLE = new Set(["tx-not-confirmed", "rate-limited", "unavailable", "giveaway-unavailable"]);
+
+/**
+ * Poll fund-confirm until entries open or the rescue deadline passes.
+ * Finalized confirmation can lag the send by far more than a few seconds,
+ * so this runs to intent expiry plus a rescue grace window with backoff
+ * that stays under the server fund rate limit (20/min per IP). Retryable
+ * errors and network drops keep polling; anything else surfaces at once.
+ */
+async function pollFundUntilOpen(args: {
+  id: string;
+  signature: string;
+  intentExpiresAt?: number;
+  isCancelled?: () => boolean;
+}): Promise<{ ok: true; entryUrl: string | null } | { ok: false; error: string }> {
+  const deadline = (args.intentExpiresAt ?? Date.now() + 15 * 60_000) + 10 * 60_000;
+  let delayMs = 3_000;
+  let lastError = "tx-not-confirmed";
+  for (;;) {
+    if (args.isCancelled?.()) return { ok: false, error: "cancelled" };
+    const fund = await postJson(`/api/giveaway/${encodeURIComponent(args.id)}/fund`, {
+      signature: args.signature,
+    }).catch(() => null);
+    if (fund?.status === 200) {
+      return { ok: true, entryUrl: typeof fund.body.entryUrl === "string" ? fund.body.entryUrl : null };
+    }
+    lastError = fund ? String(fund.body.error ?? "unavailable") : "unavailable";
+    if (!FUND_RETRYABLE.has(lastError)) return { ok: false, error: lastError };
+    if (Date.now() + delayMs > deadline) return { ok: false, error: lastError };
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    delayMs = Math.min(delayMs * 1.6, 15_000);
+  }
+}
+
+function fundErrorText(error: string): string {
+  if (error === "tx-mismatch") return "The landed transfer does not match this seal exactly, so entries stay closed. Do not seal again.";
+  if (error === "intent-closed") return "This seal closed before entries could open. The prize stays sealed and shown on the entry page. Do not seal again.";
+  if (error === "already-funded" || error === "signature-reused") return "This seal was already funded by another transfer. Do not seal again.";
+  return `Entries could not be opened yet (${error}). Your transfer is recorded — reopen this page shortly. Do not seal again.`;
+}
+
 export default function GiveawayMainnetSenderPage() {
   const { vault, keypair, ready } = useWalletNetwork();
   const [status, setStatus] = useState<Status | null>(null);
@@ -69,6 +131,7 @@ export default function GiveawayMainnetSenderPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sealed, setSealed] = useState<Sealed | null>(null);
+  const [resumeError, setResumeError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [count, setCount] = useState<number | null>(null);
 
@@ -92,24 +155,35 @@ export default function GiveawayMainnetSenderPage() {
   }, []);
 
   useEffect(() => {
+    const storedSealed = loadSealed();
+    if (storedSealed) setSealed(storedSealed);
     const stored = loadPending();
     if (!stored) return;
+    // Unsigned intent past expiry: nothing was taken, clear the trap.
+    if (!stored.signature && stored.intentExpiresAt && Date.now() > stored.intentExpiresAt) {
+      savePending(null);
+      return;
+    }
     setPending(stored);
-    if (!stored.signature) return;
+    const storedSignature = stored.signature;
+    if (!storedSignature) return;
     let cancelled = false;
     void (async () => {
-      for (let attempt = 0; attempt < 8 && !cancelled; attempt++) {
-        const fund = await postJson(`/api/giveaway/${encodeURIComponent(stored.id)}/fund`, { signature: stored.signature }).catch(() => null);
-        if (fund?.status === 200) {
-          savePending(null);
-          if (!cancelled) {
-            setPending(null);
-            setSealed({ id: stored.id, entryUrl: String(fund.body.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports });
-          }
-          return;
-        }
-        if (fund && fund.body.error !== "tx-not-confirmed") return;
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      const result = await pollFundUntilOpen({
+        id: stored.id,
+        signature: storedSignature,
+        intentExpiresAt: stored.intentExpiresAt,
+        isCancelled: () => cancelled,
+      });
+      if (cancelled) return;
+      if (result.ok) {
+        savePending(null);
+        setPending(null);
+        const next = { id: stored.id, entryUrl: result.entryUrl ?? stored.entryUrl, prizeLamports: stored.prizeLamports };
+        saveSealed(next);
+        setSealed(next);
+      } else if (result.error !== "cancelled") {
+        setResumeError(fundErrorText(result.error));
       }
     })();
     return () => { cancelled = true; };
@@ -141,6 +215,7 @@ export default function GiveawayMainnetSenderPage() {
     if (!sender || prizeLamports === null || busy) return;
     setBusy(true);
     setError(null);
+    let signed = false;
     try {
       const intent = await postJson("/api/giveaway/intent", {
         sender,
@@ -160,6 +235,7 @@ export default function GiveawayMainnetSenderPage() {
         entryUrl: String(intent.body.entryUrl ?? ""),
         prizeLamports: Number(prizeLamports),
         signature: null,
+        intentExpiresAt: typeof intent.body.intentExpiresAt === "number" ? intent.body.intentExpiresAt : undefined,
       };
       savePending(pendingSeal);
       setPending(pendingSeal);
@@ -192,27 +268,32 @@ export default function GiveawayMainnetSenderPage() {
       const signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) =>
         checkGiveawayFundingInstructions(TransactionMessage.decompile(v.message).instructions, plan),
       );
+      signed = true;
       savePending({ ...pendingSeal, signature });
       setPending({ ...pendingSeal, signature });
       // Server verifies the landed transaction before entries open.
-      let entryUrl = String(intent.body.entryUrl ?? "");
-      for (let attempt = 0; attempt < 8; attempt++) {
-        const fund = await postJson(`/api/giveaway/${encodeURIComponent(String(intent.body.id))}/fund`, { signature });
-        if (fund.status === 200) {
-          entryUrl = String(fund.body.entryUrl ?? entryUrl);
-          break;
-        }
-        if (fund.body.error !== "tx-not-confirmed" || attempt === 7) {
-          throw new Error(
-            "Your transfer landed, but entries could not be opened yet. Do not seal again — reopen this page shortly.",
-          );
-        }
-        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      // Poll to intent expiry + rescue grace: finalized lag outran the
+      // old 16-second window and stranded a funded drop unopened.
+      const result = await pollFundUntilOpen({
+        id: String(intent.body.id),
+        signature,
+        intentExpiresAt: pendingSeal.intentExpiresAt,
+      });
+      if (!result.ok) {
+        throw new Error(fundErrorText(result.error));
       }
+      const entryUrl = result.entryUrl ?? String(intent.body.entryUrl ?? "");
       savePending(null);
       setPending(null);
-      setSealed({ id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) });
+      const nextSealed = { id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) };
+      saveSealed(nextSealed);
+      setSealed(nextSealed);
     } catch (e) {
+      // Failure before signing: nothing landed, release the pending panel.
+      if (!signed) {
+        savePending(null);
+        setPending(null);
+      }
       setError(await mainnetErrText(e));
     } finally {
       setBusy(false);
@@ -277,6 +358,18 @@ export default function GiveawayMainnetSenderPage() {
               >
                 {copied ? "Link copied" : "Copy entry link"}
               </button>
+              <button
+                type="button"
+                style={{ ...giveawayStampedButtonStyle(false), marginTop: 10, opacity: 0.85 }}
+                onClick={() => {
+                  saveSealed(null);
+                  setSealed(null);
+                  setCount(null);
+                  setCopied(false);
+                }}
+              >
+                Done — seal another
+              </button>
             </>
           ) : (
             <>
@@ -293,7 +386,46 @@ export default function GiveawayMainnetSenderPage() {
                     : "A seal was started on this device. Do not seal again until it expires (15 minutes) or entries open."}
                 </p>
               ) : null}
-              {status.paused ? (
+              {pending ? (
+                <>
+                  <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>
+                    {pending.signature
+                      ? "Your transfer landed and is recorded. This page keeps checking until entries open — keep it open, or reopen it any time on this device."
+                      : "A seal was started on this device. If you already signed, reopen this page on this device so entries can finish opening."}
+                  </p>
+                  {resumeError ? (
+                    <p role="alert" style={{ color: "#ff9d8a", textAlign: "center", lineHeight: 1.5 }}>{resumeError}</p>
+                  ) : null}
+                  {error ? (
+                    <p role="alert" style={{ color: "#ff9d8a", textAlign: "center", lineHeight: 1.5 }}>{error}</p>
+                  ) : null}
+                  <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5, marginBottom: 8 }}>
+                    Your entry link (share it once entries open):
+                  </p>
+                  <p
+                    style={{
+                      overflowWrap: "anywhere",
+                      border: "1px solid rgba(224,184,106,0.4)",
+                      borderRadius: 14,
+                      background: "rgba(0,0,0,0.35)",
+                      padding: "10px 14px",
+                      textAlign: "center",
+                      fontWeight: 700,
+                    }}
+                  >
+                    {pending.entryUrl}
+                  </p>
+                  <button
+                    type="button"
+                    style={giveawayStampedButtonStyle(false)}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(pending.entryUrl).then(() => setCopied(true)).catch(() => setCopied(false));
+                    }}
+                  >
+                    {copied ? "Link copied" : "Copy entry link"}
+                  </button>
+                </>
+              ) : status.paused ? (
                 <p role="alert" style={{ color: "#ff9d8a", textAlign: "center", lineHeight: 1.5 }}>
                   New giveaways are paused right now. Nothing can be sealed.
                 </p>
