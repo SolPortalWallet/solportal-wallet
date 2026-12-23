@@ -259,7 +259,7 @@ test("seed page harness inputs are optional bounded number fields", () => {
   assert.match(component, /max=\{50\}/);
   assert.match(component, /min=\{60000\}/);
   assert.match(component, /max=\{1800000\}/);
-  assert.match(component, /Blank = random 30-50/);
+  assert.match(component, /Blank = weighted draw 1-50/);
   const route = readFileSync(new URL("../../routes/drop-test-seed.tsx", import.meta.url), "utf8");
   assert.match(route, /winningEntryRef/);
   assert.match(route, /claimWindowRef/);

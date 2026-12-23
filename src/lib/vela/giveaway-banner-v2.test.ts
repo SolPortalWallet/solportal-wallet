@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-/** Banner v2 guards: Joe-approved banner 1 (2026-12-22 23:38 EST) generic
- * OG + sender live screen with Post on X. No private data in banner/URL. */
+/** Banner guards: generic OG (v3 = Joe-approved weighted-odds Option 2
+ * still, 2026-12-23 00:49 EST) + sender live screen with Post on X.
+ * No private data in banner/URL. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,8 +14,8 @@ const ogServer = read("./giveaway-mainnet-og.server.ts");
 const route = read("../../routes/giveaway.$id.tsx");
 const sender = read("../../components/vela/giveaway-mainnet-sender.tsx");
 
-test("OG path cache-busted to v=2 and route declares jpeg + ticket-chest alt", () => {
-  assert.equal(GIVEAWAY_MAINNET_OG_PATH, "/api/giveaway/og?v=2");
+test("OG path cache-busted to v=3 and route declares jpeg + ticket-chest alt", () => {
+  assert.equal(GIVEAWAY_MAINNET_OG_PATH, "/api/giveaway/og?v=3");
   assert.match(route, /og:image:type", content: "image\/jpeg"/);
   assert.match(route, /ticket-in-chest|50 entries\. One sealed spot/);
   assert.doesNotMatch(route, /gold envelope emblem/);
@@ -32,8 +33,8 @@ test("banner serves approved generic 1200x630 jpeg, no envelope tile, no request
   const { createHash } = await import("node:crypto");
   assert.equal(
     createHash("sha256").update(bytes).digest("hex"),
-    "c1da3e26e86b6010160c1d880cd1d2458c337301597fc757c45221c3c6796ae2",
-    "approved banner 1 bytes — any art swap needs a new Joe approval + version bump",
+    "aa7224ca566a01f9cebf9d40eb48e57ea78113c041e13385da282469f1a687d2",
+    "approved Option 2 banner bytes — any art swap needs a new Joe approval + version bump",
   );
   assert.equal(bytes[0], 0xff);
   assert.equal(bytes[1], 0xd8, "jpeg magic");

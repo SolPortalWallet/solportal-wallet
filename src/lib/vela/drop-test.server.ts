@@ -9,7 +9,7 @@
  * counted. There is deliberately no per-instance memory fallback, because a
  * memory counter could crown two winners.
  */
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
 import { UnavailableRateStore, clientIp, createRateStore, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
@@ -20,8 +20,6 @@ import {
   DROP_TEST_EXPIRY_MS,
   DROP_TEST_IP_ATTEMPT_LIMIT,
   DROP_TEST_IP_COUNTED_LIMIT,
-  DROP_TEST_RANGE_MAX,
-  DROP_TEST_RANGE_MIN,
   DROP_TEST_PREVIEW_ALIAS_ORIGIN,
   DROP_TEST_SIGNAL_TTL_SEC,
   GIVEAWAY_ORIGIN,
@@ -39,6 +37,13 @@ import {
   type DropTestSnapshot,
   type DropTestState,
 } from "@/lib/vela/drop-test";
+import {
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  drawWeightedSpot,
+  giveawayRulesVersionOrLegacy,
+  giveawaySpotRange,
+  isGiveawaySpot,
+} from "@/lib/vela/giveaway-odds";
 
 export const DROP_TEST_COOKIE = "sp_drop_test";
 /**
@@ -183,7 +188,7 @@ redis.call("HSET", KEYS[1],
   "winningEntry", ARGV[4], "salt", ARGV[5], "commitment", ARGV[6],
   "rulesHash", ARGV[7], "createdAt", ARGV[8], "expiresAt", ARGV[9],
   "claimDeadline", ARGV[10], "winnerHash", ARGV[11], "ipSalt", ARGV[14],
-  "claimWindowMs", ARGV[15], "harness", ARGV[16])
+  "claimWindowMs", ARGV[15], "harness", ARGV[16], "rulesVersion", ARGV[17])
 redis.call("PEXPIRE", KEYS[1], ARGV[12])
 redis.call("SET", KEYS[2], "0", "PX", ARGV[12])
 redis.call("LPUSH", KEYS[3], ARGV[13])
@@ -347,19 +352,28 @@ function parseInternal(raw: unknown): DropTestInternalState | null {
   const claimDeadlineRaw = Number(fields.get("claimDeadline") ?? 0);
   if (!isDropTestId(id) || !["open", "opened", "expired", "claimed-sim", "unclaimed-rollover"].includes(state)) return null;
   if (![count, winningEntry, createdAt, expiresAt].every(Number.isFinite)) return null;
+  // Envelopes seeded before weighted odds have no field: legacy v1.
+  const storedVersion = fields.get("rulesVersion");
+  if (storedVersion !== undefined && storedVersion !== "" && storedVersion !== "1" && storedVersion !== "2") return null;
+  const rulesVersion = giveawayRulesVersionOrLegacy(Number(storedVersion));
+  // Harness drops may hold any 1-50 spot by operator design; ordinary
+  // envelopes must hold a spot inside their version's range.
+  const harness = fields.get("harness") === "1";
+  if (!harness && !isGiveawaySpot(rulesVersion, winningEntry)) return null;
   return {
     id,
     state,
     count,
     preset: 50,
-    rangeMin: DROP_TEST_RANGE_MIN,
-    rangeMax: DROP_TEST_RANGE_MAX,
+    rangeMin: giveawaySpotRange(rulesVersion).min,
+    rangeMax: giveawaySpotRange(rulesVersion).max,
+    rulesVersion,
     entryCap: DROP_TEST_ENTRY_CAP,
     createdAt,
     expiresAt,
     claimDeadline: claimDeadlineRaw > 0 ? claimDeadlineRaw : null,
     claimWindowMs: Number(fields.get("claimWindowMs")) > 0 ? Number(fields.get("claimWindowMs")) : DROP_TEST_CLAIM_WINDOW_MS,
-    harness: fields.get("harness") === "1",
+    harness,
     commitment: fields.get("commitment") ?? "",
     rulesHash: fields.get("rulesHash") ?? "",
     winningEntry,
@@ -408,6 +422,7 @@ export class RedisDropTestStore implements DropTestStore {
       record.ipSalt,
       record.claimWindowMs,
       record.harness ? 1 : 0,
+      record.rulesVersion,
     ]));
     return Number(raw) === 1;
   }
@@ -676,7 +691,7 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   if (!body) return json({ error: "invalid-request" }, 400);
   // Stage A harness params are seed-token-only (checked above) and TEST
   // ONLY. Unknown keys, out-of-bound values, or a harness winner without
-  // the operator token can never seed. Defaults stay random 30-50 / 2 min.
+  // the operator token can never seed. Defaults draw weighted 1-50 / 2 min.
   const seedKeys = Object.keys(body);
   if (seedKeys.some((key) => key !== "winningEntry" && key !== "claimWindowMs")) {
     return json({ error: "invalid-request" }, 400);
@@ -697,16 +712,29 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   const id = Buffer.from(bytes(24)).toString("base64url");
   const salt = Buffer.from(bytes(24)).toString("base64url");
   const ipSalt = Buffer.from(bytes(24)).toString("base64url");
-  const winningEntry =
-    harnessWinningEntry ?? deps.randomWinningEntry?.() ?? randomInt(DROP_TEST_RANGE_MIN, DROP_TEST_RANGE_MAX + 1);
-  const rulesHash = dropTestRulesHash(claimWindowMs, harness);
+  // New Practice seeds mirror weighted v2; harness winners stay exact.
+  let winningEntry: number;
+  if (harnessWinningEntry !== undefined) {
+    winningEntry = harnessWinningEntry;
+  } else if (deps.randomWinningEntry) {
+    winningEntry = deps.randomWinningEntry();
+    if (!isGiveawaySpot(GIVEAWAY_RULES_VERSION_WEIGHTED, winningEntry)) return unavailable();
+  } else {
+    try {
+      winningEntry = drawWeightedSpot(() => Buffer.from(bytes(4)).readUInt32BE(0));
+    } catch {
+      return unavailable();
+    }
+  }
+  const rulesHash = dropTestRulesHash(claimWindowMs, harness, GIVEAWAY_RULES_VERSION_WEIGHTED);
   const record: DropTestInternalState = {
     id,
     state: "open",
     count: 0,
     preset: 50,
-    rangeMin: DROP_TEST_RANGE_MIN,
-    rangeMax: DROP_TEST_RANGE_MAX,
+    rangeMin: giveawaySpotRange(GIVEAWAY_RULES_VERSION_WEIGHTED).min,
+    rangeMax: giveawaySpotRange(GIVEAWAY_RULES_VERSION_WEIGHTED).max,
+    rulesVersion: GIVEAWAY_RULES_VERSION_WEIGHTED,
     entryCap: DROP_TEST_ENTRY_CAP,
     createdAt: now,
     expiresAt: now + DROP_TEST_EXPIRY_MS,

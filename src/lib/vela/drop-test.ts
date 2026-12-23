@@ -4,11 +4,23 @@
  *
  * This is a no-money measurement surface only: no prize, custody, claim
  * secret, fee, wallet connect, or sender flow exists here. Preset 50 means
- * "opens by 50": the winning eligible entry is pre-committed inside the
- * disclosed 30-50 mystery range, never an exact public final click.
+ * "opens by 50": the winning eligible entry is pre-committed before
+ * entry 1, never an exact public final click. New Practice seeds mirror
+ * weighted odds v2 (giveaway-odds.ts); older envelopes keep legacy
+ * 30-50 rules via their stored rulesVersion (missing field = legacy).
  */
 import { sha256 } from "@noble/hashes/sha2.js";
 import { dropTestCommitmentHex, verifyDropTestCommitmentHex } from "./drop-test-commitment.ts";
+import {
+  GIVEAWAY_RULES_VERSION_LEGACY,
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  GIVEAWAY_WEIGHTED_ODDS_RULES,
+  giveawayRulesVersionOrLegacy,
+  giveawaySpotRange,
+  type GiveawayRulesVersion,
+} from "./giveaway-odds.ts";
+
+export type { GiveawayRulesVersion } from "./giveaway-odds.ts";
 
 export { dropTestCommitmentPreimage } from "./drop-test-commitment.ts";
 
@@ -35,7 +47,7 @@ export function dropTestCommandBudget(preset: number = DROP_TEST_PRESET): number
 export const DROP_TEST_COMMAND_BUDGET = dropTestCommandBudget();
 export const DROP_TEST_IP_COUNTED_LIMIT = 3;
 export const DROP_TEST_IP_ATTEMPT_LIMIT = 20;
-export const DROP_TEST_OG_PATH = "/api/drop-test/og?v=2";
+export const DROP_TEST_OG_PATH = "/api/drop-test/og?v=3";
 export {
   GIVEAWAY_HOST,
   GIVEAWAY_ORIGIN,
@@ -45,10 +57,15 @@ export {
 } from "./drop-test-host.ts";
 export const DROP_TEST_TITLE = "SolPortal Giveaway Links — Practice Only, No Real Prize";
 export const DROP_TEST_DESCRIPTION =
-  "Practice only — no real prize and SolPortal fee 0. Free entry, one sealed spot 30-50 opens it, entries 1-29 cannot win. Nothing signed or sent.";
+  "Practice only — no real prize and SolPortal fee 0. Free entry, 50 entries, one sealed spot. Entry 1 can win. Odds rise as it fills. Nothing signed or sent.";
 
-export const DROP_TEST_RULES =
+/** Legacy v1 rules text, byte-identical for older Practice envelopes. */
+export const DROP_TEST_RULES_LEGACY =
   "solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=120000|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation";
+
+/** New Practice seeds: weighted v2, odds table bound into the hash. */
+export const DROP_TEST_RULES =
+  `solportal-drop-test-v2|preset=50|range=1-50|${GIVEAWAY_WEIGHTED_ODDS_RULES}|cap=100|expiryMs=600000|claimWindowMs=120000|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
 
 /**
  * Rules text bound into rulesHash. The harness variant binds the claim
@@ -56,9 +73,17 @@ export const DROP_TEST_RULES =
  * value itself: a public rules hash containing it could be brute-forced
  * over 1..50. The commitment already binds winningEntry + salt.
  */
-export function dropTestRules(claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS, harness = false): string {
+export function dropTestRules(
+  claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS,
+  harness = false,
+  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
+): string {
+  if (version === GIVEAWAY_RULES_VERSION_LEGACY) {
+    if (!harness && claimWindowMs === DROP_TEST_CLAIM_WINDOW_MS) return DROP_TEST_RULES_LEGACY;
+    return `solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=${claimWindowMs}|harness=${harness ? 1 : 0}|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
+  }
   if (!harness && claimWindowMs === DROP_TEST_CLAIM_WINDOW_MS) return DROP_TEST_RULES;
-  return `solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=${claimWindowMs}|harness=${harness ? 1 : 0}|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
+  return `solportal-drop-test-v2|preset=50|range=1-50|${GIVEAWAY_WEIGHTED_ODDS_RULES}|cap=100|expiryMs=600000|claimWindowMs=${claimWindowMs}|harness=${harness ? 1 : 0}|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
 }
 
 export type DropTestState = "open" | "opened" | "expired" | "claimed-sim" | "unclaimed-rollover";
@@ -68,8 +93,9 @@ export type DropTestSnapshot = {
   state: DropTestState;
   count: number;
   preset: typeof DROP_TEST_PRESET;
-  rangeMin: typeof DROP_TEST_RANGE_MIN;
-  rangeMax: typeof DROP_TEST_RANGE_MAX;
+  rangeMin: number;
+  rangeMax: number;
+  rulesVersion: GiveawayRulesVersion;
   entryCap: typeof DROP_TEST_ENTRY_CAP;
   createdAt: number;
   expiresAt: number;
@@ -107,7 +133,7 @@ export function isDropTestWinningEntry(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= DROP_TEST_RANGE_MIN && (value as number) <= DROP_TEST_RANGE_MAX;
 }
 
-/** Harness-only deterministic winner; default seeds stay random 30-50. */
+/** Harness-only deterministic winner; default seeds draw weighted 1-50. */
 export function isDropTestHarnessWinningEntry(value: unknown): value is number {
   return (
     Number.isInteger(value) &&
@@ -128,8 +154,12 @@ function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function dropTestRulesHash(claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS, harness = false): string {
-  return hex(sha256(new TextEncoder().encode(dropTestRules(claimWindowMs, harness))));
+export function dropTestRulesHash(
+  claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS,
+  harness = false,
+  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
+): string {
+  return hex(sha256(new TextEncoder().encode(dropTestRules(claimWindowMs, harness, version))));
 }
 
 export function dropTestCommitment(id: string, winningEntry: number, salt: string, rulesHash = dropTestRulesHash()): string {
@@ -164,8 +194,9 @@ export function publicDropTestSnapshot(internal: DropTestInternalState, now: num
     state,
     count: internal.count,
     preset: DROP_TEST_PRESET,
-    rangeMin: DROP_TEST_RANGE_MIN,
-    rangeMax: DROP_TEST_RANGE_MAX,
+    rangeMin: giveawaySpotRange(giveawayRulesVersionOrLegacy(internal.rulesVersion)).min,
+    rangeMax: giveawaySpotRange(giveawayRulesVersionOrLegacy(internal.rulesVersion)).max,
+    rulesVersion: giveawayRulesVersionOrLegacy(internal.rulesVersion),
     entryCap: DROP_TEST_ENTRY_CAP,
     createdAt: internal.createdAt,
     expiresAt: internal.expiresAt,

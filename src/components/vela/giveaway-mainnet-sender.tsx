@@ -13,7 +13,7 @@ import { useCallback, useEffect, useState } from "react";
 import { TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
-import { GiveawayEntryTrack, GiveawayFlameMedallion } from "@/components/vela/giveaway-emblem";
+import { GiveawayEntryTrack, GiveawayFlameMedallion, GiveawayOddsTable } from "@/components/vela/giveaway-emblem";
 import {
   GIVEAWAY_FG as FG,
   GIVEAWAY_GOLD as GOLD,
@@ -26,6 +26,13 @@ import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { formatGiveawaySol, parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
 import { GIVEAWAY_MAINNET_RULES, giveawaySenderTotals } from "@/lib/vela/giveaway-mainnet";
+import {
+  GIVEAWAY_RULES_VERSION_LEGACY,
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  GIVEAWAY_WEIGHTED_HEADLINE,
+  giveawayEntryWeight,
+  type GiveawayRulesVersion,
+} from "@/lib/vela/giveaway-odds";
 import { buildGiveawayFundingTx, checkGiveawayFundingInstructions } from "@/lib/vela/giveaway-mainnet-tx";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 
@@ -164,6 +171,11 @@ export default function GiveawayMainnetSenderPage() {
   const [copyFailed, setCopyFailed] = useState(false);
   const [count, setCount] = useState<number | null>(null);
   const [dropState, setDropState] = useState<string | null>(null);
+  // Sealed drop's rules version from the counter snapshot. Defaults to
+  // legacy so Post-on-X copy can never claim weighted odds for an old
+  // drop before the server has named its version.
+  const [sealedRulesVersion, setSealedRulesVersion] =
+    useState<GiveawayRulesVersion>(GIVEAWAY_RULES_VERSION_LEGACY);
 
   const prizeLamports = parseGiveawayPrizeSol(prizeText);
   const totals = prizeLamports !== null ? giveawaySenderTotals(prizeLamports) : null;
@@ -228,7 +240,7 @@ export default function GiveawayMainnetSenderPage() {
           headers: { accept: "application/json" },
         });
         const body = (await response.json().catch(() => null)) as {
-          snapshot?: { count?: number; state?: string };
+          snapshot?: { count?: number; state?: string; rulesVersion?: number };
         } | null;
         if (cancelled) return;
         const nextCount = body?.snapshot?.count;
@@ -236,6 +248,11 @@ export default function GiveawayMainnetSenderPage() {
           setCount(nextCount);
         }
         if (typeof body?.snapshot?.state === "string") setDropState(body.snapshot.state);
+        if (body?.snapshot?.rulesVersion === GIVEAWAY_RULES_VERSION_WEIGHTED) {
+          setSealedRulesVersion(GIVEAWAY_RULES_VERSION_WEIGHTED);
+        } else if (body?.snapshot?.rulesVersion === GIVEAWAY_RULES_VERSION_LEGACY) {
+          setSealedRulesVersion(GIVEAWAY_RULES_VERSION_LEGACY);
+        }
       } catch {
         /* counter is display only */
       }
@@ -492,9 +509,11 @@ export default function GiveawayMainnetSenderPage() {
                           borderRadius: 3,
                           background: entered
                             ? FG
-                            : spot >= 30
-                              ? "rgba(224,184,106,0.85)"
-                              : "rgba(224,184,106,0.28)",
+                            : sealedRulesVersion === GIVEAWAY_RULES_VERSION_WEIGHTED
+                              ? `rgba(224,184,106,${(0.16 + 0.72 * (giveawayEntryWeight(spot) / 35)).toFixed(2)})`
+                              : spot >= 30
+                                ? "rgba(224,184,106,0.85)"
+                                : "rgba(224,184,106,0.28)",
                         }}
                       />
                     );
@@ -518,7 +537,10 @@ export default function GiveawayMainnetSenderPage() {
               </p>
               <a
                 href={`https://x.com/intent/post?${new URLSearchParams({
-                  text: "50 entries. One sealed spot 30–50. Free entry, fee 0, winner gets the full prize.",
+                  text:
+                    sealedRulesVersion === GIVEAWAY_RULES_VERSION_WEIGHTED
+                      ? `50 entries. One sealed spot. ${GIVEAWAY_WEIGHTED_HEADLINE} Free entry, fee 0, winner gets the full prize.`
+                      : "50 entries. One sealed spot 30–50. Free entry, fee 0, winner gets the full prize.",
                   url: sealed.entryUrl,
                 }).toString()}`}
                 target="_blank"
@@ -599,7 +621,7 @@ export default function GiveawayMainnetSenderPage() {
                 Real SOL, mainnet beta. Fee 0.
               </p>
               <p style={{ color: MUTED, lineHeight: 1.5, margin: "0 0 18px", textAlign: "center" }}>
-                The prize sits in a sealed envelope until one secret spot 30–50 opens it. Entries 1–29 cannot win.
+                The prize sits in a sealed envelope until one secret spot opens it. {GIVEAWAY_WEIGHTED_HEADLINE}
               </p>
               {pending ? (
                 <p role="alert" style={{ color: "#ffcf87", textAlign: "center", lineHeight: 1.5 }}>
@@ -702,7 +724,7 @@ export default function GiveawayMainnetSenderPage() {
                         ["SolPortal fee", "0 — no fee"],
                         ["Winner gets", "Full prize · pays $0"],
                         ["Network fee", "Paid by your wallet, on top"],
-                        ["Opens by", "Entry 50 · spot 30–50"],
+                        ["Opens by", "Entry 50 · one sealed spot"],
                         ["Claim window", "48 hours"],
                         ["After entry 1", "No cancel, no take-back"],
                       ].map(([label, value], i, all) => (
@@ -721,8 +743,11 @@ export default function GiveawayMainnetSenderPage() {
                   )}
                   <div style={{ marginBottom: 18 }}>
                     <GiveawayEntryTrack />
+                    <div style={{ marginTop: 16 }}>
+                      <GiveawayOddsTable />
+                    </div>
                     <p style={{ color: MUTED, lineHeight: 1.5, margin: "12px 0 0", fontSize: 14 }}>
-                      50 entries · secret spot 30–50, locked before entry 1. Entries 1–29 cannot win · entry is free.
+                      50 entries · one secret spot, locked before entry 1 · entry is free.
                     </p>
                   </div>
                   {!reviewed ? (
@@ -767,7 +792,9 @@ export default function GiveawayMainnetSenderPage() {
             }}
           >
             <p style={{ color: FG, lineHeight: 1.55, margin: 0, fontWeight: 700 }}>
-              One sealed spot 30–50 · entries 1–29 cannot win · winner gets the full prize
+              {sealedRulesVersion === GIVEAWAY_RULES_VERSION_WEIGHTED
+                ? `One sealed spot · ${GIVEAWAY_WEIGHTED_HEADLINE} Winner gets the full prize`
+                : "One sealed spot 30–50 · entries 1–29 cannot win · winner gets the full prize"}
             </p>
             <p style={{ color: MUTED, lineHeight: 1.55, margin: "8px 0 0", fontSize: 14 }}>
               18+ US invited · winner claim window 48 hours · no take-back after entry 1.

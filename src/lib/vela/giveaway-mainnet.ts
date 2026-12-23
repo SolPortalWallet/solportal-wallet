@@ -2,7 +2,9 @@
 /**
  * Giveaway Links mainnet test, pure rules. Disclosed encrypted
  * server-held envelope (never call this non-custodial, safe, or
- * audited), preset 50, secret spot 30-50 hash-committed before entry 1,
+ * audited), preset 50, secret spot hash-committed before entry 1
+ * (legacy v1 envelopes: uniform 30-50; new v2 seals: weighted odds,
+ * see giveaway-odds.ts — existing envelopes never change version),
  * fee 0 everywhere, winner receives the full prize. Default-off:
  * enablement needs the custody flag, a master key (server-checked),
  * Turnstile keys, Redis, and Joe's explicit unclaimed-outcome decision
@@ -23,6 +25,24 @@ import {
   GIVEAWAY_MIN_PRIZE_LAMPORTS,
   GIVEAWAY_PRESET,
 } from "./giveaway-custody.ts";
+import {
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  GIVEAWAY_WEIGHTED_HEADLINE,
+  GIVEAWAY_WEIGHTED_ODDS_EXPLAINER,
+  GIVEAWAY_WEIGHTED_ODDS_LINE,
+  GIVEAWAY_WEIGHTED_ODDS_RULES,
+  giveawayRulesVersionOrLegacy,
+  giveawaySpotRange,
+  isGiveawaySpot,
+  type GiveawayRulesVersion,
+} from "./giveaway-odds.ts";
+import { verifyDropTestCommitmentHex } from "./drop-test-commitment.ts";
+
+export {
+  GIVEAWAY_RULES_VERSION_LEGACY,
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  type GiveawayRulesVersion,
+} from "./giveaway-odds.ts";
 
 export const GIVEAWAY_MAINNET_RANGE_MIN = 30;
 export const GIVEAWAY_MAINNET_RANGE_MAX = 50;
@@ -43,16 +63,12 @@ export const GIVEAWAY_PAYOUT_CU_PRICE_MICRO = 50_000;
 /** Unpaid seal intent lifetime; reserve releases only after expiry + empty-envelope proof. */
 export const GIVEAWAY_INTENT_TTL_MS = 15 * 60_000;
 export const GIVEAWAY_HELD_OUTCOME = "held-pending-published-outcome";
-export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=2";
+export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=3";
 export const GIVEAWAY_MAINNET_TITLE = "SolPortal Giveaway Links — free entry, fee 0";
 export const GIVEAWAY_MAINNET_DESCRIPTION =
-  "Free entry, SolPortal fee 0, winner gets the full prize and pays $0. One sealed spot 30-50 opens it, entries 1-29 cannot win. 18+ US invited.";
+  "Free entry, SolPortal fee 0, winner gets the full prize and pays $0. 50 entries, one sealed spot. Entry 1 can win. Odds rise as it fills. 18+ US invited.";
 
-export const GIVEAWAY_MAINNET_RULES = [
-  "Free entry. No purchase, follow, or connect helps.",
-  "One entry per person. Bots void.",
-  "One sealed entry spot 30-50 opens it, locked before entry 1.",
-  "Entries 1-29 cannot win.",
+const GIVEAWAY_MAINNET_RULES_TAIL = [
   "Winner gets the full prize or $0. SolPortal fee: 0 — no fee.",
   "Winner claim window: 48 hours, same browser.",
   "After entry 1: no cancel, no take-back.",
@@ -60,6 +76,33 @@ export const GIVEAWAY_MAINNET_RULES = [
   "18+ US invited. Void where barred.",
   "Never enter a recovery phrase or private key to enter or claim.",
 ] as const;
+
+/** New seals (weighted v2). No guaranteed-lose entry. */
+export const GIVEAWAY_MAINNET_RULES = [
+  "Free entry. No purchase, follow, or connect helps.",
+  "One entry per person. Bots void.",
+  `One sealed entry spot opens it, locked before entry 1. ${GIVEAWAY_WEIGHTED_HEADLINE}`,
+  GIVEAWAY_WEIGHTED_ODDS_LINE,
+  GIVEAWAY_WEIGHTED_ODDS_EXPLAINER,
+  ...GIVEAWAY_MAINNET_RULES_TAIL,
+] as const;
+
+/** Legacy v1 envelopes (incl. the live drop) keep their sealed wording. */
+export const GIVEAWAY_MAINNET_RULES_LEGACY = [
+  "Free entry. No purchase, follow, or connect helps.",
+  "One entry per person. Bots void.",
+  "One sealed entry spot 30-50 opens it, locked before entry 1.",
+  "Entries 1-29 cannot win.",
+  ...GIVEAWAY_MAINNET_RULES_TAIL,
+] as const;
+
+export function giveawayMainnetRules(
+  version: GiveawayRulesVersion,
+): readonly string[] {
+  return version === GIVEAWAY_RULES_VERSION_WEIGHTED
+    ? GIVEAWAY_MAINNET_RULES
+    : GIVEAWAY_MAINNET_RULES_LEGACY;
+}
 
 export function giveawaySenderTotals(prizeLamports: bigint): {
   prizeLamports: bigint;
@@ -75,11 +118,20 @@ export function giveawaySenderTotals(prizeLamports: bigint): {
   };
 }
 
-export function mainnetRulesText(): string {
+/**
+ * Hashed rules text bound into every commitment. The v1 text is
+ * byte-identical to the live drop's; v2 binds the weighted odds table,
+ * so a reveal verifies only under the table it was sealed with.
+ */
+export function mainnetRulesText(
+  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
+): string {
+  const weighted = version === GIVEAWAY_RULES_VERSION_WEIGHTED;
   return [
-    "solportal-giveaway-mainnet-v1",
+    weighted ? "solportal-giveaway-mainnet-v2" : "solportal-giveaway-mainnet-v1",
     `preset=${GIVEAWAY_PRESET}`,
-    `range=${GIVEAWAY_MAINNET_RANGE_MIN}-${GIVEAWAY_MAINNET_RANGE_MAX}`,
+    weighted ? "range=1-50" : `range=${GIVEAWAY_MAINNET_RANGE_MIN}-${GIVEAWAY_MAINNET_RANGE_MAX}`,
+    ...(weighted ? [GIVEAWAY_WEIGHTED_ODDS_RULES] : []),
     `minLamports=${GIVEAWAY_MIN_PRIZE_LAMPORTS}`,
     `maxLamports=${GIVEAWAY_MAX_PRIZE_LAMPORTS}`,
     `maxUsdCents=${GIVEAWAY_MAX_PRIZE_USD_CENTS}`,
@@ -99,8 +151,10 @@ export function mainnetRulesText(): string {
   ].join("|");
 }
 
-export function mainnetRulesHash(): string {
-  return Array.from(sha256(new TextEncoder().encode(mainnetRulesText())), (b) =>
+export function mainnetRulesHash(
+  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
+): string {
+  return Array.from(sha256(new TextEncoder().encode(mainnetRulesText(version))), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
 }
@@ -110,6 +164,22 @@ export function mainnetRulesHash(): string {
  * server-side). Default off; the unclaimed outcome must be Joe's exact
  * held-pending decision, never a silent default.
  */
+/**
+ * Verify a reveal under exactly one rules version: the spot must be in
+ * that version's range and the commitment must recompute with that
+ * version's rules hash. Cross-version verification always fails.
+ */
+export function verifyGiveawayMainnetCommitment(
+  id: string,
+  winningEntry: number,
+  salt: string,
+  commitment: string,
+  version: GiveawayRulesVersion,
+): boolean {
+  if (!isGiveawaySpot(version, winningEntry)) return false;
+  return verifyDropTestCommitmentHex(id, winningEntry, salt, commitment, mainnetRulesHash(version));
+}
+
 export function giveawayMainnetEnabled(env: Record<string, string | undefined>): boolean {
   const trim = (key: string) => (typeof env[key] === "string" ? env[key]!.trim() : "");
   return trim("GIVEAWAY_CUSTODY_ENABLED") === "1" && trim("GIVEAWAY_UNCLAIMED_OUTCOME") === GIVEAWAY_HELD_OUTCOME;
@@ -171,6 +241,8 @@ export type GiveawayMainnetInternal = {
   ipSalt: string;
   commitment: string;
   rulesHash: string;
+  /** Sealed rules version; records predating the field read as legacy v1. */
+  rulesVersion: GiveawayRulesVersion;
   createdAt: number;
   intentExpiresAt: number;
   entryExpiresAt: number;
@@ -202,6 +274,7 @@ export type GiveawayMainnetSnapshot = {
   envelope: string;
   commitment: string;
   rulesHash: string;
+  rulesVersion: GiveawayRulesVersion;
   createdAt: number;
   entryExpiresAt: number;
   claimDeadline: number | null;
@@ -234,11 +307,12 @@ export function publicGiveawaySnapshot(internal: GiveawayMainnetInternal, now: n
     prizeLamports: internal.prizeLamports,
     count: internal.count,
     preset: GIVEAWAY_PRESET,
-    rangeMin: GIVEAWAY_MAINNET_RANGE_MIN,
-    rangeMax: GIVEAWAY_MAINNET_RANGE_MAX,
+    rangeMin: giveawaySpotRange(giveawayRulesVersionOrLegacy(internal.rulesVersion)).min,
+    rangeMax: giveawaySpotRange(giveawayRulesVersionOrLegacy(internal.rulesVersion)).max,
     envelope: internal.envelope,
     commitment: internal.commitment,
     rulesHash: internal.rulesHash,
+    rulesVersion: giveawayRulesVersionOrLegacy(internal.rulesVersion),
     createdAt: internal.createdAt,
     entryExpiresAt: internal.entryExpiresAt,
     claimDeadline: internal.claimDeadline,

@@ -57,6 +57,7 @@ function internal(overrides: Partial<DropTestInternalState> = {}): DropTestInter
     preset: 50,
     rangeMin: 30,
     rangeMax: 50,
+    rulesVersion: 1,
     entryCap: 100,
     createdAt: NOW,
     expiresAt: NOW + 600_000,

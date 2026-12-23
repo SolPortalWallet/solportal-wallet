@@ -111,7 +111,7 @@ describe("giveaway redesign (approved stills, Practice only)", () => {
 
 describe("giveaway redirect-link banner (OG)", () => {
   it("cache-bust versioned generic banner path, honest title/description lengths", () => {
-    assert.equal(DROP_TEST_OG_PATH, "/api/drop-test/og?v=2");
+    assert.equal(DROP_TEST_OG_PATH, "/api/drop-test/og?v=3");
     assert.ok(DROP_TEST_TITLE.length >= 50 && DROP_TEST_TITLE.length <= 60, String(DROP_TEST_TITLE.length));
     assert.ok(DROP_TEST_DESCRIPTION.length >= 140 && DROP_TEST_DESCRIPTION.length <= 155, String(DROP_TEST_DESCRIPTION.length));
     assert.match(DROP_TEST_TITLE, /Practice/i);

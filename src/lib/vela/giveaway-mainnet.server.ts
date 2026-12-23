@@ -10,7 +10,7 @@
  * per-instance fallback in production because memory could crown or pay
  * twice. Internal review is not an independent audit; caps stay.
  */
-import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { clientIp, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
@@ -37,8 +37,6 @@ import {
   GIVEAWAY_IP_COUNTED_LIMIT,
   GIVEAWAY_MAINNET_CONCURRENT,
   GIVEAWAY_MAINNET_ENTRY_CAP,
-  GIVEAWAY_MAINNET_RANGE_MAX,
-  GIVEAWAY_MAINNET_RANGE_MIN,
   GIVEAWAY_PAYOUT_CU_LIMIT,
   GIVEAWAY_PAYOUT_CU_PRICE_MICRO,
   GIVEAWAY_PAYOUT_FEE_LAMPORTS,
@@ -57,6 +55,15 @@ import {
   type GiveawayMainnetState,
 } from "@/lib/vela/giveaway-mainnet";
 import { parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
+import {
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  drawGiveawaySpot,
+  drawWeightedSpot,
+  giveawayRulesVersionOrLegacy,
+  giveawaySpotRange,
+  isGiveawaySpot,
+  type GiveawayRulesVersion,
+} from "@/lib/vela/giveaway-odds";
 import { fetchJupiterPricesStrict, heliusRpc } from "@/lib/vela/helius.server";
 
 export const GIVEAWAY_COOKIE = "sp_giveaway";
@@ -479,7 +486,7 @@ function gkeys(id: string) {
 
 const RECORD_FIELDS = [
   "id", "state", "sender", "envelope", "prizeLamports", "count", "winningEntry", "salt", "ipSalt",
-  "commitment", "rulesHash", "createdAt", "intentExpiresAt", "entryExpiresAt", "claimDeadline",
+  "commitment", "rulesHash", "rulesVersion", "createdAt", "intentExpiresAt", "entryExpiresAt", "claimDeadline",
   "fundingSig", "pendingFundingSig", "payoutSig", "payoutAddress", "payoutLamports", "payoutLastValidBlockHeight", "winnerCookieHash",
   "claimTokenHash", "claimRotations", "envelopeCipher",
 ] as const;
@@ -515,6 +522,9 @@ function parseRecord(raw: unknown): GiveawayMainnetInternal | null {
     ipSalt: fields.get("ipSalt") ?? "",
     commitment: fields.get("commitment") ?? "",
     rulesHash: fields.get("rulesHash") ?? "",
+    // Envelopes sealed before weighted odds have no field: legacy v1.
+    // A present-but-unknown version fails closed below.
+    rulesVersion: giveawayRulesVersionOrLegacy(Number(fields.get("rulesVersion"))),
     createdAt: num("createdAt"),
     intentExpiresAt: num("intentExpiresAt"),
     entryExpiresAt: num("entryExpiresAt"),
@@ -531,6 +541,9 @@ function parseRecord(raw: unknown): GiveawayMainnetInternal | null {
     envelopeCipher: fields.get("envelopeCipher") ?? "",
   };
   if (![record.prizeLamports, record.count, record.winningEntry, record.createdAt].every(Number.isFinite)) return null;
+  const storedVersion = fields.get("rulesVersion");
+  if (storedVersion !== undefined && storedVersion !== "" && storedVersion !== "1" && storedVersion !== "2") return null;
+  if (!isGiveawaySpot(record.rulesVersion, record.winningEntry)) return null;
   return record;
 }
 
@@ -948,6 +961,31 @@ function fundingBlockTimeMs(txResult: unknown): number | null {
     : null;
 }
 
+/** CSPRNG uint32 source for spot draws (deps override is test-only). */
+function spotDrawSource(deps: GiveawayMainnetDeps): () => number {
+  const bytes = deps.randomBytes ?? randomBytes;
+  return () => Buffer.from(bytes(4)).readUInt32BE(0);
+}
+
+/**
+ * Draw a sealed spot under one rules version. The injected override
+ * (tests) must land inside that version's range or sealing fails
+ * closed — a spot is never guessed or clamped.
+ */
+function drawSpot(deps: GiveawayMainnetDeps, version: GiveawayRulesVersion): number | null {
+  if (deps.randomWinningEntry) {
+    const spot = deps.randomWinningEntry();
+    return isGiveawaySpot(version, spot) ? spot : null;
+  }
+  try {
+    return version === GIVEAWAY_RULES_VERSION_WEIGHTED
+      ? drawWeightedSpot(spotDrawSource(deps))
+      : drawGiveawaySpot(version, spotDrawSource(deps));
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Funded-but-unopened rescue: the exact transfer landed inside the intent
  * window but finalized verification outran the client poll (or the page
@@ -993,15 +1031,23 @@ async function rescueOpenFunded(
   if (record.state === "expired-unopened") {
     const bytes = deps.randomBytes ?? randomBytes;
     const salt = Buffer.from(bytes(24)).toString("base64url");
-    let winningEntry =
-      deps.randomWinningEntry?.() ?? randomInt(GIVEAWAY_MAINNET_RANGE_MIN, GIVEAWAY_MAINNET_RANGE_MAX + 1);
-    // Never redraw the exact spot the public snapshot already revealed.
+    // Redraw under the envelope's own rules version: a legacy drop stays
+    // legacy 30-50, a weighted drop stays weighted. Never an upgrade,
+    // and never the exact spot the public snapshot already revealed.
+    const version = giveawayRulesVersionOrLegacy(record.rulesVersion);
+    let winningEntry = drawSpot(deps, version);
+    for (let attempt = 0; winningEntry === record.winningEntry && attempt < 64; attempt++) {
+      winningEntry = drawGiveawaySpot(version, spotDrawSource(deps));
+    }
+    if (winningEntry === null) return "refused";
     if (winningEntry === record.winningEntry) {
-      const span = GIVEAWAY_MAINNET_RANGE_MAX - GIVEAWAY_MAINNET_RANGE_MIN + 1;
-      winningEntry = GIVEAWAY_MAINNET_RANGE_MIN + ((winningEntry - GIVEAWAY_MAINNET_RANGE_MIN + 1) % span);
+      const range = giveawaySpotRange(version);
+      const span = range.max - range.min + 1;
+      winningEntry = range.min + ((winningEntry - range.min + 1) % span);
     }
     patch.salt = salt;
     patch.winningEntry = winningEntry;
+    patch.rulesVersion = version;
     patch.commitment = dropTestCommitment(record.id, winningEntry, salt, record.rulesHash);
   }
   const moved = await store.transition(record.id, [record.state], "open", patch);
@@ -1118,8 +1164,11 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
   const envelopeCipher = sealGiveawaySecret(id, seed.toString("base64url"), env);
   seed.fill(0);
   if (!envelopeCipher) return unavailable();
-  const winningEntry = deps.randomWinningEntry?.() ?? randomInt(GIVEAWAY_MAINNET_RANGE_MIN, GIVEAWAY_MAINNET_RANGE_MAX + 1);
-  const rulesHash = mainnetRulesHash();
+  // New seals are weighted v2 (Joe Option 2); existing envelopes keep
+  // their sealed version. Commitment binds version+odds via rulesHash.
+  const winningEntry = drawSpot(deps, GIVEAWAY_RULES_VERSION_WEIGHTED);
+  if (winningEntry === null) return unavailable();
+  const rulesHash = mainnetRulesHash(GIVEAWAY_RULES_VERSION_WEIGHTED);
   const record: GiveawayMainnetInternal = {
     id,
     state: "awaiting-funding",
@@ -1132,6 +1181,7 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
     ipSalt,
     commitment: dropTestCommitment(id, winningEntry, salt, rulesHash),
     rulesHash,
+    rulesVersion: GIVEAWAY_RULES_VERSION_WEIGHTED,
     createdAt: now,
     intentExpiresAt: now + GIVEAWAY_INTENT_TTL_MS,
     entryExpiresAt: now + GIVEAWAY_INTENT_TTL_MS + GIVEAWAY_ENTRY_WINDOW_MS,
@@ -1192,6 +1242,7 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
       feeLamports: 0,
       commitment: record.commitment,
       rulesHash,
+      rulesVersion: record.rulesVersion,
       intentExpiresAt: record.intentExpiresAt,
       entryUrl: `${config.linkOrigin}/giveaway/${id}`,
     },

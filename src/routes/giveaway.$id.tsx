@@ -64,7 +64,7 @@ export const Route = createFileRoute("/giveaway/$id")({
       { property: "og:image:height", content: "630" },
       {
         property: "og:image:alt",
-        content: "SolPortal Giveaway Links ticket-in-chest emblem — 50 entries, one sealed spot, free entry, fee 0, winner gets the full prize",
+        content: "SolPortal Giveaway Links ticket-in-chest emblem — 50 entries, one sealed spot, entry 1 can win, odds rise as it fills, free entry, fee 0, winner gets the full prize",
       },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:title", content: GIVEAWAY_MAINNET_TITLE },
@@ -72,7 +72,7 @@ export const Route = createFileRoute("/giveaway/$id")({
       { name: "twitter:image", content: `${SITE}${GIVEAWAY_MAINNET_OG_PATH}` },
       {
         name: "twitter:image:alt",
-        content: "SolPortal Giveaway Links ticket-in-chest emblem — 50 entries, one sealed spot, free entry, fee 0, winner gets the full prize",
+        content: "SolPortal Giveaway Links ticket-in-chest emblem — 50 entries, one sealed spot, entry 1 can win, odds rise as it fills, free entry, fee 0, winner gets the full prize",
       },
     ],
     links: [{ rel: "canonical", href: `${SITE}/giveaway` }],
