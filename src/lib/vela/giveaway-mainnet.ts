@@ -1,0 +1,368 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Giveaway Links mainnet test, pure rules. Disclosed encrypted
+ * server-held envelope (never call this non-custodial, safe, or
+ * audited), preset 50, secret spot 30-50 hash-committed before entry 1,
+ * fee 0 everywhere, winner receives the full prize. Default-off:
+ * enablement needs the custody flag, a master key (server-checked),
+ * Turnstile keys, Redis, and Joe's explicit unclaimed-outcome decision
+ * recorded in GIVEAWAY_UNCLAIMED_OUTCOME. Until an outcome is
+ * implemented and published, the only accepted value is the
+ * held-pending one: an expired or unclaimed prize stays sealed in its
+ * envelope, counted against the caps and shown on the public page,
+ * never returned, rolled over, or donated automatically.
+ */
+import { sha256 } from "@noble/hashes/sha2.js";
+import {
+  GIVEAWAY_AGGREGATE_CAP_LAMPORTS,
+  GIVEAWAY_CLAIM_WINDOW_MS,
+  GIVEAWAY_ENTRY_WINDOW_MS,
+  GIVEAWAY_FEE_BPS,
+  GIVEAWAY_MAX_PRIZE_LAMPORTS,
+  GIVEAWAY_MAX_PRIZE_USD_CENTS,
+  GIVEAWAY_MIN_PRIZE_LAMPORTS,
+  GIVEAWAY_PRESET,
+} from "./giveaway-custody.ts";
+
+export const GIVEAWAY_MAINNET_RANGE_MIN = 30;
+export const GIVEAWAY_MAINNET_RANGE_MAX = 50;
+export const GIVEAWAY_MAINNET_ENTRY_CAP = 100;
+/** First mainnet test: one live drop at a time until measured. */
+export const GIVEAWAY_MAINNET_CONCURRENT = 1;
+/**
+ * Exact payout network fee, pinned like the claim-link sweep:
+ * 5,000 base + 3,000 priority (60,000 CU at 50,000 micro-lamports).
+ * The sender funds prize + this reserve; the winner receives the exact
+ * full prize and the envelope drains to zero. No SolPortal fee, no
+ * third leg, no rent-stranded dust (prize minimum 0.001 SOL is above
+ * the 329,600-lamport rent-exempt minimum).
+ */
+export const GIVEAWAY_PAYOUT_FEE_LAMPORTS = 8_000n;
+export const GIVEAWAY_PAYOUT_CU_LIMIT = 60_000;
+export const GIVEAWAY_PAYOUT_CU_PRICE_MICRO = 50_000;
+/** Unpaid seal intent lifetime; reserve releases only after expiry + empty-envelope proof. */
+export const GIVEAWAY_INTENT_TTL_MS = 15 * 60_000;
+export const GIVEAWAY_HELD_OUTCOME = "held-pending-published-outcome";
+export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=1";
+export const GIVEAWAY_MAINNET_TITLE = "SolPortal Giveaway Links — free entry, fee 0";
+export const GIVEAWAY_MAINNET_DESCRIPTION =
+  "Free entry, SolPortal fee 0, winner gets the full prize and pays $0. One sealed spot 30-50 opens it, entries 1-29 cannot win. 18+ US invited.";
+
+export const GIVEAWAY_MAINNET_RULES = [
+  "Free entry. No purchase, follow, or connect helps.",
+  "One entry per person. Bots void.",
+  "One sealed entry spot 30-50 opens it, locked before entry 1.",
+  "Entries 1-29 cannot win.",
+  "Winner gets the full prize or $0. SolPortal fee: 0 — no fee.",
+  "Winner claim window: 48 hours, same browser.",
+  "After entry 1: no cancel, no take-back.",
+  "If nobody opens it, or the winner does not claim in 48 hours, the prize stays sealed in its envelope and shown here until SolPortal publishes the outcome. It is not returned, rolled over, or donated automatically.",
+  "18+ US invited. Void where barred.",
+  "Never enter a recovery phrase or private key to enter or claim.",
+] as const;
+
+export function giveawaySenderTotals(prizeLamports: bigint): {
+  prizeLamports: bigint;
+  reserveLamports: bigint;
+  transferLamports: bigint;
+  feeLamports: bigint;
+} {
+  return {
+    prizeLamports,
+    reserveLamports: GIVEAWAY_PAYOUT_FEE_LAMPORTS,
+    transferLamports: prizeLamports + GIVEAWAY_PAYOUT_FEE_LAMPORTS,
+    feeLamports: 0n,
+  };
+}
+
+export function mainnetRulesText(): string {
+  return [
+    "solportal-giveaway-mainnet-v1",
+    `preset=${GIVEAWAY_PRESET}`,
+    `range=${GIVEAWAY_MAINNET_RANGE_MIN}-${GIVEAWAY_MAINNET_RANGE_MAX}`,
+    `minLamports=${GIVEAWAY_MIN_PRIZE_LAMPORTS}`,
+    `maxLamports=${GIVEAWAY_MAX_PRIZE_LAMPORTS}`,
+    `maxUsdCents=${GIVEAWAY_MAX_PRIZE_USD_CENTS}`,
+    `aggregateCapLamports=${GIVEAWAY_AGGREGATE_CAP_LAMPORTS}`,
+    `concurrent=${GIVEAWAY_MAINNET_CONCURRENT}`,
+    `feeBps=${GIVEAWAY_FEE_BPS}`,
+    "no-fee",
+    "winner-full",
+    `payoutReserveLamports=${GIVEAWAY_PAYOUT_FEE_LAMPORTS}`,
+    "free-entry",
+    "one-entry-per-person-rule",
+    "no-take-back-after-first-entry",
+    `entryWindowMs=${GIVEAWAY_ENTRY_WINDOW_MS}`,
+    `claimWindowMs=${GIVEAWAY_CLAIM_WINDOW_MS}`,
+    `unclaimed=${GIVEAWAY_HELD_OUTCOME}`,
+    "custody=disclosed-encrypted-server-held-beta",
+  ].join("|");
+}
+
+export function mainnetRulesHash(): string {
+  return Array.from(sha256(new TextEncoder().encode(mainnetRulesText())), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/**
+ * Env-flag half of enablement (master key, Turnstile, Redis are checked
+ * server-side). Default off; the unclaimed outcome must be Joe's exact
+ * held-pending decision, never a silent default.
+ */
+export function giveawayMainnetEnabled(env: Record<string, string | undefined>): boolean {
+  const trim = (key: string) => (typeof env[key] === "string" ? env[key]!.trim() : "");
+  return trim("GIVEAWAY_CUSTODY_ENABLED") === "1" && trim("GIVEAWAY_UNCLAIMED_OUTCOME") === GIVEAWAY_HELD_OUTCOME;
+}
+
+/** Kill switch: pauses new seals and entries, never a valid winner claim. */
+export function giveawayKillSwitch(env: Record<string, string | undefined>): boolean {
+  return typeof env.GIVEAWAY_KILL_SWITCH === "string" && env.GIVEAWAY_KILL_SWITCH.trim() === "1";
+}
+
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/** True only for a base58 string decoding to exactly 32 bytes. */
+export function isSolanaAddress(value: unknown): value is string {
+  if (typeof value !== "string" || !BASE58_RE.test(value)) return false;
+  let bytes = 0;
+  let leadingZeros = 0;
+  while (leadingZeros < value.length && value[leadingZeros] === "1") leadingZeros++;
+  // Count decoded length without big-number allocation: each base58 digit
+  // adds log58(256) ~ 0.733 bytes; verify exactly via a bounded decode.
+  const decoded: number[] = [];
+  for (const ch of value) {
+    let carry = BASE58_ALPHABET.indexOf(ch);
+    if (carry < 0) return false;
+    for (let i = 0; i < decoded.length; i++) {
+      carry += decoded[i] * 58;
+      decoded[i] = carry & 0xff;
+      carry >>= 8;
+    }
+    while (carry > 0) {
+      decoded.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  bytes = decoded.length + leadingZeros;
+  return bytes === 32;
+}
+
+export type GiveawayMainnetState =
+  | "awaiting-funding"
+  | "funding-expired"
+  | "open"
+  | "opened"
+  | "revealed"
+  | "claimed"
+  | "expired-unopened"
+  | "unclaimed";
+
+export type GiveawayMainnetInternal = {
+  id: string;
+  state: GiveawayMainnetState;
+  sender: string;
+  envelope: string;
+  prizeLamports: number;
+  count: number;
+  winningEntry: number;
+  salt: string;
+  ipSalt: string;
+  commitment: string;
+  rulesHash: string;
+  createdAt: number;
+  intentExpiresAt: number;
+  entryExpiresAt: number;
+  claimDeadline: number | null;
+  fundingSig: string | null;
+  payoutSig: string | null;
+  payoutAddress: string | null;
+  payoutLastValidBlockHeight: number | null;
+  winnerCookieHash: string | null;
+  claimTokenHash: string | null;
+  claimRotations: number;
+  /** JSON GiveawayEnvelope ciphertext; keys never stored. */
+  envelopeCipher: string;
+};
+
+export type GiveawayMainnetSnapshot = {
+  id: string;
+  state: GiveawayMainnetState;
+  prizeLamports: number;
+  count: number;
+  preset: number;
+  rangeMin: number;
+  rangeMax: number;
+  envelope: string;
+  commitment: string;
+  rulesHash: string;
+  createdAt: number;
+  entryExpiresAt: number;
+  claimDeadline: number | null;
+  fundingSig: string | null;
+  payoutSig: string | null;
+  /** Prize still sealed in the envelope with outcome pending. Loud, never silent. */
+  held: boolean;
+  reveal: { winningEntry: number; salt: string } | null;
+};
+
+/** Time-only transitions; money transitions are atomic in the store. */
+export function deriveGiveawayState(
+  state: GiveawayMainnetState,
+  now: number,
+  entryExpiresAt: number,
+  claimDeadline: number | null,
+): GiveawayMainnetState {
+  if (state === "open" && now >= entryExpiresAt) return "expired-unopened";
+  if (state === "opened" && claimDeadline !== null && now >= claimDeadline) return "unclaimed";
+  return state;
+}
+
+export function publicGiveawaySnapshot(internal: GiveawayMainnetInternal, now: number): GiveawayMainnetSnapshot {
+  const state = deriveGiveawayState(internal.state, now, internal.entryExpiresAt, internal.claimDeadline);
+  const terminal = state === "claimed" || state === "expired-unopened" || state === "unclaimed" || state === "funding-expired";
+  return {
+    id: internal.id,
+    state,
+    prizeLamports: internal.prizeLamports,
+    count: internal.count,
+    preset: GIVEAWAY_PRESET,
+    rangeMin: GIVEAWAY_MAINNET_RANGE_MIN,
+    rangeMax: GIVEAWAY_MAINNET_RANGE_MAX,
+    envelope: internal.envelope,
+    commitment: internal.commitment,
+    rulesHash: internal.rulesHash,
+    createdAt: internal.createdAt,
+    entryExpiresAt: internal.entryExpiresAt,
+    claimDeadline: internal.claimDeadline,
+    fundingSig: internal.fundingSig,
+    payoutSig: internal.payoutSig,
+    held: state === "expired-unopened" || state === "unclaimed",
+    reveal: terminal ? { winningEntry: internal.winningEntry, salt: internal.salt } : null,
+  };
+}
+
+export type GiveawayEntryOutcome =
+  | "counted"
+  | "winner"
+  | "duplicate-cookie"
+  | "duplicate-ip"
+  | "rate-limited-ip"
+  | "closed-expired"
+  | "closed-opened"
+  | "cap-reached"
+  | "paused";
+
+export const GIVEAWAY_IP_COUNTED_LIMIT = 3;
+export const GIVEAWAY_IP_ATTEMPT_LIMIT = 20;
+
+/** Pure entry decision mirrored by the Redis Lua script (atomic authority). */
+export function decideGiveawayEntry(input: {
+  state: GiveawayMainnetState;
+  count: number;
+  winningEntry: number;
+  now: number;
+  entryExpiresAt: number;
+  cookieSeen: boolean;
+  ipCounted: number;
+  ipAttempts: number;
+}): { outcome: GiveawayEntryOutcome; state: GiveawayMainnetState; count: number; ordinal: number | null } {
+  const state = deriveGiveawayState(input.state, input.now, input.entryExpiresAt, null);
+  if (state === "expired-unopened") return { outcome: "closed-expired", state, count: input.count, ordinal: null };
+  if (state !== "open") return { outcome: "closed-opened", state, count: input.count, ordinal: null };
+  if (input.ipAttempts >= GIVEAWAY_IP_ATTEMPT_LIMIT) {
+    return { outcome: "rate-limited-ip", state, count: input.count, ordinal: null };
+  }
+  if (input.cookieSeen) return { outcome: "duplicate-cookie", state, count: input.count, ordinal: null };
+  if (input.ipCounted >= GIVEAWAY_IP_COUNTED_LIMIT) {
+    return { outcome: "duplicate-ip", state, count: input.count, ordinal: null };
+  }
+  if (input.count >= GIVEAWAY_MAINNET_ENTRY_CAP) return { outcome: "cap-reached", state, count: input.count, ordinal: null };
+  const ordinal = input.count + 1;
+  const winner = ordinal === input.winningEntry;
+  return {
+    outcome: winner ? "winner" : "counted",
+    state: winner ? "opened" : "open",
+    count: ordinal,
+    ordinal,
+  };
+}
+
+/* ---------------- on-chain transaction verification (jsonParsed) ---------------- */
+
+type ParsedIx = {
+  program?: unknown;
+  programId?: unknown;
+  parsed?: { type?: unknown; info?: Record<string, unknown> };
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * Exactly one plain System transfer from->to of exact lamports, fee payer
+ * is the source, optional bounded ComputeBudget instructions, nothing
+ * else (no third leg, no inner instructions), transaction succeeded.
+ * Anything unparseable refuses.
+ */
+export function verifyExactSolTransferTx(
+  result: unknown,
+  expect: { from: string; to: string; lamports: number },
+): boolean {
+  const root = asRecord(result);
+  const meta = asRecord(root?.meta);
+  const tx = asRecord(root?.transaction);
+  const message = asRecord(tx?.message);
+  if (!root || !meta || !tx || !message) return false;
+  if (meta.err !== null && meta.err !== undefined) return false;
+  const inner = meta.innerInstructions;
+  if (Array.isArray(inner) && inner.some((row) => Array.isArray(asRecord(row)?.instructions) && (asRecord(row)!.instructions as unknown[]).length > 0)) {
+    return false;
+  }
+  const signatures = tx.signatures;
+  if (!Array.isArray(signatures) || signatures.length !== 1 || typeof signatures[0] !== "string" || !signatures[0]) return false;
+  const accountKeys = message.accountKeys;
+  if (!Array.isArray(accountKeys) || accountKeys.length === 0) return false;
+  const feePayer = asRecord(accountKeys[0]);
+  const feePayerKey = typeof accountKeys[0] === "string" ? accountKeys[0] : feePayer?.pubkey;
+  if (feePayerKey !== expect.from) return false;
+  const instructions = message.instructions;
+  if (!Array.isArray(instructions) || instructions.length === 0 || instructions.length > 3) return false;
+  let transfers = 0;
+  for (const raw of instructions) {
+    const ix = asRecord(raw) as ParsedIx | null;
+    if (!ix) return false;
+    if (ix.programId === "ComputeBudget111111111111111111111111111111") {
+      const type = ix.parsed?.type;
+      if (type !== "setComputeUnitLimit" && type !== "setComputeUnitPrice") return false;
+      const info = ix.parsed?.info ?? {};
+      const units = Number(info.units ?? 0);
+      const micro = Number(info.microLamports ?? 0);
+      if (type === "setComputeUnitLimit" && (!Number.isSafeInteger(units) || units <= 0 || units > 200_000)) return false;
+      if (type === "setComputeUnitPrice" && (!Number.isSafeInteger(micro) || micro < 0 || micro > 1_000_000)) return false;
+      continue;
+    }
+    if (ix.programId !== "11111111111111111111111111111111" || ix.parsed?.type !== "transfer") return false;
+    const info = ix.parsed.info ?? {};
+    if (info.source !== expect.from || info.destination !== expect.to) return false;
+    if (Number(info.lamports) !== expect.lamports) return false;
+    transfers++;
+  }
+  return transfers === 1;
+}
+
+export function verifyGiveawayFundingTx(
+  result: unknown,
+  expect: { sender: string; envelope: string; lamports: number },
+): boolean {
+  return verifyExactSolTransferTx(result, { from: expect.sender, to: expect.envelope, lamports: expect.lamports });
+}
+
+export function verifyGiveawayPayoutTx(
+  result: unknown,
+  expect: { envelope: string; destination: string; lamports: number },
+): boolean {
+  return verifyExactSolTransferTx(result, { from: expect.envelope, to: expect.destination, lamports: expect.lamports });
+}

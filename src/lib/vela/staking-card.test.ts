@@ -2,8 +2,8 @@
 /**
  * Staking card fills the empty Practice More > Solana Tools spot right of
  * Giveaway Links (Joe 2026-12-22 screenshot: "Add staking to the empty
- * spot"). Practice-only: mainnet's grid has no empty spot (Giveaway Links
- * is Practice-gated), so a mainnet card would create a new hole there.
+ * spot"). Mainnet card added 2026-12-22 (Joe "Add mainnet cards") beside
+ * the mainnet Giveaway Links card, vault-gated, honest mainnet copy.
  * Reuses the existing stake art, Layers icon and "stake" destination;
  * the Earn & Buy Stake row stays. Practice staking is simulated, so the
  * copy must say so and promise no yield. Gated on a Practice wallet too:

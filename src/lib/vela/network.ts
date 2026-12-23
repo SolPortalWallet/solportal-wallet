@@ -103,15 +103,18 @@ export function homeScreen(input: {
 }
 
 /**
- * More pages that exist only in the Playground (Practice mode). Giveaway
- * Links is Practice-only while real prizes stay flag-off pending written
- * NJ counsel clearance (2026-12-22); Revenue and Daily rewards were
- * removed from Practice (2026-12-21). Buy/Collectibles/dual routes are
- * handled below.
+ * More pages that exist only in the Playground (Practice mode). Revenue
+ * and Daily rewards were removed from Practice (2026-12-21).
+ * Buy/Collectibles/dual routes are handled below.
  */
-const PLAYGROUND_ONLY_ROUTES = new Set<string>(["giveaway-links"]);
-/** More pages with a Playground version and a Mainnet version (liquid stake, real history, sites, security). */
-const DUAL_ROUTES = new Set(["stake", "activity", "sites", "security"]);
+const PLAYGROUND_ONLY_ROUTES = new Set<string>([]);
+/**
+ * More pages with a Playground version and a Mainnet version (liquid
+ * stake, real history, sites, security, Giveaway Links). Giveaway Links
+ * mainnet version is status-gated server-side and flag-off by default;
+ * the Practice version never seals or signs. Telegram refuses the route.
+ */
+const DUAL_ROUTES = new Set(["stake", "activity", "sites", "security", "giveaway-links"]);
 
 /**
  * Pure rule: does this More page need a Playground wallet on this network? On Mainnet none do;
@@ -157,6 +160,15 @@ export type MoreRouteView = "mainnet" | PlaygroundGate;
  * mode still opens the Playground versions as before.
  */
 export function moreRouteView(route: string, input: { network: WalletNetwork; hasPlayground: boolean; vaultExists: boolean }): MoreRouteView {
+  // Giveaway Links is stricter than the other dual routes: its mainnet
+  // version seals real SOL, so it opens only on the resolved mainnet
+  // network. A sandbox device with a vault but no Playground wallet gets
+  // the create-Playground prompt, never the mainnet sender behind a
+  // Practice-labelled card (wrong-room guard, both directions).
+  if (route === "giveaway-links") {
+    if (input.network === "mainnet") return "mainnet";
+    return playgroundGate(route, input);
+  }
   if (input.vaultExists && DUAL_ROUTES.has(route) && (input.network === "mainnet" || !input.hasPlayground)) return "mainnet";
   return playgroundGate(route, input);
 }

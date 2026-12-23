@@ -12,6 +12,7 @@ const PracticeClaimPage = lazyWithReload(() =>
   import("@/components/vela/practice-claim").then((m) => ({ default: m.PracticeClaimPage })),
 );
 const GiveawayPracticePage = lazyWithReload(() => import("@/components/vela/giveaway-practice-page"));
+const GiveawayMainnetPage = lazyWithReload(() => import("@/components/vela/giveaway-mainnet-sender"));
 // Referral links are not live yet: the Invite friends page only exists with VITE_REFERRAL_LINKS=true.
 const InvitePage = lazyWithReload(() => import("@/components/vela/claim-links-page").then((m) => ({ default: m.InvitePage })));
 // Mainnet versions of Stake, Activity, Connected sites and Security (one lazy chunk).
@@ -149,7 +150,7 @@ export function MoreView() {
   if (view === "create-playground" || view === "practice-mode") return <PlaygroundOnlyPage route={more} gate={view} />;
   if (view === "mainnet") {
     const title = MAINNET_TITLES[more] ?? "Mainnet";
-    const Page = more === "stake" ? MainnetStakePage : more === "activity" ? MainnetActivityPage : more === "sites" ? MainnetSitesPage : MainnetSecurityPage;
+    const Page = more === "stake" ? MainnetStakePage : more === "activity" ? MainnetActivityPage : more === "sites" ? MainnetSitesPage : more === "giveaway-links" ? GiveawayMainnetPage : MainnetSecurityPage;
     return (
       <Suspense fallback={<PageBar title={title} />}>
         <Page />
@@ -185,13 +186,20 @@ export function MoreView() {
     );
   }
   if (more === "giveaway-links") {
-    // Practice only, separate from Claim Links: the Playground-only route
-    // rule above already gates Mainnet to the Practice-mode prompt, and
-    // Telegram refuses the route. This branch is the second lock.
+    // Dual route, separate from Claim Links: Practice gets the simulated
+    // sender, mainnet gets the status-gated mainnet sender (flag-off page
+    // plainly not-live-yet, cannot seal/sign), Telegram refuses the route.
+    // Wrong-room is impossible: the page is chosen by resolved network.
     if (!telegram && ready && network === "sandbox")
       return (
         <Suspense fallback={<PageBar title="Giveaway Links — practice" />}>
           <GiveawayPracticePage />
+        </Suspense>
+      );
+    if (!telegram && ready && network === "mainnet")
+      return (
+        <Suspense fallback={<PageBar title="Giveaway Links" />}>
+          <GiveawayMainnetPage />
         </Suspense>
       );
     return <MoreRoot />;
@@ -351,7 +359,9 @@ function MoreRoot() {
               {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
               {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {ready && !onMainnet ? <SolanaToolCard art="claimlinks.webp" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
+              {ready && onMainnet ? <SolanaToolCard art="claimlinks.webp" icon={Gift} title="Giveaway Links" subtitle="Seal a SOL prize for your post, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && !onMainnet && show.solanaStake && wallet ? <SolanaToolCard art="stake.webp" icon={Layers} title="Staking" subtitle="Practice: simulated SOL staking" onClick={() => setMore("stake")} /> : null}
+              {ready && onMainnet && show.solanaStake && mainnetVault ? <SolanaToolCard art="stake.webp" icon={Layers} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick={() => setMore("stake")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>
@@ -800,16 +810,14 @@ const PLAYGROUND_TITLES: Record<string, string> = {
 };
 
 const MAINNET_TITLES: Record<string, string> = {
+  "giveaway-links": "Giveaway Links",
   stake: "Stake",
   activity: "Activity",
   sites: "Connected sites",
   security: "Security",
 };
 
-const PRACTICE_DETAIL: Record<string, string> = {
-  "giveaway-links":
-    "Giveaway Links is Practice only right now — no real prize is live. Open Practice mode to try the sender preview with practice funds. Nothing broadcasts.",
-};
+const PRACTICE_DETAIL: Record<string, string> = {};
 
 function PlaygroundOnlyPage({ route, gate }: { route: string; gate: "create-playground" | "practice-mode" }) {
   const { vault, setNetwork } = useWalletNetwork();

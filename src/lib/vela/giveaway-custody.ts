@@ -47,7 +47,7 @@ export function canTransitionGiveaway(from: GiveawayCustodyState, to: GiveawayCu
   return TRANSITIONS[from].includes(to);
 }
 
-/** 1% fee on top, ceiling lamports so the fee is never under-collected. Winner gets full prize. */
+/** No SolPortal fee (Joe 2026-12-22): feeBps is 0, so this is always 0. Winner gets full prize. */
 export function giveawayFeeLamports(prizeLamports: bigint): bigint {
   if (prizeLamports <= 0n) throw new Error("prize must be positive");
   return (prizeLamports * BigInt(GIVEAWAY_FEE_BPS) + 9_999n) / 10_000n;
@@ -64,6 +64,11 @@ export function decideGiveawaySeal(input: {
   concurrentDrops: number;
 }): GiveawaySealDecision {
   if (input.solUsdCents <= 0n) return { ok: false, reason: "bad-price" };
+  // Negative or fractional live totals must never create cap headroom.
+  if (input.aggregateLiveLamports < 0n) return { ok: false, reason: "aggregate-cap" };
+  if (!Number.isInteger(input.concurrentDrops) || input.concurrentDrops < 0) {
+    return { ok: false, reason: "too-many-drops" };
+  }
   if (input.prizeLamports < GIVEAWAY_MIN_PRIZE_LAMPORTS) return { ok: false, reason: "below-min" };
   if (input.prizeLamports > GIVEAWAY_MAX_PRIZE_LAMPORTS) return { ok: false, reason: "above-max-sol" };
   // prizeUsdCents = lamports * centsPerSol / 1e9, compared without floats.
