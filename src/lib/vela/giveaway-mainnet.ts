@@ -300,11 +300,71 @@ export function decideGiveawayEntry(input: {
 type ParsedIx = {
   program?: unknown;
   programId?: unknown;
+  accounts?: unknown;
+  data?: unknown;
   parsed?: { type?: unknown; info?: Record<string, unknown> };
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/** Bounded base58 decode for short instruction data; null on any junk. */
+function decodeBase58Short(value: unknown): Uint8Array | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > 32) return null;
+  const decoded: number[] = [];
+  for (const ch of value) {
+    let carry = BASE58_ALPHABET.indexOf(ch);
+    if (carry < 0) return null;
+    for (let i = 0; i < decoded.length; i++) {
+      carry += decoded[i] * 58;
+      decoded[i] = carry & 0xff;
+      carry >>= 8;
+    }
+    while (carry > 0) {
+      decoded.push(carry & 0xff);
+      carry >>= 8;
+    }
+  }
+  let leadingZeros = 0;
+  while (leadingZeros < value.length && value[leadingZeros] === "1") leadingZeros++;
+  const out = new Uint8Array(leadingZeros + decoded.length);
+  for (let i = 0; i < decoded.length; i++) out[leadingZeros + decoded.length - 1 - i] = decoded[i];
+  return out;
+}
+
+/**
+ * One ComputeBudget instruction, bounded. Real jsonParsed RPC returns
+ * these UNPARSED (base58 `data` only): discriminator 2 = setComputeUnitLimit
+ * (u32 LE), 3 = setComputeUnitPrice (u64 LE). Accept that raw form and the
+ * parsed form, require agreement when both are present, refuse every other
+ * discriminator, malformed length, or attached accounts.
+ */
+function decodeComputeBudgetIx(ix: ParsedIx): { type: "setComputeUnitLimit" | "setComputeUnitPrice"; value: number } | null {
+  if (ix.accounts !== undefined && (!Array.isArray(ix.accounts) || ix.accounts.length !== 0)) return null;
+  let raw: { type: "setComputeUnitLimit" | "setComputeUnitPrice"; value: number } | null = null;
+  if (ix.data !== undefined) {
+    const bytes = decodeBase58Short(ix.data);
+    if (!bytes) return null;
+    if (bytes[0] === 2 && bytes.length === 5) {
+      raw = { type: "setComputeUnitLimit", value: (bytes[1] | (bytes[2] << 8) | (bytes[3] << 16) | (bytes[4] << 24)) >>> 0 };
+    } else if (bytes[0] === 3 && bytes.length === 9) {
+      let value = 0n;
+      for (let i = 8; i >= 1; i--) value = (value << 8n) | BigInt(bytes[i]);
+      if (value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+      raw = { type: "setComputeUnitPrice", value: Number(value) };
+    } else {
+      return null;
+    }
+  }
+  if (ix.parsed === undefined) return raw;
+  const type = ix.parsed?.type;
+  if (type !== "setComputeUnitLimit" && type !== "setComputeUnitPrice") return null;
+  const info = ix.parsed?.info ?? {};
+  const value = Number(type === "setComputeUnitLimit" ? info.units : info.microLamports);
+  if (!Number.isSafeInteger(value)) return null;
+  if (raw && (raw.type !== type || raw.value !== value)) return null;
+  return { type, value };
 }
 
 /**
@@ -345,15 +405,15 @@ export function verifyExactSolTransferTx(
     const ix = asRecord(raw) as ParsedIx | null;
     if (!ix) return false;
     if (ix.programId === "ComputeBudget111111111111111111111111111111") {
-      const type = ix.parsed?.type;
-      if (type !== "setComputeUnitLimit" && type !== "setComputeUnitPrice") return false;
-      const info = ix.parsed?.info ?? {};
-      const units = Number(info.units ?? 0);
-      const micro = Number(info.microLamports ?? 0);
-      if (type === "setComputeUnitLimit" && (!Number.isSafeInteger(units) || units <= 0 || units > 60_000)) return false;
-      if (type === "setComputeUnitLimit") cuLimit = units;
-      if (type === "setComputeUnitPrice" && (!Number.isSafeInteger(micro) || micro < 0 || micro > 2_000_000)) return false;
-      if (type === "setComputeUnitPrice") cuMicro = micro;
+      const budget = decodeComputeBudgetIx(ix);
+      if (!budget) return false;
+      if (budget.type === "setComputeUnitLimit") {
+        if (budget.value <= 0 || budget.value > 60_000) return false;
+        cuLimit = budget.value;
+      } else {
+        if (budget.value < 0 || budget.value > 2_000_000) return false;
+        cuMicro = budget.value;
+      }
       continue;
     }
     if (ix.programId !== "11111111111111111111111111111111" || ix.parsed?.type !== "transfer") return false;
