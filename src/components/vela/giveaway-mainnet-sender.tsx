@@ -46,15 +46,26 @@ function validEntryUrl(id: string, entryUrl: string): boolean {
   try {
     const url = new URL(entryUrl);
     const allowedHost =
-      url.hostname === "app.solportalwallet.com" ||
-      url.hostname === "giveaway.solportalwallet.com" ||
-      url.hostname.endsWith(".solportalwallet.com");
-    return url.protocol === "https:" && allowedHost && url.pathname === `/giveaway/${id}` && !url.search && !url.hash;
+      url.hostname === "app.solportalwallet.com" || url.hostname === "giveaway.solportalwallet.com";
+    return (
+      url.protocol === "https:" &&
+      allowedHost &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      url.pathname === `/giveaway/${id}` &&
+      !url.search &&
+      !url.hash
+    );
   } catch {
     return false;
   }
 }
 const SEALED_KEY = "sp-giveaway-live-v1";
+/** Server entry URL if it validates, else the canonical app link for this drop. */
+function safeEntryUrl(id: string, entryUrl: string | null | undefined): string {
+  return entryUrl && validEntryUrl(id, entryUrl) ? entryUrl : `https://app.solportalwallet.com/giveaway/${id}`;
+}
 function loadSealed(): Sealed | null {
   try {
     const raw = window.localStorage.getItem(SEALED_KEY);
@@ -198,7 +209,7 @@ export default function GiveawayMainnetSenderPage() {
       if (result.ok) {
         savePending(null);
         setPending(null);
-        const next = { id: stored.id, entryUrl: result.entryUrl ?? stored.entryUrl, prizeLamports: stored.prizeLamports };
+        const next = { id: stored.id, entryUrl: safeEntryUrl(stored.id, result.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports };
         saveSealed(next);
         setSealed(next);
       } else if (result.error !== "cancelled") {
@@ -308,7 +319,7 @@ export default function GiveawayMainnetSenderPage() {
       if (!result.ok) {
         throw new Error(fundErrorText(result.error));
       }
-      const entryUrl = result.entryUrl ?? String(intent.body.entryUrl ?? "");
+      const entryUrl = safeEntryUrl(String(intent.body.id), result.entryUrl ?? String(intent.body.entryUrl ?? ""));
       savePending(null);
       setPending(null);
       const nextSealed = { id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) };
@@ -326,9 +337,9 @@ export default function GiveawayMainnetSenderPage() {
     }
   }, [sender, prizeLamports, prizeText, busy]);
 
-  const live = Boolean(sealed && status?.enabled && dropState === "open");
+  const live = Boolean(sealed && status?.enabled && !status.paused && dropState === "open");
   const sealedDisplayUrl = sealed
-    ? `${new URL(sealed.entryUrl).hostname}/giveaway/…${sealed.id.slice(-6)}`
+    ? `${safeEntryUrl(sealed.id, sealed.entryUrl).split("/")[2]}/giveaway/…${sealed.id.slice(-6)}`
     : "";
 
   return (
@@ -408,7 +419,23 @@ export default function GiveawayMainnetSenderPage() {
               ) : null}
             </>
           ) : sealed && dropState === null ? (
-            <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>Checking your giveaway…</p>
+            <>
+              <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>Checking your giveaway…</p>
+              <button
+                type="button"
+                style={giveawayStampedButtonStyle(false)}
+                onClick={() => {
+                  saveSealed(null);
+                  setSealed(null);
+                  setCount(null);
+                  setDropState(null);
+                  setCopied(false);
+                  setCopyFailed(false);
+                }}
+              >
+                Done — seal another
+              </button>
+            </>
           ) : sealed && !live ? (
             <>
               <p style={{ color: FG, lineHeight: 1.5, textAlign: "center", fontWeight: 700 }}>
@@ -525,7 +552,12 @@ export default function GiveawayMainnetSenderPage() {
                   boxSizing: "border-box",
                 }}
                 onClick={() => {
-                  void navigator.clipboard?.writeText(sealed.entryUrl)
+                  if (!navigator.clipboard?.writeText) {
+                    setCopied(false);
+                    setCopyFailed(true);
+                    return;
+                  }
+                  void navigator.clipboard.writeText(sealed.entryUrl)
                     .then(() => { setCopied(true); setCopyFailed(false); })
                     .catch(() => { setCopied(false); setCopyFailed(true); });
                 }}
