@@ -480,7 +480,7 @@ function gkeys(id: string) {
 const RECORD_FIELDS = [
   "id", "state", "sender", "envelope", "prizeLamports", "count", "winningEntry", "salt", "ipSalt",
   "commitment", "rulesHash", "createdAt", "intentExpiresAt", "entryExpiresAt", "claimDeadline",
-  "fundingSig", "payoutSig", "payoutAddress", "payoutLamports", "payoutLastValidBlockHeight", "winnerCookieHash",
+  "fundingSig", "pendingFundingSig", "payoutSig", "payoutAddress", "payoutLamports", "payoutLastValidBlockHeight", "winnerCookieHash",
   "claimTokenHash", "claimRotations", "envelopeCipher",
 ] as const;
 
@@ -520,6 +520,7 @@ function parseRecord(raw: unknown): GiveawayMainnetInternal | null {
     entryExpiresAt: num("entryExpiresAt"),
     claimDeadline: num("claimDeadline") > 0 ? num("claimDeadline") : null,
     fundingSig: nullable("fundingSig"),
+    pendingFundingSig: nullable("pendingFundingSig"),
     payoutSig: nullable("payoutSig"),
     payoutAddress: nullable("payoutAddress"),
     payoutLamports: num("payoutLamports") > 0 ? num("payoutLamports") : null,
@@ -936,6 +937,82 @@ function setCookie(request: Request, value: string): string {
   return `${GIVEAWAY_COOKIE}=${value}; Path=/; Max-Age=${COOKIE_TTL_SEC}; HttpOnly; SameSite=Lax${secure}`;
 }
 
+
+/** Clock-skew allowance for a funding blockTime vs the intent deadline. */
+const FUNDING_BLOCKTIME_SKEW_MS = 30_000;
+
+function fundingBlockTimeMs(txResult: unknown): number | null {
+  const blockTime = (txResult as { blockTime?: unknown } | null)?.blockTime;
+  return typeof blockTime === "number" && Number.isFinite(blockTime) && blockTime > 0
+    ? blockTime * 1000
+    : null;
+}
+
+/**
+ * Funded-but-unopened rescue: the exact transfer landed inside the intent
+ * window but finalized verification outran the client poll (or the page
+ * closed), so entries never opened. Opens the same drop after exact
+ * verification. If the drop already settled to expired-unopened its spot
+ * and salt were revealed in the public snapshot, so the secret spot is
+ * rotated and re-committed before entry 1. A transfer that landed after
+ * the intent deadline is never rescued here — held-loud stands.
+ * Returns "opened" | "not-finalized" | "refused".
+ */
+async function rescueOpenFunded(
+  deps: GiveawayMainnetDeps,
+  store: GiveawayStore,
+  record: GiveawayMainnetInternal,
+  signature: string,
+  now: number,
+): Promise<"opened" | "not-finalized" | "refused"> {
+  if (record.count !== 0 || record.fundingSig) return "refused";
+  if (record.state !== "awaiting-funding" && record.state !== "expired-unopened") return "refused";
+  const rpc = deps.rpc ?? defaultRpc();
+  let txResult: unknown;
+  try {
+    txResult = await rpc.getTransaction(signature);
+  } catch {
+    return "not-finalized";
+  }
+  if (!txResult) return "not-finalized";
+  const totals = giveawaySenderTotals(BigInt(record.prizeLamports));
+  const verified = verifyGiveawayFundingTx(txResult, {
+    sender: record.sender,
+    envelope: record.envelope,
+    lamports: Number(totals.transferLamports),
+  });
+  if (!verified) return "refused";
+  const landedAt = fundingBlockTimeMs(txResult);
+  if (landedAt === null || landedAt > record.intentExpiresAt + FUNDING_BLOCKTIME_SKEW_MS) return "refused";
+  if (!(await store.claimFundingSig(signature, record.id))) return "refused";
+  const patch: Partial<GiveawayMainnetInternal> = {
+    fundingSig: signature,
+    pendingFundingSig: signature,
+    entryExpiresAt: now + GIVEAWAY_ENTRY_WINDOW_MS,
+  };
+  if (record.state === "expired-unopened") {
+    const bytes = deps.randomBytes ?? randomBytes;
+    const salt = Buffer.from(bytes(24)).toString("base64url");
+    let winningEntry =
+      deps.randomWinningEntry?.() ?? randomInt(GIVEAWAY_MAINNET_RANGE_MIN, GIVEAWAY_MAINNET_RANGE_MAX + 1);
+    // Never redraw the exact spot the public snapshot already revealed.
+    if (winningEntry === record.winningEntry) {
+      const span = GIVEAWAY_MAINNET_RANGE_MAX - GIVEAWAY_MAINNET_RANGE_MIN + 1;
+      winningEntry = GIVEAWAY_MAINNET_RANGE_MIN + ((winningEntry - GIVEAWAY_MAINNET_RANGE_MIN + 1) % span);
+    }
+    patch.salt = salt;
+    patch.winningEntry = winningEntry;
+    patch.commitment = dropTestCommitment(record.id, winningEntry, salt, record.rulesHash);
+  }
+  const moved = await store.transition(record.id, [record.state], "open", patch);
+  if (!moved) {
+    const current = await store.get(record.id);
+    return current?.fundingSig === signature ? "opened" : "refused";
+  }
+  await store.audit(record.id, `rescue-opened|${signature}|${now}`).catch(() => {});
+  return "opened";
+}
+
 /**
  * Lazy time transitions with money honesty: an unpaid intent releases
  * its reserve only after the envelope is proven empty on-chain; a
@@ -950,6 +1027,15 @@ async function settleTimeTransitions(
 ): Promise<GiveawayMainnetInternal> {
   const rpc = deps.rpc ?? defaultRpc();
   if (record.state === "awaiting-funding" && now >= record.intentExpiresAt) {
+    if (record.pendingFundingSig) {
+      const rescue = await rescueOpenFunded(deps, store, record, record.pendingFundingSig, now);
+      if (rescue === "opened") return (await store.get(record.id)) ?? record;
+      // Bounded retry: a poisoned/dropped pending signature must not squat
+      // the concurrent-1 reserve forever. Past the grace window, fall
+      // through to the balance settle; a genuinely funded drop still
+      // rescues via fund with rotation.
+      if (rescue === "not-finalized" && now < record.intentExpiresAt + 30 * 60_000) return record;
+    }
     let balance: number;
     try {
       balance = await rpc.getBalance(record.envelope);
@@ -1051,6 +1137,7 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
     entryExpiresAt: now + GIVEAWAY_INTENT_TTL_MS + GIVEAWAY_ENTRY_WINDOW_MS,
     claimDeadline: null,
     fundingSig: null,
+    pendingFundingSig: null,
     payoutSig: null,
     payoutAddress: null,
     payoutLamports: null,
@@ -1133,6 +1220,29 @@ export async function handleGiveawayFund(request: Request, id: string, deps: Giv
       return json({ ok: true, state: record.state, entryUrl: `${config.linkOrigin}/giveaway/${id}`, replay: true });
     }
     if (record.fundingSig && record.fundingSig !== signature) return json({ error: "already-funded" }, 409);
+    // Record the public signature server-side on first sight, before
+    // finalized verification, so recovery never depends on the sender
+    // page staying open. A wrong signature is harmless: rescue and open
+    // both still require exact on-chain verification.
+    if (record.state === "awaiting-funding" && record.pendingFundingSig !== signature) {
+      const noted = await store.transition(id, ["awaiting-funding"], "awaiting-funding", {
+        pendingFundingSig: signature,
+      });
+      if (noted) record = noted;
+    }
+    // Past the intent deadline, or already held expired-unopened: only the
+    // exact in-window transfer rescues the drop open; anything else keeps
+    // the held-loud state. Never settle first — settle would reveal the
+    // spot and force rotation where a plain open was still safe.
+    if (now >= record.intentExpiresAt || record.state === "expired-unopened") {
+      const rescue = await rescueOpenFunded(deps, store, record, signature, now);
+      if (rescue === "opened") {
+        return json({ ok: true, state: "open", entryUrl: `${config.linkOrigin}/giveaway/${id}`, rescued: true });
+      }
+      if (rescue === "not-finalized") return json({ error: "tx-not-confirmed" }, 409);
+      record = await settleTimeTransitions(deps, store, record, now);
+      return json({ error: "intent-closed", state: record.state }, 409);
+    }
     record = await settleTimeTransitions(deps, store, record, now);
     if (record.state !== "awaiting-funding") return json({ error: "intent-closed", state: record.state }, 409);
     const rpc = deps.rpc ?? defaultRpc();
@@ -1153,6 +1263,7 @@ export async function handleGiveawayFund(request: Request, id: string, deps: Giv
     if (!(await store.claimFundingSig(signature, id))) return json({ error: "signature-reused" }, 409);
     const moved = await store.transition(id, ["awaiting-funding"], "open", {
       fundingSig: signature,
+      pendingFundingSig: signature,
       entryExpiresAt: now + GIVEAWAY_ENTRY_WINDOW_MS,
     });
     if (!moved) {

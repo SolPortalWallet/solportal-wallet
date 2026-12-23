@@ -105,7 +105,22 @@ describe("fix round guards", () => {
     assert.match(sender, /useState\("0\.001"\)/);
     assert.match(sender, /sp-giveaway-pending-v1/);
     assert.match(sender, /loadPending\(\)/);
-    assert.match(sender, /signature: stored\.signature/);
+    assert.match(sender, /signature: storedSignature/);
+  });
+  it("sender entries-open: long poll, retryable errors surfaced, pending replaces form, sealed persists", () => {
+    const sender = readFileSync(new URL("../../components/vela/giveaway-mainnet-sender.tsx", import.meta.url), "utf8");
+    // Poll runs to intent expiry + rescue grace with backoff, not 8x2s.
+    assert.match(sender, /pollFundUntilOpen/);
+    assert.match(sender, /tx-not-confirmed.*rate-limited.*unavailable/s);
+    assert.doesNotMatch(sender, /attempt < 8/);
+    // Resume failure is shown in plain words with the error code, never silent.
+    assert.match(sender, /setResumeError/);
+    // Pending seal replaces the seal form (no double-seal trap) and shows the link.
+    assert.match(sender, /pending \? \(/);
+    assert.match(sender, /pending\.entryUrl/);
+    // Sealed link survives reload.
+    assert.match(sender, /sp-giveaway-live-v1/);
+    assert.match(sender, /loadSealed\(\)/);
   });
   it("entry: claim/reissue visible to opened/revealed returners without token", () => {
     const entry = readFileSync(new URL("../../components/vela/giveaway-mainnet-entry.tsx", import.meta.url), "utf8");
