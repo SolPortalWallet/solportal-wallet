@@ -117,7 +117,7 @@ export type GiveawayRpc = {
   getBalance: (address: string) => Promise<number>;
   getLatestBlockhash: () => Promise<{ blockhash: string; lastValidBlockHeight: number }>;
   sendRawTransaction: (rawBase64: string) => Promise<string>;
-  getSignatureStatus: (signature: string) => Promise<{ err: unknown; confirmationStatus: string | null } | null>;
+  signatureStatus: (signature: string) => Promise<{ err: unknown; confirmationStatus: string | null } | null>;
   getBlockHeight: () => Promise<number>;
 };
 
@@ -153,7 +153,7 @@ function defaultRpc(): GiveawayRpc {
       if (typeof rpc?.result !== "string" || !rpc.result) throw new Error("send unavailable");
       return rpc.result;
     },
-    getSignatureStatus: async (signature) => {
+    signatureStatus: async (signature) => {
       const rpc = (await heliusRpc("getSignatureStatuses", [[signature], { searchTransactionHistory: true }])) as {
         result?: { value?: Array<{ err: unknown; confirmationStatus?: string | null } | null> };
       } | null;
@@ -1186,7 +1186,7 @@ async function runPayout(
   };
 
   if (current.payoutSig) {
-    const status = await rpc.getSignatureStatus(current.payoutSig).catch(() => null);
+    const status = await rpc.signatureStatus(current.payoutSig).catch(() => null);
     if (status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
       const txResult = await rpc.getTransaction(current.payoutSig).catch(() => null);
       const verified = verifyGiveawayPayoutTx(txResult, {
@@ -1262,7 +1262,7 @@ async function runPayout(
     return { outcome: "paying", payoutSig: sigBase58 };
   }
   for (let attempt = 0; attempt < 12; attempt++) {
-    const status = await rpc.getSignatureStatus(sigBase58).catch(() => null);
+    const status = await rpc.signatureStatus(sigBase58).catch(() => null);
     if (status && !status.err && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) {
       return finishClaimed(sigBase58);
     }

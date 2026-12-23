@@ -110,7 +110,7 @@ function fakeRpc(over: Partial<FakeRpc> = {}): FakeRpc {
     getBalance: async () => 0,
     getLatestBlockhash: async () => ({ blockhash: "11111111111111111111111111111111", lastValidBlockHeight: 999 }),
     sendRawTransaction: async () => "payout-sig",
-    getSignatureStatus: async () => ({ err: null, confirmationStatus: "confirmed" }),
+    signatureStatus: async () => ({ err: null, confirmationStatus: "confirmed" }),
     getBlockHeight: async () => 500,
     ...over,
   };
