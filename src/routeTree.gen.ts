@@ -28,7 +28,6 @@ import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiCoinbaseSessionRouteImport } from './routes/api/coinbase-session'
 import { Route as ApiDedustQuoteRouteImport } from './routes/api/dedust-quote'
-import { Route as ApiDemoOgRouteImport } from './routes/api/demo_.og'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
 import { Route as ApiDomainBlocklistRouteImport } from './routes/api/domain-blocklist'
@@ -57,7 +56,6 @@ import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiStonfiQuoteRouteImport } from './routes/api/stonfi-quote'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
 import { Route as ApiSurvivalRadarRouteImport } from './routes/api/survival-radar'
-import { Route as ApiSurvivalRadarOgRouteImport } from './routes/api/survival-radar_.og'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTelegramAuthRouteImport } from './routes/api/telegram-auth'
 import { Route as ApiTelegramStatsRouteImport } from './routes/api/telegram-stats'
@@ -67,7 +65,6 @@ import { Route as ApiTelegramTonSparklinesRouteImport } from './routes/api/teleg
 import { Route as ApiTelegramWebhookRouteImport } from './routes/api/telegram-webhook'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
-import { Route as ApiTokenCheckOgRouteImport } from './routes/api/token-check_.og'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiTonBalanceHistoryRouteImport } from './routes/api/ton-balance-history'
@@ -84,18 +81,25 @@ import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
 import { Route as DropTestIdRouteImport } from './routes/drop-test.$id'
+import { Route as GiveawayIdRouteImport } from './routes/giveaway.$id'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
 import { Route as ApiClaimLinksOgRouteImport } from './routes/api/claim-links_.og'
 import { Route as ApiClaimTonOgRouteImport } from './routes/api/claim-ton_.og'
 import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
+import { Route as ApiDemoOgRouteImport } from './routes/api/demo_.og'
 import { Route as ApiDropTestSeedRouteImport } from './routes/api/drop-test.seed'
 import { Route as ApiDropTestOgRouteImport } from './routes/api/drop-test_.og'
+import { Route as ApiGiveawayIntentRouteImport } from './routes/api/giveaway.intent'
+import { Route as ApiGiveawayStatusRouteImport } from './routes/api/giveaway.status'
+import { Route as ApiGiveawayOgRouteImport } from './routes/api/giveaway_.og'
 import { Route as ApiPartnerClaimFeeRouteImport } from './routes/api/partner/claim-fee'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
 import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
+import { Route as ApiSurvivalRadarOgRouteImport } from './routes/api/survival-radar_.og'
+import { Route as ApiTokenCheckOgRouteImport } from './routes/api/token-check_.og'
 import { Route as ApiXUserSearchRouteImport } from './routes/api/x/user-search'
 import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
 import { Route as ApiXchainQuoteRouteImport } from './routes/api/xchain/quote'
@@ -105,6 +109,9 @@ import { Route as ApiXchainWebhookRouteImport } from './routes/api/xchain/webhoo
 import { Route as ApiXrayOgRouteImport } from './routes/api/xray_.og'
 import { Route as ApiDropTestIdCounterRouteImport } from './routes/api/drop-test.$id.counter'
 import { Route as ApiDropTestIdEntryRouteImport } from './routes/api/drop-test.$id.entry'
+import { Route as ApiGiveawayIdCounterRouteImport } from './routes/api/giveaway.$id.counter'
+import { Route as ApiGiveawayIdEntryRouteImport } from './routes/api/giveaway.$id.entry'
+import { Route as ApiGiveawayIdFundRouteImport } from './routes/api/giveaway.$id.fund'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -199,11 +206,6 @@ const ApiCoinbaseSessionRoute = ApiCoinbaseSessionRouteImport.update({
 const ApiDedustQuoteRoute = ApiDedustQuoteRouteImport.update({
   id: '/api/dedust-quote',
   path: '/api/dedust-quote',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiDemoOgRoute = ApiDemoOgRouteImport.update({
-  id: '/api/demo_/og',
-  path: '/api/demo/og',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDevnetRoute = ApiDevnetRouteImport.update({
@@ -346,11 +348,6 @@ const ApiSurvivalRadarRoute = ApiSurvivalRadarRouteImport.update({
   path: '/api/survival-radar',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiSurvivalRadarOgRoute = ApiSurvivalRadarOgRouteImport.update({
-  id: '/api/survival-radar_/og',
-  path: '/api/survival-radar/og',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiSwapBuildRoute = ApiSwapBuildRouteImport.update({
   id: '/api/swap-build',
   path: '/api/swap-build',
@@ -396,11 +393,6 @@ const ApiTokenRoute = ApiTokenRouteImport.update({
 const ApiTokenCheckRoute = ApiTokenCheckRouteImport.update({
   id: '/api/token-check',
   path: '/api/token-check',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiTokenCheckOgRoute = ApiTokenCheckOgRouteImport.update({
-  id: '/api/token-check_/og',
-  path: '/api/token-check/og',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiTokenLinksRoute = ApiTokenLinksRouteImport.update({
@@ -483,6 +475,11 @@ const DropTestIdRoute = DropTestIdRouteImport.update({
   path: '/drop-test/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GiveawayIdRoute = GiveawayIdRouteImport.update({
+  id: '/giveaway/$id',
+  path: '/giveaway/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PartnerLinkRoute = PartnerLinkRouteImport.update({
   id: '/partner_/link',
   path: '/partner/link',
@@ -513,6 +510,11 @@ const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
   path: '/api/cron/checkup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiDemoOgRoute = ApiDemoOgRouteImport.update({
+  id: '/api/demo_/og',
+  path: '/api/demo/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiDropTestSeedRoute = ApiDropTestSeedRouteImport.update({
   id: '/api/drop-test/seed',
   path: '/api/drop-test/seed',
@@ -521,6 +523,21 @@ const ApiDropTestSeedRoute = ApiDropTestSeedRouteImport.update({
 const ApiDropTestOgRoute = ApiDropTestOgRouteImport.update({
   id: '/api/drop-test_/og',
   path: '/api/drop-test/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGiveawayIntentRoute = ApiGiveawayIntentRouteImport.update({
+  id: '/api/giveaway/intent',
+  path: '/api/giveaway/intent',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGiveawayStatusRoute = ApiGiveawayStatusRouteImport.update({
+  id: '/api/giveaway/status',
+  path: '/api/giveaway/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGiveawayOgRoute = ApiGiveawayOgRouteImport.update({
+  id: '/api/giveaway_/og',
+  path: '/api/giveaway/og',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPartnerClaimFeeRoute = ApiPartnerClaimFeeRouteImport.update({
@@ -541,6 +558,16 @@ const ApiPartnerLinkStatsRoute = ApiPartnerLinkStatsRouteImport.update({
 const ApiPartnerStatsRoute = ApiPartnerStatsRouteImport.update({
   id: '/api/partner/stats',
   path: '/api/partner/stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSurvivalRadarOgRoute = ApiSurvivalRadarOgRouteImport.update({
+  id: '/api/survival-radar_/og',
+  path: '/api/survival-radar/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiTokenCheckOgRoute = ApiTokenCheckOgRouteImport.update({
+  id: '/api/token-check_/og',
+  path: '/api/token-check/og',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiXUserSearchRoute = ApiXUserSearchRouteImport.update({
@@ -588,6 +615,21 @@ const ApiDropTestIdEntryRoute = ApiDropTestIdEntryRouteImport.update({
   path: '/api/drop-test/$id/entry',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiGiveawayIdCounterRoute = ApiGiveawayIdCounterRouteImport.update({
+  id: '/api/giveaway/$id/counter',
+  path: '/api/giveaway/$id/counter',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGiveawayIdEntryRoute = ApiGiveawayIdEntryRouteImport.update({
+  id: '/api/giveaway/$id/entry',
+  path: '/api/giveaway/$id/entry',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGiveawayIdFundRoute = ApiGiveawayIdFundRouteImport.update({
+  id: '/api/giveaway/$id/fund',
+  path: '/api/giveaway/$id/fund',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -609,7 +651,6 @@ export interface FileRoutesByFullPath {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
-  '/api/demo/og': typeof ApiDemoOgRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
@@ -638,7 +679,6 @@ export interface FileRoutesByFullPath {
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
-  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -648,7 +688,6 @@ export interface FileRoutesByFullPath {
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
-  '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
@@ -665,18 +704,25 @@ export interface FileRoutesByFullPath {
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
   '/drop-test/$id': typeof DropTestIdRoute
+  '/giveaway/$id': typeof GiveawayIdRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/demo/og': typeof ApiDemoOgRoute
   '/api/drop-test/seed': typeof ApiDropTestSeedRoute
   '/api/drop-test/og': typeof ApiDropTestOgRoute
+  '/api/giveaway/intent': typeof ApiGiveawayIntentRoute
+  '/api/giveaway/status': typeof ApiGiveawayStatusRoute
+  '/api/giveaway/og': typeof ApiGiveawayOgRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
+  '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
@@ -686,6 +732,9 @@ export interface FileRoutesByFullPath {
   '/api/xray/og': typeof ApiXrayOgRoute
   '/api/drop-test/$id/counter': typeof ApiDropTestIdCounterRoute
   '/api/drop-test/$id/entry': typeof ApiDropTestIdEntryRoute
+  '/api/giveaway/$id/counter': typeof ApiGiveawayIdCounterRoute
+  '/api/giveaway/$id/entry': typeof ApiGiveawayIdEntryRoute
+  '/api/giveaway/$id/fund': typeof ApiGiveawayIdFundRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -707,7 +756,6 @@ export interface FileRoutesByTo {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
-  '/api/demo/og': typeof ApiDemoOgRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
@@ -736,7 +784,6 @@ export interface FileRoutesByTo {
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
-  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -746,7 +793,6 @@ export interface FileRoutesByTo {
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
-  '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
@@ -763,18 +809,25 @@ export interface FileRoutesByTo {
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
   '/drop-test/$id': typeof DropTestIdRoute
+  '/giveaway/$id': typeof GiveawayIdRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/demo/og': typeof ApiDemoOgRoute
   '/api/drop-test/seed': typeof ApiDropTestSeedRoute
   '/api/drop-test/og': typeof ApiDropTestOgRoute
+  '/api/giveaway/intent': typeof ApiGiveawayIntentRoute
+  '/api/giveaway/status': typeof ApiGiveawayStatusRoute
+  '/api/giveaway/og': typeof ApiGiveawayOgRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
+  '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
@@ -784,6 +837,9 @@ export interface FileRoutesByTo {
   '/api/xray/og': typeof ApiXrayOgRoute
   '/api/drop-test/$id/counter': typeof ApiDropTestIdCounterRoute
   '/api/drop-test/$id/entry': typeof ApiDropTestIdEntryRoute
+  '/api/giveaway/$id/counter': typeof ApiGiveawayIdCounterRoute
+  '/api/giveaway/$id/entry': typeof ApiGiveawayIdEntryRoute
+  '/api/giveaway/$id/fund': typeof ApiGiveawayIdFundRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -806,7 +862,6 @@ export interface FileRoutesById {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
-  '/api/demo_/og': typeof ApiDemoOgRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
@@ -835,7 +890,6 @@ export interface FileRoutesById {
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
-  '/api/survival-radar_/og': typeof ApiSurvivalRadarOgRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -845,7 +899,6 @@ export interface FileRoutesById {
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
-  '/api/token-check_/og': typeof ApiTokenCheckOgRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
@@ -862,18 +915,25 @@ export interface FileRoutesById {
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
   '/drop-test/$id': typeof DropTestIdRoute
+  '/giveaway/$id': typeof GiveawayIdRoute
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links_/og': typeof ApiClaimLinksOgRoute
   '/api/claim-ton_/og': typeof ApiClaimTonOgRoute
   '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/demo_/og': typeof ApiDemoOgRoute
   '/api/drop-test/seed': typeof ApiDropTestSeedRoute
   '/api/drop-test_/og': typeof ApiDropTestOgRoute
+  '/api/giveaway/intent': typeof ApiGiveawayIntentRoute
+  '/api/giveaway/status': typeof ApiGiveawayStatusRoute
+  '/api/giveaway_/og': typeof ApiGiveawayOgRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/survival-radar_/og': typeof ApiSurvivalRadarOgRoute
+  '/api/token-check_/og': typeof ApiTokenCheckOgRoute
   '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
@@ -883,6 +943,9 @@ export interface FileRoutesById {
   '/api/xray_/og': typeof ApiXrayOgRoute
   '/api/drop-test/$id/counter': typeof ApiDropTestIdCounterRoute
   '/api/drop-test/$id/entry': typeof ApiDropTestIdEntryRoute
+  '/api/giveaway/$id/counter': typeof ApiGiveawayIdCounterRoute
+  '/api/giveaway/$id/entry': typeof ApiGiveawayIdEntryRoute
+  '/api/giveaway/$id/fund': typeof ApiGiveawayIdFundRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -906,7 +969,6 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/coinbase-session'
     | '/api/dedust-quote'
-    | '/api/demo/og'
     | '/api/devnet'
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
@@ -935,7 +997,6 @@ export interface FileRouteTypes {
     | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
-    | '/api/survival-radar/og'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -945,7 +1006,6 @@ export interface FileRouteTypes {
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
-    | '/api/token-check/og'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
@@ -962,18 +1022,25 @@ export interface FileRouteTypes {
     | '/api/wallet'
     | '/api/xray'
     | '/drop-test/$id'
+    | '/giveaway/$id'
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-links/og'
     | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/demo/og'
     | '/api/drop-test/seed'
     | '/api/drop-test/og'
+    | '/api/giveaway/intent'
+    | '/api/giveaway/status'
+    | '/api/giveaway/og'
     | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/survival-radar/og'
+    | '/api/token-check/og'
     | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
@@ -983,6 +1050,9 @@ export interface FileRouteTypes {
     | '/api/xray/og'
     | '/api/drop-test/$id/counter'
     | '/api/drop-test/$id/entry'
+    | '/api/giveaway/$id/counter'
+    | '/api/giveaway/$id/entry'
+    | '/api/giveaway/$id/fund'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1004,7 +1074,6 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/coinbase-session'
     | '/api/dedust-quote'
-    | '/api/demo/og'
     | '/api/devnet'
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
@@ -1033,7 +1102,6 @@ export interface FileRouteTypes {
     | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
-    | '/api/survival-radar/og'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1043,7 +1111,6 @@ export interface FileRouteTypes {
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
-    | '/api/token-check/og'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
@@ -1060,18 +1127,25 @@ export interface FileRouteTypes {
     | '/api/wallet'
     | '/api/xray'
     | '/drop-test/$id'
+    | '/giveaway/$id'
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-links/og'
     | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/demo/og'
     | '/api/drop-test/seed'
     | '/api/drop-test/og'
+    | '/api/giveaway/intent'
+    | '/api/giveaway/status'
+    | '/api/giveaway/og'
     | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/survival-radar/og'
+    | '/api/token-check/og'
     | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
@@ -1081,6 +1155,9 @@ export interface FileRouteTypes {
     | '/api/xray/og'
     | '/api/drop-test/$id/counter'
     | '/api/drop-test/$id/entry'
+    | '/api/giveaway/$id/counter'
+    | '/api/giveaway/$id/entry'
+    | '/api/giveaway/$id/fund'
   id:
     | '__root__'
     | '/'
@@ -1102,7 +1179,6 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/coinbase-session'
     | '/api/dedust-quote'
-    | '/api/demo_/og'
     | '/api/devnet'
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
@@ -1131,7 +1207,6 @@ export interface FileRouteTypes {
     | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
-    | '/api/survival-radar_/og'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1141,7 +1216,6 @@ export interface FileRouteTypes {
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
-    | '/api/token-check_/og'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
@@ -1158,18 +1232,25 @@ export interface FileRouteTypes {
     | '/api/wallet'
     | '/api/xray'
     | '/drop-test/$id'
+    | '/giveaway/$id'
     | '/partner_/link'
     | '/api/checkup/token'
     | '/api/claim-links_/og'
     | '/api/claim-ton_/og'
     | '/api/claim_/og'
     | '/api/cron/checkup'
+    | '/api/demo_/og'
     | '/api/drop-test/seed'
     | '/api/drop-test_/og'
+    | '/api/giveaway/intent'
+    | '/api/giveaway/status'
+    | '/api/giveaway_/og'
     | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/survival-radar_/og'
+    | '/api/token-check_/og'
     | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
@@ -1179,6 +1260,9 @@ export interface FileRouteTypes {
     | '/api/xray_/og'
     | '/api/drop-test/$id/counter'
     | '/api/drop-test/$id/entry'
+    | '/api/giveaway/$id/counter'
+    | '/api/giveaway/$id/entry'
+    | '/api/giveaway/$id/fund'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1201,7 +1285,6 @@ export interface RootRouteChildren {
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiCoinbaseSessionRoute: typeof ApiCoinbaseSessionRoute
   ApiDedustQuoteRoute: typeof ApiDedustQuoteRoute
-  ApiDemoOgRoute: typeof ApiDemoOgRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
   ApiDomainBlocklistRoute: typeof ApiDomainBlocklistRoute
@@ -1230,7 +1313,6 @@ export interface RootRouteChildren {
   ApiStonfiQuoteRoute: typeof ApiStonfiQuoteRoute
   ApiSupportRoute: typeof ApiSupportRoute
   ApiSurvivalRadarRoute: typeof ApiSurvivalRadarRoute
-  ApiSurvivalRadarOgRoute: typeof ApiSurvivalRadarOgRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
   ApiTelegramAuthRoute: typeof ApiTelegramAuthRoute
   ApiTelegramStatsRoute: typeof ApiTelegramStatsRoute
@@ -1240,7 +1322,6 @@ export interface RootRouteChildren {
   ApiTelegramWebhookRoute: typeof ApiTelegramWebhookRoute
   ApiTokenRoute: typeof ApiTokenRoute
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
-  ApiTokenCheckOgRoute: typeof ApiTokenCheckOgRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
   ApiTonBalanceHistoryRoute: typeof ApiTonBalanceHistoryRoute
@@ -1257,18 +1338,25 @@ export interface RootRouteChildren {
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
   DropTestIdRoute: typeof DropTestIdRoute
+  GiveawayIdRoute: typeof GiveawayIdRoute
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
   ApiClaimLinksOgRoute: typeof ApiClaimLinksOgRoute
   ApiClaimTonOgRoute: typeof ApiClaimTonOgRoute
   ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
+  ApiDemoOgRoute: typeof ApiDemoOgRoute
   ApiDropTestSeedRoute: typeof ApiDropTestSeedRoute
   ApiDropTestOgRoute: typeof ApiDropTestOgRoute
+  ApiGiveawayIntentRoute: typeof ApiGiveawayIntentRoute
+  ApiGiveawayStatusRoute: typeof ApiGiveawayStatusRoute
+  ApiGiveawayOgRoute: typeof ApiGiveawayOgRoute
   ApiPartnerClaimFeeRoute: typeof ApiPartnerClaimFeeRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
   ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
+  ApiSurvivalRadarOgRoute: typeof ApiSurvivalRadarOgRoute
+  ApiTokenCheckOgRoute: typeof ApiTokenCheckOgRoute
   ApiXUserSearchRoute: typeof ApiXUserSearchRoute
   ApiXchainAdminRoute: typeof ApiXchainAdminRoute
   ApiXchainQuoteRoute: typeof ApiXchainQuoteRoute
@@ -1278,6 +1366,9 @@ export interface RootRouteChildren {
   ApiXrayOgRoute: typeof ApiXrayOgRoute
   ApiDropTestIdCounterRoute: typeof ApiDropTestIdCounterRoute
   ApiDropTestIdEntryRoute: typeof ApiDropTestIdEntryRoute
+  ApiGiveawayIdCounterRoute: typeof ApiGiveawayIdCounterRoute
+  ApiGiveawayIdEntryRoute: typeof ApiGiveawayIdEntryRoute
+  ApiGiveawayIdFundRoute: typeof ApiGiveawayIdFundRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1413,13 +1504,6 @@ declare module '@tanstack/react-router' {
       path: '/api/dedust-quote'
       fullPath: '/api/dedust-quote'
       preLoaderRoute: typeof ApiDedustQuoteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/demo_/og': {
-      id: '/api/demo_/og'
-      path: '/api/demo/og'
-      fullPath: '/api/demo/og'
-      preLoaderRoute: typeof ApiDemoOgRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/devnet': {
@@ -1618,13 +1702,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSurvivalRadarRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/survival-radar_/og': {
-      id: '/api/survival-radar_/og'
-      path: '/api/survival-radar/og'
-      fullPath: '/api/survival-radar/og'
-      preLoaderRoute: typeof ApiSurvivalRadarOgRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/swap-build': {
       id: '/api/swap-build'
       path: '/api/swap-build'
@@ -1686,13 +1763,6 @@ declare module '@tanstack/react-router' {
       path: '/api/token-check'
       fullPath: '/api/token-check'
       preLoaderRoute: typeof ApiTokenCheckRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/token-check_/og': {
-      id: '/api/token-check_/og'
-      path: '/api/token-check/og'
-      fullPath: '/api/token-check/og'
-      preLoaderRoute: typeof ApiTokenCheckOgRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/token-links': {
@@ -1807,6 +1877,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DropTestIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/giveaway/$id': {
+      id: '/giveaway/$id'
+      path: '/giveaway/$id'
+      fullPath: '/giveaway/$id'
+      preLoaderRoute: typeof GiveawayIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/partner_/link': {
       id: '/partner_/link'
       path: '/partner/link'
@@ -1849,6 +1926,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronCheckupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/demo_/og': {
+      id: '/api/demo_/og'
+      path: '/api/demo/og'
+      fullPath: '/api/demo/og'
+      preLoaderRoute: typeof ApiDemoOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/drop-test/seed': {
       id: '/api/drop-test/seed'
       path: '/api/drop-test/seed'
@@ -1861,6 +1945,27 @@ declare module '@tanstack/react-router' {
       path: '/api/drop-test/og'
       fullPath: '/api/drop-test/og'
       preLoaderRoute: typeof ApiDropTestOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/giveaway/intent': {
+      id: '/api/giveaway/intent'
+      path: '/api/giveaway/intent'
+      fullPath: '/api/giveaway/intent'
+      preLoaderRoute: typeof ApiGiveawayIntentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/giveaway/status': {
+      id: '/api/giveaway/status'
+      path: '/api/giveaway/status'
+      fullPath: '/api/giveaway/status'
+      preLoaderRoute: typeof ApiGiveawayStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/giveaway_/og': {
+      id: '/api/giveaway_/og'
+      path: '/api/giveaway/og'
+      fullPath: '/api/giveaway/og'
+      preLoaderRoute: typeof ApiGiveawayOgRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/partner/claim-fee': {
@@ -1889,6 +1994,20 @@ declare module '@tanstack/react-router' {
       path: '/api/partner/stats'
       fullPath: '/api/partner/stats'
       preLoaderRoute: typeof ApiPartnerStatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/survival-radar_/og': {
+      id: '/api/survival-radar_/og'
+      path: '/api/survival-radar/og'
+      fullPath: '/api/survival-radar/og'
+      preLoaderRoute: typeof ApiSurvivalRadarOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/token-check_/og': {
+      id: '/api/token-check_/og'
+      path: '/api/token-check/og'
+      fullPath: '/api/token-check/og'
+      preLoaderRoute: typeof ApiTokenCheckOgRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/x/user-search': {
@@ -1954,6 +2073,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiDropTestIdEntryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/giveaway/$id/counter': {
+      id: '/api/giveaway/$id/counter'
+      path: '/api/giveaway/$id/counter'
+      fullPath: '/api/giveaway/$id/counter'
+      preLoaderRoute: typeof ApiGiveawayIdCounterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/giveaway/$id/entry': {
+      id: '/api/giveaway/$id/entry'
+      path: '/api/giveaway/$id/entry'
+      fullPath: '/api/giveaway/$id/entry'
+      preLoaderRoute: typeof ApiGiveawayIdEntryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/giveaway/$id/fund': {
+      id: '/api/giveaway/$id/fund'
+      path: '/api/giveaway/$id/fund'
+      fullPath: '/api/giveaway/$id/fund'
+      preLoaderRoute: typeof ApiGiveawayIdFundRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -1977,7 +2117,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiCoinbaseSessionRoute: ApiCoinbaseSessionRoute,
   ApiDedustQuoteRoute: ApiDedustQuoteRoute,
-  ApiDemoOgRoute: ApiDemoOgRoute,
   ApiDevnetRoute: ApiDevnetRoute,
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,
   ApiDomainBlocklistRoute: ApiDomainBlocklistRoute,
@@ -2006,7 +2145,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStonfiQuoteRoute: ApiStonfiQuoteRoute,
   ApiSupportRoute: ApiSupportRoute,
   ApiSurvivalRadarRoute: ApiSurvivalRadarRoute,
-  ApiSurvivalRadarOgRoute: ApiSurvivalRadarOgRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,
   ApiTelegramAuthRoute: ApiTelegramAuthRoute,
   ApiTelegramStatsRoute: ApiTelegramStatsRoute,
@@ -2016,7 +2154,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTelegramWebhookRoute: ApiTelegramWebhookRoute,
   ApiTokenRoute: ApiTokenRoute,
   ApiTokenCheckRoute: ApiTokenCheckRoute,
-  ApiTokenCheckOgRoute: ApiTokenCheckOgRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
   ApiTonBalanceHistoryRoute: ApiTonBalanceHistoryRoute,
@@ -2033,18 +2170,25 @@ const rootRouteChildren: RootRouteChildren = {
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,
   DropTestIdRoute: DropTestIdRoute,
+  GiveawayIdRoute: GiveawayIdRoute,
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
   ApiClaimLinksOgRoute: ApiClaimLinksOgRoute,
   ApiClaimTonOgRoute: ApiClaimTonOgRoute,
   ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
+  ApiDemoOgRoute: ApiDemoOgRoute,
   ApiDropTestSeedRoute: ApiDropTestSeedRoute,
   ApiDropTestOgRoute: ApiDropTestOgRoute,
+  ApiGiveawayIntentRoute: ApiGiveawayIntentRoute,
+  ApiGiveawayStatusRoute: ApiGiveawayStatusRoute,
+  ApiGiveawayOgRoute: ApiGiveawayOgRoute,
   ApiPartnerClaimFeeRoute: ApiPartnerClaimFeeRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
   ApiPartnerStatsRoute: ApiPartnerStatsRoute,
+  ApiSurvivalRadarOgRoute: ApiSurvivalRadarOgRoute,
+  ApiTokenCheckOgRoute: ApiTokenCheckOgRoute,
   ApiXUserSearchRoute: ApiXUserSearchRoute,
   ApiXchainAdminRoute: ApiXchainAdminRoute,
   ApiXchainQuoteRoute: ApiXchainQuoteRoute,
@@ -2054,6 +2198,9 @@ const rootRouteChildren: RootRouteChildren = {
   ApiXrayOgRoute: ApiXrayOgRoute,
   ApiDropTestIdCounterRoute: ApiDropTestIdCounterRoute,
   ApiDropTestIdEntryRoute: ApiDropTestIdEntryRoute,
+  ApiGiveawayIdCounterRoute: ApiGiveawayIdCounterRoute,
+  ApiGiveawayIdEntryRoute: ApiGiveawayIdEntryRoute,
+  ApiGiveawayIdFundRoute: ApiGiveawayIdFundRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

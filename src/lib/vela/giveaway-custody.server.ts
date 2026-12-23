@@ -174,13 +174,17 @@ export async function reserveGiveawayCustody(
   evalRedis: (script: string, keys: string[], args: (string | number)[]) => Promise<unknown>,
   dropId: string,
   prizeLamports: bigint,
+  maxDrops: number = GIVEAWAY_MAX_CONCURRENT_DROPS,
 ): Promise<GiveawayReserveResult> {
   // Validate bounds/id in TS before Redis and again in Lua (#410 M2): a
   // negative or oversize prize must never create aggregate headroom.
   if (
     !isGiveawayDropId(dropId) ||
     prizeLamports < GIVEAWAY_MIN_PRIZE_LAMPORTS ||
-    prizeLamports > GIVEAWAY_MAX_PRIZE_LAMPORTS
+    prizeLamports > GIVEAWAY_MAX_PRIZE_LAMPORTS ||
+    !Number.isInteger(maxDrops) ||
+    maxDrops < 1 ||
+    maxDrops > GIVEAWAY_MAX_CONCURRENT_DROPS
   ) {
     return { outcome: "invalid", aggregateLamports: 0, drops: 0 };
   }
@@ -191,7 +195,7 @@ export async function reserveGiveawayCustody(
       dropId,
       Number(prizeLamports),
       Number(GIVEAWAY_AGGREGATE_CAP_LAMPORTS),
-      GIVEAWAY_MAX_CONCURRENT_DROPS,
+      maxDrops,
       Number(GIVEAWAY_MIN_PRIZE_LAMPORTS),
       Number(GIVEAWAY_MAX_PRIZE_LAMPORTS),
     ],
@@ -201,5 +205,24 @@ export async function reserveGiveawayCustody(
     outcome: String(row[0] ?? "aggregate-cap") as GiveawayReserveResult["outcome"],
     aggregateLamports: Number(row[1] ?? 0),
     drops: Number(row[2] ?? 0),
+  };
+}
+
+/**
+ * Idempotent reserve release per drop id. Callers release only on a
+ * proven terminal (paid out, or unpaid intent expired with the envelope
+ * proven empty on-chain) — never on a timer alone, so a funded prize
+ * cannot lose its aggregate accounting silently.
+ */
+export async function releaseGiveawayCustody(
+  evalRedis: (script: string, keys: string[], args: (string | number)[]) => Promise<unknown>,
+  dropId: string,
+): Promise<{ outcome: "released" | "not-reserved" | "invalid"; aggregateLamports: number }> {
+  if (!isGiveawayDropId(dropId)) return { outcome: "invalid", aggregateLamports: 0 };
+  const raw = await evalRedis(GIVEAWAY_RELEASE_LUA, [GIVEAWAY_AGGREGATE_KEY, GIVEAWAY_DROPS_KEY], [dropId]);
+  const row = Array.isArray(raw) ? raw : [];
+  return {
+    outcome: String(row[0] ?? "not-reserved") as "released" | "not-reserved",
+    aggregateLamports: Number(row[1] ?? 0),
   };
 }

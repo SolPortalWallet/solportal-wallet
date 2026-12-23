@@ -16,6 +16,7 @@ import { createServerEntry } from "@tanstack/react-start/server-entry";
 import { documentContentSecurityPolicy, isValidCspNonce } from "../scripts/security-headers.mjs";
 import { isPartnerLinkPath } from "@/lib/vela/partner-link";
 import { dropTestMode } from "@/lib/vela/drop-test-host";
+import { giveawayMainnetEnabled } from "@/lib/vela/giveaway-mainnet";
 
 const handler = defineHandlerCallback((ctx) => {
   const nonce = ctx.router.options.ssr?.nonce;
@@ -30,8 +31,12 @@ const handler = defineHandlerCallback((ctx) => {
     // every other route keep the strict self+nonce policy.
     const url = new URL(ctx.request.url);
     const turnstile =
-      /^\/drop-test\/[A-Za-z0-9_-]{22,64}$/.test(url.pathname) &&
-      dropTestMode(process.env, url.hostname) !== null;
+      (/^\/drop-test\/[A-Za-z0-9_-]{22,64}$/.test(url.pathname) &&
+        dropTestMode(process.env, url.hostname) !== null) ||
+      (/^\/giveaway\/[A-Za-z0-9_-]{32}$/.test(url.pathname) &&
+        giveawayMainnetEnabled(process.env as Record<string, string | undefined>) &&
+        Boolean(process.env.DROP_TEST_TURNSTILE_SITE_KEY?.trim()) &&
+        Boolean(process.env.DROP_TEST_TURNSTILE_SECRET_KEY?.trim()));
     ctx.responseHeaders.set("Content-Security-Policy", documentContentSecurityPolicy(nonce, { turnstile }));
   }
   if (isPartnerLinkPath(ctx.request.url) || /^\/drop-test-seed\/?$/.test(new URL(ctx.request.url).pathname)) {

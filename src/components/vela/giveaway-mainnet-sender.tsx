@@ -1,0 +1,428 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Giveaway Links mainnet sender (More > Solana Tools, mainnet only).
+ * Status-gated by the server: while the feature is flag-off this page
+ * plainly says not live yet and nothing can be sealed or signed. When
+ * enabled, the sender seals prize + pinned payout reserve (fee 0, no
+ * third leg), signs exactly that transfer from their own wallet, and
+ * the server verifies the landed transaction before entries open.
+ * Disclosed encrypted server-held envelope. Practice sender/page are
+ * separate and unchanged.
+ */
+import { useCallback, useEffect, useState } from "react";
+import { TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { PageBar } from "@/components/vela/more-ui";
+import { MainnetUnlock } from "@/components/vela/mainnet-ui";
+import { GiveawayEntryTrack, GiveawayFlameMedallion } from "@/components/vela/giveaway-emblem";
+import {
+  GIVEAWAY_FG as FG,
+  GIVEAWAY_GOLD as GOLD,
+  GIVEAWAY_MUTED as MUTED,
+  GIVEAWAY_SERIF,
+  giveawayPlaqueStyle,
+  giveawayStampedButtonStyle,
+} from "@/components/vela/giveaway-emblem-style";
+import { useWalletNetwork } from "@/lib/vela/network";
+import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
+import { formatGiveawaySol, parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
+import { GIVEAWAY_MAINNET_RULES, giveawaySenderTotals } from "@/lib/vela/giveaway-mainnet";
+import { buildGiveawayFundingTx, checkGiveawayFundingInstructions } from "@/lib/vela/giveaway-mainnet-tx";
+import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
+
+type Status = { enabled: boolean; paused: boolean; siteKey: string | null };
+type Sealed = { id: string; entryUrl: string; prizeLamports: number };
+/** Pending seal persisted locally (id + signature only, never a secret) so
+ * a reload after the transfer landed can resume fund-confirm. */
+type PendingSeal = { id: string; entryUrl: string; prizeLamports: number; signature: string | null };
+const PENDING_KEY = "sp-giveaway-pending-v1";
+function loadPending(): PendingSeal | null {
+  try {
+    const raw = window.localStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingSeal;
+    return typeof parsed.id === "string" && typeof parsed.entryUrl === "string" ? parsed : null;
+  } catch { return null; }
+}
+function savePending(pending: PendingSeal | null) {
+  try {
+    if (pending) window.localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+    else window.localStorage.removeItem(PENDING_KEY);
+  } catch { /* storage-partitioned webview: server state still holds */ }
+}
+
+async function postJson(path: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify(body),
+  });
+  const parsed = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  return { status: response.status, body: parsed ?? {} };
+}
+
+export default function GiveawayMainnetSenderPage() {
+  const { vault, keypair, ready } = useWalletNetwork();
+  const [status, setStatus] = useState<Status | null>(null);
+  const [prizeText, setPrizeText] = useState("0.001");
+  const [reviewed, setReviewed] = useState(false);
+  const [pending, setPending] = useState<PendingSeal | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sealed, setSealed] = useState<Sealed | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [count, setCount] = useState<number | null>(null);
+
+  const prizeLamports = parseGiveawayPrizeSol(prizeText);
+  const totals = prizeLamports !== null ? giveawaySenderTotals(prizeLamports) : null;
+  const sender = keypair?.publicKey.toBase58() ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/giveaway/status", { headers: { accept: "application/json" } })
+      .then((r) => r.json())
+      .then((body: Status) => {
+        if (!cancelled) setStatus(body);
+      })
+      .catch(() => {
+        if (!cancelled) setStatus({ enabled: false, paused: false, siteKey: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const stored = loadPending();
+    if (!stored) return;
+    setPending(stored);
+    if (!stored.signature) return;
+    let cancelled = false;
+    void (async () => {
+      for (let attempt = 0; attempt < 8 && !cancelled; attempt++) {
+        const fund = await postJson(`/api/giveaway/${encodeURIComponent(stored.id)}/fund`, { signature: stored.signature }).catch(() => null);
+        if (fund?.status === 200) {
+          savePending(null);
+          if (!cancelled) {
+            setPending(null);
+            setSealed({ id: stored.id, entryUrl: String(fund.body.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports });
+          }
+          return;
+        }
+        if (fund && fund.body.error !== "tx-not-confirmed") return;
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    if (!sealed) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const response = await fetch(`/api/giveaway/${encodeURIComponent(sealed.id)}/counter`, {
+          headers: { accept: "application/json" },
+        });
+        const body = (await response.json().catch(() => null)) as { snapshot?: { count?: number } } | null;
+        if (!cancelled && typeof body?.snapshot?.count === "number") setCount(body.snapshot.count);
+      } catch {
+        /* counter is display only */
+      }
+    };
+    void tick();
+    const timer = setInterval(tick, 5_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [sealed]);
+
+  const seal = useCallback(async () => {
+    if (!sender || prizeLamports === null || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const intent = await postJson("/api/giveaway/intent", {
+        sender,
+        prizeSol: prizeText.trim(),
+      });
+      if (intent.status !== 201) {
+        throw new Error(
+          intent.body.error === "too-many-drops"
+            ? "A giveaway is already live. Only one runs at a time in this beta."
+            : intent.body.error === "above-max-usd"
+              ? "That prize is over the $25 beta limit at the current SOL price."
+              : "The seal could not be created. Nothing was signed or sent.",
+        );
+      }
+      const pendingSeal: PendingSeal = {
+        id: String(intent.body.id),
+        entryUrl: String(intent.body.entryUrl ?? ""),
+        prizeLamports: Number(prizeLamports),
+        signature: null,
+      };
+      savePending(pendingSeal);
+      setPending(pendingSeal);
+      const plan = {
+        sender,
+        envelope: String(intent.body.envelope),
+        transferLamports: Number(intent.body.transferLamports),
+      };
+      if (plan.transferLamports !== Number(giveawaySenderTotals(prizeLamports).transferLamports)) {
+        throw new Error("Seal total does not match the review. Nothing was signed or sent.");
+      }
+      const m = await loadMainnet();
+      const conn = m.mainnetConnection();
+      const units = 12_000;
+      const priority = {
+        units,
+        microLamports: pickPriorityMicroLamports(await m.recentPriorityFees([sender, plan.envelope]), units),
+      };
+      const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+      const tx = buildGiveawayFundingTx(plan, priority, blockhash, lastValidBlockHeight);
+      checkGiveawayFundingInstructions(tx.instructions, plan);
+      const sim = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), {
+        sigVerify: false,
+        commitment: "confirmed",
+      });
+      if (sim.value.err) {
+        throw new Error("Simulation failed — check your SOL balance covers the total plus network fee. Nothing was sent.");
+      }
+      const vtx = new VersionedTransaction(tx.compileMessage());
+      const signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) =>
+        checkGiveawayFundingInstructions(TransactionMessage.decompile(v.message).instructions, plan),
+      );
+      savePending({ ...pendingSeal, signature });
+      setPending({ ...pendingSeal, signature });
+      // Server verifies the landed transaction before entries open.
+      let entryUrl = String(intent.body.entryUrl ?? "");
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const fund = await postJson(`/api/giveaway/${encodeURIComponent(String(intent.body.id))}/fund`, { signature });
+        if (fund.status === 200) {
+          entryUrl = String(fund.body.entryUrl ?? entryUrl);
+          break;
+        }
+        if (fund.body.error !== "tx-not-confirmed" || attempt === 7) {
+          throw new Error(
+            "Your transfer landed, but entries could not be opened yet. Do not seal again — reopen this page shortly.",
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+      savePending(null);
+      setPending(null);
+      setSealed({ id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) });
+    } catch (e) {
+      setError(await mainnetErrText(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [sender, prizeLamports, prizeText, busy]);
+
+  return (
+    <div>
+      <PageBar title="Giveaway Links" />
+      <div className="px-5 pt-4 pb-8">
+        <section style={{ ...giveawayPlaqueStyle, color: FG }} aria-label="Mainnet giveaway sender">
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
+            <GiveawayFlameMedallion size={104} />
+          </div>
+          <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
+            SENDER · CREATE
+          </p>
+          <h2 style={{ ...GIVEAWAY_SERIF, fontSize: 34, lineHeight: 1.05, margin: "0 0 8px", textAlign: "center", fontWeight: 600 }}>
+            Seal a giveaway
+          </h2>
+
+          {status === null ? (
+            <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>Checking giveaway status…</p>
+          ) : !status.enabled ? (
+            <>
+              <p style={{ color: FG, lineHeight: 1.5, textAlign: "center", fontWeight: 700 }}>
+                Mainnet giveaways are not live yet.
+              </p>
+              <p style={{ color: MUTED, lineHeight: 1.5, textAlign: "center" }}>
+                Nothing can be sealed or signed here yet. Practice mode has the full preview with practice funds.
+                SolPortal fee: 0 — no fee.
+              </p>
+            </>
+          ) : sealed ? (
+            <>
+              <p style={{ color: FG, lineHeight: 1.5, textAlign: "center", fontWeight: 700 }}>
+                Sealed. {formatGiveawaySol(BigInt(sealed.prizeLamports))} SOL prize is live.
+              </p>
+              <p style={{ color: MUTED, lineHeight: 1.5, textAlign: "center" }}>
+                Share the entry link. Entry is free, the SolPortal fee is 0, and the winner gets the full prize.
+                {count !== null ? ` Entries so far: ${count}.` : ""}
+              </p>
+              <p
+                style={{
+                  overflowWrap: "anywhere",
+                  border: "1px solid rgba(224,184,106,0.4)",
+                  borderRadius: 14,
+                  background: "rgba(0,0,0,0.35)",
+                  padding: "10px 14px",
+                  textAlign: "center",
+                  fontWeight: 700,
+                }}
+              >
+                {sealed.entryUrl}
+              </p>
+              <button
+                type="button"
+                style={giveawayStampedButtonStyle(false)}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(sealed.entryUrl).then(() => setCopied(true)).catch(() => setCopied(false));
+                }}
+              >
+                {copied ? "Link copied" : "Copy entry link"}
+              </button>
+            </>
+          ) : (
+            <>
+              <p style={{ color: FG, lineHeight: 1.5, margin: "0 0 2px", textAlign: "center", fontWeight: 700 }}>
+                Real SOL, mainnet beta. Fee 0.
+              </p>
+              <p style={{ color: MUTED, lineHeight: 1.5, margin: "0 0 18px", textAlign: "center" }}>
+                The prize sits in a sealed envelope until one secret spot 30–50 opens it. Entries 1–29 cannot win.
+              </p>
+              {pending ? (
+                <p role="alert" style={{ color: "#ffcf87", textAlign: "center", lineHeight: 1.5 }}>
+                  {pending.signature
+                    ? "A seal transfer already landed. Finishing opening entries — do not seal again."
+                    : "A seal was started on this device. Do not seal again until it expires (15 minutes) or entries open."}
+                </p>
+              ) : null}
+              {status.paused ? (
+                <p role="alert" style={{ color: "#ff9d8a", textAlign: "center", lineHeight: 1.5 }}>
+                  New giveaways are paused right now. Nothing can be sealed.
+                </p>
+              ) : !ready ? (
+                <p style={{ color: MUTED, textAlign: "center" }}>Loading wallet…</p>
+              ) : !vault ? (
+                <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>
+                  Create or import your Mainnet Wallet first, then seal from here.
+                </p>
+              ) : !sender ? (
+                <MainnetUnlock purpose="seal a giveaway" />
+              ) : (
+                <>
+                  <label htmlFor="giveaway-mainnet-prize" style={{ display: "block", fontWeight: 800, marginBottom: 8, color: GOLD, letterSpacing: 2, fontSize: 12 }}>
+                    PRIZE AMOUNT (SOL)
+                  </label>
+                  <div style={{ position: "relative", marginBottom: 8 }}>
+                    <input
+                      id="giveaway-mainnet-prize"
+                      value={prizeText}
+                      onChange={(event) => {
+                        setPrizeText(event.target.value);
+                        setReviewed(false);
+                      }}
+                      inputMode="decimal"
+                      autoComplete="off"
+                      placeholder="0.001"
+                      style={{
+                        width: "100%", minHeight: 60, borderRadius: 14,
+                        border: "1px solid rgba(224,184,106,0.65)", background: "rgba(0,0,0,0.55)",
+                        color: FG, padding: "0 64px 0 16px", fontSize: 26, fontWeight: 800, boxSizing: "border-box",
+                      }}
+                    />
+                    <span aria-hidden="true" style={{ position: "absolute", right: 16, top: "50%", transform: "translateY(-50%)", color: GOLD, fontWeight: 800 }}>
+                      SOL
+                    </span>
+                  </div>
+                  <p style={{ color: MUTED, textAlign: "center", margin: "0 0 16px", fontSize: 14 }}>0.001 – 0.1 SOL · max $25</p>
+                  {totals === null ? (
+                    <p role="alert" style={{ color: "#ff9d8a", textAlign: "center", lineHeight: 1.45 }}>
+                      Enter 0.001 to 0.1 SOL.
+                    </p>
+                  ) : (
+                    <div
+                      aria-label={`Prize ${formatGiveawaySol(totals.prizeLamports)} SOL, SolPortal fee 0`}
+                      style={{ border: "1px solid rgba(224,184,106,0.4)", borderRadius: 14, background: "rgba(0,0,0,0.35)", padding: "6px 14px", marginBottom: 16 }}
+                    >
+                      {[
+                        ["Prize", `${formatGiveawaySol(totals.prizeLamports)} SOL`],
+                        ["Payout network reserve", `${formatGiveawaySol(totals.reserveLamports)} SOL`],
+                        ["You transfer", `${formatGiveawaySol(totals.transferLamports)} SOL`],
+                        ["SolPortal fee", "0 — no fee"],
+                        ["Winner gets", "Full prize · pays $0"],
+                        ["Network fee", "Paid by your wallet, on top"],
+                        ["Opens by", "Entry 50 · spot 30–50"],
+                        ["Claim window", "48 hours"],
+                        ["After entry 1", "No cancel, no take-back"],
+                      ].map(([label, value], i, all) => (
+                        <div
+                          key={label}
+                          style={{
+                            display: "flex", justifyContent: "space-between", gap: 16, padding: "8px 0",
+                            borderBottom: i < all.length - 1 ? "1px solid rgba(224,184,106,0.16)" : "none", lineHeight: 1.4,
+                          }}
+                        >
+                          <span style={{ color: MUTED }}>{label}</span>
+                          <span style={{ color: FG, fontWeight: 700, textAlign: "right" }}>{value}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div style={{ marginBottom: 18 }}>
+                    <GiveawayEntryTrack />
+                    <p style={{ color: MUTED, lineHeight: 1.5, margin: "12px 0 0", fontSize: 14 }}>
+                      50 entries · secret spot 30–50, locked before entry 1. Entries 1–29 cannot win · entry is free.
+                    </p>
+                  </div>
+                  {!reviewed ? (
+                    <button
+                      type="button"
+                      disabled={totals === null}
+                      onClick={() => setReviewed(true)}
+                      style={giveawayStampedButtonStyle(totals === null)}
+                    >
+                      Review seal
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy || totals === null}
+                        onClick={() => void seal()}
+                        style={giveawayStampedButtonStyle(busy || totals === null)}
+                      >
+                        {busy ? "Sealing…" : `Seal ${totals ? formatGiveawaySol(totals.transferLamports) : ""} SOL`}
+                      </button>
+                      <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.5, textAlign: "center" }}>
+                        Sign within 15 minutes or the seal expires and nothing is taken.
+                      </p>
+                    </>
+                  )}
+                  {error ? (
+                    <p role="alert" style={{ color: "#ff9d8a", lineHeight: 1.5, textAlign: "center" }}>{error}</p>
+                  ) : null}
+                </>
+              )}
+            </>
+          )}
+        </section>
+
+        <section
+          aria-label="Giveaway rules"
+          style={{
+            marginTop: 16, borderRadius: 18, border: "1px solid rgba(224,184,106,0.4)",
+            background: "rgba(0,0,0,0.35)", padding: "16px 16px",
+          }}
+        >
+          <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12 }}>RULES · ODDS</p>
+          <h3 style={{ ...GIVEAWAY_SERIF, fontSize: 24, margin: "0 0 10px", color: FG }}>Read before you seal</h3>
+          <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
+            {GIVEAWAY_MAINNET_RULES.map((rule) => (
+              <li key={rule} style={{ display: "flex", gap: 8, color: MUTED, lineHeight: 1.55, marginBottom: 6, fontSize: 14 }}>
+                <span aria-hidden="true" style={{ color: GOLD }}>◆</span>
+                <span>{rule}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+    </div>
+  );
+}
