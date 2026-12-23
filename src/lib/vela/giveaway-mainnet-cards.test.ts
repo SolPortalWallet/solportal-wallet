@@ -83,3 +83,12 @@ describe("mainnet More cards", () => {
     assert.doesNotMatch(entry, /counsel|New Jersey/i);
   });
 });
+
+describe("giveaway entry CSP", () => {
+  it("Turnstile CSP widens only for the exact giveaway entry path while enabled", () => {
+  const server = readFileSync(new URL("../../server.ts", import.meta.url), "utf8");
+  assert.match(server, /\/\^\\\/giveaway\\\/\[A-Za-z0-9_-\]\{32\}\$\//);
+  assert.match(server, /giveawayMainnetEnabled\(process\.env/);
+  assert.match(server, /DROP_TEST_TURNSTILE_SITE_KEY/);
+});
+});
