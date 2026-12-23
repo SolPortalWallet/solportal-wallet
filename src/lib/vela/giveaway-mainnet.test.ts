@@ -222,6 +222,57 @@ describe("giveaway mainnet pure rules", () => {
     assert.equal(verifyGiveawayFundingTx({ meta: { err: null } }, expect), false);
   });
 
+  it("funding tx verification accepts real unparsed ComputeBudget data, rejects raw mutants", () => {
+    // Real jsonParsed shape (Joe's landed seal): ComputeBudget instructions
+    // arrive unparsed, data base58 only — disc 2 CU limit 12,000
+    // ("KpRLZd"), disc 3 CU price 10,000 microLamports ("3GAG5eogvTjV"),
+    // fee 5,120 = 5,000 base + 120 priority.
+    const envelope = Keypair.generate().publicKey.toBase58();
+    const expect = { sender: SENDER, envelope, lamports: 1_008_000 };
+    const raw = (limitData: string, priceData: string, accounts: unknown[] = []) => {
+      const tx = parsedTx({ from: SENDER, to: envelope, lamports: 1_008_000 }) as Record<string, any>;
+      tx.meta.fee = 5_120;
+      tx.transaction.message.instructions = [
+        { accounts, data: limitData, programId: "ComputeBudget111111111111111111111111111111", stackHeight: 1 },
+        { accounts, data: priceData, programId: "ComputeBudget111111111111111111111111111111", stackHeight: 1 },
+        tx.transaction.message.instructions[2],
+      ];
+      return tx;
+    };
+    assert.equal(verifyGiveawayFundingTx(raw("KpRLZd", "3GAG5eogvTjV"), expect), true);
+    // Other discriminators (heap / deprecated units / loaded-accounts size).
+    assert.equal(verifyGiveawayFundingTx(raw("11jzeB", "3GAG5eogvTjV"), expect), false);
+    assert.equal(verifyGiveawayFundingTx(raw("9BVQfh", "3GAG5eogvTjV"), expect), false);
+    assert.equal(verifyGiveawayFundingTx(raw("TB9fVq", "3GAG5eogvTjV"), expect), false);
+    // Bounds: CU 0 / 60,001 and price 2,000,001 microLamports refuse.
+    assert.equal(verifyGiveawayFundingTx(raw("E64fHZ", "3GAG5eogvTjV"), expect), false);
+    assert.equal(verifyGiveawayFundingTx(raw("GbE4Js", "3GAG5eogvTjV"), expect), false);
+    assert.equal(verifyGiveawayFundingTx(raw("KpRLZd", "3b82krS3pA4w"), expect), false);
+    // Malformed: truncated, trailing byte, non-base58, accounts attached.
+    assert.equal(verifyGiveawayFundingTx(raw("y2M", "3GAG5eogvTjV"), expect), false);
+    assert.equal(verifyGiveawayFundingTx(raw("2S4JRLyu", "3GAG5eogvTjV"), expect), false);
+    assert.equal(verifyGiveawayFundingTx(raw("KpRLZ0", "3GAG5eogvTjV"), expect), false);
+    assert.equal(verifyGiveawayFundingTx(raw("KpRLZd", "3GAG5eogvTjV", [SENDER]), expect), false);
+    // Parsed + raw must agree; typeless parsed refuses.
+    const agree = raw("KpRLZd", "3GAG5eogvTjV");
+    agree.transaction.message.instructions[0].parsed = { type: "setComputeUnitLimit", info: { units: 12_000 } };
+    assert.equal(verifyGiveawayFundingTx(agree, expect), true);
+    const disagree = raw("KpRLZd", "3GAG5eogvTjV");
+    disagree.transaction.message.instructions[0].parsed = { type: "setComputeUnitLimit", info: { units: 12_001 } };
+    assert.equal(verifyGiveawayFundingTx(disagree, expect), false);
+    const typeless = raw("KpRLZd", "3GAG5eogvTjV");
+    typeless.transaction.message.instructions[0].parsed = {};
+    assert.equal(verifyGiveawayFundingTx(typeless, expect), false);
+    // Raw payout shape (60,000 CU / 50,000 micro) verifies too.
+    const payout = parsedTx({ from: envelope, to: WINNER_ADDR, lamports: 1_000_000 }) as Record<string, any>;
+    payout.transaction.message.instructions = [
+      { accounts: [], data: "GZk52X", programId: "ComputeBudget111111111111111111111111111111", stackHeight: 1 },
+      { accounts: [], data: "3Sy41WEwNLnT", programId: "ComputeBudget111111111111111111111111111111", stackHeight: 1 },
+      payout.transaction.message.instructions[2],
+    ];
+    assert.equal(verifyGiveawayPayoutTx(payout, { envelope, destination: WINNER_ADDR, lamports: 1_000_000 }), true);
+  });
+
   it("payout tx verification: envelope pays exact prize, nothing else", () => {
     const envelope = Keypair.generate().publicKey.toBase58();
     const expect = { envelope, destination: WINNER_ADDR, lamports: 1_000_000 };
