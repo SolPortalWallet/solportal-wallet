@@ -3,8 +3,9 @@
  * Giveaway Links must have its own clear spot in Practice More (Joe
  * 2026-12-22: screenshots showed no card; the sender was mounted only on
  * the operator-only /drop-test-seed route, which 404s in production).
- * Practice/demo only: mainnet and Telegram must never show or open it,
- * real prizes stay flag-off.
+ * Practice card/page unchanged; mainnet card added 2026-12-22 (Joe
+ * "Add mainnet cards") opens the status-gated mainnet sender, flag-off
+ * by default. Telegram must never show or open either.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,15 +19,21 @@ const moreView = read("../../components/vela/more-view.tsx");
 const seedPage = read("../../components/vela/drop-test-seed-page.tsx");
 
 describe("giveaway links own spot in Practice More", () => {
-  it("route is Playground-only: mainnet never opens it, Practice does, Telegram refuses it", () => {
-    assert.equal(isPlaygroundOnlyRoute("giveaway-links", "mainnet"), true);
+  it("route is dual: mainnet opens mainnet sender, Practice opens Practice, Telegram refuses it", () => {
+    assert.equal(isPlaygroundOnlyRoute("giveaway-links", "mainnet"), false);
     assert.equal(isPlaygroundOnlyRoute("giveaway-links", "sandbox"), true);
     assert.equal(
       moreRouteView("giveaway-links", { network: "mainnet", hasPlayground: true, vaultExists: true }),
-      "practice-mode",
+      "mainnet",
     );
     assert.equal(
       moreRouteView("giveaway-links", { network: "mainnet", hasPlayground: false, vaultExists: true }),
+      "mainnet",
+    );
+    // Sandbox + vault + no Playground wallet: never the mainnet sender
+    // behind the Practice-labelled card.
+    assert.equal(
+      moreRouteView("giveaway-links", { network: "sandbox", hasPlayground: false, vaultExists: true }),
       "create-playground",
     );
     assert.equal(
@@ -37,14 +44,14 @@ describe("giveaway links own spot in Practice More", () => {
     assert.equal(moreRouteAllowed("giveaway-links", false), true);
   });
 
-  it("More shows its own Giveaway Links card in Practice only, separate from Claim Links", () => {
+  it("More shows Giveaway Links cards in Practice and mainnet, separate from Claim Links", () => {
     assert.match(moreView, /title="Giveaway Links"/);
     assert.match(moreView, /setMore\("giveaway-links"\)/);
     // Card is gated on the resolved Practice network, never mainnet.
     assert.match(moreView, /ready && !onMainnet \? <SolanaToolCard[^>]*title="Giveaway Links"/s);
     // Claim Links keeps its own separate card and route.
     assert.match(moreView, /title="Claim Links".*?setMore\("claim-links"\)/s);
-    assert.equal(moreView.split('setMore("giveaway-links")').length - 1, 1, "one Giveaway door");
+    assert.equal(moreView.split('setMore("giveaway-links")').length - 1, 2, "Practice + mainnet Giveaway doors");
     assert.equal(moreView.split('setMore("claim-links")').length - 1 >= 1, true);
   });
 
