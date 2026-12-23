@@ -304,15 +304,49 @@ export default function GiveawayMainnetSenderPage() {
     <div>
       <PageBar title="Giveaway Links" />
       <div className="px-5 pt-4 pb-8">
-        <section style={{ ...giveawayPlaqueStyle, color: FG }} aria-label="Mainnet giveaway sender">
+        <section
+          style={{
+            ...giveawayPlaqueStyle,
+            color: FG,
+            ...(sealed
+              ? {
+                  background:
+                    "repeating-radial-gradient(circle at 50% 118px, rgba(224,184,106,0.13) 0 1px, transparent 1px 34px), radial-gradient(circle at 50% 118px, rgba(224,184,106,0.16), rgba(0,0,0,0.42) 62%)",
+                }
+              : null),
+          }}
+          aria-label="Mainnet giveaway sender"
+        >
           <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
-            <GiveawayFlameMedallion size={104} />
+            {sealed ? (
+              <img
+                src="/more-art/giveaway.svg"
+                alt=""
+                aria-hidden
+                draggable={false}
+                width={132}
+                height={132}
+                style={{
+                  width: 132,
+                  height: 132,
+                  borderRadius: "50%",
+                  border: `2px solid ${GOLD}`,
+                  boxShadow: "0 0 0 5px rgba(0,0,0,0.55), 0 0 0 6px rgba(224,184,106,0.45), 0 18px 44px rgba(0,0,0,0.6)",
+                  objectFit: "cover",
+                  display: "block",
+                }}
+              />
+            ) : (
+              <GiveawayFlameMedallion size={104} />
+            )}
           </div>
-          <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
-            SENDER · CREATE
-          </p>
+          {sealed ? null : (
+            <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
+              SENDER · CREATE
+            </p>
+          )}
           <h2 style={{ ...GIVEAWAY_SERIF, fontSize: 34, lineHeight: 1.05, margin: "0 0 8px", textAlign: "center", fontWeight: 600 }}>
-            Seal a giveaway
+            {sealed ? "Your giveaway is live" : "Seal a giveaway"}
           </h2>
 
           {status === null ? (
@@ -329,29 +363,97 @@ export default function GiveawayMainnetSenderPage() {
             </>
           ) : sealed ? (
             <>
-              <p style={{ color: FG, lineHeight: 1.5, textAlign: "center", fontWeight: 700 }}>
-                Sealed. {formatGiveawaySol(BigInt(sealed.prizeLamports))} SOL prize is live.
+              <p style={{ color: GOLD, lineHeight: 1.5, textAlign: "center", fontWeight: 800, margin: "0 0 16px" }}>
+                {formatGiveawaySol(BigInt(sealed.prizeLamports))} SOL sealed · fee 0
               </p>
-              <p style={{ color: MUTED, lineHeight: 1.5, textAlign: "center" }}>
-                Share the entry link. Entry is free, the SolPortal fee is 0, and the winner gets the full prize.
-                {count !== null ? ` Entries so far: ${count}.` : ""}
-              </p>
+              <div
+                aria-label={count !== null ? `Entries ${count} of 50` : "Entries loading"}
+                style={{
+                  border: "1px solid rgba(224,184,106,0.4)",
+                  borderRadius: 14,
+                  background: "rgba(0,0,0,0.35)",
+                  padding: "12px 14px",
+                  marginBottom: 12,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 10 }}>
+                  <span style={{ color: MUTED, letterSpacing: 2, fontWeight: 800, fontSize: 12 }}>ENTRIES</span>
+                  <span style={{ color: FG, fontWeight: 900, fontSize: 18 }}>
+                    {count !== null ? count : "—"} / 50
+                  </span>
+                </div>
+                <div aria-hidden="true" style={{ display: "flex", gap: 3 }}>
+                  {Array.from({ length: 50 }, (_, i) => {
+                    const spot = i + 1;
+                    const entered = count !== null && spot <= count;
+                    return (
+                      <span
+                        key={spot}
+                        style={{
+                          flex: 1,
+                          height: 6,
+                          borderRadius: 3,
+                          background: entered
+                            ? FG
+                            : spot >= 30
+                              ? "rgba(224,184,106,0.85)"
+                              : "rgba(224,184,106,0.28)",
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
               <p
+                title={sealed.entryUrl}
                 style={{
                   overflowWrap: "anywhere",
                   border: "1px solid rgba(224,184,106,0.4)",
                   borderRadius: 14,
                   background: "rgba(0,0,0,0.35)",
-                  padding: "10px 14px",
+                  padding: "12px 14px",
                   textAlign: "center",
                   fontWeight: 700,
+                  margin: "0 0 14px",
                 }}
               >
-                {sealed.entryUrl}
+                app.solportalwallet.com/giveaway/…
+              </p>
+              <a
+                href={`https://x.com/intent/post?${new URLSearchParams({
+                  text: "50 entries. One sealed spot 30–50. Free entry, fee 0, winner gets the full prize.",
+                  url: sealed.entryUrl,
+                }).toString()}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  ...giveawayStampedButtonStyle(false),
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 10,
+                  textDecoration: "none",
+                }}
+              >
+                <span aria-hidden="true" style={{ fontWeight: 900 }}>𝕏</span> Post on X
+              </a>
+              <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.5, textAlign: "center", margin: "8px 0 12px" }}>
+                Opens X with your link ready — you tap Post.
               </p>
               <button
                 type="button"
-                style={giveawayStampedButtonStyle(false)}
+                style={{
+                  width: "100%",
+                  minHeight: 56,
+                  borderRadius: 16,
+                  border: `1px solid ${GOLD}`,
+                  background: "rgba(0,0,0,0.35)",
+                  color: GOLD,
+                  fontSize: 18,
+                  fontWeight: 900,
+                  cursor: "pointer",
+                  boxSizing: "border-box",
+                }}
                 onClick={() => {
                   void navigator.clipboard?.writeText(sealed.entryUrl).then(() => setCopied(true)).catch(() => setCopied(false));
                 }}
@@ -360,7 +462,17 @@ export default function GiveawayMainnetSenderPage() {
               </button>
               <button
                 type="button"
-                style={{ ...giveawayStampedButtonStyle(false), marginTop: 10, opacity: 0.85 }}
+                style={{
+                  width: "100%",
+                  minHeight: 48,
+                  marginTop: 6,
+                  border: "none",
+                  background: "transparent",
+                  color: MUTED,
+                  fontSize: 16,
+                  fontWeight: 800,
+                  cursor: "pointer",
+                }}
                 onClick={() => {
                   saveSealed(null);
                   setSealed(null);
@@ -536,6 +648,21 @@ export default function GiveawayMainnetSenderPage() {
           )}
         </section>
 
+        {sealed ? (
+          <section
+            aria-label="Giveaway summary"
+            style={{
+              marginTop: 16, borderRadius: 18, border: "1px solid rgba(224,184,106,0.4)",
+              background: "rgba(0,0,0,0.35)", padding: "16px 16px",
+            }}
+          >
+            <p style={{ color: FG, lineHeight: 1.55, margin: 0, fontWeight: 700 }}>
+              One sealed spot 30–50 · entries 1–29 cannot win · winner gets the full prize
+            </p>
+          </section>
+        ) : null}
+
+        {!sealed ? (
         <section
           aria-label="Giveaway rules"
           style={{
@@ -554,6 +681,7 @@ export default function GiveawayMainnetSenderPage() {
             ))}
           </ul>
         </section>
+        ) : null}
       </div>
     </div>
   );
