@@ -15,12 +15,12 @@ import {
   giveawayMainnetEnabled,
   giveawaySenderTotals,
   isSolanaAddress,
-  mainnetRulesText,
   publicGiveawaySnapshot,
   verifyGiveawayFundingTx,
   verifyGiveawayPayoutTx,
   type GiveawayMainnetInternal,
 } from "./giveaway-mainnet.ts";
+import { mainnetRulesText } from "./giveaway-verify.ts";
 import {
   MemoryGiveawayStore,
   giveawayMainnetConfig,

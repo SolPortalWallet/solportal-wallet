@@ -45,7 +45,6 @@ import {
   giveawayMainnetEnabled,
   giveawaySenderTotals,
   isSolanaAddress,
-  mainnetRulesHash,
   publicGiveawaySnapshot,
   verifyGiveawayFundingTx,
   verifyGiveawayPayoutTx,
@@ -54,6 +53,7 @@ import {
   type GiveawayMainnetSnapshot,
   type GiveawayMainnetState,
 } from "@/lib/vela/giveaway-mainnet";
+import { mainnetRulesHash } from "@/lib/vela/giveaway-verify";
 import { parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
 import {
   GIVEAWAY_RULES_VERSION_WEIGHTED,

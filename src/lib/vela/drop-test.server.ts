@@ -26,7 +26,6 @@ import {
   dropTestCommitment,
   dropTestMode,
   type DropTestMode,
-  dropTestRulesHash,
   isDropTestHarnessClaimWindowMs,
   isDropTestHarnessWinningEntry,
   isDropTestId,
@@ -37,6 +36,7 @@ import {
   type DropTestSnapshot,
   type DropTestState,
 } from "@/lib/vela/drop-test";
+import { dropTestRulesHash } from "@/lib/vela/giveaway-verify";
 import {
   GIVEAWAY_RULES_VERSION_WEIGHTED,
   drawWeightedSpot,

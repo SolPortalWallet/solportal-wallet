@@ -14,29 +14,16 @@
  * envelope, counted against the caps and shown on the public page,
  * never returned, rolled over, or donated automatically.
  */
-import { sha256 } from "@noble/hashes/sha2.js";
-import {
-  GIVEAWAY_AGGREGATE_CAP_LAMPORTS,
-  GIVEAWAY_CLAIM_WINDOW_MS,
-  GIVEAWAY_ENTRY_WINDOW_MS,
-  GIVEAWAY_FEE_BPS,
-  GIVEAWAY_MAX_PRIZE_LAMPORTS,
-  GIVEAWAY_MAX_PRIZE_USD_CENTS,
-  GIVEAWAY_MIN_PRIZE_LAMPORTS,
-  GIVEAWAY_PRESET,
-} from "./giveaway-custody.ts";
+import { GIVEAWAY_PRESET } from "./giveaway-custody.ts";
 import {
   GIVEAWAY_RULES_VERSION_WEIGHTED,
   GIVEAWAY_WEIGHTED_HEADLINE,
   GIVEAWAY_WEIGHTED_ODDS_EXPLAINER,
   GIVEAWAY_WEIGHTED_ODDS_LINE,
-  GIVEAWAY_WEIGHTED_ODDS_RULES,
   giveawayRulesVersionOrLegacy,
   giveawaySpotRange,
-  isGiveawaySpot,
   type GiveawayRulesVersion,
 } from "./giveaway-odds.ts";
-import { verifyDropTestCommitmentHex } from "./drop-test-commitment.ts";
 
 export {
   GIVEAWAY_RULES_VERSION_LEGACY,
@@ -119,67 +106,11 @@ export function giveawaySenderTotals(prizeLamports: bigint): {
 }
 
 /**
- * Hashed rules text bound into every commitment. The v1 text is
- * byte-identical to the live drop's; v2 binds the weighted odds table,
- * so a reveal verifies only under the table it was sealed with.
- */
-export function mainnetRulesText(
-  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
-): string {
-  const weighted = version === GIVEAWAY_RULES_VERSION_WEIGHTED;
-  return [
-    weighted ? "solportal-giveaway-mainnet-v2" : "solportal-giveaway-mainnet-v1",
-    `preset=${GIVEAWAY_PRESET}`,
-    weighted ? "range=1-50" : `range=${GIVEAWAY_MAINNET_RANGE_MIN}-${GIVEAWAY_MAINNET_RANGE_MAX}`,
-    ...(weighted ? [GIVEAWAY_WEIGHTED_ODDS_RULES] : []),
-    `minLamports=${GIVEAWAY_MIN_PRIZE_LAMPORTS}`,
-    `maxLamports=${GIVEAWAY_MAX_PRIZE_LAMPORTS}`,
-    `maxUsdCents=${GIVEAWAY_MAX_PRIZE_USD_CENTS}`,
-    `aggregateCapLamports=${GIVEAWAY_AGGREGATE_CAP_LAMPORTS}`,
-    `concurrent=${GIVEAWAY_MAINNET_CONCURRENT}`,
-    `feeBps=${GIVEAWAY_FEE_BPS}`,
-    "no-fee",
-    "winner-full",
-    `payoutReserveLamports=${GIVEAWAY_PAYOUT_FEE_LAMPORTS}`,
-    "free-entry",
-    "one-entry-per-person-rule",
-    "no-take-back-after-first-entry",
-    `entryWindowMs=${GIVEAWAY_ENTRY_WINDOW_MS}`,
-    `claimWindowMs=${GIVEAWAY_CLAIM_WINDOW_MS}`,
-    `unclaimed=${GIVEAWAY_HELD_OUTCOME}`,
-    "custody=disclosed-encrypted-server-held-beta",
-  ].join("|");
-}
-
-export function mainnetRulesHash(
-  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
-): string {
-  return Array.from(sha256(new TextEncoder().encode(mainnetRulesText(version))), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-/**
  * Env-flag half of enablement (master key, Turnstile, Redis are checked
  * server-side). Default off; the unclaimed outcome must be Joe's exact
- * held-pending decision, never a silent default.
+ * held-pending decision, never a silent default. Rules-hash/commitment
+ * verification lives in giveaway-verify.ts (keystore chunk isolation).
  */
-/**
- * Verify a reveal under exactly one rules version: the spot must be in
- * that version's range and the commitment must recompute with that
- * version's rules hash. Cross-version verification always fails.
- */
-export function verifyGiveawayMainnetCommitment(
-  id: string,
-  winningEntry: number,
-  salt: string,
-  commitment: string,
-  version: GiveawayRulesVersion,
-): boolean {
-  if (!isGiveawaySpot(version, winningEntry)) return false;
-  return verifyDropTestCommitmentHex(id, winningEntry, salt, commitment, mainnetRulesHash(version));
-}
-
 export function giveawayMainnetEnabled(env: Record<string, string | undefined>): boolean {
   const trim = (key: string) => (typeof env[key] === "string" ? env[key]!.trim() : "");
   return trim("GIVEAWAY_CUSTODY_ENABLED") === "1" && trim("GIVEAWAY_UNCLAIMED_OUTCOME") === GIVEAWAY_HELD_OUTCOME;

@@ -10,7 +10,7 @@
  */
 import { useState, type ReactNode } from "react";
 import type { DropTestSnapshot } from "@/lib/vela/drop-test";
-import { verifyDropTestCommitmentHex } from "@/lib/vela/drop-test-commitment";
+import { verifyDropTestSnapshotCommitment } from "@/lib/vela/giveaway-verify";
 import {
   GIVEAWAY_FOLLOW_ASK,
   GIVEAWAY_FOLLOW_URL,
@@ -410,17 +410,7 @@ export function DropTestPageView({
                       type="button"
                       style={{ ...giveawayStampedButtonStyle(false), minHeight: 50, fontSize: 16 }}
                       onClick={() =>
-                        setVerifyResult(
-                          verifyDropTestCommitmentHex(
-                            snapshot.id,
-                            snapshot.reveal!.winningEntry,
-                            snapshot.reveal!.salt,
-                            snapshot.commitment,
-                            snapshot.rulesHash,
-                          )
-                            ? "match"
-                            : "mismatch",
-                        )
+                        setVerifyResult(verifyDropTestSnapshotCommitment(snapshot) ? "match" : "mismatch")
                       }
                     >
                       {verifyResult === "match"

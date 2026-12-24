@@ -11,10 +11,10 @@
 import { useState, type ReactNode } from "react";
 import type { GiveawayMainnetSnapshot } from "@/lib/vela/giveaway-mainnet";
 import { giveawayMainnetRules } from "@/lib/vela/giveaway-mainnet";
+import { verifyGiveawayMainnetSnapshot } from "@/lib/vela/giveaway-verify";
 import { GIVEAWAY_RULES_VERSION_WEIGHTED, GIVEAWAY_WEIGHTED_HEADLINE } from "@/lib/vela/giveaway-odds";
 import { formatGiveawaySol } from "@/lib/vela/giveaway-practice";
 import { GIVEAWAY_FOLLOW_ASK, GIVEAWAY_FOLLOW_URL } from "@/lib/vela/giveaway-practice";
-import { verifyDropTestCommitmentHex } from "@/lib/vela/drop-test-commitment";
 import {
   GiveawayEntryTrack,
   GiveawayEnvelopeEmblem,
@@ -367,17 +367,7 @@ export function GiveawayMainnetEntryView({
                   type="button"
                   style={giveawayStampedButtonStyle(false)}
                   onClick={() =>
-                    setVerifyResult(
-                      verifyDropTestCommitmentHex(
-                        snapshot.id,
-                        snapshot.reveal!.winningEntry,
-                        snapshot.reveal!.salt,
-                        snapshot.commitment,
-                        snapshot.rulesHash,
-                      )
-                        ? "match"
-                        : "mismatch",
-                    )
+                    setVerifyResult(verifyGiveawayMainnetSnapshot(snapshot) ? "match" : "mismatch")
                   }
                 >
                   Verify commitment

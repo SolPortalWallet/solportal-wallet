@@ -26,13 +26,18 @@ import {
   GIVEAWAY_MAINNET_OG_PATH,
   GIVEAWAY_MAINNET_RULES,
   giveawayMainnetRules,
-  mainnetRulesHash,
-  mainnetRulesText,
   publicGiveawaySnapshot,
-  verifyGiveawayMainnetCommitment,
   type GiveawayMainnetInternal,
 } from "./giveaway-mainnet.ts";
-import { dropTestCommitment } from "./drop-test.ts";
+import {
+  dropTestRulesHash,
+  mainnetRulesHash,
+  mainnetRulesText,
+  verifyDropTestSnapshotCommitment,
+  verifyGiveawayMainnetCommitment,
+  verifyGiveawayMainnetSnapshot,
+} from "./giveaway-verify.ts";
+import { DROP_TEST_CLAIM_WINDOW_MS, dropTestCommitment } from "./drop-test.ts";
 import {
   GIVEAWAY_PRACTICE_RULES,
   giveawayPracticeRules,
@@ -412,5 +417,131 @@ describe("server: new seals weighted, legacy envelopes untouched", () => {
     const after = await legacyStore.get(legacy.id);
     assert.equal(after?.rulesVersion, 1);
     assert.equal(after?.winningEntry, 40);
+  });
+});
+
+describe("UI verify path binds claimed rulesVersion (review Medium, PR #469)", () => {
+  // The exact snapshot-level functions the Verify buttons call: a stored
+  // rulesHash alone must never verify a reveal under a claimed version
+  // whose recomputed rules hash differs.
+  const mainnetSnap = (over: Record<string, unknown>) => ({
+    id: ID,
+    commitment: "",
+    rulesHash: "",
+    rulesVersion: 1 as const,
+    reveal: { winningEntry: 40, salt: SALT },
+    ...over,
+  });
+
+  it("mainnet entry verify: correct v1 and v2 match; legacy shown as v2 does not", () => {
+    const legacyCommitment = dropTestCommitment(ID, 40, SALT, mainnetRulesHash(1));
+    const weightedCommitment = dropTestCommitment(ID, 40, SALT, mainnetRulesHash(2));
+    // Correct legacy (live drop truth) and correct weighted both verify.
+    assert.equal(
+      verifyGiveawayMainnetSnapshot(
+        mainnetSnap({ commitment: legacyCommitment, rulesHash: mainnetRulesHash(1), rulesVersion: 1 }),
+      ),
+      true,
+    );
+    assert.equal(
+      verifyGiveawayMainnetSnapshot(
+        mainnetSnap({ commitment: weightedCommitment, rulesHash: mainnetRulesHash(2), rulesVersion: 2 }),
+      ),
+      true,
+    );
+    // Tampered: legacy commitment + legacy hash, but snapshot claims v2
+    // (weighted table shown) — must NOT verify match.
+    assert.equal(
+      verifyGiveawayMainnetSnapshot(
+        mainnetSnap({ commitment: legacyCommitment, rulesHash: mainnetRulesHash(1), rulesVersion: 2 }),
+      ),
+      false,
+    );
+    // Reverse tamper: weighted commitment + hash claimed as legacy v1.
+    assert.equal(
+      verifyGiveawayMainnetSnapshot(
+        mainnetSnap({ commitment: weightedCommitment, rulesHash: mainnetRulesHash(2), rulesVersion: 1 }),
+      ),
+      false,
+    );
+    // Stored hash disagrees with claimed version even if commitment is v2.
+    assert.equal(
+      verifyGiveawayMainnetSnapshot(
+        mainnetSnap({ commitment: weightedCommitment, rulesHash: mainnetRulesHash(1), rulesVersion: 2 }),
+      ),
+      false,
+    );
+    // No reveal never matches.
+    assert.equal(
+      verifyGiveawayMainnetSnapshot(
+        mainnetSnap({ commitment: legacyCommitment, rulesHash: mainnetRulesHash(1), reveal: null }),
+      ),
+      false,
+    );
+  });
+
+  it("practice verify: correct v1/v2/harness match; legacy shown as v2 does not", () => {
+    const snap = (over: Record<string, unknown>) => ({
+      id: ID,
+      commitment: "",
+      rulesHash: "",
+      rulesVersion: 1 as const,
+      claimWindowMs: DROP_TEST_CLAIM_WINDOW_MS,
+      harness: false,
+      reveal: { winningEntry: 40, salt: SALT },
+      ...over,
+    });
+    const legacyHash = dropTestRulesHash(DROP_TEST_CLAIM_WINDOW_MS, false, 1);
+    const weightedHash = dropTestRulesHash(DROP_TEST_CLAIM_WINDOW_MS, false, 2);
+    const legacyCommitment = dropTestCommitment(ID, 40, SALT, legacyHash);
+    const weightedCommitment = dropTestCommitment(ID, 40, SALT, weightedHash);
+    assert.equal(
+      verifyDropTestSnapshotCommitment(snap({ commitment: legacyCommitment, rulesHash: legacyHash, rulesVersion: 1 })),
+      true,
+    );
+    assert.equal(
+      verifyDropTestSnapshotCommitment(
+        snap({ commitment: weightedCommitment, rulesHash: weightedHash, rulesVersion: 2 }),
+      ),
+      true,
+    );
+    // Tampered: legacy commitment + legacy hash claimed as v2.
+    assert.equal(
+      verifyDropTestSnapshotCommitment(snap({ commitment: legacyCommitment, rulesHash: legacyHash, rulesVersion: 2 })),
+      false,
+    );
+    // Stored hash disagrees with claimed version.
+    assert.equal(
+      verifyDropTestSnapshotCommitment(
+        snap({ commitment: weightedCommitment, rulesHash: legacyHash, rulesVersion: 2 }),
+      ),
+      false,
+    );
+    // Harness variant binds claim window + harness flag from the snapshot.
+    const harnessHash = dropTestRulesHash(60_000, true, 2);
+    const harnessCommitment = dropTestCommitment(ID, 3, SALT, harnessHash);
+    const harnessSnap = {
+      commitment: harnessCommitment,
+      rulesHash: harnessHash,
+      rulesVersion: 2 as const,
+      claimWindowMs: 60_000,
+      harness: true,
+      reveal: { winningEntry: 3, salt: SALT },
+    };
+    assert.equal(verifyDropTestSnapshotCommitment(snap(harnessSnap)), true);
+    assert.equal(
+      verifyDropTestSnapshotCommitment(snap({ ...harnessSnap, claimWindowMs: DROP_TEST_CLAIM_WINDOW_MS })),
+      false,
+    );
+    assert.equal(verifyDropTestSnapshotCommitment(snap({ ...harnessSnap, harness: false })), false);
+  });
+
+  it("both Verify buttons call the snapshot verify, never stored-hash recompute", () => {
+    const entry = read("../../components/vela/giveaway-mainnet-entry.tsx");
+    assert.match(entry, /verifyGiveawayMainnetSnapshot\(snapshot\)/);
+    assert.doesNotMatch(entry, /verifyDropTestCommitmentHex/);
+    const practice = read("../../components/vela/drop-test-page.tsx");
+    assert.match(practice, /verifyDropTestSnapshotCommitment\(snapshot\)/);
+    assert.doesNotMatch(practice, /verifyDropTestCommitmentHex/);
   });
 });

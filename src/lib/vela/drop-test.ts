@@ -9,12 +9,8 @@
  * weighted odds v2 (giveaway-odds.ts); older envelopes keep legacy
  * 30-50 rules via their stored rulesVersion (missing field = legacy).
  */
-import { sha256 } from "@noble/hashes/sha2.js";
 import { dropTestCommitmentHex, verifyDropTestCommitmentHex } from "./drop-test-commitment.ts";
 import {
-  GIVEAWAY_RULES_VERSION_LEGACY,
-  GIVEAWAY_RULES_VERSION_WEIGHTED,
-  GIVEAWAY_WEIGHTED_ODDS_RULES,
   giveawayRulesVersionOrLegacy,
   giveawaySpotRange,
   type GiveawayRulesVersion,
@@ -58,33 +54,6 @@ export {
 export const DROP_TEST_TITLE = "SolPortal Giveaway Links — Practice Only, No Real Prize";
 export const DROP_TEST_DESCRIPTION =
   "Practice only — no real prize and SolPortal fee 0. Free entry, 50 entries, one sealed spot. Entry 1 can win. Odds rise as it fills. Nothing signed or sent.";
-
-/** Legacy v1 rules text, byte-identical for older Practice envelopes. */
-export const DROP_TEST_RULES_LEGACY =
-  "solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=120000|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation";
-
-/** New Practice seeds: weighted v2, odds table bound into the hash. */
-export const DROP_TEST_RULES =
-  `solportal-drop-test-v2|preset=50|range=1-50|${GIVEAWAY_WEIGHTED_ODDS_RULES}|cap=100|expiryMs=600000|claimWindowMs=120000|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
-
-/**
- * Rules text bound into rulesHash. The harness variant binds the claim
- * window and the deterministic-seed flag, but never the winning entry
- * value itself: a public rules hash containing it could be brute-forced
- * over 1..50. The commitment already binds winningEntry + salt.
- */
-export function dropTestRules(
-  claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS,
-  harness = false,
-  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
-): string {
-  if (version === GIVEAWAY_RULES_VERSION_LEGACY) {
-    if (!harness && claimWindowMs === DROP_TEST_CLAIM_WINDOW_MS) return DROP_TEST_RULES_LEGACY;
-    return `solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=${claimWindowMs}|harness=${harness ? 1 : 0}|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
-  }
-  if (!harness && claimWindowMs === DROP_TEST_CLAIM_WINDOW_MS) return DROP_TEST_RULES;
-  return `solportal-drop-test-v2|preset=50|range=1-50|${GIVEAWAY_WEIGHTED_ODDS_RULES}|cap=100|expiryMs=600000|claimWindowMs=${claimWindowMs}|harness=${harness ? 1 : 0}|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
-}
 
 export type DropTestState = "open" | "opened" | "expired" | "claimed-sim" | "unclaimed-rollover";
 
@@ -150,19 +119,7 @@ export function isDropTestHarnessClaimWindowMs(value: unknown): value is number 
   );
 }
 
-function hex(bytes: Uint8Array): string {
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-export function dropTestRulesHash(
-  claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS,
-  harness = false,
-  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
-): string {
-  return hex(sha256(new TextEncoder().encode(dropTestRules(claimWindowMs, harness, version))));
-}
-
-export function dropTestCommitment(id: string, winningEntry: number, salt: string, rulesHash = dropTestRulesHash()): string {
+export function dropTestCommitment(id: string, winningEntry: number, salt: string, rulesHash: string): string {
   if (!isDropTestId(id) || !isDropTestHarnessWinningEntry(winningEntry) || !SALT_RE.test(salt)) {
     throw new Error("invalid drop-test commitment input");
   }
@@ -174,7 +131,7 @@ export function verifyDropTestCommitment(
   winningEntry: number,
   salt: string,
   commitment: string,
-  rulesHash = dropTestRulesHash(),
+  rulesHash: string,
 ): boolean {
   return verifyDropTestCommitmentHex(id, winningEntry, salt, commitment, rulesHash);
 }
