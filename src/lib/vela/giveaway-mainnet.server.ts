@@ -1390,7 +1390,7 @@ export async function getGiveawayOgCard(
   hostname: string | null = null,
 ): Promise<{ prizeLamports: number; rulesVersion: GiveawayRulesVersion } | null> {
   const config = giveawayMainnetConfig(deps.env ?? process.env, hostname);
-  if (!config || !isGiveawayDropId(id)) return null;
+  if (!config || config.paused || !isGiveawayDropId(id)) return null;
   const store = storeFor(deps);
   if (!store) return null;
   try {
@@ -1400,7 +1400,7 @@ export async function getGiveawayOgCard(
     // intent has nothing sealed yet, and a claimed/expired drop must
     // not keep advertising a live prize. Those get the generic card.
     const now = deps.now ?? Date.now();
-    if (record.state !== "open" || now >= record.entryExpiresAt) return null;
+    if (record.state !== "open" || !Number.isFinite(record.entryExpiresAt) || now >= record.entryExpiresAt) return null;
     return {
       prizeLamports: record.prizeLamports,
       rulesVersion: giveawayRulesVersionOrLegacy(record.rulesVersion),

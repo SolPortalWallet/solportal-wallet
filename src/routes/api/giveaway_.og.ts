@@ -21,7 +21,7 @@ export async function handleGiveawayOg(
     );
   }
   const card = id ? await getGiveawayOgCard(id, deps, hostname) : null;
-  return renderGiveawayMainnetOg(card);
+  return renderGiveawayMainnetOg(card, { perDrop: Boolean(id) });
 }
 
 export const Route = createFileRoute("/api/giveaway_/og")({

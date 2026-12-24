@@ -162,3 +162,53 @@ test("OG lookup returns only public prize + version; unknown/invalid -> null", a
     null,
   );
 });
+
+test("per-drop card short-caches; generic immutable; renders memoized", async () => {
+  const perDrop = await renderGiveawayMainnetOg(
+    { prizeLamports: 1_000_000, rulesVersion: 2 },
+    { perDrop: true },
+  );
+  assert.match(perDrop.headers.get("cache-control") ?? "", /s-maxage=120/);
+  assert.doesNotMatch(perDrop.headers.get("cache-control") ?? "", /immutable/);
+  const generic = await renderGiveawayMainnetOg(null);
+  assert.match(generic.headers.get("cache-control") ?? "", /immutable/);
+  // Memo: identical card renders byte-identical without a fresh render.
+  const again = await renderGiveawayMainnetOg({ prizeLamports: 1_000_000, rulesVersion: 2 });
+  assert.deepEqual(
+    Buffer.from(await again.arrayBuffer()),
+    Buffer.from(await perDrop.arrayBuffer()),
+  );
+  // Route passes perDrop for any id so a pre-open fetch cannot poison.
+  assert.match(ogRoute, /perDrop: Boolean\(id\)/);
+  // Head copy gated on live state, not version alone.
+  assert.match(route, /snapshot\?\.state === "open" && !loaderData\?\.paused/);
+});
+
+test("paused kill switch and NaN expiry fail closed to generic", async () => {
+  const master = Buffer.alloc(32, 7).toString("base64url");
+  const baseEnv = {
+    GIVEAWAY_CUSTODY_ENABLED: "1",
+    GIVEAWAY_CUSTODY_MASTER_KEY: master,
+    GIVEAWAY_UNCLAIMED_OUTCOME: GIVEAWAY_HELD_OUTCOME,
+    DROP_TEST_TURNSTILE_SITE_KEY: "site",
+    DROP_TEST_TURNSTILE_SECRET_KEY: "secret",
+    VERCEL_ENV: "production",
+  };
+  const store = new MemoryGiveawayStore();
+  const rec = {
+    state: "open", sender: "s", envelope: "e", prizeLamports: 1_000_000,
+    count: 0, winningEntry: 44, salt: "salt", ipSalt: "ipsalt",
+    commitment: "c", rulesHash: "h", rulesVersion: 2, createdAt: 1,
+    intentExpiresAt: 2, entryExpiresAt: 1_000_000, claimDeadline: null,
+    fundingSig: null, pendingFundingSig: null, payoutSig: null,
+    payoutAddress: null, payoutLamports: null,
+    payoutLastValidBlockHeight: null, winnerCookieHash: null,
+    claimTokenHash: null, claimRotations: 0, envelopeCipher: "{}",
+  };
+  await store.create({ ...rec, id: "E".repeat(32) } as never);
+  await store.create({ ...rec, id: "F".repeat(32), entryExpiresAt: Number.NaN } as never);
+  const paused = { env: { ...baseEnv, GIVEAWAY_KILL_SWITCH: "1" }, store, now: 10 };
+  assert.equal(await getGiveawayOgCard("E".repeat(32), paused as never, "app.solportalwallet.com"), null);
+  const live = { env: baseEnv, store, now: 10 };
+  assert.equal(await getGiveawayOgCard("F".repeat(32), live as never, "app.solportalwallet.com"), null);
+});

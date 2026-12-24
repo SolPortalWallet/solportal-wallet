@@ -91,19 +91,53 @@ export function giveawayOgCardElement(card: GiveawayOgCard | null): OgElement {
   );
 }
 
-export async function renderGiveawayMainnetOg(card: GiveawayOgCard | null = null): Promise<Response> {
+// In-process render memo: the card bytes depend only on
+// {prizeLamports, rulesVersion} (or generic), so junk ids and
+// cache-buster params can never force a fresh satori/Resvg render.
+// Bounded size + short TTL; the CDN header below is the real cache.
+const OG_MEMO_MAX = 16;
+const OG_MEMO_TTL_MS = 5 * 60 * 1000;
+const ogMemo = new Map<string, { png: Uint8Array; at: number }>();
+
+async function renderOgPng(card: GiveawayOgCard | null): Promise<Uint8Array> {
+  const key = card ? `${card.prizeLamports}:${card.rulesVersion}` : "generic";
+  const hit = ogMemo.get(key);
+  if (hit && Date.now() - hit.at < OG_MEMO_TTL_MS) return hit.png;
   const png = await renderCardPng(giveawayOgCardElement(card), [
     { name: SERIF, weight: 700, data: GIVEAWAY_OG_SERIF_B64 },
   ]);
+  if (ogMemo.size >= OG_MEMO_MAX) ogMemo.delete(ogMemo.keys().next().value as string);
+  ogMemo.set(key, { png, at: Date.now() });
+  return png;
+}
+
+export async function renderGiveawayMainnetOg(
+  card: GiveawayOgCard | null = null,
+  opts: { perDrop?: boolean } = {},
+): Promise<Response> {
+  let png: Uint8Array;
+  try {
+    png = await renderOgPng(card);
+  } catch {
+    // A render failure must not 500 the share card; generic bytes are
+    // memoized and carry no prize claim. If even that fails, plain 500.
+    try {
+      png = await renderOgPng(null);
+    } catch {
+      return new Response("og render failed", { status: 500, headers: { "cache-control": "no-store" } });
+    }
+  }
   return new Response(png as BodyInit, {
     status: 200,
     headers: {
       "content-type": "image/png",
       "content-length": String(png.byteLength),
-      // Versioned in the OG path (?v=4); a drop's prize/version never
-      // change after sealing, so per-drop cards cache immutably. The
-      // generic card is the same bytes for every unknown drop.
-      "cache-control": "public, max-age=31536000, s-maxage=31536000, immutable",
+      // Per-drop cards must stop advertising once entries close, and a
+      // pre-open fetch must not poison the drop URL — short CDN cache
+      // only. The no-id generic card is the same bytes forever.
+      "cache-control": opts.perDrop
+        ? "public, max-age=60, s-maxage=120, stale-while-revalidate=600"
+        : "public, max-age=31536000, s-maxage=31536000, immutable",
       "x-content-type-options": "nosniff",
       "x-robots-tag": "noindex, nofollow",
     },

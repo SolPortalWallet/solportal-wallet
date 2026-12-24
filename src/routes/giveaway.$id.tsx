@@ -54,7 +54,10 @@ export const Route = createFileRoute("/giveaway/$id")({
   head: ({ loaderData, params }) => {
     // Version-true share copy: weighted wording only on weighted
     // envelopes, legacy wording on legacy, neutral when unknown.
-    const version = loaderData?.snapshot?.rulesVersion;
+    // Version copy only while entries are actually open; a claimed,
+    // expired, or paused drop gets neutral metadata like its card.
+    const live = loaderData?.snapshot?.state === "open" && !loaderData?.paused;
+    const version = live ? loaderData?.snapshot?.rulesVersion : undefined;
     const description =
       version === GIVEAWAY_RULES_VERSION_WEIGHTED
         ? GIVEAWAY_MAINNET_DESCRIPTION

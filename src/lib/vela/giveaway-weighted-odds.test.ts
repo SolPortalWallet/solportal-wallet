@@ -248,7 +248,7 @@ describe("version-appropriate copy", () => {
     assert.match(summary, /SolPortal fee: 0/);
   });
 
-  it("generic OG is v=3 and description states weighted truth, no private data", () => {
+  it("generic OG is v=4 and description states weighted truth, no private data", () => {
     assert.equal(GIVEAWAY_MAINNET_OG_PATH, "/api/giveaway/og?v=4");
     assert.match(GIVEAWAY_MAINNET_DESCRIPTION, /Entry 1 can win/);
     assert.doesNotMatch(GIVEAWAY_MAINNET_DESCRIPTION, /cannot win|30-50/);
