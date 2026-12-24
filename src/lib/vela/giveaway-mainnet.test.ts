@@ -178,7 +178,7 @@ describe("giveaway mainnet pure rules", () => {
     assert.equal(giveawayMainnetEnabled({ ...ENV, GIVEAWAY_CUSTODY_ENABLED: "0" }), false);
     assert.equal(giveawayMainnetEnabled({ ...ENV, GIVEAWAY_UNCLAIMED_OUTCOME: "" }), false);
     assert.equal(giveawayMainnetEnabled({ ...ENV, GIVEAWAY_UNCLAIMED_OUTCOME: "rollover-next-envelope" }), false);
-    assert.equal(GIVEAWAY_MAINNET_CONCURRENT, 1);
+    assert.equal(GIVEAWAY_MAINNET_CONCURRENT, 2);
   });
 
   it("seal decision rejects negative aggregate/concurrent (prior Low)", () => {
@@ -354,12 +354,149 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     assert.equal(noTurnstile.status, 201); // seal is signature-bound; no Turnstile in wallet CSP
   });
 
-  it("concurrent cap 1: second intent refused while first live; aggregate counted", async () => {
+  it("concurrent cap 2: second intent allowed while first live, third refused", async () => {
     const d = deps();
+    for (let i = 0; i < 2; i++) {
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      assert.equal(res.status, 201);
+    }
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    assert.equal(third.status, 409);
+    assert.equal(((await third.json()) as { error: string }).error, "too-many-drops");
+  });
+
+  it("concurrent cap 2: racing reserves never exceed 2; aggregate cap still binds", async () => {
+    const store = new MemoryGiveawayStore();
+    const outcomes = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => store.reserve(`drop-${i}`, 1_000_000)),
+    );
+    assert.equal(outcomes.filter((o) => o === "reserved").length, 2);
+    assert.equal(outcomes.filter((o) => o === "too-many-drops").length, 4);
+    const big = new MemoryGiveawayStore();
+    assert.equal(await big.reserve("a", 400_000_000), "reserved");
+    assert.equal(await big.reserve("b", 200_000_000), "aggregate-cap");
+    assert.equal(await big.reserve("b", 100_000_000), "reserved");
+    assert.equal(await big.reserve("c", 1), "too-many-drops");
+  });
+
+  it("sweep race: gated create cannot lose its reserve to a concurrent intent (cap/aggregate hold)", async () => {
+    class GatedStore extends MemoryGiveawayStore {
+      gate: Promise<void> | null = null;
+      creates = 0;
+      override async create(record: GiveawayMainnetInternal): Promise<boolean> {
+        this.creates += 1;
+        if (this.creates === 2 && this.gate) await this.gate;
+        return super.create(record);
+      }
+    }
+    const store = new GatedStore();
+    const d = deps({ store });
     const first = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
     assert.equal(first.status, 201);
-    const second = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
-    assert.equal(second.status, 409);
+    let releaseGate!: () => void;
+    store.gate = new Promise<void>((resolve) => { releaseGate = resolve; });
+    const gated = handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const racer = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    assert.equal(racer.status, 201);
+    releaseGate();
+    const gatedRes = await gated;
+    assert.equal(gatedRes.status, 409);
+    assert.equal((await store.reservedIds()).length, 2);
+  });
+
+  it("sweep: a store read error never releases a live reserve", async () => {
+    class FlakyStore extends MemoryGiveawayStore {
+      failGetFor: string | null = null;
+      override async get(id: string) {
+        if (id === this.failGetFor) throw new Error("redis read failed");
+        return super.get(id);
+      }
+    }
+    const store = new FlakyStore();
+    const d = deps({ store });
+    const ids: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      assert.equal(res.status, 201);
+      ids.push(String(((await res.json()) as { id: string }).id));
+    }
+    store.failGetFor = ids[0];
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    assert.equal(third.status, 409);
+    assert.deepEqual((await store.reservedIds()).sort(), [...ids].sort());
+  });
+
+  it("ambiguous reserve (landed but timed out) never strands a cap slot or record", async () => {
+    class AmbiguousStore extends MemoryGiveawayStore {
+      failNextReserve = true;
+      deleted: string[] = [];
+      override async reserve(id: string, prizeLamports: number): Promise<string> {
+        const outcome = await super.reserve(id, prizeLamports);
+        if (this.failNextReserve && outcome === "reserved") {
+          this.failNextReserve = false;
+          throw new Error("redis timeout after reserve landed");
+        }
+        return outcome;
+      }
+      override async deleteRecord(id: string): Promise<void> {
+        this.deleted.push(id);
+        return super.deleteRecord(id);
+      }
+    }
+    const store = new AmbiguousStore();
+    const d = deps({ store });
+    const ambiguous = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    assert.equal(ambiguous.status, 503);
+    assert.deepEqual(await store.reservedIds(), []);
+    assert.equal(store.deleted.length, 1);
+    assert.equal(await store.get(store.deleted[0]), null);
+    // Cap fully healed: two fresh intents fit, third refuses and leaves no record.
+    for (let i = 0; i < 2; i++) {
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      assert.equal(res.status, 201);
+    }
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    assert.equal(third.status, 409);
+    assert.equal(store.deleted.length, 2);
+    assert.equal((await store.reservedIds()).length, 2);
+  });
+
+  it("ambiguous cleanup transition (landed, response lost) still releases and deletes", async () => {
+    class AmbiguousTransitionStore extends MemoryGiveawayStore {
+      failNextTransition = true;
+      override async transition(id: string, from: never[], to: never, patch: never) {
+        const moved = await super.transition(id, from, to, patch);
+        if (this.failNextTransition && moved) {
+          this.failNextTransition = false;
+          throw new Error("redis timeout after transition landed");
+        }
+        return moved;
+      }
+    }
+    const store = new AmbiguousTransitionStore();
+    const d = deps({ store });
+    for (let i = 0; i < 2; i++) {
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      assert.equal(res.status, 201);
+    }
+    // Third is refused; its cleanup transition lands but the reply is lost.
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    assert.equal(third.status, 409);
+    assert.equal((await store.reservedIds()).length, 2);
+    // No stranded third reserve and no leftover record squatting the cap:
+    // freeing one slot lets exactly one more in.
+    const [firstId] = await store.reservedIds();
+    await store.release(firstId);
+    const next = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    assert.equal(next.status, 201);
+    assert.equal((await store.reservedIds()).length, 2);
+  });
+
+  it("rules text: legacy keeps concurrent=1 byte-identical, weighted binds concurrent=2", () => {
+    assert.match(mainnetRulesText(1), /\|concurrent=1\|/);
+    assert.match(mainnetRulesText(2), /\|concurrent=2\|/);
+    assert.match(mainnetRulesText(), /\|concurrent=2\|/);
   });
 
   it("funding verification opens entries; wrong tx refused; replay idempotent; duplicate sig across drops refused", async () => {
@@ -407,8 +544,11 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     const body = (await counter.json()) as { snapshot: { state: string; held: boolean } };
     assert.equal(body.snapshot.state, "expired-unopened");
     assert.equal(body.snapshot.held, true);
+    // Held reserve still counts toward cap 2: one more fits, a third refuses.
     const next = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), later);
-    assert.equal(next.status, 409); // reserve still held
+    assert.equal(next.status, 201);
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), later);
+    assert.equal(third.status, 409);
   });
 
   it("entries-open rescue: funded in-window but confirmed late opens after intent expiry, spot rotated if revealed", async () => {

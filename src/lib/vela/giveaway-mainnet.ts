@@ -34,8 +34,16 @@ export {
 export const GIVEAWAY_MAINNET_RANGE_MIN = 30;
 export const GIVEAWAY_MAINNET_RANGE_MAX = 50;
 export const GIVEAWAY_MAINNET_ENTRY_CAP = 100;
-/** First mainnet test: one live drop at a time until measured. */
-export const GIVEAWAY_MAINNET_CONCURRENT = 1;
+/** Beta cap: at most two live drops at once (Joe, 2026-12-23). The
+ * aggregate 0.5 SOL cap still bounds total custody across both. */
+export const GIVEAWAY_MAINNET_CONCURRENT = 2;
+/** Legacy v1 envelopes were sealed under concurrent=1; their hashed
+ * rules text must stay byte-identical or Verify breaks on the live drop. */
+export const GIVEAWAY_MAINNET_CONCURRENT_LEGACY = 1;
+/** Weighted v2 envelopes bind concurrent=2 in their hashed rules text.
+ * Pinned apart from the operational cap: raising the cap later must
+ * never silently break Verify for v2 envelopes already sealed. */
+export const GIVEAWAY_MAINNET_CONCURRENT_V2 = 2;
 /**
  * Exact payout network fee, pinned like the claim-link sweep:
  * 5,000 base + 3,000 priority (60,000 CU at 50,000 micro-lamports).
