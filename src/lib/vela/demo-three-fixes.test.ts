@@ -62,7 +62,7 @@ describe("fix 1: mainnet Home prices and USDT zero row", () => {
     for (const row of out.rows.filter((r) => r.chain)) {
       assert.equal(row.priceUsd, 442.19, `${row.symbol} price shows locked`);
       assert.equal(row.change24hPct, 0.85, `${row.symbol} change shows locked`);
-      assert.equal(row.amount, null, `${row.symbol} balance stays —, never fake 0`);
+      assert.equal(row.amount, null, `${row.symbol} balance stays null in state (display placeholder only)`);
       assert.equal(row.usd, null, `${row.symbol} unknown balance stays out of total`);
     }
     assert.equal(out.totalUsd, 100, "only the known SOL value totals");

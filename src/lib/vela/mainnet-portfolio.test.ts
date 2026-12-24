@@ -8,6 +8,7 @@ import {
   NO_PHRASE_NOTE,
   PORTAL_ETH_MINT,
   SOL_MINT,
+  mainnetHomeBalanceDisplay,
   mainnetPortfolio,
   mergeEvidencedHolds,
   NO_EVIDENCED_HOLDS,
@@ -128,13 +129,13 @@ test("held-only rule: >0 (dust too) shows, known 0 hides, unknown shows only wit
   assert.equal(otherChainRowVisible(0, false), false);
   assert.equal(otherChainRowVisible(0, true), false, "a known 0 hides even after a hold (spent/sold)");
   assert.equal(otherChainRowVisible(null, false), false, "unknown, no evidence: no invented row");
-  assert.equal(otherChainRowVisible(null, true), true, "unknown with evidenced hold: row stays, shown as —");
+  assert.equal(otherChainRowVisible(null, true), true, "unknown with evidenced hold: row stays, amount stays null");
   assert.equal(otherChainRowVisible(Number.NaN, false), false);
   assert.equal(otherChainRowVisible(-1, false), false);
   assert.equal(otherChainRowVisible(Number.POSITIVE_INFINITY, false), false);
 });
 
-test("unknown other-chain balance with no evidenced hold (private-key, locked, watch, first failed read): rows list as —, total unchanged", () => {
+test("unknown other-chain balance with no evidenced hold (private-key, locked, watch, first failed read): amount stays null, total unchanged", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
@@ -147,11 +148,11 @@ test("unknown other-chain balance with no evidenced hold (private-key, locked, w
   });
   assert.equal(p.totalUsd, 100);
   assert.deepEqual(p.rows.filter((r) => r.chain).map((r) => r.symbol), ["ETH", "BNB", "BTC", "GRAM"], "big four always list");
-  assert.ok(p.rows.filter((r) => r.chain).every((r) => r.amount === null && r.usd === null), "unknown is —, never fake 0");
+  assert.ok(p.rows.filter((r) => r.chain).every((r) => r.amount === null && r.usd === null), "unknown stays null in state, never a known 0");
   assert.equal(p.chartHoldings.length, 1);
 });
 
-test("unknown balance with evidenced hold: row stays as amount null (—), never fake 0, total unchanged", () => {
+test("unknown balance with evidenced hold: row stays as amount null, never a known 0, total unchanged", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
@@ -338,7 +339,7 @@ test("otherChainHomeNote: always-listed states are honest and zero/not-held need
   assert.equal(
     otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, btc: null } }),
     null,
-    "unknown with no evidenced hold: row reads —, no note, never fake 0",
+    "unknown with no evidenced hold: display reads 0, no note, state stays unknown",
   );
   assert.match(
     otherChainHomeNote({
@@ -347,7 +348,7 @@ test("otherChainHomeNote: always-listed states are honest and zero/not-held need
       amounts: { ...all, eth: null, btc: null },
       evidenced: { ...NO_EVIDENCED_HOLDS, eth: true, btc: true },
     })!,
-    /Couldn't read your ETH, BTC balances.*not 0/,
+    /Couldn't read your ETH, BTC balances.*shown as 0 until/,
   );
   assert.match(
     otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: [] })!,
@@ -359,6 +360,45 @@ test("otherChainHomeNote: always-listed states are honest and zero/not-held need
   );
   assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: ["bsc", "ton"] }), null, "priced BNB/GRAM need no note");
   assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: all, quotedChains: [] }), null, "all zero: rows list at zero, no note");
+});
+
+test("locked/unknown big-four rows display 0 / $0.00 on mainnet Home while state stays unknown (Joe 2026-12-23)", () => {
+  const p = mainnetPortfolio({
+    solLamports: 1_000_000_000,
+    sol: { priceUsd: 100, icon: null, change24hPct: null },
+    tokens: [],
+    meta: {},
+    pinned: MAINNET_PINNED,
+    otherChains: [
+      { chain: "eth", amount: null, quote: { priceUsd: 3000, icon: null, change24hPct: 1 } },
+      { chain: "bsc", amount: 0, quote: { priceUsd: 442, icon: null, change24hPct: null } },
+      { chain: "btc", amount: 0.5, quote: { priceUsd: 90000, icon: null, change24hPct: null } },
+      { chain: "ton", amount: 2, quote: null },
+    ],
+  });
+  const byChain = Object.fromEntries(p.rows.filter((r) => r.chain).map((r) => [r.chain, r]));
+  // Unknown (locked/unread): display 0 / $0.00, but amount/usd stay null and out of the total.
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.eth!), { amountText: "0", usdText: "$0.00" });
+  assert.equal(byChain.eth!.amount, null);
+  assert.equal(byChain.eth!.usd, null);
+  assert.equal(p.totalUsd, 100 + 0.5 * 90000, "unknown ETH and unpriced GRAM never total as known zero/value");
+  assert.deepEqual(p.chartHoldings.map((h) => h.mint), [SOL_MINT, byChain.btc!.mint], "unknown/unpriced rows stay out of the chart");
+  // Known zero and known nonzero render from their real amounts: no display override.
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.bsc!), {});
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.btc!), {});
+  // Held amount with no price keeps its amount and a dashed value: only the balance placeholder is 0.
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.ton!), {});
+  assert.equal(byChain.ton!.usd, null);
+  // Non-chain rows never get the placeholder, even if a future row is unknown.
+  assert.deepEqual(mainnetHomeBalanceDisplay({ amount: null, usd: null }), {});
+  assert.deepEqual(mainnetHomeBalanceDisplay(p.rows.find((r) => r.pinned)!), {});
+  // Wiring: mainnet Home passes the display override; Practice Home never imports it.
+  const mainnetHome = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
+  assert.match(mainnetHome, /mainnetHomeBalanceDisplay\(row\)/);
+  assert.match(mainnetHome, /usdText=\{display\.usdText\}/);
+  const practiceHome = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(practiceHome, /mainnetHomeBalanceDisplay/);
+  assert.match(practiceHome, /usdText/, "shared AssetRow accepts the mainnet-only value override");
 });
 
 test("Practice and watch-only Home never read real other-chain balances; Practice rows come from local holdings only", () => {
