@@ -8,11 +8,12 @@ Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA,
 
 For **Colosseum Eternal**, start with the demo wallet — no sign-up, no real money, and no recovery phrase:
 
+- **Demo video:** https://youtu.be/dCghp3kOezs
 - **Demo wallet:** https://app.solportalwallet.com/?demo=1&v=2
-- **Token Check:** https://app.solportalwallet.com/token-check
-- **Survival Radar:** https://app.solportalwallet.com/survival-radar
+- **Wallet X-ray:** https://app.solportalwallet.com/xray — read-only look at any public Solana wallet. No connect, nothing to sign.
+- **Mail links:** https://app.solportalwallet.com/claim-links?v=3 — seal SOL in a private link and DM it instead of posting your address. Recipient claims to their wallet; take it back if unclaimed. Mainnet beta: 0.5 SOL cap, 0.5% fee on top.
 
-The demo and live tools need no wallet, key, or funds. SolPortal is in open beta and is not independently audited, so mainnet beta caps stay in place. Running locally is optional: Token Check works with a free CoinGecko Demo key, while local Survival Radar needs an Analyst-or-above CoinGecko key or shows a clean unavailable state. Setup is below.
+The demo and Wallet X-ray need no wallet, key, or funds. Mail links are live on mainnet, so sealing one needs a wallet and SOL. SolPortal is in open beta and is not independently audited, so mainnet beta caps stay in place.
 
 ## What's live
 
