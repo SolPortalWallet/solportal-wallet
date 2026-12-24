@@ -1,9 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Public mainnet giveaway entry link. Generic OG/canonical only: no drop
- * id, prize, winner, handle, or secret in metadata or banner. Entry and
- * claim are deliberate POST taps with Turnstile; page loads count
- * nothing. Winner claim token lives in sessionStorage only.
+ * Public mainnet giveaway entry link. Share card is per-drop (banner 1
+ * + odds, prize/version from the envelope server-side); canonical and
+ * og:url stay generic, and no winner, handle, or secret rides metadata
+ * or banner. Entry and claim are deliberate POST taps with Turnstile;
+ * page loads count nothing. Winner claim token lives in
+ * sessionStorage only.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
@@ -12,8 +14,11 @@ import { GiveawayMainnetEntryView, type GiveawayEntryPhase } from "@/components/
 import { GiveawayTurnstile } from "@/components/vela/giveaway-turnstile";
 import {
   GIVEAWAY_MAINNET_DESCRIPTION,
-  GIVEAWAY_MAINNET_OG_PATH,
+  GIVEAWAY_MAINNET_DESCRIPTION_GENERIC,
+  GIVEAWAY_MAINNET_DESCRIPTION_LEGACY,
   GIVEAWAY_MAINNET_TITLE,
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  giveawayMainnetOgPath,
   type GiveawayMainnetSnapshot,
 } from "@/lib/vela/giveaway-mainnet";
 
@@ -46,37 +51,52 @@ const getPageData = createServerFn({ method: "GET" })
 
 export const Route = createFileRoute("/giveaway/$id")({
   loader: ({ params }) => getPageData({ data: { id: params.id } }),
-  head: () => ({
-    meta: [
-      { title: GIVEAWAY_MAINNET_TITLE },
-      { name: "description", content: GIVEAWAY_MAINNET_DESCRIPTION },
-      { name: "robots", content: "noindex, nofollow" },
-      { name: "referrer", content: "no-referrer" },
-      { name: "share-card", content: "route" },
-      { property: "og:type", content: "website" },
-      { property: "og:site_name", content: "SolPortal" },
-      { property: "og:url", content: `${SITE}/giveaway` },
-      { property: "og:title", content: GIVEAWAY_MAINNET_TITLE },
-      { property: "og:description", content: GIVEAWAY_MAINNET_DESCRIPTION },
-      { property: "og:image", content: `${SITE}${GIVEAWAY_MAINNET_OG_PATH}` },
-      { property: "og:image:type", content: "image/jpeg" },
-      { property: "og:image:width", content: "1200" },
-      { property: "og:image:height", content: "630" },
-      {
-        property: "og:image:alt",
-        content: "SolPortal Giveaway Links ticket-in-chest emblem — 50 entries, one sealed spot, entry 1 can win, odds rise as it fills, free entry, fee 0, winner gets the full prize",
-      },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:title", content: GIVEAWAY_MAINNET_TITLE },
-      { name: "twitter:description", content: GIVEAWAY_MAINNET_DESCRIPTION },
-      { name: "twitter:image", content: `${SITE}${GIVEAWAY_MAINNET_OG_PATH}` },
-      {
-        name: "twitter:image:alt",
-        content: "SolPortal Giveaway Links ticket-in-chest emblem — 50 entries, one sealed spot, entry 1 can win, odds rise as it fills, free entry, fee 0, winner gets the full prize",
-      },
-    ],
-    links: [{ rel: "canonical", href: `${SITE}/giveaway` }],
-  }),
+  head: ({ loaderData, params }) => {
+    // Version-true share copy: weighted wording only on weighted
+    // envelopes, legacy wording on legacy, neutral when unknown.
+    // Version copy only while entries are actually open; a claimed,
+    // expired, or paused drop gets neutral metadata like its card.
+    const live = loaderData?.snapshot?.state === "open" && !loaderData?.paused;
+    const version = live ? loaderData?.snapshot?.rulesVersion : undefined;
+    const description =
+      version === GIVEAWAY_RULES_VERSION_WEIGHTED
+        ? GIVEAWAY_MAINNET_DESCRIPTION
+        : version === 1
+          ? GIVEAWAY_MAINNET_DESCRIPTION_LEGACY
+          : GIVEAWAY_MAINNET_DESCRIPTION_GENERIC;
+    const alt =
+      version === GIVEAWAY_RULES_VERSION_WEIGHTED
+        ? "SolPortal Giveaway Links — Solomon guarding a sealed prize chest, 50 entries, entry 1 can win, sealed-spot odds rise as it fills, free entry, fee 0, winner gets the full prize"
+        : version === 1
+          ? "SolPortal Giveaway Links — Solomon guarding a sealed prize chest, 50 entries, one sealed spot 30-50, entries 1-29 cannot win, free entry, fee 0, winner gets the full prize"
+          : "SolPortal Giveaway Links — Solomon guarding a sealed prize chest, 50 entries, one sealed spot, free entry, fee 0, winner gets the full prize";
+    const ogImage = `${SITE}${giveawayMainnetOgPath(params.id)}`;
+    return {
+      meta: [
+        { title: GIVEAWAY_MAINNET_TITLE },
+        { name: "description", content: description },
+        { name: "robots", content: "noindex, nofollow" },
+        { name: "referrer", content: "no-referrer" },
+        { name: "share-card", content: "route" },
+        { property: "og:type", content: "website" },
+        { property: "og:site_name", content: "SolPortal" },
+        { property: "og:url", content: `${SITE}/giveaway` },
+        { property: "og:title", content: GIVEAWAY_MAINNET_TITLE },
+        { property: "og:description", content: description },
+        { property: "og:image", content: ogImage },
+        { property: "og:image:type", content: "image/png" },
+        { property: "og:image:width", content: "1200" },
+        { property: "og:image:height", content: "630" },
+        { property: "og:image:alt", content: alt },
+        { name: "twitter:card", content: "summary_large_image" },
+        { name: "twitter:title", content: GIVEAWAY_MAINNET_TITLE },
+        { name: "twitter:description", content: description },
+        { name: "twitter:image", content: ogImage },
+        { name: "twitter:image:alt", content: alt },
+      ],
+      links: [{ rel: "canonical", href: `${SITE}/giveaway` }],
+    };
+  },
   component: GiveawayRoute,
 });
 

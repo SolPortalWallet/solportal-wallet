@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-/** Banner guards: generic OG (v3 = Joe-approved weighted-odds Option 2
- * still, 2026-12-23 00:49 EST) + sender live screen with Post on X.
+/** Banner guards: per-drop OG (v4 = Joe-approved banner 1 Solomon
+ * Guardian + odds, 2026-12-23 21:00 EST; detail guards in
+ * giveaway-banner-v3-odds.test.ts) + sender live screen with Post on X.
  * No private data in banner/URL. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,44 +15,25 @@ const ogServer = read("./giveaway-mainnet-og.server.ts");
 const route = read("../../routes/giveaway.$id.tsx");
 const sender = read("../../components/vela/giveaway-mainnet-sender.tsx");
 
-test("OG path cache-busted to v=3 and route declares jpeg + ticket-chest alt", () => {
-  assert.equal(GIVEAWAY_MAINNET_OG_PATH, "/api/giveaway/og?v=3");
-  assert.match(route, /og:image:type", content: "image\/jpeg"/);
-  assert.match(route, /ticket-in-chest|50 entries\. One sealed spot/);
+test("OG path cache-busted to v=4 and route declares png + Solomon alt", () => {
+  assert.equal(GIVEAWAY_MAINNET_OG_PATH, "/api/giveaway/og?v=4");
+  assert.match(route, /og:image:type", content: "image\/png"/);
+  assert.match(route, /Solomon guarding a sealed prize chest/);
   assert.doesNotMatch(route, /gold envelope emblem/);
   // Generic canonical/og:url: never the drop id.
-  assert.doesNotMatch(route, /og:url[^}]*\$\{id\}|canonical[^}]*\$\{id\}/);
+  assert.doesNotMatch(route, /og:url[^}]*\$\{params\.id\}|canonical[^}]*\$\{params\.id\}/);
 });
 
-test("banner serves approved generic 1200x630 jpeg, no envelope tile, no request input", async () => {
+test("banner renders approved Guardian card 1200x630 png, no envelope tile, no private input", async () => {
   assert.doesNotMatch(ogServer, /GIVEAWAY_OG_ENVELOPE_DATA_URL|GIVEAWAY_OG_MARK_DATA_URL|Sealed envelope/);
-  assert.doesNotMatch(ogServer, /searchParams|params\.id|snapshot|salt|commitment|winningEntry|handle/i);
-  const res = await renderGiveawayMainnetOg();
+  assert.doesNotMatch(ogServer, /searchParams|params\.id|salt|commitment|winningEntry|handle/i);
+  const res = await renderGiveawayMainnetOg({ prizeLamports: 1_000_000, rulesVersion: 2 });
   assert.equal(res.status, 200);
-  assert.equal(res.headers.get("content-type"), "image/jpeg");
+  assert.equal(res.headers.get("content-type"), "image/png");
   const bytes = Buffer.from(await res.arrayBuffer());
-  const { createHash } = await import("node:crypto");
-  assert.equal(
-    createHash("sha256").update(bytes).digest("hex"),
-    "aa7224ca566a01f9cebf9d40eb48e57ea78113c041e13385da282469f1a687d2",
-    "approved Option 2 banner bytes — any art swap needs a new Joe approval + version bump",
-  );
-  assert.equal(bytes[0], 0xff);
-  assert.equal(bytes[1], 0xd8, "jpeg magic");
-  // Walk jpeg segments to SOF0/SOF2 for dimensions.
-  let off = 2;
-  let dims: [number, number] | null = null;
-  while (off + 9 < bytes.length) {
-    assert.equal(bytes[off], 0xff);
-    const marker = bytes[off + 1];
-    const len = bytes.readUInt16BE(off + 2);
-    if (marker === 0xc0 || marker === 0xc2) {
-      dims = [bytes.readUInt16BE(off + 7), bytes.readUInt16BE(off + 5)];
-      break;
-    }
-    off += 2 + len;
-  }
-  assert.deepEqual(dims, [1200, 630]);
+  assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "png magic");
+  assert.equal(bytes.readUInt32BE(16), 1200, "IHDR width");
+  assert.equal(bytes.readUInt32BE(20), 630, "IHDR height");
 });
 
 test("sender live state: headline, entries card, Post on X primary, Copy secondary, Done quiet", () => {

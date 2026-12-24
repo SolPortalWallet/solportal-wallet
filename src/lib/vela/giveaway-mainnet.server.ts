@@ -1377,6 +1377,39 @@ export async function getGiveawayPageData(
   }
 }
 
+/**
+ * Share-card lookup (banner v3 odds): public prize + sealed rules
+ * version only, read straight from the envelope record. No settle, no
+ * rate bucket, no cookie — a crawler fetch must not move money state
+ * or burn the entry page's counter budget. Unknown/invalid/disabled
+ * returns null and the route renders the neutral generic card.
+ */
+export async function getGiveawayOgCard(
+  id: string,
+  deps: GiveawayMainnetDeps = {},
+  hostname: string | null = null,
+): Promise<{ prizeLamports: number; rulesVersion: GiveawayRulesVersion } | null> {
+  const config = giveawayMainnetConfig(deps.env ?? process.env, hostname);
+  if (!config || config.paused || !isGiveawayDropId(id)) return null;
+  const store = storeFor(deps);
+  if (!store) return null;
+  try {
+    const record = await store.get(id);
+    if (!record || !Number.isSafeInteger(record.prizeLamports) || record.prizeLamports <= 0) return null;
+    // Prize card only while entries are actually open: an unfunded
+    // intent has nothing sealed yet, and a claimed/expired drop must
+    // not keep advertising a live prize. Those get the generic card.
+    const now = deps.now ?? Date.now();
+    if (record.state !== "open" || !Number.isFinite(record.entryExpiresAt) || now >= record.entryExpiresAt) return null;
+    return {
+      prizeLamports: record.prizeLamports,
+      rulesVersion: giveawayRulesVersionOrLegacy(record.rulesVersion),
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Payout exactly once: sig recorded before broadcast, resume verifies before rebuild. */
 async function runPayout(
   deps: GiveawayMainnetDeps,

@@ -50,10 +50,28 @@ export const GIVEAWAY_PAYOUT_CU_PRICE_MICRO = 50_000;
 /** Unpaid seal intent lifetime; reserve releases only after expiry + empty-envelope proof. */
 export const GIVEAWAY_INTENT_TTL_MS = 15 * 60_000;
 export const GIVEAWAY_HELD_OUTCOME = "held-pending-published-outcome";
-export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=3";
+export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=4";
+/**
+ * Per-drop share-card path (banner v3 odds, Joe 2026-12-23): carries
+ * only the public drop id already in the entry link itself. The OG
+ * endpoint looks the envelope up server-side and renders its public
+ * prize + sealed rules version — a crafted prize/version param can
+ * never forge a card. Junk ids get the generic path, never the URL.
+ */
+export function giveawayMainnetOgPath(id: string | null | undefined): string {
+  return typeof id === "string" && /^[A-Za-z0-9_-]{32}$/.test(id)
+    ? `${GIVEAWAY_MAINNET_OG_PATH}&id=${id}`
+    : GIVEAWAY_MAINNET_OG_PATH;
+}
 export const GIVEAWAY_MAINNET_TITLE = "SolPortal Giveaway Links — free entry, fee 0";
 export const GIVEAWAY_MAINNET_DESCRIPTION =
   "Free entry, SolPortal fee 0, winner gets the full prize and pays $0. 50 entries, one sealed spot. Entry 1 can win. Odds rise as it fills. 18+ US invited.";
+/** Legacy v1 envelopes keep their sealed wording in share metadata too. */
+export const GIVEAWAY_MAINNET_DESCRIPTION_LEGACY =
+  "Free entry, SolPortal fee 0, winner gets the full prize and pays $0. 50 entries, one sealed spot 30-50. Entries 1-29 cannot win. 18+ US invited.";
+/** Unknown drop: no version claim either way. */
+export const GIVEAWAY_MAINNET_DESCRIPTION_GENERIC =
+  "Free entry, SolPortal fee 0, winner gets the full prize and pays $0. 50 entries, one sealed spot. 18+ US invited.";
 
 const GIVEAWAY_MAINNET_RULES_TAIL = [
   "Winner gets the full prize or $0. SolPortal fee: 0 — no fee.",
