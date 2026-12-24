@@ -78,9 +78,14 @@ function fonts() {
   });
   return fontCache;
 }
-export async function renderCardPng(element: El): Promise<Uint8Array> {
+export type OgExtraFont = { name: string; weight: 400 | 500 | 600 | 700; data: string };
+export async function renderCardPng(element: El, extraFonts: readonly OgExtraFont[] = []): Promise<Uint8Array> {
   const { satori, Resvg } = await renderer();
-  const svg = await satori(element as unknown as ReactNode, { width: OG_W, height: OG_H, fonts: fonts() });
+  const extra = extraFonts.map((f) => {
+    const buf = Buffer.from(f.data, "base64");
+    return { name: f.name, weight: f.weight, style: "normal" as const, data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer };
+  });
+  const svg = await satori(element as unknown as ReactNode, { width: OG_W, height: OG_H, fonts: [...fonts(), ...extra] });
   return new Resvg(svg, { fitTo: { mode: "width", value: OG_W } }).render().asPng();
 }
 let rendererPromise: Promise<{ satori: typeof satoriFn; Resvg: typeof ResvgClass }> | null = null;
