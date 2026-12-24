@@ -8,11 +8,12 @@ Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA,
 
 For **Colosseum Eternal**, start with the demo wallet — no sign-up, no real money, and no recovery phrase:
 
+- **Demo video:** https://youtu.be/dCghp3kOezs
 - **Demo wallet:** https://app.solportalwallet.com/?demo=1&v=2
-- **Token Check:** https://app.solportalwallet.com/token-check
-- **Survival Radar:** https://app.solportalwallet.com/survival-radar
+- **Wallet X-ray:** https://app.solportalwallet.com/xray — read-only look at any public Solana wallet. No connect, nothing to sign.
+- **Mail links:** https://app.solportalwallet.com/claim-links?v=3 — seal SOL in a private link and DM it instead of posting your address. Recipient claims to their wallet; take it back if unclaimed. Mainnet beta: 0.5 SOL cap, 0.5% fee on top.
 
-The demo and live tools need no wallet, key, or funds. SolPortal is in open beta and is not independently audited, so mainnet beta caps stay in place. Running locally is optional: Token Check works with a free CoinGecko Demo key, while local Survival Radar needs an Analyst-or-above CoinGecko key or shows a clean unavailable state. Setup is below.
+The demo and Wallet X-ray need no wallet, key, or funds. Mail links are live on mainnet, so sealing one needs a wallet and SOL. SolPortal is in open beta and is not independently audited, so mainnet beta caps stay in place.
 
 ## What's live
 
@@ -30,6 +31,8 @@ On a device with a Mainnet wallet, the Playground is tucked behind Practice mode
 ## Token Check
 
 **"Check before you swap."** Token Check is SolPortal's plain-English token check, with the Trap Map update below.
+
+**Live:** https://app.solportalwallet.com/token-check — the demo and live tools need no wallet, key, or funds.
 
 Newcomers on Solana usually find out a token was a trap *after* they buy it. Token Check reads CoinGecko's on-chain data for the token you're about to receive and answers in plain English: **Looks OK**, **Be careful** or **High risk**, with 3–6 short reasons ("Only $2,368 of liquidity — a $500 buy could move the price about 102%", "Pool is 1 hour old", "Top 10 holders own 78%", "Mint authority still on", "More sells than buys in the last 24h"). Every term is explained in the same sentence.
 
@@ -108,11 +111,11 @@ Captured on a local dev build against live CoinGecko data (Analyst key) on Dec 3
 
 **"How many new pools are still active?"** A labeled sample of different launch days, not the same pools followed over time and never a census. Token Check above answers "is this one token a trap?" Survival Radar never grades one token and has no buy or swap action: it is a sampled data story about launch survival. It is also not the older GeckoTerminal Market/memecoin feed renamed — no GeckoTerminal data feeds it, as core or fallback.
 
-**Live route:** `/survival-radar`, backed by `GET /api/survival-radar`. Code: `src/lib/vela/survival-radar.ts` (pure cohort maths), `src/lib/vela/survival-radar.server.ts` (CoinGecko client), `src/lib/vela/survival-radar-api.server.ts`, `src/components/vela/survival-radar-view.tsx`, `src/routes/survival-radar.tsx`, `src/routes/api/survival-radar.ts`, tests in `src/lib/vela/survival-radar.test.ts`.
+**Live:** https://app.solportalwallet.com/survival-radar (`/survival-radar`), backed by `GET /api/survival-radar`. Code: `src/lib/vela/survival-radar.ts` (pure cohort maths), `src/lib/vela/survival-radar.server.ts` (CoinGecko client), `src/lib/vela/survival-radar-api.server.ts`, `src/components/vela/survival-radar-view.tsx`, `src/routes/survival-radar.tsx`, `src/routes/api/survival-radar.ts`, tests in `src/lib/vela/survival-radar.test.ts`.
 
 ### How CoinGecko API is used
 
-CoinGecko on-chain data is the whole product. All calls are server-side to **Megafilter** (`GET /onchain/pools/megafilter`, `networks=solana`, `sort=pool_created_at_desc`, `include=base_token,quote_token,dex,network`), the only documented endpoint with retrospective pool-age filters (`pool_created_hour_min/max`): `new_pools` covers 48 hours with no age filters, and trending/search have no creation-age filter. Megafilter is Analyst plan and above, so a Demo/keyless deployment shows a clean unavailable state and fakes nothing. Setup is the same two server-only variables as Token Check — `COINGECKO_API_KEY` and `COINGECKO_API_PLAN=pro` for paid plans; no real keys in this repo, and the key only ever goes to `api.coingecko.com` / `pro-api.coingecko.com` over https. Every data surface carries CoinGecko attribution. One cold report costs at most 36 calls, cached 30 minutes in memory and at the CDN, with per-IP and cold-build budgets. No wallet data, tracking, or database.
+CoinGecko on-chain data is the whole product. All calls are server-side to **Megafilter** (`GET /onchain/pools/megafilter`, `networks=solana`, `sort=pool_created_at_desc`, `include=base_token,quote_token,dex,network`), the only documented endpoint with retrospective pool-age filters (`pool_created_hour_min/max`): `new_pools` covers 48 hours with no age filters, and trending/search have no creation-age filter. Local Survival Radar needs an Analyst-or-above CoinGecko key or shows a clean unavailable state and fakes nothing. Setup is the same two server-only variables as Token Check — `COINGECKO_API_KEY` and `COINGECKO_API_PLAN=pro` for paid plans; no real keys in this repo, and the key only ever goes to `api.coingecko.com` / `pro-api.coingecko.com` over https. Every data surface carries CoinGecko attribution. One cold report costs at most 36 calls, cached 30 minutes in memory and at the CDN, with per-IP and cold-build budgets. No wallet data, tracking, or database.
 
 ### Methodology and limits
 
