@@ -32,7 +32,7 @@ On a device with a Mainnet wallet, the Playground is tucked behind Practice mode
 
 **"Check before you swap."** Token Check is SolPortal's plain-English token check, with the Trap Map update below.
 
-**Live:** https://app.solportalwallet.com/token-check
+**Live:** https://app.solportalwallet.com/token-check — the demo and live tools need no wallet, key, or funds.
 
 Newcomers on Solana usually find out a token was a trap *after* they buy it. Token Check reads CoinGecko's on-chain data for the token you're about to receive and answers in plain English: **Looks OK**, **Be careful** or **High risk**, with 3–6 short reasons ("Only $2,368 of liquidity — a $500 buy could move the price about 102%", "Pool is 1 hour old", "Top 10 holders own 78%", "Mint authority still on", "More sells than buys in the last 24h"). Every term is explained in the same sentence.
 
@@ -115,7 +115,7 @@ Captured on a local dev build against live CoinGecko data (Analyst key) on Dec 3
 
 ### How CoinGecko API is used
 
-CoinGecko on-chain data is the whole product. All calls are server-side to **Megafilter** (`GET /onchain/pools/megafilter`, `networks=solana`, `sort=pool_created_at_desc`, `include=base_token,quote_token,dex,network`), the only documented endpoint with retrospective pool-age filters (`pool_created_hour_min/max`): `new_pools` covers 48 hours with no age filters, and trending/search have no creation-age filter. Megafilter is Analyst plan and above, so a Demo/keyless deployment shows a clean unavailable state and fakes nothing. Setup is the same two server-only variables as Token Check — `COINGECKO_API_KEY` and `COINGECKO_API_PLAN=pro` for paid plans; no real keys in this repo, and the key only ever goes to `api.coingecko.com` / `pro-api.coingecko.com` over https. Every data surface carries CoinGecko attribution. One cold report costs at most 36 calls, cached 30 minutes in memory and at the CDN, with per-IP and cold-build budgets. No wallet data, tracking, or database.
+CoinGecko on-chain data is the whole product. All calls are server-side to **Megafilter** (`GET /onchain/pools/megafilter`, `networks=solana`, `sort=pool_created_at_desc`, `include=base_token,quote_token,dex,network`), the only documented endpoint with retrospective pool-age filters (`pool_created_hour_min/max`): `new_pools` covers 48 hours with no age filters, and trending/search have no creation-age filter. Local Survival Radar needs an Analyst-or-above CoinGecko key or shows a clean unavailable state and fakes nothing. Setup is the same two server-only variables as Token Check — `COINGECKO_API_KEY` and `COINGECKO_API_PLAN=pro` for paid plans; no real keys in this repo, and the key only ever goes to `api.coingecko.com` / `pro-api.coingecko.com` over https. Every data surface carries CoinGecko attribution. One cold report costs at most 36 calls, cached 30 minutes in memory and at the CDN, with per-IP and cold-build budgets. No wallet data, tracking, or database.
 
 ### Methodology and limits
 
