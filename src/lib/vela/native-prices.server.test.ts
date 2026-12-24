@@ -220,3 +220,83 @@ test("route order: native loading happens after the per-IP limit, never before i
   assert.ok(limitAt >= 0 && nativeAt >= 0, "both calls exist in the route");
   assert.ok(limitAt < nativeAt, "an unauthenticated IP hits limitPerIp before any native upstream spend");
 });
+
+test("expired in-memory quote adopts a fresher shared last-good instead of dashing (budget drought)", async () => {
+  const map = new Map<string, unknown>();
+  const kv = {
+    get: async (k: string) => map.get(k) ?? null,
+    set: async (k: string, v: unknown) => { map.set(k, v); },
+  };
+  const t0 = 1_000_000;
+  await loadNativePrices({ ...deps(), kv, now: () => t0 });
+  // Another instance priced BNB/GRAM 70 minutes later; this instance's own
+  // attempts keep failing (shared budget drought), so its memory is expired.
+  const t1 = t0 + 70 * 60_000;
+  map.set("nativeprice:v1:bnb", { priceUsd: 460, change24hPct: 2, at: t1 - 5 * 60_000 });
+  map.set("nativeprice:v1:gram", { priceUsd: 0.73, change24hPct: -1, at: t1 - 5 * 60_000 });
+  const got = await loadNativePrices({ ...deps({ fetchJson: async () => null }), kv, now: () => t1 });
+  assert.equal(got.bnb.priceUsd, 460, "fresher shared BNB adopted over expired memory");
+  assert.equal(got.bnb.at, t1 - 5 * 60_000, "stored fetch time kept, labelled by age");
+  assert.equal(got.gram.priceUsd, 0.73, "fresher shared GRAM adopted over expired memory");
+  // Cache-only (per-IP limited) caller gets the same adoption, spending nothing.
+  clearNativePricesCache();
+  await loadNativePrices({ ...deps(), kv, now: () => t0 });
+  map.set("nativeprice:v1:bnb", { priceUsd: 460, change24hPct: 2, at: t1 - 5 * 60_000 });
+  map.set("nativeprice:v1:gram", { priceUsd: 0.73, change24hPct: -1, at: t1 - 5 * 60_000 });
+  let spends = 0;
+  const limited = await loadNativePrices(
+    { ...deps(), kv, now: () => t1, spend: async () => { spends += 1; return true; } },
+    { cacheOnly: true },
+  );
+  assert.equal(limited.bnb.priceUsd, 460, "cache-only adopts fresher shared quote over expired memory");
+  assert.equal(spends, 0, "cache-only never spends upstream budget");
+});
+
+test("ETH/BTC mint quotes get the same bounded labelled last-good as BNB/GRAM", async () => {
+  const map = new Map<string, unknown>();
+  const kv = {
+    get: async (k: string) => map.get(k) ?? null,
+    set: async (k: string, v: unknown) => { map.set(k, v); },
+  };
+  const t0 = 2_000_000;
+  const first = await loadNativePrices(
+    { ...deps(), kv, now: () => t0 },
+    { mintQuotes: { eth: { priceUsd: 1526.79, change24hPct: 0.06, at: t0 }, btc: { priceUsd: 47099.94, change24hPct: -0.77, at: t0 } } },
+  );
+  assert.equal(first.eth.priceUsd, 1526.79);
+  assert.equal(first.btc.priceUsd, 47099.94);
+  assert.ok(map.has("nativeprice:v1:eth") && map.has("nativeprice:v1:btc"), "mint last-good persisted shared");
+  // Fresh instance, Jupiter leg down (no mint quotes), Gecko leg down too:
+  // all four still show bounded-delayed from the shared store.
+  clearNativePricesCache();
+  const down = await loadNativePrices(
+    { ...deps({ fetchJson: async () => null }), kv, now: () => t0 + 10 * 60_000 },
+    { mintQuotes: { eth: { priceUsd: null, change24hPct: null, at: null }, btc: { priceUsd: null, change24hPct: null, at: null } } },
+  );
+  assert.equal(down.eth.priceUsd, 1526.79, "ETH last-good survives a Jupiter failure window");
+  assert.equal(down.eth.at, t0, "original fetch time kept, never relabelled fresh");
+  assert.equal(down.btc.priceUsd, 47099.94, "BTC last-good survives a Jupiter failure window");
+  assert.equal(down.bnb.priceUsd, 442.19);
+  assert.equal(down.gram.priceUsd, 0.716692);
+  // Past the bound every leg dashes; a junk mint quote never writes the store.
+  clearNativePricesCache();
+  const expired = await loadNativePrices(
+    { ...deps({ fetchJson: async () => null }), kv, now: () => t0 + 61 * 60_000 },
+    { mintQuotes: { eth: { priceUsd: -5, change24hPct: 0, at: t0 + 61 * 60_000 } } },
+  );
+  assert.equal(expired.eth.priceUsd, null, "expired/junk ETH dashes, never fake or stale-as-live");
+  assert.equal(expired.btc.priceUsd, null);
+  assert.equal(expired.bnb.priceUsd, null);
+  assert.equal(expired.gram.priceUsd, null);
+});
+
+test("route wiring: limited native poll is cache-only, mint quotes feed ETH/BTC last-good", () => {
+  const route = readFileSync(new URL("../../routes/api/prices.ts", import.meta.url), "utf8");
+  assert.match(route, /cacheOnly: true/, "per-IP limited native caller spends nothing upstream");
+  assert.match(route, /mintQuotes:/, "Portal-mint quotes handed to the shared last-good store");
+  assert.match(route, /PORTAL_ETH_MINT/);
+  assert.match(route, /PORTAL_BTC_MINT/);
+  const useLive = readFileSync(new URL("./use-live.ts", import.meta.url), "utf8");
+  assert.match(useLive, /mergeNativeWireQuotes\(prev, body\.native/, "client never overwrites a displayable quote with a dashed poll");
+  assert.match(useLive, /BIG_FOUR_PRICE_IDS\.every/, "retry when any of the four legs misses, not only when all miss");
+});

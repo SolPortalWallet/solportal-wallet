@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  displayNativeQuote,
   freshNativeQuote,
+  mergeNativeWireQuotes,
   NATIVE_PRICE_SOURCES,
   NATIVE_QUOTE_FRESH_MS,
   parseGeckoSimplePrice,
@@ -61,4 +63,31 @@ test("freshNativeQuote: only a quote inside the fresh window may price a row", (
   assert.deepEqual(freshNativeQuote(quote, null, now), { priceUsd: null, change24hPct: null }, "no timestamp is unknown");
   assert.deepEqual(freshNativeQuote(quote, now + 60_000, now), { priceUsd: null, change24hPct: null }, "future timestamp is junk");
   assert.deepEqual(freshNativeQuote(null, now, now), { priceUsd: null, change24hPct: null });
+});
+
+test("mergeNativeWireQuotes: a null/older poll never dashes a displayable big-four quote", () => {
+  const now = 10_000_000;
+  const good = {
+    eth: { priceUsd: 1526.79, change24hPct: 0.06, at: now - 60_000 },
+    btc: { priceUsd: 47099.94, change24hPct: -0.77, at: now - 60_000 },
+    bnb: { priceUsd: 453.26, change24hPct: 1, at: now - 10 * 60_000 },
+    gram: { priceUsd: 0.718051, change24hPct: -1, at: now - 10 * 60_000 },
+  };
+  // Joe 2026-12-23 20:25 EST shape: one poll dashes BNB/GRAM beside priced ETH/BTC.
+  const dashed = {
+    eth: { priceUsd: 1525.83, change24hPct: 0.05, at: now },
+    btc: { priceUsd: null, change24hPct: null, at: null },
+    bnb: { priceUsd: null, change24hPct: null, at: null },
+    gram: { priceUsd: 0.7, change24hPct: -2, at: now - 20 * 60_000 },
+  };
+  const merged = mergeNativeWireQuotes(good, dashed, now);
+  assert.equal(merged.eth.priceUsd, 1525.83, "newer quote wins");
+  assert.equal(merged.btc.priceUsd, 47099.94, "null poll keeps the bounded last-good BTC");
+  assert.equal(merged.bnb.priceUsd, 453.26, "null poll keeps the bounded last-good BNB");
+  assert.equal(merged.gram.priceUsd, 0.718051, "older poll never replaces a newer quote");
+  assert.deepEqual(displayNativeQuote(merged.bnb, now), { priceUsd: 453.26, change24hPct: 1, delayed: true });
+  // Past the 60m bound the kept quote dashes, never stale-as-live.
+  assert.deepEqual(displayNativeQuote(merged.bnb, now + 51 * 60_000), { priceUsd: null, change24hPct: null, delayed: false });
+  // No previous quote: the wire answer stands, unknown stays unknown.
+  assert.equal(mergeNativeWireQuotes(null, dashed, now).bnb.priceUsd, null);
 });

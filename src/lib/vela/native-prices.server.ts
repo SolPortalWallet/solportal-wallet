@@ -12,22 +12,31 @@
  * keeps the last value WITH its old timestamp, so the client's fresh/delayed
  * windows label it or dash it; never-priced stays unknown. Last-good quotes
  * persist in the shared store (bounded, re-validated on read) so a cold
- * instance in a budget drought shows the delayed price, not a dash.
+ * instance in a budget drought shows the delayed price, not a dash. The
+ * same store and bound cover ETH/BTC: their Portal-mint quotes (handed in
+ * by /api/prices) persist as last-good too, so a Jupiter failure window
+ * dashes no leg of the big four while a bounded quote exists (Joe,
+ * 2026-12-23). An expired in-memory quote adopts a fresher stored one —
+ * memory being non-empty must never hide the shared quote.
  */
 import { spendUpstream } from "@/lib/upstream-budget.server";
 import { sharedChartKv, type ChartKv } from "@/lib/vela/chart-store.server";
 import {
+  nativeQuoteState,
   NATIVE_PRICE_SOURCES,
+  NATIVE_QUOTE_FRESH_MS,
   NATIVE_QUOTE_STALE_MS,
   NO_NATIVE_QUOTE,
   parseGeckoSimplePrice,
   parseStoredNativeQuote,
+  type BigFourPriceId,
   type NativePriceId,
   type NativeQuote,
 } from "@/lib/vela/native-prices";
 
 export type NativePriceQuote = NativeQuote & { at: number | null };
-export type NativePrices = Record<NativePriceId, NativePriceQuote>;
+/** All four Home legs, judged by the same freshness/last-good rules. */
+export type NativePrices = Record<BigFourPriceId, NativePriceQuote>;
 
 const CACHE_MS = 45_000;
 const TIMEOUT_MS = 5_000;
@@ -79,9 +88,15 @@ const freshCoins = (): Record<NativePriceId, CoinState> =>
     CoinState
   >;
 let coins = freshCoins();
+/** Last shared-store write per mint leg, so Home polls don't rewrite Redis every 30s. */
+let mintStoredAt: Partial<Record<"eth" | "btc", number>> = {};
+/** Last shared-store read per mint leg (throttles Redis reads like the native legs). */
+let mintReadCache: Partial<Record<"eth" | "btc", { at: number; quote: NativePriceQuote }>> = {};
 
 export function clearNativePricesCache(): void {
   coins = freshCoins();
+  mintStoredAt = {};
+  mintReadCache = {};
 }
 
 async function attemptOne(id: NativePriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
@@ -94,19 +109,36 @@ async function attemptOne(id: NativePriceId, deps: NativePricesDeps): Promise<Na
 }
 
 const kvOf = (deps: NativePricesDeps): ChartKv | null => (deps.kv === undefined ? sharedChartKv : deps.kv);
-const storedKey = (id: NativePriceId) => `nativeprice:v1:${id}`;
+const storedKey = (id: BigFourPriceId) => `nativeprice:v1:${id}`;
 
 /**
- * The shared last-good quote for a cold instance, re-validated on read
- * (bounded age, sane numbers). This is the #449 lesson applied to Home
- * prices: per-instance memory alone meant a cold instance in a shared-
- * budget drought dashed BNB/GRAM beside priced ETH/BTC.
+ * The shared last-good quote, re-validated on read (bounded age, sane
+ * numbers). This is the #449 lesson applied to Home prices: per-instance
+ * memory alone meant a cold instance in a shared-budget drought dashed
+ * BNB/GRAM beside priced ETH/BTC.
  */
-async function readStored(id: NativePriceId, deps: NativePricesDeps): Promise<NativePriceQuote | null> {
+async function readStored(id: BigFourPriceId, deps: NativePricesDeps): Promise<NativePriceQuote | null> {
   const kv = kvOf(deps);
   if (!kv) return null;
   const stored = parseStoredNativeQuote(await kv.get(storedKey(id)).catch(() => null), deps.now());
   return stored ? { priceUsd: stored.priceUsd, change24hPct: stored.change24hPct, at: stored.at } : null;
+}
+
+/** True when this instance's quote may not display (never priced or past the bound). */
+const undisplayable = (coin: CoinState, deps: NativePricesDeps): boolean =>
+  nativeQuoteState(coin.quote, coin.quote.at, deps.now()) === "none";
+
+/**
+ * Adopt the shared last-good when memory cannot display and the stored
+ * quote is newer. The pre-fix code read the store only when memory was
+ * never-priced, so an instance holding an expired quote dashed forever
+ * in a budget drought even while another instance's fresher quote sat
+ * in the shared store (Joe's 2026-12-23 mainnet screenshot recurrence).
+ */
+async function adoptStored(id: NativePriceId, coin: CoinState, deps: NativePricesDeps): Promise<void> {
+  if (!undisplayable(coin, deps)) return;
+  const stored = await readStored(id, deps);
+  if (stored && (stored.at ?? 0) > (coin.quote.at ?? 0)) coin.quote = stored;
 }
 
 function loadOne(id: NativePriceId, deps: NativePricesDeps, cacheOnly: boolean): Promise<NativePriceQuote> {
@@ -114,27 +146,23 @@ function loadOne(id: NativePriceId, deps: NativePricesDeps, cacheOnly: boolean):
   // Per-coin attempt cache: inside 45s of the last attempt — priced, failed,
   // malformed, budget-denied or 429 — serve what we have and spend nothing.
   if (coin.attemptAt !== null && deps.now() - coin.attemptAt < CACHE_MS) {
-    if (coin.quote.at !== null || !cacheOnly) return Promise.resolve(coin.quote);
-    // A failed attempt here must not hide another instance's stored quote
-    // from a cache-only caller; the shared read spends nothing upstream
-    // and is throttled per coin so limited callers can't hammer Redis.
+    if (!undisplayable(coin, deps)) return Promise.resolve(coin.quote);
+    // An undisplayable memory quote must not hide another instance's
+    // stored quote; the shared read spends nothing upstream and is
+    // throttled per coin so limited callers can't hammer Redis.
     if (coin.storedReadAt !== null && deps.now() - coin.storedReadAt < CACHE_MS) return Promise.resolve(coin.quote);
     coin.storedReadAt = deps.now();
-    return readStored(id, deps).then((stored) => {
-      if (stored) coin.quote = stored;
-      return coin.quote;
-    });
+    return adoptStored(id, coin, deps).then(() => coin.quote);
   }
   if (coin.inflight) return coin.inflight;
   coin.inflight = (async (): Promise<NativePriceQuote> => {
-    // Cold or never-priced: the shared last-good quote first, so a fresh
-    // instance shows the bounded-delayed price instead of a dash while it
-    // waits for budget. Cache-only callers (per-IP limited) stop here:
-    // serving a stored quote spends nothing upstream.
-    if (coin.quote.at === null && !(cacheOnly && coin.storedReadAt !== null && deps.now() - coin.storedReadAt < CACHE_MS)) {
+    // Undisplayable memory: the shared last-good quote first, so a fresh
+    // (or long-drought) instance shows the bounded-delayed price instead
+    // of a dash while it waits for budget. Cache-only callers (per-IP
+    // limited) stop here: serving a stored quote spends nothing upstream.
+    if (undisplayable(coin, deps) && !(cacheOnly && coin.storedReadAt !== null && deps.now() - coin.storedReadAt < CACHE_MS)) {
       if (cacheOnly) coin.storedReadAt = deps.now();
-      const stored = await readStored(id, deps);
-      if (stored) coin.quote = stored;
+      await adoptStored(id, coin, deps);
     }
     if (cacheOnly) return coin.quote;
     const fresh = await attemptOne(id, deps).catch(() => ({ ...NO_NATIVE_QUOTE, at: null }) as NativePriceQuote);
@@ -145,11 +173,10 @@ function loadOne(id: NativePriceId, deps: NativePricesDeps, cacheOnly: boolean):
       coin.quote = fresh;
       const kv = kvOf(deps);
       if (kv) await kv.set(storedKey(id), fresh, NATIVE_QUOTE_STALE_MS).catch(() => {});
-    } else if (coin.quote.at === null) {
-      // Budget denied / upstream down on a cold instance: one shared read
-      // before dashing (another instance may have priced it meanwhile).
-      const stored = await readStored(id, deps);
-      if (stored) coin.quote = stored;
+    } else {
+      // Budget denied / upstream down: one shared read before dashing
+      // (another instance may have priced it meanwhile).
+      await adoptStored(id, coin, deps);
     }
     return coin.quote;
   })().finally(() => {
@@ -159,20 +186,53 @@ function loadOne(id: NativePriceId, deps: NativePricesDeps, cacheOnly: boolean):
 }
 
 /**
- * Native BNB/GRAM quotes. `cacheOnly` serves memory/shared last-good only
- * and never spends the shared budget or fetches upstream — for callers the
- * per-IP limit already refused, so a limited Home poll still shows the
- * bounded-delayed price instead of dashing beside priced ETH/BTC.
+ * One mint leg (ETH/BTC): a sane displayable Portal-mint quote stands and,
+ * while fresh, persists as the shared last-good (throttled per instance);
+ * a missing/junk/expired mint quote falls back to that stored quote,
+ * re-validated and bounded exactly like BNB/GRAM. Cache-only never writes.
+ */
+async function loadMintLeg(
+  id: "eth" | "btc",
+  mintQuote: NativePriceQuote | null | undefined,
+  deps: NativePricesDeps,
+  cacheOnly: boolean,
+): Promise<NativePriceQuote> {
+  const now = deps.now();
+  const sane = mintQuote ? parseStoredNativeQuote(mintQuote, now) : null;
+  if (sane) {
+    const quote: NativePriceQuote = { priceUsd: sane.priceUsd, change24hPct: sane.change24hPct, at: sane.at };
+    const kv = kvOf(deps);
+    if (!cacheOnly && kv && now - sane.at <= NATIVE_QUOTE_FRESH_MS && (mintStoredAt[id] === undefined || now - mintStoredAt[id]! >= CACHE_MS)) {
+      mintStoredAt[id] = now;
+      await kv.set(storedKey(id), quote, NATIVE_QUOTE_STALE_MS).catch(() => {});
+    }
+    return quote;
+  }
+  const cached = mintReadCache[id];
+  if (cached && now - cached.at < CACHE_MS) return cached.quote;
+  const stored = (await readStored(id, deps)) ?? { ...NO_NATIVE_QUOTE, at: null };
+  mintReadCache[id] = { at: now, quote: stored };
+  return stored;
+}
+
+/**
+ * Big-four Home quotes: BNB/GRAM from GeckoTerminal, ETH/BTC from the
+ * Portal-mint quotes the caller just fetched — one bounded labelled
+ * last-good treatment for all four. `cacheOnly` serves memory/shared
+ * last-good only and never spends the shared budget or fetches upstream —
+ * for callers the per-IP limit already refused, so a limited Home poll
+ * still shows the bounded-delayed prices instead of dashing.
  */
 export async function loadNativePrices(
   deps: NativePricesDeps = defaultDeps,
-  options: { cacheOnly?: boolean } = {},
+  options: { cacheOnly?: boolean; mintQuotes?: Partial<Record<"eth" | "btc", NativePriceQuote | null>> } = {},
 ): Promise<NativePrices> {
-  const ids = Object.keys(NATIVE_PRICE_SOURCES) as NativePriceId[];
-  const quotes = await Promise.all(ids.map((id) => loadOne(id, deps, options.cacheOnly === true)));
-  const out = {} as NativePrices;
-  ids.forEach((id, i) => {
-    out[id] = quotes[i]!;
-  });
-  return out;
+  const cacheOnly = options.cacheOnly === true;
+  const [bnb, gram, eth, btc] = await Promise.all([
+    loadOne("bnb", deps, cacheOnly),
+    loadOne("gram", deps, cacheOnly),
+    loadMintLeg("eth", options.mintQuotes?.eth, deps, cacheOnly),
+    loadMintLeg("btc", options.mintQuotes?.btc, deps, cacheOnly),
+  ]);
+  return { eth, btc, bnb, gram };
 }

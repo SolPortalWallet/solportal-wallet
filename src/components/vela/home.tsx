@@ -120,9 +120,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   const { mintQuotes, nativeQuotes } = useHomeOtherChainPrices(PRACTICE_CHAIN_PRICE_MINTS);
   const chainQuoteOf = (targetId: string) =>
     targetId === "eth.eth"
-      ? mintQuotes[PORTAL_ETH_MINT]
+      ? (mintQuotes[PORTAL_ETH_MINT]?.priceUsd != null ? mintQuotes[PORTAL_ETH_MINT] : nativeQuotes.eth)
       : targetId === "btc.btc"
-        ? mintQuotes[PORTAL_BTC_MINT]
+        ? (mintQuotes[PORTAL_BTC_MINT]?.priceUsd != null ? mintQuotes[PORTAL_BTC_MINT] : nativeQuotes.btc)
         : targetId === "bsc.bnb"
           ? nativeQuotes.bnb
           : targetId === "ton.gram" || targetId === "ton.ton"

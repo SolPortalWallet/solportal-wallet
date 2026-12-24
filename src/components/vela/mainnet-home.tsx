@@ -48,7 +48,19 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const otherChains = useOtherChainBalances(address, chainRefresh);
   const { mintQuotes, nativeQuotes } = useHomeOtherChainPrices(OTHER_PRICE_MINTS);
   const otherInput = MAINNET_OTHER_CHAINS.map((coin) => {
-    const quote = coin.priceMint ? mintQuotes[coin.priceMint] : coin.nativePrice ? nativeQuotes[coin.nativePrice] : undefined;
+    // ETH/BTC: live Portal-mint quote first, bounded labelled last-good
+    // (native leg) when the mint leg misses — same treatment as BNB/GRAM.
+    const mintQuote = coin.priceMint ? mintQuotes[coin.priceMint] : undefined;
+    const quote =
+      mintQuote?.priceUsd != null
+        ? mintQuote
+        : coin.chain === "eth"
+          ? nativeQuotes.eth
+          : coin.chain === "btc"
+            ? nativeQuotes.btc
+            : coin.nativePrice
+              ? nativeQuotes[coin.nativePrice]
+              : mintQuote;
     return {
       chain: coin.chain,
       amount: otherChains.amounts[coin.chain],

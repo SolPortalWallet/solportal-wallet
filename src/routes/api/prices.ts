@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { fetchJupiterPrices } from "@/lib/vela/helius.server";
 import { parseMintList } from "@/lib/vela/market-tickers";
+import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
 import { loadNativePrices, type NativePrices } from "@/lib/vela/native-prices.server";
 import { limitPerIp } from "@/lib/api-guard.server";
 
@@ -12,8 +13,10 @@ const cache = new Map<string, { at: number; value: Record<string, Quote> }>();
 
 /**
  * Batch live prices: GET /api/prices?mints=a,b,c (max 50) → { prices: { [mint]: {priceUsd, change24hPct} } }.
- * `&native=1` (mainnet Home) also returns native BNB/GRAM quotes with their fetch times
- * (native-prices.server.ts, own 45s cache); the client dashes them past the fresh window.
+ * `&native=1` (mainnet + Practice Home) also returns the big-four quotes
+ * (ETH/BTC Portal-mint, BNB/GRAM native) with their fetch times, all four
+ * under the same bounded labelled last-good rules (native-prices.server.ts);
+ * the client labels them delayed past the fresh window, then dashes.
  */
 export const Route = createFileRoute("/api/prices")({
   server: {
@@ -31,34 +34,47 @@ export const Route = createFileRoute("/api/prices")({
         // Cached mint answers stay free for plain callers. A native=1 poll can
         // spend the shared GeckoTerminal budget, so it goes through the per-IP
         // limit first — an unauthenticated IP must never reach that spend
-        // unthrottled. A limited caller with a mint hit still gets the hit
-        // plus the cache-only native quote (stored last-good, zero upstream
-        // spend), so BNB/GRAM show bounded-delayed instead of dashing beside
-        // priced ETH/BTC.
+        // unthrottled. A limited native caller still gets cache-only big-four
+        // quotes (stored last-good, zero upstream spend) plus any mint hit,
+        // so no leg dashes beside the others just for being limited.
         if (hit && now - hit.at < TTL_MS && !wantNative) return respond(hit.value, hit.at);
         const limited = await limitPerIp(request, "prices", 60, 900, now);
         if (limited) {
-          if (!hit) return limited;
-          const cachedNative = wantNative
-            ? await loadNativePrices(undefined, { cacheOnly: true }).catch(() => undefined)
-            : undefined;
-          return respond(hit.value, hit.at, cachedNative);
+          if (!wantNative) return hit ? respond(hit.value, hit.at) : limited;
+          const cachedNative = await loadNativePrices(undefined, { cacheOnly: true }).catch(() => undefined);
+          return respond(hit?.value ?? {}, hit?.at ?? now, cachedNative);
+        }
+        let prices: Record<string, Quote>;
+        let pricesAt: number;
+        if (hit && now - hit.at < TTL_MS) {
+          prices = hit.value;
+          pricesAt = hit.at;
+        } else {
+          const quotes = await fetchJupiterPrices(mints).catch(() => []);
+          if (!quotes.length && hit) {
+            prices = hit.value;
+            pricesAt = hit.at;
+          } else {
+            prices = {};
+            for (const mint of mints) {
+              const quote = quotes.find((item) => item.mint === mint);
+              prices[mint] = { priceUsd: quote && quote.priceUsd > 0 ? quote.priceUsd : null, change24hPct: quote?.change24hPct ?? null };
+            }
+            pricesAt = now;
+            // Never cache an empty upstream answer: the next poll should try again.
+            if (quotes.length) cache.set(key, { at: now, value: prices });
+            if (cache.size > 200) cache.delete(cache.keys().next().value!);
+          }
         }
         const native: NativePrices | undefined = wantNative
-          ? await loadNativePrices().catch(() => undefined)
+          ? await loadNativePrices(undefined, {
+              mintQuotes: {
+                eth: prices[PORTAL_ETH_MINT] ? { ...prices[PORTAL_ETH_MINT], at: pricesAt } : null,
+                btc: prices[PORTAL_BTC_MINT] ? { ...prices[PORTAL_BTC_MINT], at: pricesAt } : null,
+              },
+            }).catch(() => undefined)
           : undefined;
-        if (hit && now - hit.at < TTL_MS) return respond(hit.value, hit.at, native);
-        const quotes = await fetchJupiterPrices(mints).catch(() => []);
-        if (!quotes.length && hit) return respond(hit.value, hit.at, native);
-        const prices: Record<string, Quote> = {};
-        for (const mint of mints) {
-          const quote = quotes.find((item) => item.mint === mint);
-          prices[mint] = { priceUsd: quote && quote.priceUsd > 0 ? quote.priceUsd : null, change24hPct: quote?.change24hPct ?? null };
-        }
-        // Never cache an empty upstream answer: the next poll should try again.
-        if (quotes.length) cache.set(key, { at: now, value: prices });
-        if (cache.size > 200) cache.delete(cache.keys().next().value!);
-        return respond(prices, now, native);
+        return respond(prices, pricesAt, native);
       },
     },
   },
