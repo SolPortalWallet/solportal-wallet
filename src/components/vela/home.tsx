@@ -652,15 +652,18 @@ export function AssetRow({
   change24hPct,
   token2022,
   amountText,
+  usdText,
   onClick,
 }: {
   symbol: string;
   name: string;
   image?: string | null;
-  /** null when the balance is unknown: shown as — (or amountText while loading), never 0. */
+  /** null when the balance is unknown: shown as — unless the caller passes amountText (mainnet Home's locked-row 0 placeholder). */
   amount: number | null;
   amountText?: string;
   usd: number | null;
+  /** Shown instead of — when usd is null (mainnet Home locked-row placeholder only). */
+  usdText?: string;
   /** Live price of one coin. When given, it replaces the name line so the price is always visible. */
   priceUsd?: number | null;
   /** Bounded-delayed last-good price: labelled, never posing as live. */
@@ -693,7 +696,7 @@ export function AssetRow({
       </div>
       <div className="min-w-[5.5rem] text-right">
         <p className="tabular-nums">{amount === null ? (amountText ?? "—") : formatAmt(amount, symbol === "BONK" ? 0 : 4)}</p>
-        <p className="text-xs text-muted tabular-nums">{usd === null ? "—" : formatUsd(usd)}</p>
+        <p className="text-xs text-muted tabular-nums">{usd === null ? (usdText ?? "—") : formatUsd(usd)}</p>
         {change24hPct !== null ? (
           <p className={`text-xs tabular-nums ${change24hPct >= 0 ? "text-accent" : "text-danger"}`}>
             {formatChangePct(change24hPct)}

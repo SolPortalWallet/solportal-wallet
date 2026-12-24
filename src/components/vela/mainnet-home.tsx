@@ -9,7 +9,7 @@ import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAIN
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
-import { mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote, type MainnetPinnedQuote } from "@/lib/vela/mainnet-portfolio";
+import { mainnetHomeBalanceDisplay, mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote, type MainnetPinnedQuote } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
@@ -241,37 +241,41 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         {portfolio.rows.length === 0 ? (
           <li className="px-4 py-6 text-sm text-muted">{error && !loading ? "Couldn't load assets. Tap refresh to try again." : loading || solLamports === null ? "Loading…" : "No assets yet."}</li>
         ) : (
-          visibleRows.map((row) => (
-            <AssetRow
-              key={row.key}
-              symbol={row.symbol}
-              name={row.name}
-              image={row.icon}
-              amount={row.amount}
-              amountText={row.chain && (otherChains.loading || otherChains.status === null) ? "…" : undefined}
-              usd={row.usd}
-              priceUsd={row.priceUsd}
-              priceDelayed={row.priceDelayed}
-              change24hPct={row.change24hPct}
-              onClick={() => {
-                // ETH / BTC live on other chains: open "Swap to other chains" (SOL -> native coin), not Jupiter.
-                if (row.xchain) {
-                  if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+          visibleRows.map((row) => {
+            const display = mainnetHomeBalanceDisplay(row);
+            return (
+              <AssetRow
+                key={row.key}
+                symbol={row.symbol}
+                name={row.name}
+                image={row.icon}
+                amount={row.amount}
+                amountText={display.amountText}
+                usd={row.usd}
+                usdText={display.usdText}
+                priceUsd={row.priceUsd}
+                priceDelayed={row.priceDelayed}
+                change24hPct={row.change24hPct}
+                onClick={() => {
+                  // ETH / BTC live on other chains: open "Swap to other chains" (SOL -> native coin), not Jupiter.
+                  if (row.xchain) {
+                    if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+                    writePreference("mainnet");
+                    return openXchain(destinationForTarget(row.xchain));
+                  }
+                  // Tap a coin: open mainnet Swap to buy it with SOL (SOL itself: buy with USDC). The flip button sells.
                   writePreference("mainnet");
-                  return openXchain(destinationForTarget(row.xchain));
-                }
-                // Tap a coin: open mainnet Swap to buy it with SOL (SOL itself: buy with USDC). The flip button sells.
-                writePreference("mainnet");
-                const isSol = row.symbol === "SOL";
-                openSwap({
-                  input: isSol ? "USDC" : "SOL",
-                  output: row.symbol,
-                  buy: true,
-                  token: { symbol: row.symbol, name: row.name, mint: row.mint, decimals: row.decimals, priceUsd: row.priceUsd, image: row.icon },
-                });
-              }}
-            />
-          ))
+                  const isSol = row.symbol === "SOL";
+                  openSwap({
+                    input: isSol ? "USDC" : "SOL",
+                    output: row.symbol,
+                    buy: true,
+                    token: { symbol: row.symbol, name: row.name, mint: row.mint, decimals: row.decimals, priceUsd: row.priceUsd, image: row.icon },
+                  });
+                }}
+              />
+            );
+          })
         )}
         {otherMatches.map((target) => (
           <li key={target.id}>

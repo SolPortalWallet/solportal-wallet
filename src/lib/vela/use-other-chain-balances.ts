@@ -40,7 +40,7 @@ const RETRY_DELAY_MS = 1_000;
  * wallet's own addresses, for mainnet Home. Re-reads when `refreshKey` changes (the Home refresh
  * button). Private-key wallets get no addresses; a wallet switch clears the previous wallet's
  * balances and evidenced holds instead of showing them for the new one. A failed re-read is
- * unknown (null, shown as — on the always-listed row), never a stale amount and never a fake 0.
+ * unknown (null in state; mainnet Home displays the 0 placeholder), never a stale amount.
  */
 export function useOtherChainBalances(solAddress: string, refreshKey: number): OtherChainBalances {
   const multi = useLazyMultichainAddresses(solAddress);

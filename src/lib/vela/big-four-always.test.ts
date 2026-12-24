@@ -3,7 +3,8 @@
  * Big four always on Home (Joe, 2026-12-22): ETH, BNB, BTC and GRAM are permanent
  * Home fixtures on mainnet and Practice — priced and graphed even at zero, after a
  * fresh Practice reset, or while the mainnet balance is unknown (locked/failed read
- * shows —, never a fake 0, never counted in the total). JUP and JitoSOL are no
+ * stays null in state, displays 0 / $0.00 on mainnet Home per Joe 2026-12-23, and is
+ * never counted in the total). JUP and JitoSOL are no
  * longer default/pinned zero rows on mainnet; a held balance still shows.
  */
 import assert from "node:assert/strict";
@@ -38,7 +39,7 @@ test("mainnet: all four known-0 other-chain coins still list, priced, total unto
   assert.equal(p.chartHoldings.length, 1, "zero rows never enter the chart");
 });
 
-test("mainnet: unknown balances (locked/failed) list as — with price, never fake 0, never counted", () => {
+test("mainnet: unknown balances (locked/failed) stay null with price, display 0, never counted", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
