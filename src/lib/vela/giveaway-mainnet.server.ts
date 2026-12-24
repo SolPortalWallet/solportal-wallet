@@ -255,6 +255,8 @@ export interface GiveawayStore {
   /** Drop ids currently holding a custody reserve (squat sweep). */
   reservedIds(): Promise<string[]>;
   create(record: GiveawayMainnetInternal): Promise<boolean>;
+  /** Delete a never-disclosed intent record (refused/ambiguous reserve). */
+  deleteRecord(id: string): Promise<void>;
   get(id: string): Promise<GiveawayMainnetInternal | null>;
   replay(id: string, key: string, cookieHash: string): Promise<GiveawayEnterResult | null>;
   enter(args: {
@@ -325,6 +327,9 @@ export class MemoryGiveawayStore implements GiveawayStore {
     if (this.records.has(record.id)) return false;
     this.records.set(record.id, { ...record });
     return true;
+  }
+  async deleteRecord(id: string): Promise<void> {
+    this.records.delete(id);
   }
   async get(id: string): Promise<GiveawayMainnetInternal | null> {
     const record = this.records.get(id);
@@ -755,6 +760,9 @@ export class RedisGiveawayStore implements GiveawayStore {
     const raw = await this.eval(GIVEAWAY_CREATE_LUA, [gkeys(record.id).state], [RECORD_TTL_MS, ...recordToFields(record)]);
     return Number(raw) === 1;
   }
+  async deleteRecord(id: string): Promise<void> {
+    await this.eval("return redis.call('DEL', KEYS[1])", [gkeys(id).state], []);
+  }
   async get(id: string): Promise<GiveawayMainnetInternal | null> {
     const raw = await this.eval("return redis.call('HGETALL', KEYS[1])", [gkeys(id).state], []);
     return parseRecord(raw);
@@ -1072,12 +1080,19 @@ async function settleTimeTransitions(
   now: number,
 ): Promise<GiveawayMainnetInternal> {
   const rpc = deps.rpc ?? defaultRpc();
+  if (record.state === "funding-expired") {
+    // Only reached via empty-envelope proof or undisclosed-intent
+    // cleanup, so any reserve still held is stranded: release it.
+    // (Ambiguous cleanup transitions land here and heal on sweep.)
+    await store.release(record.id).catch(() => {});
+    return record;
+  }
   if (record.state === "awaiting-funding" && now >= record.intentExpiresAt) {
     if (record.pendingFundingSig) {
       const rescue = await rescueOpenFunded(deps, store, record, record.pendingFundingSig, now);
       if (rescue === "opened") return (await store.get(record.id)) ?? record;
       // Bounded retry: a poisoned/dropped pending signature must not squat
-      // the concurrent-1 reserve forever. Past the grace window, fall
+      // the concurrent reserve forever. Past the grace window, fall
       // through to the balance settle; a genuinely funded drop still
       // rescues via fund with rotation.
       if (rescue === "not-finalized" && now < record.intentExpiresAt + 30 * 60_000) return record;
@@ -1123,6 +1138,27 @@ export async function handleGiveawayStatus(request: Request, deps: GiveawayMainn
   return json({ enabled: Boolean(config && store), paused: Boolean(config?.paused && store), siteKey: config && store ? config.siteKey : null });
 }
 
+/**
+ * Refused/ambiguous intent cleanup: only if the record is still
+ * awaiting-funding (never disclosed, never fundable) expire it, release
+ * any reserve it may hold, and delete the record so refused intents do
+ * not accumulate. If the transition fails, leave it awaiting-funding:
+ * the settle path heals it after expiry with an empty-envelope proof.
+ */
+async function expireUndisclosedIntent(store: GiveawayStore, id: string): Promise<void> {
+  const moved = await store.transition(id, ["awaiting-funding"], "funding-expired", {}).catch(() => null);
+  if (!moved) {
+    // Ambiguous transition: it may have landed while the response timed
+    // out. Re-read; only a still-awaiting-funding record is left for the
+    // settle heal, anything else releases/deletes now.
+    const current = await store.get(id).catch(() => undefined);
+    if (current === undefined) return;
+    if (current !== null && current.state !== "funding-expired") return;
+  }
+  await store.release(id).catch(() => {});
+  await store.deleteRecord(id).catch(() => {});
+}
+
 export async function handleGiveawayIntent(request: Request, deps: GiveawayMainnetDeps = {}): Promise<Response> {
   const env = deps.env ?? process.env;
   const config = giveawayMainnetConfig(env, hostnameOf(request));
@@ -1144,7 +1180,7 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
   // document CSP, and widening wallet-origin CSP for a third-party script
   // beside keys is worse. Intent alone moves no money — only the sender's
   // exact signed transfer opens entries. Spam bound: first-party + rate
-  // limits + concurrent-1 reserve with settle-sweep on the next intent.
+  // limits + concurrent-cap reserve with settle-sweep on the next intent.
   const priceCents = await (deps.priceCents ?? defaultPriceCents)();
   if (priceCents === null) return unavailable();
   const decision = decideGiveawaySeal({
@@ -1197,17 +1233,30 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
     claimRotations: 0,
     envelopeCipher: JSON.stringify(envelopeCipher),
   };
-  let reservedOk = false;
+  // Create the record BEFORE reserving: a concurrent intent's squat
+  // sweep must never see this drop as an orphan reserve and release it
+  // (that let 3 records hold 2 reserves, aggregate undercounted). The
+  // id/envelope are disclosed only after the reserve is held; a refused
+  // reserve expires the undisclosed record.
   try {
+    if (!(await store.create(record))) {
+      return json({ error: "duplicate" }, 409);
+    }
     let reserved = await store.reserve(id, record.prizeLamports);
     if (reserved === "too-many-drops" || reserved === "aggregate-cap") {
       // Squat sweep: settle every reserved drop (expired unpaid releases
-      // only after envelope proven empty; orphan reserve with no record
-      // was never returned to a sender, so it cannot have been funded),
-      // then retry once. A live/held drop keeps its reserve and 409s.
+      // only after envelope proven empty; a true orphan reserve with no
+      // record was never returned to a sender, so it cannot have been
+      // funded), then retry once. A read ERROR is not an orphan: never
+      // release on a failed get. A live/held drop keeps its reserve.
       for (const reservedId of await store.reservedIds().catch(() => [] as string[])) {
         if (reservedId === id) continue;
-        const existing = await store.get(reservedId).catch(() => null);
+        let existing: GiveawayMainnetInternal | null;
+        try {
+          existing = await store.get(reservedId);
+        } catch {
+          continue;
+        }
         if (!existing) {
           await store.release(reservedId).catch(() => {});
         } else {
@@ -1217,17 +1266,16 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
       reserved = await store.reserve(id, record.prizeLamports);
     }
     if (reserved !== "reserved") {
+      await expireUndisclosedIntent(store, id);
       return json({ error: reserved }, reserved === "invalid" ? 400 : 409);
-    }
-    reservedOk = true;
-    if (!(await store.create(record))) {
-      await store.release(id).catch(() => {});
-      reservedOk = false;
-      return json({ error: "duplicate" }, 409);
     }
     await store.audit(id, `intent|${record.prizeLamports}|${now}`).catch(() => {});
   } catch {
-    if (reservedOk) await store.release(id).catch(() => {});
+    // Ambiguous reserve: the Lua may have landed while the client timed
+    // out. The id/envelope were never disclosed, so the envelope cannot
+    // have been sender-funded: expire, release (idempotent) and delete,
+    // or one transient timeout strands a cap slot forever.
+    await expireUndisclosedIntent(store, id);
     return unavailable();
   }
   const totals = giveawaySenderTotals(prizeLamports);

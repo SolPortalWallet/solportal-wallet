@@ -25,7 +25,8 @@ import {
 } from "./giveaway-custody.ts";
 import {
   GIVEAWAY_HELD_OUTCOME,
-  GIVEAWAY_MAINNET_CONCURRENT,
+  GIVEAWAY_MAINNET_CONCURRENT_V2,
+  GIVEAWAY_MAINNET_CONCURRENT_LEGACY,
   GIVEAWAY_MAINNET_RANGE_MAX,
   GIVEAWAY_MAINNET_RANGE_MIN,
   GIVEAWAY_PAYOUT_FEE_LAMPORTS,
@@ -59,7 +60,7 @@ export function mainnetRulesText(
     `maxLamports=${GIVEAWAY_MAX_PRIZE_LAMPORTS}`,
     `maxUsdCents=${GIVEAWAY_MAX_PRIZE_USD_CENTS}`,
     `aggregateCapLamports=${GIVEAWAY_AGGREGATE_CAP_LAMPORTS}`,
-    `concurrent=${GIVEAWAY_MAINNET_CONCURRENT}`,
+    `concurrent=${weighted ? GIVEAWAY_MAINNET_CONCURRENT_V2 : GIVEAWAY_MAINNET_CONCURRENT_LEGACY}`,
     `feeBps=${GIVEAWAY_FEE_BPS}`,
     "no-fee",
     "winner-full",

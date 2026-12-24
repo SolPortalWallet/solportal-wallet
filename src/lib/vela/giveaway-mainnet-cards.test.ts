@@ -118,9 +118,15 @@ describe("fix round guards", () => {
     // Pending seal replaces the seal form (no double-seal trap) and shows the link.
     assert.match(sender, /pending \? \(/);
     assert.match(sender, /pending\.entryUrl/);
-    // Sealed link survives reload.
+    // Sealed links survive reload: list storage (cap 2) with v1 migration,
+    // sealing a second drop never clobbers the first stored link.
+    assert.match(sender, /sp-giveaway-live-v2/);
     assert.match(sender, /sp-giveaway-live-v1/);
-    assert.match(sender, /loadSealed\(\)/);
+    assert.match(sender, /loadSealedList\(\)/);
+    assert.match(sender, /upsertSealed/);
+    assert.match(sender, /Seal another giveaway/);
+    assert.match(sender, /Only two run at a time/);
+    assert.doesNotMatch(sender, /Only one runs at a time/);
   });
   it("entry: claim/reissue visible to opened/revealed returners without token", () => {
     const entry = readFileSync(new URL("../../components/vela/giveaway-mainnet-entry.tsx", import.meta.url), "utf8");

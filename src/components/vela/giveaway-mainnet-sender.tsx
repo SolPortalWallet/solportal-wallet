@@ -68,25 +68,41 @@ function validEntryUrl(id: string, entryUrl: string): boolean {
     return false;
   }
 }
-const SEALED_KEY = "sp-giveaway-live-v1";
+const SEALED_KEY = "sp-giveaway-live-v2";
+const SEALED_KEY_V1 = "sp-giveaway-live-v1";
 /** Server entry URL if it validates, else the canonical app link for this drop. */
 function entryUrlFor(id: string, entryUrl: string | null | undefined): string {
   return entryUrl && validEntryUrl(id, entryUrl) ? entryUrl : `https://app.solportalwallet.com/giveaway/${id}`;
 }
-function loadSealed(): Sealed | null {
+function parseSealed(value: unknown): Sealed | null {
+  if (!value || typeof value !== "object") return null;
+  const parsed = value as Sealed;
+  if (typeof parsed.id !== "string" || typeof parsed.entryUrl !== "string") return null;
+  if (!Number.isInteger(parsed.prizeLamports) || parsed.prizeLamports <= 0) return null;
+  return validEntryUrl(parsed.id, parsed.entryUrl) ? parsed : null;
+}
+/** Sealed-drop links (beta concurrent cap is two live; last four kept); sealing a second must
+ * never clobber the first drop's stored link. v1 stored a single drop. */
+function loadSealedList(): Sealed[] {
   try {
     const raw = window.localStorage.getItem(SEALED_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Sealed;
-    if (typeof parsed.id !== "string" || typeof parsed.entryUrl !== "string") return null;
-    if (!Number.isInteger(parsed.prizeLamports) || parsed.prizeLamports <= 0) return null;
-    return validEntryUrl(parsed.id, parsed.entryUrl) ? parsed : null;
-  } catch { return null; }
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        const list = parsed.map(parseSealed).filter((x): x is Sealed => x !== null);
+        const deduped = [...new Map(list.map((x) => [x.id, x])).values()].slice(-4);
+        if (deduped.length) return deduped;
+      }
+    }
+    const legacy = parseSealed(JSON.parse(window.localStorage.getItem(SEALED_KEY_V1) ?? "null"));
+    return legacy ? [legacy] : [];
+  } catch { return []; }
 }
-function saveSealed(sealed: Sealed | null) {
+function saveSealedList(list: Sealed[]) {
   try {
-    if (sealed) window.localStorage.setItem(SEALED_KEY, JSON.stringify(sealed));
+    if (list.length) window.localStorage.setItem(SEALED_KEY, JSON.stringify(list.slice(-4)));
     else window.localStorage.removeItem(SEALED_KEY);
+    window.localStorage.removeItem(SEALED_KEY_V1);
   } catch { /* storage-partitioned webview */ }
 }
 function loadPending(): PendingSeal | null {
@@ -165,12 +181,41 @@ export default function GiveawayMainnetSenderPage() {
   const [pending, setPending] = useState<PendingSeal | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [sealed, setSealed] = useState<Sealed | null>(null);
-  const [resumeError, setResumeError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [copyFailed, setCopyFailed] = useState(false);
   const [count, setCount] = useState<number | null>(null);
   const [dropState, setDropState] = useState<string | null>(null);
+  const [sealedList, setSealedList] = useState<Sealed[]>([]);
+  const [activeSealedId, setActiveSealedId] = useState<string | null>(null);
+  const [showForm, setShowForm] = useState(false);
+  const sealed = sealedList.find((x) => x.id === activeSealedId) ?? sealedList[sealedList.length - 1] ?? null;
+  const upsertSealed = useCallback((next: Sealed) => {
+    setSealedList((prev) => {
+      const list = [...prev.filter((x) => x.id !== next.id), next].slice(-4);
+      saveSealedList(list);
+      return list;
+    });
+    setActiveSealedId(next.id);
+    setShowForm(false);
+    setCount(null);
+    setDropState(null);
+    setCopied(false);
+    setCopyFailed(false);
+    setSealedRulesVersion(GIVEAWAY_RULES_VERSION_LEGACY);
+  }, []);
+  const removeSealed = useCallback((id: string) => {
+    setSealedList((prev) => {
+      const list = prev.filter((x) => x.id !== id);
+      saveSealedList(list);
+      return list;
+    });
+    setActiveSealedId(null);
+    setCount(null);
+    setDropState(null);
+    setCopied(false);
+    setCopyFailed(false);
+  }, []);
+  const [resumeError, setResumeError] = useState<string | null>(null);
   // Sealed drop's rules version from the counter snapshot. Defaults to
   // legacy so Post-on-X copy can never claim weighted odds for an old
   // drop before the server has named its version.
@@ -197,8 +242,11 @@ export default function GiveawayMainnetSenderPage() {
   }, []);
 
   useEffect(() => {
-    const storedSealed = loadSealed();
-    if (storedSealed) setSealed(storedSealed);
+    const storedSealed = loadSealedList();
+    if (storedSealed.length) {
+      setSealedList(storedSealed);
+      setActiveSealedId(storedSealed[storedSealed.length - 1].id);
+    }
     const stored = loadPending();
     if (!stored) return;
     // Unsigned intent past expiry: nothing was taken, clear the trap.
@@ -221,15 +269,13 @@ export default function GiveawayMainnetSenderPage() {
       if (result.ok) {
         savePending(null);
         setPending(null);
-        const next = { id: stored.id, entryUrl: entryUrlFor(stored.id, result.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports };
-        saveSealed(next);
-        setSealed(next);
+        upsertSealed({ id: stored.id, entryUrl: entryUrlFor(stored.id, result.entryUrl ?? stored.entryUrl), prizeLamports: stored.prizeLamports });
       } else if (result.error !== "cancelled") {
         setResumeError(fundErrorText(result.error));
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [upsertSealed]);
 
   useEffect(() => {
     if (!sealed) return;
@@ -278,7 +324,7 @@ export default function GiveawayMainnetSenderPage() {
       if (intent.status !== 201) {
         throw new Error(
           intent.body.error === "too-many-drops"
-            ? "A giveaway is already live. Only one runs at a time in this beta."
+            ? "Two giveaways are already running. Only two run at a time in this beta."
             : intent.body.error === "above-max-usd"
               ? "That prize is over the $25 beta limit at the current SOL price."
               : "The seal could not be created. Nothing was signed or sent.",
@@ -339,9 +385,7 @@ export default function GiveawayMainnetSenderPage() {
       const entryUrl = entryUrlFor(String(intent.body.id), result.entryUrl ?? String(intent.body.entryUrl ?? ""));
       savePending(null);
       setPending(null);
-      const nextSealed = { id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) };
-      saveSealed(nextSealed);
-      setSealed(nextSealed);
+      upsertSealed({ id: String(intent.body.id), entryUrl, prizeLamports: Number(prizeLamports) });
     } catch (e) {
       // Failure before signing: nothing landed, release the pending panel.
       if (!signed) {
@@ -352,9 +396,10 @@ export default function GiveawayMainnetSenderPage() {
     } finally {
       setBusy(false);
     }
-  }, [sender, prizeLamports, prizeText, busy]);
+  }, [sender, prizeLamports, prizeText, busy, upsertSealed]);
 
-  const live = Boolean(sealed && status?.enabled && !status.paused && dropState === "open");
+  const showingSealed = Boolean(sealed && !showForm);
+  const live = Boolean(showingSealed && status?.enabled && !status.paused && dropState === "open");
   const sealedDisplayUrl = sealed
     ? `${entryUrlFor(sealed.id, sealed.entryUrl).split("/")[2]}/giveaway/…${sealed.id.slice(-6)}`
     : "";
@@ -367,7 +412,7 @@ export default function GiveawayMainnetSenderPage() {
           style={{
             ...giveawayPlaqueStyle,
             color: FG,
-            ...(sealed
+            ...(showingSealed
               ? {
                   background:
                     "repeating-radial-gradient(circle at 50% 118px, rgba(224,184,106,0.13) 0 1px, transparent 1px 34px), radial-gradient(circle at 50% 118px, rgba(224,184,106,0.16), rgba(0,0,0,0.42) 62%)",
@@ -377,7 +422,7 @@ export default function GiveawayMainnetSenderPage() {
           aria-label="Mainnet giveaway sender"
         >
           <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
-            {sealed ? (
+            {showingSealed ? (
               <img
                 src="/more-art/giveaway.svg"
                 alt=""
@@ -399,14 +444,41 @@ export default function GiveawayMainnetSenderPage() {
               <GiveawayFlameMedallion size={104} />
             )}
           </div>
-          {sealed ? null : (
+          {showingSealed ? null : (
             <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
               SENDER · CREATE
             </p>
           )}
           <h2 style={{ ...GIVEAWAY_SERIF, fontSize: 34, lineHeight: 1.05, margin: "0 0 8px", textAlign: "center", fontWeight: 600 }}>
-            {live ? "Your giveaway is live" : sealed ? "Your giveaway" : "Seal a giveaway"}
+            {live ? "Your giveaway is live" : showingSealed ? "Your giveaway" : "Seal a giveaway"}
           </h2>
+          {showingSealed && sealedList.length > 1 ? (
+            <div style={{ display: "flex", gap: 8, justifyContent: "center", marginBottom: 14, flexWrap: "wrap" }} aria-label="Your giveaways">
+              {sealedList.map((drop) => (
+                <button
+                  key={drop.id}
+                  type="button"
+                  aria-pressed={sealed?.id === drop.id}
+                  onClick={() => {
+                    setActiveSealedId(drop.id);
+                    setCount(null);
+                    setDropState(null);
+                    setCopied(false);
+                    setCopyFailed(false);
+                    setSealedRulesVersion(GIVEAWAY_RULES_VERSION_LEGACY);
+                  }}
+                  style={{
+                    minHeight: 44, borderRadius: 999, padding: "0 16px", cursor: "pointer",
+                    border: `1px solid ${GOLD}`, fontWeight: 800,
+                    background: sealed?.id === drop.id ? GOLD : "rgba(0,0,0,0.35)",
+                    color: sealed?.id === drop.id ? "#1a1206" : GOLD,
+                  }}
+                >
+                  {formatGiveawaySol(BigInt(drop.prizeLamports))} SOL · …{drop.id.slice(-6)}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
           {status === null ? (
             <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>Checking giveaway status…</p>
@@ -424,36 +496,27 @@ export default function GiveawayMainnetSenderPage() {
                   type="button"
                   style={giveawayStampedButtonStyle(false)}
                   onClick={() => {
-                    saveSealed(null);
-                    setSealed(null);
-                    setCount(null);
-                    setDropState(null);
-                    setCopied(false);
+                    if (sealed) removeSealed(sealed.id);
                   }}
                 >
                   Done — seal another
                 </button>
               ) : null}
             </>
-          ) : sealed && dropState === null ? (
+          ) : showingSealed && dropState === null ? (
             <>
               <p style={{ color: MUTED, textAlign: "center", lineHeight: 1.5 }}>Checking your giveaway…</p>
               <button
                 type="button"
                 style={giveawayStampedButtonStyle(false)}
                 onClick={() => {
-                  saveSealed(null);
-                  setSealed(null);
-                  setCount(null);
-                  setDropState(null);
-                  setCopied(false);
-                  setCopyFailed(false);
+                  if (sealed) removeSealed(sealed.id);
                 }}
               >
                 Done — seal another
               </button>
             </>
-          ) : sealed && !live ? (
+          ) : showingSealed && sealed && !live ? (
             <>
               <p style={{ color: FG, lineHeight: 1.5, textAlign: "center", fontWeight: 700 }}>
                 This giveaway is no longer open for entries.
@@ -465,17 +528,13 @@ export default function GiveawayMainnetSenderPage() {
                 type="button"
                 style={giveawayStampedButtonStyle(false)}
                 onClick={() => {
-                  saveSealed(null);
-                  setSealed(null);
-                  setCount(null);
-                  setDropState(null);
-                  setCopied(false);
+                  if (sealed) removeSealed(sealed.id);
                 }}
               >
                 Done — seal another
               </button>
             </>
-          ) : sealed ? (
+          ) : showingSealed && sealed ? (
             <>
               <p style={{ color: GOLD, lineHeight: 1.5, textAlign: "center", fontWeight: 800, margin: "0 0 16px" }}>
                 {formatGiveawaySol(BigInt(sealed.prizeLamports))} SOL sealed · fee 0
@@ -605,18 +664,27 @@ export default function GiveawayMainnetSenderPage() {
                   cursor: "pointer",
                 }}
                 onClick={() => {
-                  saveSealed(null);
-                  setSealed(null);
-                  setCount(null);
-                  setDropState(null);
-                  setCopied(false);
+                  if (sealedList.length < 2) {
+                    setShowForm(true);
+                    setReviewed(false);
+                    setError(null);
+                  } else if (sealed) removeSealed(sealed.id);
                 }}
               >
-                Done — seal another
+                {sealedList.length < 2 ? "Seal another giveaway" : "Done — seal another"}
               </button>
             </>
           ) : (
             <>
+              {showForm && sealedList.length ? (
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  style={{ width: "100%", minHeight: 48, marginBottom: 10, border: "none", background: "transparent", color: GOLD, fontSize: 16, fontWeight: 800, cursor: "pointer" }}
+                >
+                  ← Back to your giveaway
+                </button>
+              ) : null}
               <p style={{ color: FG, lineHeight: 1.5, margin: "0 0 2px", textAlign: "center", fontWeight: 700 }}>
                 Real SOL, mainnet beta. Fee 0.
               </p>
