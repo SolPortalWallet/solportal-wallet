@@ -94,21 +94,49 @@ export function giveawayOgCardElement(card: GiveawayOgCard | null): OgElement {
 // In-process render memo: the card bytes depend only on
 // {prizeLamports, rulesVersion} (or generic), so junk ids and
 // cache-buster params can never force a fresh satori/Resvg render.
-// Bounded size + short TTL; the CDN header below is the real cache.
+// In-flight promises are memoized too, so N parallel cold requests
+// share one render; a stale entry is served while it revalidates in
+// the background instead of expiring hard. Bounded size; the CDN
+// header below is the real cache.
 const OG_MEMO_MAX = 16;
 const OG_MEMO_TTL_MS = 5 * 60 * 1000;
 const ogMemo = new Map<string, { png: Uint8Array; at: number }>();
+const ogInFlight = new Map<string, Promise<Uint8Array>>();
+
+function renderOgFresh(key: string, card: GiveawayOgCard | null): Promise<Uint8Array> {
+  const pending = ogInFlight.get(key);
+  if (pending) return pending;
+  const promise = renderCardPng(giveawayOgCardElement(card), [
+    { name: SERIF, weight: 700, data: GIVEAWAY_OG_SERIF_B64 },
+  ]).then(
+    (png) => {
+      if (ogMemo.size >= OG_MEMO_MAX && !ogMemo.has(key)) {
+        ogMemo.delete(ogMemo.keys().next().value as string);
+      }
+      ogMemo.set(key, { png, at: Date.now() });
+      ogInFlight.delete(key);
+      return png;
+    },
+    (err) => {
+      ogInFlight.delete(key);
+      throw err;
+    },
+  );
+  ogInFlight.set(key, promise);
+  return promise;
+}
 
 async function renderOgPng(card: GiveawayOgCard | null): Promise<Uint8Array> {
   const key = card ? `${card.prizeLamports}:${card.rulesVersion}` : "generic";
   const hit = ogMemo.get(key);
-  if (hit && Date.now() - hit.at < OG_MEMO_TTL_MS) return hit.png;
-  const png = await renderCardPng(giveawayOgCardElement(card), [
-    { name: SERIF, weight: 700, data: GIVEAWAY_OG_SERIF_B64 },
-  ]);
-  if (ogMemo.size >= OG_MEMO_MAX) ogMemo.delete(ogMemo.keys().next().value as string);
-  ogMemo.set(key, { png, at: Date.now() });
-  return png;
+  if (hit) {
+    if (Date.now() - hit.at >= OG_MEMO_TTL_MS) {
+      // Serve stale, refresh once in the background (deduped above).
+      void renderOgFresh(key, card).catch(() => undefined);
+    }
+    return hit.png;
+  }
+  return renderOgFresh(key, card);
 }
 
 export async function renderGiveawayMainnetOg(
@@ -120,7 +148,11 @@ export async function renderGiveawayMainnetOg(
     png = await renderOgPng(card);
   } catch {
     // A render failure must not 500 the share card; generic bytes are
-    // memoized and carry no prize claim. If even that fails, plain 500.
+    // memoized and carry no prize claim. A generic failure does not
+    // re-render — plain 500 no-store.
+    if (!card) {
+      return new Response("og render failed", { status: 500, headers: { "cache-control": "no-store" } });
+    }
     try {
       png = await renderOgPng(null);
     } catch {

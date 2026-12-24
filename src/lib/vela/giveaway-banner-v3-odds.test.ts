@@ -212,3 +212,16 @@ test("paused kill switch and NaN expiry fail closed to generic", async () => {
   const live = { env: baseEnv, store, now: 10 };
   assert.equal(await getGiveawayOgCard("F".repeat(32), live as never, "app.solportalwallet.com"), null);
 });
+
+test("parallel cold renders share one in-flight render", async () => {
+  // Fresh prize key never rendered in this process: 5 parallel calls
+  // must all resolve to identical bytes via the in-flight memo.
+  const card = { prizeLamports: 3_000_000, rulesVersion: 2 as const };
+  const results = await Promise.all(
+    Array.from({ length: 5 }, () => renderGiveawayMainnetOg(card, { perDrop: true })),
+  );
+  const bodies = await Promise.all(results.map(async (r) => Buffer.from(await r.arrayBuffer())));
+  for (const b of bodies) assert.deepEqual(b, bodies[0]);
+  assert.match(ogServer, /ogInFlight/);
+  assert.match(ogServer, /Serve stale, refresh once/);
+});
