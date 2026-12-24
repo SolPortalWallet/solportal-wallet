@@ -12,7 +12,7 @@
  */
 import { useState } from "react";
 import { formatGiveawaySol, giveawaySenderSummary, parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
-import { GiveawayEntryTrack, GiveawayFlameMedallion } from "@/components/vela/giveaway-emblem";
+import { GiveawayEntryTrack, GiveawayFlameMedallion, GiveawayOddsTable } from "@/components/vela/giveaway-emblem";
 import {
   GIVEAWAY_FG as FG,
   GIVEAWAY_GOLD as GOLD,
@@ -124,8 +124,11 @@ export function GiveawayPracticeSender() {
 
       <div style={{ marginBottom: 18 }}>
         <GiveawayEntryTrack />
+        <div style={{ marginTop: 16 }}>
+          <GiveawayOddsTable />
+        </div>
         <p style={{ color: MUTED, lineHeight: 1.5, margin: "12px 0 0", fontSize: 14 }}>
-          50 entries · secret spot 30–50, locked before entry 1. Entries 1–29 cannot win · entry is free.
+          50 entries · one secret spot, locked before entry 1 · entry is free.
           48-hour claim window · after entry 1, no cancel, no take-back.
         </p>
       </div>

@@ -10,16 +10,18 @@
  */
 import { useState, type ReactNode } from "react";
 import type { DropTestSnapshot } from "@/lib/vela/drop-test";
-import { verifyDropTestCommitmentHex } from "@/lib/vela/drop-test-commitment";
+import { verifyDropTestSnapshotCommitment } from "@/lib/vela/giveaway-verify";
 import {
   GIVEAWAY_FOLLOW_ASK,
   GIVEAWAY_FOLLOW_URL,
-  GIVEAWAY_PRACTICE_RULES,
+  giveawayPracticeRules,
 } from "@/lib/vela/giveaway-practice";
+import { GIVEAWAY_RULES_VERSION_WEIGHTED, GIVEAWAY_WEIGHTED_HEADLINE } from "@/lib/vela/giveaway-odds";
 import {
   GiveawayEntryTrack,
   GiveawayEnvelopeEmblem,
   GiveawayFlameMedallion,
+  GiveawayOddsTable,
   GiveawayPracticePill,
 } from "@/components/vela/giveaway-emblem";
 import {
@@ -102,6 +104,7 @@ export function DropTestPageView({
   const terminal = snapshot?.state === "expired" || snapshot?.state === "claimed-sim" || snapshot?.state === "unclaimed-rollover";
   const progress = snapshot ? Math.min(100, (snapshot.count / snapshot.rangeMax) * 100) : 0;
   const won = phase === "winner" || phase === "claimed";
+  const weighted = snapshot?.rulesVersion === GIVEAWAY_RULES_VERSION_WEIGHTED;
   return (
     <main
       style={{
@@ -152,7 +155,11 @@ export function DropTestPageView({
         <p style={{ color: MUTED, fontSize: 15, lineHeight: 1.45, margin: "0 0 20px", textAlign: "center" }}>
           {snapshot?.harness
             ? "Free entry · SolPortal fee 0 · one per person · 18+ US. Closed harness drop: the test winner was set by the operator seed for proof only."
-            : "Free entry · SolPortal fee 0 · one per person · 18+ US. One sealed entry spot 30–50 opens it."}
+            : weighted
+              ? `Free entry · SolPortal fee 0 · one per person · 18+ US. ${GIVEAWAY_WEIGHTED_HEADLINE}`
+              : snapshot
+                ? "Free entry · SolPortal fee 0 · one per person · 18+ US. One sealed entry spot 30–50 opens it."
+                : "Free entry · SolPortal fee 0 · one per person · 18+ US. One sealed entry spot opens it."}
         </p>
 
         {!enabled ? (
@@ -219,13 +226,21 @@ export function DropTestPageView({
                 <span style={{ color: MUTED, letterSpacing: 0, fontWeight: 600 }}>opens by entry 50</span>
               </div>
               <div aria-hidden="true" style={{ position: "relative", height: 12, borderRadius: 999, background: "rgba(255,255,255,0.12)", margin: "10px 0 8px", overflow: "hidden" }}>
-                <div style={{ position: "absolute", left: "58%", right: 0, top: 0, bottom: 0, background: "rgba(224,184,106,0.45)" }} />
+                {weighted ? null : (
+                  <div style={{ position: "absolute", left: "58%", right: 0, top: 0, bottom: 0, background: "rgba(224,184,106,0.45)" }} />
+                )}
                 <div style={{ position: "relative", width: `${progress}%`, height: "100%", background: GOLD, borderRadius: 999 }} />
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: MUTED, marginBottom: 16 }}>
-                <span>Entries 1–29 cannot win</span>
-                <span style={{ color: GOLD, fontWeight: 700 }}>Secret spot: 30–50</span>
-              </div>
+              {weighted ? (
+                <div style={{ marginBottom: 16 }}>
+                  <GiveawayOddsTable />
+                </div>
+              ) : (
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: MUTED, marginBottom: 16 }}>
+                  <span>Entries 1–29 cannot win</span>
+                  <span style={{ color: GOLD, fontWeight: 700 }}>Secret spot: 30–50</span>
+                </div>
+              )}
 
               <div style={{ borderTop: "1px solid rgba(224,184,106,0.25)" }}>
                 {[
@@ -260,7 +275,7 @@ export function DropTestPageView({
                 ))}
               </div>
               <div style={{ marginTop: 16 }}>
-                <GiveawayEntryTrack entered={snapshot.count} />
+                <GiveawayEntryTrack entered={snapshot.count} rulesVersion={snapshot.rulesVersion} />
               </div>
             </section>
 
@@ -336,7 +351,7 @@ export function DropTestPageView({
               <h2 style={{ ...GIVEAWAY_SERIF, margin: "0 0 4px", fontSize: 28, fontWeight: 600 }}>Read before you enter</h2>
               <p style={{ ...bodyStyle, margin: "0 0 12px" }}>Plain version first. Nothing hidden in fine print.</p>
               <ul style={{ margin: 0, padding: 0, listStyle: "none", lineHeight: 1.55, color: MUTED }}>
-                {GIVEAWAY_PRACTICE_RULES.map((rule) => (
+                {giveawayPracticeRules(snapshot.rulesVersion).map((rule) => (
                   <li key={rule} style={{ display: "flex", gap: 8, marginBottom: 6 }}>
                     <span aria-hidden="true" style={{ color: GOLD }}>◆</span>
                     <span>{rule}</span>
@@ -352,7 +367,7 @@ export function DropTestPageView({
                 </li>
               </ul>
               <div style={{ marginTop: 16 }}>
-                <GiveawayEntryTrack entered={snapshot.count} />
+                <GiveawayEntryTrack entered={snapshot.count} rulesVersion={snapshot.rulesVersion} />
               </div>
 
               <div style={{ borderTop: "1px solid rgba(224,184,106,0.25)", marginTop: 18, paddingTop: 14 }}>
@@ -395,17 +410,7 @@ export function DropTestPageView({
                       type="button"
                       style={{ ...giveawayStampedButtonStyle(false), minHeight: 50, fontSize: 16 }}
                       onClick={() =>
-                        setVerifyResult(
-                          verifyDropTestCommitmentHex(
-                            snapshot.id,
-                            snapshot.reveal!.winningEntry,
-                            snapshot.reveal!.salt,
-                            snapshot.commitment,
-                            snapshot.rulesHash,
-                          )
-                            ? "match"
-                            : "mismatch",
-                        )
+                        setVerifyResult(verifyDropTestSnapshotCommitment(snapshot) ? "match" : "mismatch")
                       }
                     >
                       {verifyResult === "match"

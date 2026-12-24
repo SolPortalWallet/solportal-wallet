@@ -13,6 +13,7 @@ import {
   verifyDropTestCommitment,
   type DropTestInternalState,
 } from "./drop-test.ts";
+import { dropTestRulesHash } from "./giveaway-verify.ts";
 import {
   DROP_TEST_CLAIM_LUA,
   DROP_TEST_CLAIM_WEIGHT,
@@ -57,13 +58,14 @@ function internal(overrides: Partial<DropTestInternalState> = {}): DropTestInter
     preset: 50,
     rangeMin: 30,
     rangeMax: 50,
+    rulesVersion: 1,
     entryCap: 100,
     createdAt: NOW,
     expiresAt: NOW + 600_000,
     claimDeadline: null,
     claimWindowMs: 120_000,
     harness: false,
-    commitment: dropTestCommitment(id, 30, salt),
+    commitment: dropTestCommitment(id, 30, salt, dropTestRulesHash()),
     rulesHash: "rules",
     winningEntry: 30,
     salt,
@@ -314,10 +316,10 @@ describe("drop-test pure rules", () => {
   it("commitment verifies and tampering fails", () => {
     const record = internal();
     assert.equal(verifyDropTestCommitment(record.id, 30, record.salt, record.commitment, record.rulesHash), false, "wrong rules hash fails");
-    const commitment = dropTestCommitment(record.id, 30, record.salt);
-    assert.equal(verifyDropTestCommitment(record.id, 30, record.salt, commitment), true);
-    assert.equal(verifyDropTestCommitment(record.id, 31, record.salt, commitment), false);
-    assert.equal(verifyDropTestCommitment(record.id, 30, "other-salt-1234567890ab", commitment), false);
+    const commitment = dropTestCommitment(record.id, 30, record.salt, dropTestRulesHash());
+    assert.equal(verifyDropTestCommitment(record.id, 30, record.salt, commitment, dropTestRulesHash()), true);
+    assert.equal(verifyDropTestCommitment(record.id, 31, record.salt, commitment, dropTestRulesHash()), false);
+    assert.equal(verifyDropTestCommitment(record.id, 30, "other-salt-1234567890ab", commitment, dropTestRulesHash()), false);
   });
 
   it("reveal stays hidden until terminal", () => {

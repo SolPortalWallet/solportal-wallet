@@ -7,6 +7,11 @@
  * module moves no money.
  */
 import { sha256 } from "@noble/hashes/sha2.js";
+import {
+  GIVEAWAY_RULES_VERSION_WEIGHTED,
+  GIVEAWAY_WEIGHTED_ODDS_RULES,
+  type GiveawayRulesVersion,
+} from "./giveaway-odds.ts";
 
 export const GIVEAWAY_PRESET = 50;
 export const GIVEAWAY_MIN_PRIZE_LAMPORTS = 1_000_000n; // 0.001 SOL, Joe 2026-12-20
@@ -83,11 +88,16 @@ export function decideGiveawaySeal(input: {
   return { ok: true, feeLamports, senderTotalLamports: input.prizeLamports + feeLamports };
 }
 
-export function giveawayRulesText(outcome: GiveawayUnclaimedOutcome): string {
+export function giveawayRulesText(
+  outcome: GiveawayUnclaimedOutcome,
+  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
+): string {
+  const weighted = version === GIVEAWAY_RULES_VERSION_WEIGHTED;
   return [
-    "solportal-giveaway-v1",
+    weighted ? "solportal-giveaway-v2" : "solportal-giveaway-v1",
     `preset=${GIVEAWAY_PRESET}`,
-    "range=30-50",
+    weighted ? "range=1-50" : "range=30-50",
+    ...(weighted ? [GIVEAWAY_WEIGHTED_ODDS_RULES] : []),
     `minLamports=${GIVEAWAY_MIN_PRIZE_LAMPORTS}`,
     `maxLamports=${GIVEAWAY_MAX_PRIZE_LAMPORTS}`,
     `maxUsdCents=${GIVEAWAY_MAX_PRIZE_USD_CENTS}`,
@@ -106,8 +116,11 @@ export function giveawayRulesText(outcome: GiveawayUnclaimedOutcome): string {
   ].join("|");
 }
 
-export function giveawayRulesHash(outcome: GiveawayUnclaimedOutcome): string {
-  return Array.from(sha256(new TextEncoder().encode(giveawayRulesText(outcome))), (b) =>
+export function giveawayRulesHash(
+  outcome: GiveawayUnclaimedOutcome,
+  version: GiveawayRulesVersion = GIVEAWAY_RULES_VERSION_WEIGHTED,
+): string {
+  return Array.from(sha256(new TextEncoder().encode(giveawayRulesText(outcome, version))), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
 }

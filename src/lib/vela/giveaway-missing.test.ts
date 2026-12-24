@@ -80,8 +80,8 @@ describe("giveaway links own spot in Practice More", () => {
     assert.equal(parseGiveawayPrizeSol("0.010"), 10_000_000n);
     const summary = giveawaySenderSummary(10_000_000n).join("\n");
     assert.match(summary, /SolPortal fee: 0/);
-    assert.match(summary, /Opens by entry 50 · spot 30-50/);
-    assert.match(summary, /Entries 1-29 cannot open it/);
-    assert.doesNotMatch(summary, /%|fee: [1-9]/);
+    assert.match(summary, /Opens by entry 50 · one sealed spot/);
+    assert.match(summary, /Entry 1 can win\. Odds rise as it fills\./);
+    assert.doesNotMatch(summary, /fee[^\n]*%|fee: [1-9]/i);
   });
 });

@@ -158,7 +158,7 @@ export function DropTestSeedPageView({
                 step={1}
                 autoComplete="off"
                 disabled={busy}
-                placeholder="Blank = random 30-50"
+                placeholder="Blank = weighted draw 1-50"
                 style={fieldStyle}
               />
               <label htmlFor="drop-test-claim-window" style={{ display: "block", fontWeight: 800, marginBottom: 10 }}>

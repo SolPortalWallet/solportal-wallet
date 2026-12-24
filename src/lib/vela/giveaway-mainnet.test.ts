@@ -15,12 +15,12 @@ import {
   giveawayMainnetEnabled,
   giveawaySenderTotals,
   isSolanaAddress,
-  mainnetRulesText,
   publicGiveawaySnapshot,
   verifyGiveawayFundingTx,
   verifyGiveawayPayoutTx,
   type GiveawayMainnetInternal,
 } from "./giveaway-mainnet.ts";
+import { mainnetRulesText } from "./giveaway-verify.ts";
 import {
   MemoryGiveawayStore,
   giveawayMainnetConfig,
@@ -294,7 +294,7 @@ describe("giveaway mainnet pure rules", () => {
     const internal = {
       id: "a".repeat(32), state: "open", sender: SENDER, envelope: WINNER_ADDR,
       prizeLamports: 1_000_000, count: 5, winningEntry: 37, salt: "s".repeat(32), ipSalt: "i".repeat(32),
-      commitment: "c".repeat(64), rulesHash: "r".repeat(64), createdAt: NOW, intentExpiresAt: NOW + 1,
+      commitment: "c".repeat(64), rulesHash: "r".repeat(64), rulesVersion: 1, createdAt: NOW, intentExpiresAt: NOW + 1,
       entryExpiresAt: NOW + 100_000, claimDeadline: null, fundingSig: "sig", pendingFundingSig: null, payoutSig: null,
       payoutAddress: null,
       payoutLamports: null, winnerCookieHash: null, claimTokenHash: null, claimRotations: 0,

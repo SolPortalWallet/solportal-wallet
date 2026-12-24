@@ -1,21 +1,25 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Giveaway Links mainnet public entry. Honest mainnet copy: real prize,
- * fee 0, free entry, secret spot 30-50, winner full prize. Winner claim
+ * fee 0, free entry, winner full prize. Odds copy follows the
+ * envelope's sealed rulesVersion: legacy drops keep 30-50 truth, new
+ * weighted drops show the odds table. Winner claim
  * is same-browser + one-time token, paste address only — never a phrase
  * or key, never connect. Terminal reveal lets anyone recompute the
  * commitment. Held terminal states say the prize stays sealed.
  */
 import { useState, type ReactNode } from "react";
 import type { GiveawayMainnetSnapshot } from "@/lib/vela/giveaway-mainnet";
-import { GIVEAWAY_MAINNET_RULES } from "@/lib/vela/giveaway-mainnet";
+import { giveawayMainnetRules } from "@/lib/vela/giveaway-mainnet";
+import { verifyGiveawayMainnetSnapshot } from "@/lib/vela/giveaway-verify";
+import { GIVEAWAY_RULES_VERSION_WEIGHTED, GIVEAWAY_WEIGHTED_HEADLINE } from "@/lib/vela/giveaway-odds";
 import { formatGiveawaySol } from "@/lib/vela/giveaway-practice";
 import { GIVEAWAY_FOLLOW_ASK, GIVEAWAY_FOLLOW_URL } from "@/lib/vela/giveaway-practice";
-import { verifyDropTestCommitmentHex } from "@/lib/vela/drop-test-commitment";
 import {
   GiveawayEntryTrack,
   GiveawayEnvelopeEmblem,
   GiveawayFlameMedallion,
+  GiveawayOddsTable,
 } from "@/components/vela/giveaway-emblem";
 import {
   GIVEAWAY_FG as FG,
@@ -100,6 +104,7 @@ export function GiveawayMainnetEntryView({
     snapshot?.state === "funding-expired";
   const won = phase === "winner" || phase === "claiming" || phase === "claimed" || phase === "paying";
   const prize = snapshot ? formatGiveawaySol(BigInt(snapshot.prizeLamports)) : null;
+  const weighted = snapshot?.rulesVersion === GIVEAWAY_RULES_VERSION_WEIGHTED;
   const heading = won
     ? phase === "claimed"
       ? "Prize claimed"
@@ -157,7 +162,14 @@ export function GiveawayMainnetEntryView({
           {heading}
         </h1>
         <p style={{ color: MUTED, fontSize: 15, lineHeight: 1.45, margin: "0 0 20px", textAlign: "center" }}>
-          Free entry · SolPortal fee 0 · one per person · 18+ US. One sealed entry spot 30–50 opens it.
+          Free entry · SolPortal fee 0 · one per person · 18+ US.{" "}
+          {weighted ? (
+            <strong style={{ color: FG }}>{GIVEAWAY_WEIGHTED_HEADLINE}</strong>
+          ) : snapshot ? (
+            "One sealed entry spot 30–50 opens it."
+          ) : (
+            "One sealed entry spot opens it."
+          )}
         </p>
 
         {!enabled ? (
@@ -193,8 +205,13 @@ export function GiveawayMainnetEntryView({
                 </span>
               </p>
               <div style={{ marginBottom: 16 }}>
-                <GiveawayEntryTrack entered={snapshot.count} />
+                <GiveawayEntryTrack entered={snapshot.count} rulesVersion={snapshot.rulesVersion} />
               </div>
+              {weighted ? (
+                <div style={{ marginBottom: 16 }}>
+                  <GiveawayOddsTable />
+                </div>
+              ) : null}
               <div style={{ borderTop: "1px solid rgba(224,184,106,0.25)" }}>
                 {[
                   ["Prize", `${prize} SOL`],
@@ -340,24 +357,17 @@ export function GiveawayMainnetEntryView({
               <section style={{ ...giveawayPlaqueStyle, marginTop: 16 }} aria-label="Verify reveal">
                 <h2 style={h2Style}>Verify the sealed spot</h2>
                 <p style={bodyStyle}>
-                  Winning spot was entry {snapshot.reveal.winningEntry}. Recompute the commitment locked before
-                  entry 1:
+                  Winning spot was entry {snapshot.reveal.winningEntry}.{" "}
+                  {weighted
+                    ? "It was drawn under the weighted odds table above. "
+                    : "It was sealed in the 30–50 range. "}
+                  Recompute the commitment locked before entry 1:
                 </p>
                 <button
                   type="button"
                   style={giveawayStampedButtonStyle(false)}
                   onClick={() =>
-                    setVerifyResult(
-                      verifyDropTestCommitmentHex(
-                        snapshot.id,
-                        snapshot.reveal!.winningEntry,
-                        snapshot.reveal!.salt,
-                        snapshot.commitment,
-                        snapshot.rulesHash,
-                      )
-                        ? "match"
-                        : "mismatch",
-                    )
+                    setVerifyResult(verifyGiveawayMainnetSnapshot(snapshot) ? "match" : "mismatch")
                   }
                 >
                   Verify commitment
@@ -374,7 +384,7 @@ export function GiveawayMainnetEntryView({
               <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12 }}>RULES · ODDS</p>
               <h2 style={h2Style}>Read before you enter</h2>
               <ul style={{ margin: 0, padding: 0, listStyle: "none" }}>
-                {GIVEAWAY_MAINNET_RULES.map((rule) => (
+                {giveawayMainnetRules(snapshot.rulesVersion).map((rule) => (
                   <li key={rule} style={{ display: "flex", gap: 8, color: MUTED, lineHeight: 1.55, marginBottom: 6, fontSize: 14 }}>
                     <span aria-hidden="true" style={{ color: GOLD }}>◆</span>
                     <span>{rule}</span>

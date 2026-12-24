@@ -22,7 +22,7 @@ export async function renderGiveawayMainnetOg(): Promise<Response> {
     headers: {
       "content-type": "image/jpeg",
       "content-length": String(JPEG.byteLength),
-      // Versioned in the OG path (?v=2), identical for every link.
+      // Versioned in the OG path (?v=3), identical for every link.
       "cache-control": "public, max-age=31536000, s-maxage=31536000, immutable",
       "x-content-type-options": "nosniff",
       "x-robots-tag": "noindex, nofollow",

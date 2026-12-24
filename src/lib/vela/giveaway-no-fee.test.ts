@@ -81,7 +81,8 @@ describe("giveaway no-fee (Joe 2026-12-22)", () => {
     const summary = giveawaySenderSummary(10_000_000n);
     assert.match(summary.join("\n"), /SolPortal fee: 0/);
     assert.match(summary.join("\n"), /Winner gets full prize/);
-    assert.doesNotMatch(summary.join("\n"), /1%/);
+    // Odds percents are fine; a fee percent never is.
+    assert.doesNotMatch(summary.join("\n"), /fee[^\n]*%|fee: [1-9]/i);
   });
 
   it("no take-back after first entry", () => {
@@ -89,7 +90,7 @@ describe("giveaway no-fee (Joe 2026-12-22)", () => {
     for (const count of [1, 17, 50]) assert.equal(decideGiveawayTakeBack(count), false, `count ${count}`);
   });
 
-  it("entries 1-29 can never win; winner only inside 30-50", () => {
+  it("legacy v1 spot check: entries 1-29 can never win; winner only inside 30-50", () => {
     for (let w = 1; w <= 29; w++) assert.equal(isDropTestWinningEntry(w), false, `winner ${w}`);
     for (let w = 30; w <= 50; w++) assert.equal(isDropTestWinningEntry(w), true, `winner ${w}`);
     for (let count = 0; count < 29; count++) {
@@ -137,6 +138,7 @@ describe("giveaway no-fee (Joe 2026-12-22)", () => {
       preset: 50,
       rangeMin: 30,
       rangeMax: 50,
+      rulesVersion: 1,
       entryCap: 100,
       createdAt: 0,
       expiresAt: 600_000,
@@ -170,7 +172,7 @@ describe("giveaway no-fee (Joe 2026-12-22)", () => {
   it("practice copy is honest: no fee promise, 18+ US, winner full or $0, never non-custodial/safe/audited", () => {
     const rules = GIVEAWAY_PRACTICE_RULES.join("\n");
     assert.match(rules, /18\+ US/);
-    assert.match(rules, /Entries 1-29 cannot/);
+    assert.match(rules, /Entry 1 can win\. Odds rise as it fills\./);
     assert.match(rules, /no take-back/i);
     assert.doesNotMatch(rules + page + seedPage + sender, /non-custodial|risk-free|audited/i);
     assert.doesNotMatch(page + seedPage + sender, /SolPortal fee 1%|fee 1% on top/i);

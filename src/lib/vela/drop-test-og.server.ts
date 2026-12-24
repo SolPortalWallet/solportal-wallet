@@ -8,6 +8,7 @@
  */
 import { OG_CACHE_SIGNED, OG_H, OG_W, ogElement as h, ogText as text, renderCardPng, type OgElement } from "@/lib/vela/xray-og.server";
 import { GIVEAWAY_OG_ENVELOPE_DATA_URL, GIVEAWAY_OG_MARK_DATA_URL } from "@/lib/vela/giveaway-og-assets";
+import { giveawayEntryWeight } from "@/lib/vela/giveaway-odds";
 
 const GOLD = "#e0b86a";
 const FG = "#f6e7c4";
@@ -71,7 +72,7 @@ export function dropTestCardElement(): OgElement {
     text("Sealed envelope", { x: 56, cy: 238, size: 92, weight: 700, color: FG }),
     text("Practice only — no real prize", { x: 56, cy: 330, size: 44, weight: 700, color: GOLD }),
     text("Free entry · SolPortal fee 0 · winner pays $0", { x: 56, cy: 402, size: 34, weight: 600, color: FG }),
-    text("One sealed spot 30–50 · entries 1–29 cannot win", { x: 56, cy: 458, size: 30, weight: 600, color: MUTED }),
+    text("Entry 1 can win. Odds rise as it fills.", { x: 56, cy: 458, size: 30, weight: 600, color: MUTED }),
     h(
       "div",
       { style: { position: "absolute", left: 56, top: 502, display: "flex", gap: 7 } },
@@ -81,8 +82,8 @@ export function dropTestCardElement(): OgElement {
             width: 11,
             height: 11,
             borderRadius: 6,
-            border: `1px solid ${i >= 29 ? GOLD : "rgba(224,184,106,0.45)"}`,
-            background: i >= 29 ? "rgba(224,184,106,0.9)" : "transparent",
+            border: `1px solid ${GOLD}`,
+            background: `rgba(224,184,106,${(0.16 + 0.72 * (giveawayEntryWeight(i + 1) / 35)).toFixed(2)})`,
             display: "flex",
           },
         }),
