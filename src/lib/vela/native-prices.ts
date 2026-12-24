@@ -14,6 +14,16 @@
 
 export type NativePriceId = "bnb" | "gram";
 
+/**
+ * All four Home other-chain coins share one quote treatment (Joe,
+ * 2026-12-23: "ETH BNB BTC GRAM all"): ETH/BTC arrive from their Portal
+ * wrapped mints, BNB/GRAM from GeckoTerminal below, but freshness,
+ * bounded labelled last-good and dashing are judged identically for
+ * every leg, so one leg's failure window never dashes beside the others.
+ */
+export type BigFourPriceId = "eth" | "btc" | NativePriceId;
+export const BIG_FOUR_PRICE_IDS: BigFourPriceId[] = ["eth", "btc", "bnb", "gram"];
+
 export const NATIVE_PRICE_SOURCES: Record<NativePriceId, { network: string; address: string }> = {
   bnb: { network: "bsc", address: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c" },
   gram: { network: "ton", address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c" },
@@ -116,4 +126,47 @@ export function freshNativeQuote(quote: NativeQuote | null | undefined, at: numb
   if (!quote || typeof at !== "number" || !Number.isFinite(at)) return NO_NATIVE_QUOTE;
   if (at > now || now - at > NATIVE_QUOTE_FRESH_MS) return NO_NATIVE_QUOTE;
   return quote;
+}
+
+/** A big-four quote on the wire: price/change plus when it was fetched. */
+export type NativeWireQuote = NativeQuote & { at: number | null };
+
+/** A big-four quote for display: delayed quotes show labelled, never totalled as live. */
+export type DisplayNativeQuote = NativeQuote & { delayed: boolean };
+
+export function displayNativeQuote(wire: NativeWireQuote | null | undefined, now: number): DisplayNativeQuote {
+  const state = nativeQuoteState(wire, wire?.at, now);
+  return state === "none"
+    ? { ...NO_NATIVE_QUOTE, delayed: false }
+    : { priceUsd: wire!.priceUsd, change24hPct: wire!.change24hPct, delayed: state === "delayed" };
+}
+
+/**
+ * Merge one poll into the quotes already on screen, per coin: the newest
+ * displayable quote wins, and a null/older/expired poll answer never
+ * dashes a quote that is still inside its bounded window (Joe,
+ * 2026-12-23: BNB/GRAM dashed beside priced ETH/BTC on mainnet Home).
+ * Past the bound the kept quote dashes through displayNativeQuote, so
+ * keeping it here can never pose stale as live.
+ */
+export function mergeNativeWireQuotes(
+  prev: Partial<Record<BigFourPriceId, NativeWireQuote>> | null | undefined,
+  next: Partial<Record<BigFourPriceId, NativeWireQuote>> | null | undefined,
+  now: number,
+): Record<BigFourPriceId, NativeWireQuote> {
+  const out = {} as Record<BigFourPriceId, NativeWireQuote>;
+  for (const id of BIG_FOUR_PRICE_IDS) {
+    const before = prev?.[id];
+    const incoming = next?.[id];
+    const beforeState = nativeQuoteState(before, before?.at, now);
+    const incomingState = nativeQuoteState(incoming, incoming?.at, now);
+    if (incoming && incomingState !== "none" && (beforeState === "none" || (incoming.at ?? 0) >= (before?.at ?? 0))) {
+      out[id] = incoming;
+    } else if (before && beforeState !== "none") {
+      out[id] = before;
+    } else {
+      out[id] = incoming ?? before ?? { ...NO_NATIVE_QUOTE, at: null };
+    }
+  }
+  return out;
 }
