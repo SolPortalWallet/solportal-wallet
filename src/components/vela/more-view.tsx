@@ -356,7 +356,7 @@ function MoreRoot() {
             <div className="grid grid-cols-2 gap-3">
               {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign(onMainnet ? "/xray" : PRACTICE_XRAY)} /> : null}
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign(onMainnet ? "/token-check" : PRACTICE_TOKEN_CHECK_USDC)} /> : null}
-              {show.solomonPass && !telegram ? <SolanaToolCard artSrc="/solomon-pass.jpg" icon={Crown} title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick={() => window.location.assign("/solomon-pass")} /> : null}
+              {show.solomonPass && !telegram ? <SolanaToolCard artSrc="/solomon-pass.webp" icon={Crown} title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick={() => window.location.assign("/solomon-pass")} /> : null}
               {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {ready && !onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Seal a SOL prize when live, fee 0" onClick={() => setMore("giveaway-links")} /> : null}

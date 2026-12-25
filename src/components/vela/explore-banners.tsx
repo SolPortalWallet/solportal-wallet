@@ -65,7 +65,7 @@ function useBanners(practice = false): Banner[] {
     { id: "xray", kicker: "Free scan", title: "X-ray any wallet", body: "See dust, spam and locked SOL.", cta: "Open X-ray", image: "/banners/xray-dragon.svg", go: () => window.location.assign(practice ? PRACTICE_XRAY : "/xray") },
     { id: "token-check", kicker: "Before you swap", title: "Check any token", body: "See the Trap Map first.", cta: "Open Token Check", image: "/banners/token-check.webp", go: () => window.location.assign(practice ? PRACTICE_TOKEN_CHECK_USDC : "/token-check") },
     { id: "incinerate", kicker: "1 tap", title: "Turn dead coins into SOL", body: "Burn dust, close accounts.", cta: "Clean up", image: "/banners/incinerate.webp", go: () => { setTab("home"); window.setTimeout(() => document.getElementById("incinerator")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); } },
-    { id: "solomon-pass", kicker: "Solomon Pass", title: "Earn the badge. Waive the fees.", body: "NFT tiers coming soon.", cta: "See tiers", image: "/solomon-pass.jpg", go: () => window.location.assign("/solomon-pass") },
+    { id: "solomon-pass", kicker: "Solomon Pass", title: "Earn the badge. Waive the fees.", body: "NFT tiers coming soon.", cta: "See tiers", image: "/solomon-pass.webp", go: () => window.location.assign("/solomon-pass") },
   ];
 }
 

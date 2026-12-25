@@ -23,7 +23,7 @@ export function SolomonPassView() {
       </p>
 
       <img
-        src="/solomon-pass.jpg"
+        src="/solomon-pass.webp"
         alt="Solomon Pass NFT tiers: Tier 1 Earned free, Tier 2 Gold 0.25 SOL, Tier 3 Diamond 1 SOL"
         className="mt-5 w-full rounded-[28px] border border-[#e0b86a]/40 object-cover shadow-[0_18px_44px_rgb(0_0_0/0.5)]"
         loading="eager"
