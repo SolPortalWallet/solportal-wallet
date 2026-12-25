@@ -9,7 +9,7 @@ import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 
 export function SolomonPassView() {
   return (
-    <main className="mx-auto w-full max-w-3xl px-4 pt-5 pb-10 sm:px-5">
+    <main className="app-frame mx-auto min-h-dvh w-full max-w-3xl overflow-x-clip px-4 pt-5 pb-10 text-fg sm:px-5">
       <div className="flex items-center justify-between gap-2">
         <ToolWalletBack />
         <span className="rounded-full border border-[#e0b86a]/45 bg-black/50 px-3 py-1.5 font-mono text-[11px] font-bold tracking-[0.14em] text-[#e0b86a] uppercase">
