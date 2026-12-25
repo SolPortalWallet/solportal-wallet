@@ -7,9 +7,14 @@ What you can do
 • Connect to Solana apps that support Wallet Standard
 • Approve or reject every connection and transaction in a clear approval window
 
-New: Wallet X-ray and Incinerator
-• Wallet X-ray: one tap from the popup opens a free, read-only safety check of your wallet on the SolPortal web app. It spots spam tokens, risky token approvals and SOL locked in empty token accounts.
-• Incinerator: close empty token accounts and get each account's actual rent back (a new standard account holds about 0.00075 SOL; older or larger accounts can hold more). It opens on the SolPortal web app and connects to this extension, and you approve every transaction in SolPortal. Mainnet only. SolPortal keeps a small fee from the SOL reclaimed, shown before you approve.
+Tools in the popup (open on the SolPortal web app)
+• Wallet X-ray: one tap from the popup opens a free, read-only safety check of your wallet. It spots spam tokens, risky token approvals and SOL locked in empty token accounts.
+• Incinerator: close empty token accounts and get each account's actual rent back (a new standard account holds about 0.00075 SOL; older or larger accounts can hold more). It connects to this extension, and you approve every transaction in SolPortal. Mainnet only. SolPortal keeps a small fee from the SOL reclaimed, shown before you approve.
+• Claim Links: opens the SolPortal web app wallet (separate from this extension wallet) to send SOL by private link instead of posting a wallet address in public. Private DM only; anyone with the link can claim. Mainnet beta cap 0.5 SOL, 0.5% sender fee on top. Do not import your extension recovery phrase into the web app just to use this door.
+• Token Check: read-only token signals before you swap. Signals are not a safety guarantee.
+• Buy SOL: opens the SolPortal web app wallet (separate from this extension wallet); pick an amount there and continue to Coinbase checkout. Bought SOL lands in the web app wallet. Coinbase shows fees and final limits before you pay.
+
+Version 0.3.0 note: Mainnet users on older Terms may be asked to re-confirm the current Terms (18+) once after updating. Your wallet and recovery phrase are not changed by the update.
 
 Built for safety
 • Non-custodial: SolPortal never sees or stores your recovery phrase or keys on a server
@@ -19,7 +24,7 @@ Built for safety
 • Beta safety limits on Mainnet: 1 SOL per Send, 0.5 SOL per site approval
 
 Important
-SolPortal is in beta and has not been independently audited. Start with small amounts. Back up your recovery phrase: SolPortal can't recover it for you, and blockchain transactions are final.
+SolPortal is in beta, 18+ only, and has not been independently audited. Start with small amounts. Back up your recovery phrase: SolPortal can't recover it for you, and blockchain transactions are final.
 
 Privacy policy: https://app.solportalwallet.com/privacy.html
 Terms of service: https://app.solportalwallet.com/terms.html

@@ -73,6 +73,12 @@ export function xrayUrl(address?: string | null): string {
 }
 /** Incinerator on the SolPortal web app; it auto-connects the SolPortal extension through the Wallet Standard. */
 export const INCINERATOR_URL = `${APP_URL}/burn?connect=solportal`;
+/** Claim Links on the SolPortal web app: send SOL by private link instead of address spam. */
+export const CLAIM_LINKS_URL = `${APP_URL}/claim-links?v=3`;
+/** Token Check on the SolPortal web app: read-only token signals before a swap. */
+export const TOKEN_CHECK_URL = `${APP_URL}/token-check?v=1`;
+/** Buy SOL on the SolPortal web app (Coinbase checkout opens from the app home/Buy flow). */
+export const BUY_SOL_URL = `${APP_URL}/`;
 export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_DAPP_CAP_SOL} SOL)`;
 /** Plain Send over MAINNET_SEND_CAP_SOL. */
 export const OVER_SEND_CAP_MESSAGE = `Over the beta send limit (${MAINNET_SEND_CAP_SOL} SOL)`;
