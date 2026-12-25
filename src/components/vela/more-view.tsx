@@ -1011,15 +1011,15 @@ function CollectiblesPage() {
   );
 }
 
-/** Whether the server has Coinbase staging configured. False while checking and on any error. */
-function useCoinbaseStaging(): boolean {
-  const [enabled, setEnabled] = useState(false);
+/** Server Coinbase mode when configured. Null while checking and on any error. */
+function useCoinbaseStaging(): "staging" | "production" | null {
+  const [enabled, setEnabled] = useState<"staging" | "production" | null>(null);
   useEffect(() => {
     let live = true;
     fetch("/api/coinbase-session", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : { enabled: false }))
-      .then((body: { enabled?: boolean }) => live && setEnabled(body.enabled === true))
-      .catch(() => live && setEnabled(false));
+      .then((body: { enabled?: boolean; mode?: string }) => live && setEnabled(body.enabled === true && (body.mode === "staging" || body.mode === "production") ? body.mode : null))
+      .catch(() => live && setEnabled(null));
     return () => {
       live = false;
     };
@@ -1038,8 +1038,7 @@ function BuyPage() {
 
 function MainnetBuyPage() {
   const coinbase = useCoinbaseStaging();
-  // Coinbase staging only: the server says enabled in Preview with its env set, never in production.
-  if (coinbase) return <CoinbaseBuyPage />;
+  if (coinbase) return <CoinbaseBuyPage mode={coinbase} />;
   return <BuyComingSoon />;
 }
 

@@ -1,7 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Coinbase Buy SOL, staging only (the server refuses everywhere else, and this screen only
- * renders when it says staging is configured). Web Mainnet Wallet only; explicit confirmation
+ * Coinbase Buy SOL (this screen only renders when the server says staging or production is configured). Web Mainnet Wallet only; explicit confirmation
  * before signing; top-level redirect to Coinbase, whose checkout owns the amount, fees and KYC.
  */
 import { useRef, useState } from "react";
@@ -16,7 +15,7 @@ import { useTelegramMode } from "@/lib/telegram/mode";
 import { IconTile, PageBar } from "@/components/vela/more-ui";
 import { GhostButton, Overlay, PrimaryButton } from "@/components/vela/ui";
 
-export function CoinbaseBuyPage() {
+export function CoinbaseBuyPage({ mode = "staging" }: { mode?: "staging" | "production" }) {
   const { network, mainnetAddress, unlocked } = useWalletNetwork();
   const telegram = useTelegramMode();
   const watchAddress = useVela((state) => state.watchAddress);
@@ -66,7 +65,7 @@ export function CoinbaseBuyPage() {
           <IconTile icon={CreditCard} tone="emerald" size="lg" />
           <p className="mt-3 text-lg font-semibold">Buy SOL with Coinbase</p>
           <p className="mt-2 text-sm text-pretty text-muted">
-            Staging test. You need a Coinbase account, and Coinbase runs the checkout: you choose the amount there, and Coinbase shows its own fees
+            {mode === "staging" ? "Staging test. " : ""}You need a Coinbase account, and Coinbase runs the checkout: you choose the amount there, and Coinbase shows its own fees
             and spread before you pay. SolPortal's beta caps do not limit Coinbase's checkout, so start small.
           </p>
         </div>

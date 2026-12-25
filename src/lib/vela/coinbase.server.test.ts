@@ -99,6 +99,28 @@ test("config: staging Preview only, allowlist required, Ed25519 key only", () =>
   assert.equal(coinbaseConfig(env({ RATE_STORE_FAIL_OPEN: "1" })), null, "fail-open memory fallback disables Coinbase");
 });
 
+
+test("production: exact flag + Vercel production only, both modes refuse, allowlist/open ignored", async () => {
+  const prod = (over: Record<string, string | undefined> = {}) => env({ COINBASE_ONRAMP_STAGING: undefined, COINBASE_ONRAMP_PRODUCTION: "1", VERCEL_ENV: "production", COINBASE_ONRAMP_ALLOWLIST: "", ...over });
+  assert.equal(coinbaseConfig(prod())?.mode, "production");
+  assert.equal(coinbaseConfig(prod({ COINBASE_ONRAMP_ALLOWLIST: "not-an-address", COINBASE_ONRAMP_STAGING_OPEN: "1" }))?.mode, "production");
+  assert.equal(coinbaseConfig(prod({ VERCEL_ENV: "preview" })), null, "preview cannot borrow production");
+  assert.equal(coinbaseConfig(prod({ VERCEL_ENV: undefined })), null, "local cannot borrow production");
+  assert.equal(coinbaseConfig(prod({ COINBASE_ONRAMP_STAGING: "1" })), null, "both flags ambiguous");
+  assert.equal(coinbaseConfig(prod({ COINBASE_ONRAMP_PRODUCTION: "true" })), null, "exact 1 only");
+  assert.equal(coinbaseConfig(prod({ CDP_API_KEY_SECRET: "" })), null);
+  assert.equal(coinbaseConfig(prod({ RATE_STORE_FAIL_OPEN: "1" })), null);
+  const h = harness({ env: prod() });
+  assert.deepEqual(await handleCoinbaseStatus(h.deps).json(), { enabled: true, mode: "production" });
+  const c = await challenge(h, addressOf(8));
+  const out = await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt, { address: addressOf(8), key: 8 })), h.deps);
+  assert.equal(out.status, 200, "any signed wallet can mint in production");
+  const bad = harness({ env: prod() });
+  const bc = await challenge(bad, addressOf(8));
+  assert.equal((await handleCoinbase(req(signedBody(bc.body.nonce, bc.body.expiresAt, { address: addressOf(8), key: 7 })), bad.deps)).status, 401, "wrong key still refuses");
+  assert.equal(bad.calls.length, 0);
+});
+
 test("staging open: Preview exact 1 only, production/local/garbage never open", () => {
   assert.equal(coinbaseConfig(env())?.stagingOpen, false);
   assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: "1" }))?.stagingOpen, true);
@@ -165,7 +187,7 @@ test("status log names one coarse gate privately, public body never changes", as
     const res = handleCoinbaseStatus({ ...h.deps, ...deps, logStatusReason: coinbaseStatusLogger((line) => lines.push(line)) });
     const body = await res.text();
     assert.equal(body, JSON.stringify({ enabled: reason === "ok", mode: "staging" }), reason);
-    assert.deepEqual(lines, [`[coinbase] staging status reason=${reason}`], reason);
+    assert.deepEqual(lines, [`[coinbase] status reason=${reason}`], reason);
     for (const leaked of [canary, "test-key-id", cdpSecret, ME]) {
       assert.ok(!body.includes(leaked) && !lines.join("").includes(leaked), `${reason} leaks nothing`);
     }
@@ -177,9 +199,9 @@ test("status log dedupes per reason without hiding the first read or a changed g
   const lines: string[] = [];
   const logStatusReason = coinbaseStatusLogger((line) => lines.push(line));
   for (let i = 0; i < 5; i++) handleCoinbaseStatus({ ...h.deps, redis: null, logStatusReason });
-  assert.deepEqual(lines, ["[coinbase] staging status reason=redis-missing"], "first read logs, a loop cannot flood");
+  assert.deepEqual(lines, ["[coinbase] status reason=redis-missing"], "first read logs, a loop cannot flood");
   handleCoinbaseStatus({ ...h.deps, logStatusReason });
-  assert.deepEqual(lines, ["[coinbase] staging status reason=redis-missing", "[coinbase] staging status reason=ok"], "a changed gate logs again");
+  assert.deepEqual(lines, ["[coinbase] status reason=redis-missing", "[coinbase] status reason=ok"], "a changed gate logs again");
 });
 
 test("exact origin only: other sites, extensions and bare scripts are refused", async () => {

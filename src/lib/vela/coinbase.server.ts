@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Coinbase hosted Onramp, STAGING ONLY (2026-12-16). SOL on Solana, top-level redirect to
+ * Coinbase hosted Onramp (staging 2026-12-16; production enable 2026-12-24 after CDP approval). SOL on Solana, top-level redirect to
  * Coinbase's own checkout; card and KYC stay at Coinbase. No Offramp, headless flow, iframe,
  * third-party script, webhooks, status polling, partnerUserRef or tracking.
  *
@@ -22,9 +22,11 @@
  * missing or down refuses; there is no memory fallback for this route. Nothing here logs an
  * address, nonce, signature, session URL, JWT or secret.
  *
- * Env (server-only, Vercel Preview, never VITE_): COINBASE_ONRAMP_STAGING=1, CDP_API_KEY_ID,
- * CDP_API_KEY_SECRET (Ed25519), COINBASE_ONRAMP_ALLOWLIST (comma-separated public addresses).
- * Production refuses even with every value set; a missing allowlist never means open.
+ * Env (server-only, never VITE_): staging is COINBASE_ONRAMP_STAGING=1 in Vercel Preview
+ * with COINBASE_ONRAMP_ALLOWLIST; production is COINBASE_ONRAMP_PRODUCTION=1 only with
+ * VERCEL_ENV=production. Both use CDP_API_KEY_ID and CDP_API_KEY_SECRET (Ed25519).
+ * Both mode flags set refuses as ambiguous. Production ignores allowlist/open values;
+ * a missing staging allowlist never means open.
  * Reviewer window (2026-12-21, Joe): COINBASE_ONRAMP_STAGING_OPEN=1 in Preview only skips
  * allowlist membership so the CDP reviewer wallet works without sharing its address first.
  * Open requires staging + VERCEL_ENV=preview exactly; production/local/garbage values keep
@@ -85,11 +87,12 @@ export const COINBASE_LIMITS = {
   sessionPerIp: 10,
   sessionWindowMs: 60 * 60_000,
   /** Staging circuit breaker. An attacker who passes auth can exhaust it; accepted at staging scale, named, not hidden. */
-  globalPerDay: 20,
+  globalPerDay: 20, // Kept as the initial production launch breaker; raising it is a separate Joe decision.
   dayMs: 24 * 60 * 60_000,
 } as const;
 
-export type CoinbaseConfig = { apiKeyId: string; apiKeySecret: string; allowlist: string[]; stagingOpen: boolean };
+export type CoinbaseMode = "staging" | "production";
+export type CoinbaseConfig = { apiKeyId: string; apiKeySecret: string; allowlist: string[]; stagingOpen: boolean; mode: CoinbaseMode };
 type RedisLike = Pick<Redis, "set" | "getdel">;
 export type CoinbaseDeps = {
   fetch?: typeof fetch;
@@ -129,6 +132,8 @@ function ed25519Secret(secret: string): { seed: Uint8Array; publicKey: Uint8Arra
  * enabled true/false as before, Joe gets one log line naming the loose wire.
  */
 export type CoinbaseStatusReason =
+  | "both-modes"
+  | "env-not-production"
   | "staging-off"
   | "fail-open"
   | "env-not-preview"
@@ -143,26 +148,36 @@ export type CoinbaseStatusReason =
 type ConfigCheck = { config: CoinbaseConfig; reason: null } | { config: null; reason: CoinbaseStatusReason };
 
 function checkCoinbaseConfig(env: NodeJS.Dict<string> = process.env): ConfigCheck {
-  if (env.COINBASE_ONRAMP_STAGING?.trim() !== "1") return { config: null, reason: "staging-off" };
+  const staging = env.COINBASE_ONRAMP_STAGING?.trim() === "1";
+  const production = env.COINBASE_ONRAMP_PRODUCTION?.trim() === "1";
+  if (staging && production) return { config: null, reason: "both-modes" };
+  if (!staging && !production) return { config: null, reason: "staging-off" };
   // This route never memory-falls-back its limits, so the shared store's fail-open flag disables it outright.
   if (env.RATE_STORE_FAIL_OPEN === "1") return { config: null, reason: "fail-open" };
-  // Preview (or a local dev server) only. Production is a separate explicit enable after
-  // Coinbase approval, reviewed in its own diff.
   const vercel = env.VERCEL_ENV?.trim();
-  if (vercel ? vercel !== "preview" : env.NODE_ENV === "production") return { config: null, reason: "env-not-preview" };
+  if (production) {
+    // Production is explicit and exact: Preview/local/development can never borrow it.
+    if (vercel !== "production") return { config: null, reason: "env-not-production" };
+  } else if (vercel ? vercel !== "preview" : env.NODE_ENV === "production") {
+    return { config: null, reason: "env-not-preview" };
+  }
   const apiKeyId = env.CDP_API_KEY_ID?.trim();
   if (!apiKeyId) return { config: null, reason: "id-missing" };
   const apiKeySecret = env.CDP_API_KEY_SECRET?.trim();
   if (!apiKeySecret) return { config: null, reason: "secret-missing" };
   if (!ed25519Secret(apiKeySecret)) return { config: null, reason: "secret-shape" };
-  // Explicit reviewer-open switch: Preview only, exact "1". The env-not-preview
-  // refusal above already welded production shut before this can be read.
+  if (production) {
+    // Approved production has no staging allowlist/open gate. Signature, one-use nonce,
+    // trusted clientIp, Redis and rate limits below remain the gate.
+    return { config: { apiKeyId, apiKeySecret, allowlist: [], stagingOpen: false, mode: "production" }, reason: null };
+  }
+  // Explicit reviewer-open switch: Preview only, exact "1".
   const stagingOpen = vercel === "preview" && env.COINBASE_ONRAMP_STAGING_OPEN?.trim() === "1";
   const raw = (env.COINBASE_ONRAMP_ALLOWLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   if ((!stagingOpen && raw.length === 0) || raw.length > 10) return { config: null, reason: "allowlist" };
   const allowlist = raw.map(canonicalSolanaAddress);
   if (allowlist.some((a) => a === null)) return { config: null, reason: "allowlist" };
-  return { config: { apiKeyId, apiKeySecret, allowlist: allowlist as string[], stagingOpen }, reason: null };
+  return { config: { apiKeyId, apiKeySecret, allowlist: allowlist as string[], stagingOpen, mode: "staging" }, reason: null };
 }
 
 export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): CoinbaseConfig | null {
@@ -179,7 +194,7 @@ function reasonLogger<R extends string>(kind: string, write: (line: string) => v
   return (reason) => {
     if (seen.has(reason)) return;
     seen.add(reason);
-    write(`[coinbase] staging ${kind} reason=${reason}`);
+    write(`[coinbase] ${kind} reason=${reason}`);
   };
 }
 
@@ -420,7 +435,7 @@ export function handleCoinbaseStatus(deps: CoinbaseDeps = {}): Response {
   const check = checkCoinbaseConfig(deps.env);
   const reason: CoinbaseStatusReason = check.reason ?? (!redisFor(deps) ? "redis-missing" : !rateStoreFor(deps) ? "rate-store-missing" : "ok");
   (deps.logStatusReason ?? logStatusReason)(reason);
-  return json({ enabled: reason === "ok", mode: "staging" });
+  return json({ enabled: reason === "ok", mode: reason === "ok" ? check.config!.mode : "staging" });
 }
 
 type Binding = { address: string; host: string; purpose: string; asset: string; network: string; exp: number };
@@ -512,7 +527,7 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
   // unless Joe opened the Preview reviewer window (stagingOpen, Preview-only above).
   // The distinct code is safe here and only here: the signature already verified, so
   // the caller learns about its own wallet, never anyone else's.
-  if (!cfg.stagingOpen && !cfg.allowlist.includes(address)) {
+  if (cfg.mode === "staging" && !cfg.stagingOpen && !cfg.allowlist.includes(address)) {
     log("session-not-allowlisted");
     return json({ error: "coinbase-not-allowlisted" }, 401, at.origin);
   }
