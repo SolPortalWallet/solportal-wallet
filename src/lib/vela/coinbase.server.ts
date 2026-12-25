@@ -15,7 +15,7 @@
  *
  * Auth (Coinbase's security page asks for it, and the integrator is liable for misuse):
  * exact-origin only, then a wallet signature over a canonical message (coinbase.ts) with a
- * one-use hashed Redis nonce bound to address/host/purpose/SOL/Solana, consumed atomically
+ * one-use hashed Redis nonce bound to address/host/purpose/SOL/Solana/USD amount, consumed atomically
  * before Coinbase is called. A signature proves control of the destination, not identity and
  * not scarcity of people, so layered rate limits and a small global breaker carry the volume
  * fight, and staging adds a server-side address allowlist checked after the proof. Redis
@@ -65,6 +65,7 @@ import {
   COINBASE_NETWORK,
   COINBASE_NONCE_RE,
   COINBASE_PURPOSE,
+  coinbaseAmountUsd,
   coinbaseAuthMessage,
   isCoinbaseOnrampUrl,
 } from "@/lib/vela/coinbase";
@@ -438,7 +439,7 @@ export function handleCoinbaseStatus(deps: CoinbaseDeps = {}): Response {
   return json({ enabled: reason === "ok", mode: reason === "ok" ? check.config!.mode : "staging" });
 }
 
-type Binding = { address: string; host: string; purpose: string; asset: string; network: string; exp: number };
+type Binding = { address: string; host: string; purpose: string; asset: string; network: string; amountUsd: number; exp: number };
 
 async function challenge(request: Request, raw: Record<string, unknown> | null, deps: CoinbaseDeps, at: { origin: string; host: string }): Promise<Response> {
   const log = deps.logFailureReason ?? logFailureReason;
@@ -446,9 +447,10 @@ async function challenge(request: Request, raw: Record<string, unknown> | null, 
   const redis = redisFor(deps);
   const store = rateStoreFor(deps);
   if (!cfg || !redis || !store) { log("challenge-config"); return unavailable(at.origin); }
-  const body = strictBody(raw, ["action", "address"]);
+  const body = strictBody(raw, ["action", "address", "amountUsd"]);
   const address = canonicalSolanaAddress(body?.address);
-  if (!body || !address) return json({ error: "bad-request" }, 400, at.origin);
+  const amountUsd = coinbaseAmountUsd(body?.amountUsd);
+  if (!body || !address || amountUsd === null) return json({ error: "bad-request" }, 400, at.origin);
   const now = (deps.now ?? Date.now)();
   try {
     const limited = await store.consume(now, [
@@ -462,7 +464,7 @@ async function challenge(request: Request, raw: Record<string, unknown> | null, 
     }
     const nonce = Buffer.from((deps.randomBytes ?? nodeRandomBytes)(32)).toString("hex");
     const exp = now + COINBASE_CHALLENGE_TTL_MS;
-    const binding: Binding = { address, host: at.host, purpose: COINBASE_PURPOSE, asset: COINBASE_ASSET, network: COINBASE_NETWORK, exp };
+    const binding: Binding = { address, host: at.host, purpose: COINBASE_PURPOSE, asset: COINBASE_ASSET, network: COINBASE_NETWORK, amountUsd, exp };
     const ok = await withTimeout(redis.set(NONCE_PREFIX + hash(nonce), JSON.stringify(binding), { nx: true, px: COINBASE_CHALLENGE_TTL_MS }), REDIS_TIMEOUT_MS);
     if (ok !== "OK") { log("challenge-redis"); return unavailable(at.origin); }
     // Nonce and expiry only. Never text to sign.
@@ -479,11 +481,12 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
   const redis = redisFor(deps);
   const store = rateStoreFor(deps);
   if (!cfg || !redis || !store) { log("session-config"); return unavailable(at.origin); }
-  const body = strictBody(raw, ["action", "address", "nonce", "signature"]);
+  const body = strictBody(raw, ["action", "address", "nonce", "signature", "amountUsd"]);
   const address = canonicalSolanaAddress(body?.address);
   const nonce = typeof body?.nonce === "string" && COINBASE_NONCE_RE.test(body.nonce) ? body.nonce : null;
   const signature = typeof body?.signature === "string" ? Buffer.from(body.signature, "base64") : null;
-  if (!body || !address || !nonce || !signature || signature.length !== 64 || signature.toString("base64") !== body.signature) {
+  const amountUsd = coinbaseAmountUsd(body?.amountUsd);
+  if (!body || !address || !nonce || amountUsd === null || !signature || signature.length !== 64 || signature.toString("base64") !== body.signature) {
     return json({ error: "bad-request" }, 400, at.origin);
   }
   // Compliance IP from the trusted Vercel header only, checked before the nonce is
@@ -509,13 +512,14 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
     binding.purpose !== COINBASE_PURPOSE ||
     binding.asset !== COINBASE_ASSET ||
     binding.network !== COINBASE_NETWORK ||
+    binding.amountUsd !== amountUsd ||
     typeof binding.exp !== "number" ||
     binding.exp <= now
   ) {
     log("session-binding");
     return refused(at.origin);
   }
-  const message = new TextEncoder().encode(coinbaseAuthMessage({ host: at.host, address, nonce, expiresAt: binding.exp }));
+  const message = new TextEncoder().encode(coinbaseAuthMessage({ host: at.host, address, nonce, expiresAt: binding.exp, amountUsd }));
   let verified = false;
   try {
     verified = ed25519.verify(new Uint8Array(signature), message, new PublicKey(address).toBytes());
@@ -548,6 +552,9 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
         destinationAddress: address,
         purchaseCurrency: COINBASE_ASSET,
         destinationNetwork: COINBASE_NETWORK,
+        // One-click preset (CDP Create Onramp Session): exact fiat pay amount, fee-inclusive.
+        paymentAmount: amountUsd.toFixed(2),
+        paymentCurrency: "USD",
         // Coinbase compliance field: the end user's IP from the trusted header above.
         clientIp: ip,
         // This exact staging origin; Coinbase silently ignores a redirect its allowlist lacks.

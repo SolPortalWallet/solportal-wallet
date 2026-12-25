@@ -5,7 +5,7 @@
  * other text, so the wallet never signs arbitrary server-supplied bytes. The caller passes
  * the guarded signMessage, which still refuses transaction-shaped bytes.
  */
-import { COINBASE_CHALLENGE_TTL_MS, COINBASE_NONCE_RE, coinbaseAuthMessage, isCoinbaseOnrampUrl } from "@/lib/vela/coinbase";
+import { COINBASE_CHALLENGE_TTL_MS, COINBASE_NONCE_RE, coinbaseAmountUsd, coinbaseAuthMessage, isCoinbaseOnrampUrl } from "@/lib/vela/coinbase";
 
 export type CoinbaseClientDeps = {
   fetch?: typeof fetch;
@@ -26,7 +26,7 @@ async function post(doFetch: typeof fetch, body: unknown): Promise<{ ok: boolean
 }
 
 /**
- * Single flight per address+host, module-level so it survives component remounts.
+ * Single flight per address+host+amount, module-level so it survives component remounts.
  * A duplicate concurrent run (double-tap, remount, racing overlay) mints its own
  * challenge and races the first: two signatures, two sessions, double rate-limit
  * burn, and whichever settles last wins the screen — CDP's reviewer saw one session
@@ -37,21 +37,23 @@ async function post(doFetch: typeof fetch, body: unknown): Promise<{ ok: boolean
 const inFlight = new Map<string, Promise<string>>();
 
 /** One challenge, one signature, one single-use Coinbase URL. Throws plain words only. */
-export function startCoinbaseBuy(input: { address: string; host: string }, deps: CoinbaseClientDeps): Promise<string> {
-  const key = JSON.stringify([input.host, input.address]);
+export function startCoinbaseBuy(input: { address: string; host: string; amountUsd: number }, deps: CoinbaseClientDeps): Promise<string> {
+  const amountUsd = coinbaseAmountUsd(input.amountUsd);
+  if (amountUsd === null) return Promise.reject(new Error("Pick an amount from $5 to $2,500."));
+  const key = JSON.stringify([input.host, input.address, amountUsd]);
   const existing = inFlight.get(key);
   if (existing) return existing;
-  const run = runCoinbaseBuy(input, deps).finally(() => {
+  const run = runCoinbaseBuy({ ...input, amountUsd }, deps).finally(() => {
     if (inFlight.get(key) === run) inFlight.delete(key);
   });
   inFlight.set(key, run);
   return run;
 }
 
-async function runCoinbaseBuy(input: { address: string; host: string }, deps: CoinbaseClientDeps): Promise<string> {
+async function runCoinbaseBuy(input: { address: string; host: string; amountUsd: number }, deps: CoinbaseClientDeps): Promise<string> {
   const doFetch = deps.fetch ?? globalThis.fetch;
   const now = (deps.now ?? Date.now)();
-  const challenge = await post(doFetch, { action: "challenge", address: input.address });
+  const challenge = await post(doFetch, { action: "challenge", address: input.address, amountUsd: input.amountUsd });
   if (!challenge.ok) throw new Error(challenge.status === 429 ? "Too many tries. Wait a few minutes." : "Coinbase Buy isn't available right now.");
   const { nonce, expiresAt, message: serverMessage } = challenge.body;
   if (
@@ -63,10 +65,10 @@ async function runCoinbaseBuy(input: { address: string; host: string }, deps: Co
   ) {
     throw new Error("Coinbase Buy isn't available right now.");
   }
-  const message = coinbaseAuthMessage({ host: input.host, address: input.address, nonce, expiresAt });
+  const message = coinbaseAuthMessage({ host: input.host, address: input.address, nonce, expiresAt, amountUsd: input.amountUsd });
   if (serverMessage !== undefined && serverMessage !== message) throw new Error("Coinbase Buy isn't available right now.");
   const signature = await deps.sign(new TextEncoder().encode(message));
-  const session = await post(doFetch, { action: "session", address: input.address, nonce, signature: b64(signature) });
+  const session = await post(doFetch, { action: "session", address: input.address, nonce, signature: b64(signature), amountUsd: input.amountUsd });
   if (!session.ok || !isCoinbaseOnrampUrl(session.body.url)) {
     // The server sends this code only after the wallet signature verifies, so naming
     // the staging test list here tells the signer about its own wallet only. Without

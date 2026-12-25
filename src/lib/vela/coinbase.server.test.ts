@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { PublicKey } from "@solana/web3.js";
 import { MemoryRateStore } from "@/lib/rate-store";
-import { coinbaseAuthMessage, coinbaseGate } from "@/lib/vela/coinbase";
+import { coinbaseAmountUsd, coinbaseAuthMessage, coinbaseGate } from "@/lib/vela/coinbase";
 import { startCoinbaseBuy } from "@/lib/vela/coinbase-client";
 import { COINBASE_SESSION_URL, coinbaseConfig, handleCoinbase, handleCoinbaseStatus, coinbaseStatusLogger, trustedCoinbaseClientIp, type CoinbaseDeps, type CoinbaseStatusReason } from "@/lib/vela/coinbase.server";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
@@ -76,16 +76,17 @@ function req(body: unknown, origin = ORIGIN, ip = "203.0.113.9") {
   });
 }
 
-async function challenge(h: ReturnType<typeof harness>, address = ME, ip?: string) {
-  const res = await handleCoinbase(req({ action: "challenge", address }, ORIGIN, ip), h.deps);
+async function challenge(h: ReturnType<typeof harness>, address = ME, ip?: string, amountUsd = 50) {
+  const res = await handleCoinbase(req({ action: "challenge", address, amountUsd }, ORIGIN, ip), h.deps);
   return { res, body: (await res.json()) as { nonce: string; expiresAt: number } };
 }
 
-function signedBody(nonce: string, expiresAt: number, over: { address?: string; key?: number; host?: string; expiry?: number } = {}) {
+function signedBody(nonce: string, expiresAt: number, over: { address?: string; key?: number; host?: string; expiry?: number; amountUsd?: number; signAmountUsd?: number } = {}) {
   const address = over.address ?? ME;
-  const message = coinbaseAuthMessage({ host: over.host ?? HOST, address, nonce, expiresAt: over.expiry ?? expiresAt });
+  const amountUsd = over.amountUsd ?? 50;
+  const message = coinbaseAuthMessage({ host: over.host ?? HOST, address, nonce, expiresAt: over.expiry ?? expiresAt, amountUsd: over.signAmountUsd ?? amountUsd });
   const signature = Buffer.from(ed25519.sign(new TextEncoder().encode(message), seed(over.key ?? 7))).toString("base64");
-  return { action: "session", address, nonce, signature };
+  return { action: "session", address, nonce, signature, amountUsd };
 }
 
 test("config: staging Preview only, allowlist required, Ed25519 key only", () => {
@@ -207,19 +208,19 @@ test("status log dedupes per reason without hiding the first read or a changed g
 test("exact origin only: other sites, extensions and bare scripts are refused", async () => {
   const h = harness();
   for (const origin of ["https://evil.example", "chrome-extension://abc", "https://app.solportalwallet.com"]) {
-    assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }, origin), h.deps)).status, 403, origin);
+    assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, amountUsd: 50 }, origin), h.deps)).status, 403, origin);
   }
-  const bare = new Request(`${ORIGIN}/api/coinbase-session`, { method: "POST", body: JSON.stringify({ action: "challenge", address: ME }) });
+  const bare = new Request(`${ORIGIN}/api/coinbase-session`, { method: "POST", body: JSON.stringify({ action: "challenge", address: ME, amountUsd: 50 }) });
   assert.equal((await handleCoinbase(bare, h.deps)).status, 403);
 });
 
 test("bad addresses and extra fields are refused, not ignored", async () => {
   const h = harness();
   for (const address of ["", "short", "0x1234567890abcdef1234567890abcdef12345678", "EQDz7AtdWnyX2hi9FO3svybgVji2IYp-OQYeVlBPRpA1s2Dz", ` ${ME}`, 42]) {
-    assert.equal((await handleCoinbase(req({ action: "challenge", address }), h.deps)).status, 400, String(address));
+    assert.equal((await handleCoinbase(req({ action: "challenge", address, amountUsd: 50 }), h.deps)).status, 400, String(address));
   }
   for (const extra of [{ asset: "ETH" }, { destinationNetwork: "base" }, { partnerUserRef: "x" }, { paymentAmount: "1000" }, { clientIp: "203.0.113.9" }]) {
-    assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, ...extra }), h.deps)).status, 400, JSON.stringify(extra));
+    assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, amountUsd: 50, ...extra }), h.deps)).status, 400, JSON.stringify(extra));
   }
 });
 
@@ -239,6 +240,8 @@ test("happy path: real signature, exact Coinbase body and JWT, pinned redirect h
     destinationAddress: ME,
     purchaseCurrency: "SOL",
     destinationNetwork: "solana",
+    paymentAmount: "50.00",
+    paymentCurrency: "USD",
     clientIp: "203.0.113.9",
     redirectUrl: `${ORIGIN}/`,
   });
@@ -257,6 +260,41 @@ test("happy path: real signature, exact Coinbase body and JWT, pinned redirect h
   assert.deepEqual(c.uris, ["POST api.cdp.coinbase.com/platform/v2/onramp/sessions"]);
   assert.equal(c.exp - c.iat, 120);
   assert.ok(ed25519.verify(new Uint8Array(Buffer.from(signature!, "base64url")), new TextEncoder().encode(`${head}.${claims}`), ed25519.getPublicKey(cdpSeed)));
+});
+
+test("amount: presets/custom range exact, tamper between challenge, signature and session refuses", async () => {
+  for (const ok of [5, 10, 25, 50, 100, 250, 2_500]) assert.equal(coinbaseAmountUsd(ok), ok);
+  for (const bad of [0, 4, 2_501, 50.5, Number.NaN, Number.POSITIVE_INFINITY, "50", null, undefined, true, {}]) {
+    assert.equal(coinbaseAmountUsd(bad), null, String(bad));
+    const h = harness();
+    assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, amountUsd: bad }), h.deps)).status, 400, String(bad));
+    assert.equal(h.calls.length, 0);
+  }
+  // Custom amount reaches Coinbase exactly, fee-inclusive paymentAmount form.
+  const h = harness();
+  const c = await challenge(h, ME, undefined, 75);
+  assert.equal((await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt, { amountUsd: 75 })), h.deps)).status, 200);
+  const sent = JSON.parse(String(h.calls[0]!.init.body));
+  assert.equal(sent.paymentAmount, "75.00");
+  assert.equal(sent.paymentCurrency, "USD");
+  // Session amount swapped after challenge: binding refuses even with a signature for the swapped amount.
+  const swapped = harness();
+  const sc = await challenge(swapped, ME, undefined, 50);
+  assert.equal((await handleCoinbase(req(signedBody(sc.body.nonce, sc.body.expiresAt, { amountUsd: 250 })), swapped.deps)).status, 401);
+  assert.equal(swapped.calls.length, 0);
+  // Signature for another amount than the session/challenge amount refuses.
+  const forged = harness();
+  const fc = await challenge(forged, ME, undefined, 50);
+  assert.equal((await handleCoinbase(req(signedBody(fc.body.nonce, fc.body.expiresAt, { amountUsd: 50, signAmountUsd: 250 })), forged.deps)).status, 401);
+  assert.equal(forged.calls.length, 0);
+  // Missing/extra amount fields refuse, never default.
+  const missing = harness();
+  assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }), missing.deps)).status, 400);
+  const mc = await challenge(missing);
+  const noAmount: Record<string, unknown> = { ...signedBody(mc.body.nonce, mc.body.expiresAt) };
+  delete noAmount.amountUsd;
+  assert.equal((await handleCoinbase(req(noAmount), missing.deps)).status, 400);
+  assert.equal(missing.calls.length, 0);
 });
 
 test("nonce is one use: replay and parallel double-spend die", async () => {
@@ -298,7 +336,7 @@ test("a challenge for another host cannot be spent here", async () => {
   const h = harness();
   const other = "https://other.example.vercel.app";
   const res = await handleCoinbase(
-    new Request(`${other}/api/coinbase-session`, { method: "POST", headers: { origin: other }, body: JSON.stringify({ action: "challenge", address: ME }) }),
+    new Request(`${other}/api/coinbase-session`, { method: "POST", headers: { origin: other }, body: JSON.stringify({ action: "challenge", address: ME, amountUsd: 50 }) }),
     h.deps,
   );
   const body = (await res.json()) as { nonce: string; expiresAt: number };
@@ -307,9 +345,9 @@ test("a challenge for another host cannot be spent here", async () => {
 
 test("Redis missing or down refuses; valid non-allowlisted signature refuses", async () => {
   const h = harness();
-  assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }), { ...h.deps, redis: null })).status, 503);
+  assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, amountUsd: 50 }), { ...h.deps, redis: null })).status, 503);
   h.redis.down = true;
-  assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }), h.deps)).status, 503);
+  assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, amountUsd: 50 }), h.deps)).status, 503);
 
   const reasons: string[] = [];
   const g = harness({ logFailureReason: (r) => reasons.push(r) });
@@ -347,7 +385,7 @@ test("rate store unavailable is a 503 outage, never a fake too-many-tries", asyn
 
   const challengeReasons: string[] = [];
   const ch = harness({ rateStore: unavailable as never, logFailureReason: (r) => challengeReasons.push(r) });
-  const challengeRes = await handleCoinbase(req({ action: "challenge", address: ME }), ch.deps);
+  const challengeRes = await handleCoinbase(req({ action: "challenge", address: ME, amountUsd: 50 }), ch.deps);
   assert.equal(challengeRes.status, 503);
   assert.deepEqual(await challengeRes.json(), { error: "coinbase-unavailable" });
   assert.deepEqual(challengeReasons, ["challenge-rate-store"]);
@@ -404,9 +442,9 @@ test("only logging anywhere is the one coarse status-reason line", () => {
 });
 
 test("canonical message is readable, bound, and not transaction-shaped", () => {
-  const message = coinbaseAuthMessage({ host: HOST, address: ME, nonce: "a".repeat(64), expiresAt: 1_800_000_000_000 });
+  const message = coinbaseAuthMessage({ host: HOST, address: ME, nonce: "a".repeat(64), expiresAt: 1_800_000_000_000, amountUsd: 50 });
   assert.match(message, /not a transaction and cannot move funds/);
-  assert.ok(message.includes(HOST) && message.includes(ME) && message.includes("Solana mainnet") && message.includes("SOL"));
+  assert.ok(message.includes(HOST) && message.includes(ME) && message.includes("Solana mainnet") && message.includes("SOL") && message.includes("Amount: 50 USD"));
   const check = checkMessageToSign(new TextEncoder().encode(message));
   assert.equal(check.ok, true);
 });
@@ -423,9 +461,9 @@ test("client builds its own message and refuses a server message that differs", 
         : Response.json({ url: "https://pay.coinbase.com/buy?x=1" });
     }) as typeof fetch;
   const deps = { now: () => 1_800_000_000_000, sign: (m: Uint8Array) => ((signed = m), ed25519.sign(m, seed(7))) };
-  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST }, { ...deps, fetch: fake({}) }), "https://pay.coinbase.com/buy?x=1");
-  assert.equal(new TextDecoder().decode(signed!), coinbaseAuthMessage({ host: HOST, address: ME, nonce, expiresAt }));
-  await assert.rejects(startCoinbaseBuy({ address: ME, host: HOST }, { ...deps, fetch: fake({ message: "sign this instead" }) }));
+  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST, amountUsd: 50 }, { ...deps, fetch: fake({}) }), "https://pay.coinbase.com/buy?x=1");
+  assert.equal(new TextDecoder().decode(signed!), coinbaseAuthMessage({ host: HOST, address: ME, nonce, expiresAt, amountUsd: 50 }));
+  await assert.rejects(startCoinbaseBuy({ address: ME, host: HOST, amountUsd: 50 }, { ...deps, fetch: fake({ message: "sign this instead" }) }));
 });
 
 test("client single-flight: concurrent starts share one challenge, signature and session", async () => {
@@ -445,12 +483,12 @@ test("client single-flight: concurrent starts share one challenge, signature and
     return Response.json({ url: "https://pay.coinbase.com/buy?x=1" });
   }) as typeof fetch;
   const deps = { now: () => 1_800_000_000_000, fetch: fake, sign: (m: Uint8Array) => (signs++, ed25519.sign(m, seed(7))) };
-  const [a, b] = await Promise.all([startCoinbaseBuy({ address: ME, host: HOST }, deps), startCoinbaseBuy({ address: ME, host: HOST }, deps)]);
+  const [a, b] = await Promise.all([startCoinbaseBuy({ address: ME, host: HOST, amountUsd: 50 }, deps), startCoinbaseBuy({ address: ME, host: HOST, amountUsd: 50 }, deps)]);
   assert.equal(a, "https://pay.coinbase.com/buy?x=1");
   assert.equal(b, a);
   assert.deepEqual([challenges, signs, sessions], [1, 1, 1], "duplicate never reaches the single-use nonce");
   // Sequential retry after settle is a fresh run with a fresh nonce.
-  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST }, deps), a);
+  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST, amountUsd: 50 }, deps), a);
   assert.deepEqual([challenges, signs, sessions], [2, 2, 2]);
 });
 
@@ -463,9 +501,9 @@ test("client single-flight: failure clears the flight so retry works", async () 
     return fail ? Response.json({}, { status: 401 }) : Response.json({ url: "https://pay.coinbase.com/buy?x=2" });
   }) as typeof fetch;
   const deps = { now: () => 1_800_000_000_000, fetch: fake, sign: (m: Uint8Array) => ed25519.sign(m, seed(7)) };
-  await assert.rejects(startCoinbaseBuy({ address: ME, host: HOST }, deps));
+  await assert.rejects(startCoinbaseBuy({ address: ME, host: HOST, amountUsd: 50 }, deps));
   fail = false;
-  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST }, deps), "https://pay.coinbase.com/buy?x=2");
+  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST, amountUsd: 50 }, deps), "https://pay.coinbase.com/buy?x=2");
 });
 
 test("gate: web Mainnet only, no Telegram, practice or watch-only", () => {
@@ -487,12 +525,12 @@ test("challenge griefing: one caller cannot exhaust a wallet for another IP", as
 
 test("oversized request body is refused before parsing, declared or streamed", async () => {
   const h = harness();
-  const huge = req({ action: "challenge", address: ME, pad: "x".repeat(8_000) });
+  const huge = req({ action: "challenge", address: ME, amountUsd: 50, pad: "x".repeat(8_000) });
   assert.equal((await handleCoinbase(huge, h.deps)).status, 400);
   const declared = new Request(`${ORIGIN}/api/coinbase-session`, {
     method: "POST",
     headers: { origin: ORIGIN, "content-length": "999999" },
-    body: JSON.stringify({ action: "challenge", address: ME }),
+    body: JSON.stringify({ action: "challenge", address: ME, amountUsd: 50 }),
   });
   assert.equal((await handleCoinbase(declared, h.deps)).status, 400);
   assert.equal(h.redis.map.size, 0);
@@ -679,5 +717,5 @@ test("client names the staging test list instead of a fake outage", async () => 
       : Response.json({ error: "coinbase-not-allowlisted" }, { status: 401 });
   }) as typeof fetch;
   const deps = { now: () => 1_800_000_000_000, fetch: fake, sign: (m: Uint8Array) => ed25519.sign(m, seed(8)) };
-  await assert.rejects(startCoinbaseBuy({ address: addressOf(8), host: HOST }, deps), /not on the Coinbase staging test list/);
+  await assert.rejects(startCoinbaseBuy({ address: addressOf(8), host: HOST, amountUsd: 50 }, deps), /not on the Coinbase staging test list/);
 });
