@@ -138,7 +138,7 @@ export class UnavailableAllowanceStore implements AllowanceStore {
     this.code = code;
   }
 
-  async apply(req: AllowanceRequest): Promise<AllowanceDecision> {
+  async apply(req: AllowanceRequest, _nowMs: number): Promise<AllowanceDecision> {
     return allowanceDecision(this.code, typeof req?.month === "string" ? req.month : "");
   }
 }
