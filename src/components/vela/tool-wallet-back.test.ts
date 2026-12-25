@@ -10,7 +10,7 @@ const styles = read("../../styles.css");
 
 const TOOLS = [
   "./token-check-view.tsx",
-  "./survival-radar-view.tsx",
+  "./solomon-pass-view.tsx",
   "./xray-view.tsx",
   "./wrapped-view.tsx",
   "./external-incinerator-view.tsx",
@@ -25,10 +25,10 @@ describe("slim engraved-gold tool back control", () => {
     }
   });
 
-  it("gives the tightest header, Survival Radar, room for its title at phone widths", () => {
-    const radar = read("./survival-radar-view.tsx");
-    assert.match(radar, /max-w-3xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-5/);
-    assert.match(radar, /<Logo className="size-9" \/>/);
+  it("Solomon Pass header keeps back control and season pill at phone widths", () => {
+    const pass = read("./solomon-pass-view.tsx");
+    assert.match(pass, /max-w-3xl/);
+    assert.match(pass, /12-month season pass/);
   });
 
   it("keeps the exact destination, a 44px target and an accessible name", () => {

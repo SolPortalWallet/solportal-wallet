@@ -17,7 +17,7 @@ const CATEGORIES: ReadonlySet<string> = new Set(["uncaught-error", "unhandled-re
 
 /** Real routes only. Anything else (an address in a path, a typo, a future page) is "other". */
 const ROUTES: ReadonlySet<string> = new Set([
-  "/", "/burn", "/claim", "/jetton-check", "/partner", "/partner/link", "/survival-radar",
+  "/", "/burn", "/claim", "/jetton-check", "/partner", "/partner/link", "/solomon-pass",
   "/token-check", "/ton-connect-demo", "/ton-nfts", "/ton-xray", "/wrapped", "/xray",
 ]);
 

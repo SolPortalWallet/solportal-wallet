@@ -48,7 +48,7 @@ test("in-app shell pads the top, and full-screen overlays that cover it pad them
 });
 
 test("back / Wallet / close controls are at least 44px tap targets", () => {
-  for (const f of ["token-check-view.tsx", "survival-radar-view.tsx", "xray-view.tsx", "wrapped-view.tsx", "external-incinerator-view.tsx"]) {
+  for (const f of ["token-check-view.tsx", "solomon-pass-view.tsx", "xray-view.tsx", "wrapped-view.tsx", "external-incinerator-view.tsx"]) {
     assert.match(read(V + f), /<ToolWalletBack[\s/>]/, `${f} has the shared Wallet control`);
   }
   const wallet = read(V + "tool-wallet-back.tsx");
@@ -61,7 +61,7 @@ test("sticky tool headers are not trapped by an overflow scroll container", () =
   // overflow-x:hidden makes the other axis compute to auto, so a sticky
   // header sticks to that non-scrolling wrapper and scrolls away (Joe's
   // 2026-12-16 iPhone Token Check). Clip contains x without that container.
-  for (const f of ["token-check-view.tsx", "xray-view.tsx", "wrapped-view.tsx", "survival-radar-view.tsx", "external-incinerator-view.tsx"]) {
+  for (const f of ["token-check-view.tsx", "xray-view.tsx", "wrapped-view.tsx", "solomon-pass-view.tsx", "external-incinerator-view.tsx"]) {
     const src = read(V + f);
     assert.match(src, /app-frame[^"]*\boverflow-x-clip\b/, f);
     assert.doesNotMatch(src, /\boverflow-x-hidden\b/, f);

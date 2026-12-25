@@ -17,7 +17,7 @@ describe("Solana web More lists each destination once, by job", () => {
 
   it("preserves every web row exactly once", () => {
     for (const title of [
-      "Wallet X-ray", "Token Check", "Survival Radar", "Claim Links", "Incinerator for Phantom & Solflare",
+      "Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Incinerator for Phantom & Solflare",
       "Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites",
       "Stake", "Buy crypto", "Support chat", "SolPortal guide", "About SolPortal",
       "Recovery & security", "Manage wallets", "Card style", "Practice mode", "Reset demo for recording", "Erase demo wallet",
@@ -39,7 +39,7 @@ describe("Solana web More lists each destination once, by job", () => {
     // giveaway-mainnet-cards.test.ts for the card gates).
     assert.equal(count(root, 'setMore("stake")'), 3, "Practice + mainnet staking cards + Earn & Buy row");
     assert.equal(count(root, 'setMore("giveaway-links")'), 2, "Practice + mainnet giveaway cards");
-    for (const path of ["/survival-radar", "/burn"])
+    for (const path of ["/solomon-pass", "/burn"])
       assert.equal(count(root, `window.location.assign("${path}")`), 1, path);
     // Practice sends X-ray/Token Check through the practice return hrefs.
     assert.ok(root.includes("PRACTICE_XRAY") && root.includes("PRACTICE_TOKEN_CHECK_USDC"));
@@ -59,7 +59,7 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.ok(at.every((x) => x >= 0), order.join(", "));
     assert.deepEqual([...at].sort((a, b) => a - b), at);
     const tools = between('aria-label="Solana tools"', 'title="Wallet"');
-    for (const t of ["Wallet X-ray", "Token Check", "Survival Radar", "Claim Links", "Incinerator for Phantom & Solflare"])
+    for (const t of ["Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Incinerator for Phantom & Solflare"])
       assert.ok(tools.includes(`title="${t}"`), t);
     assert.ok(!root.includes("Wallet Wrapped"), "Wrapped card replaced by Claim Links");
     assert.ok(tools.includes("Send SOL by DM — no address needed"));
@@ -74,7 +74,7 @@ describe("Solana web More lists each destination once, by job", () => {
 
   it("keeps every visibility, network and wallet-state gate", () => {
     for (const gate of [
-      "show.xray && !telegram", "show.tokenCheck && !telegram", "show.survivalRadar && !telegram",
+      "show.xray && !telegram", "show.tokenCheck && !telegram", "show.solomonPass && !telegram",
       "show.externalIncinerator", "show.dappConnections", "show.invite && referralLinksEnabled()",
       "!telegram && (show.solanaStake || show.buy)", "mainnetVault && show.practiceMode",
       "wallet && !onMainnet && !telegram",
@@ -107,7 +107,7 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.match(card, /size-\[4\.5rem\]/); // 128/192px emblems at emblem size
     assert.match(card, /image\.failed/);
     assert.match(card, /col-span-2/); // long Incinerator title gets the wide card
-    for (const art of ["xray-dragon.svg", "tokencheck.webp", "survival-radar.svg", "incinerator.webp"])
+    for (const art of ["xray-dragon.svg", "tokencheck.webp", "incinerator.webp"])
       assert.ok(readFileSync(new URL(`../../../public/more-art/${art}`, import.meta.url)).length > 0, art);
   });
 

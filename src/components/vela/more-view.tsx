@@ -40,7 +40,7 @@ import {
   Link2,
   MessageCircle,
   Palette,
-  Radar,
+  Crown,
   ShieldCheck,
   Trash2,
   WalletCards,
@@ -350,13 +350,13 @@ function MoreRoot() {
             tools as engraved cards first, wallet rows below, the other chain secondary.
             Solana emblems are the existing 128/192px art, so they sit as emblems on an
             engraved card instead of being stretched into a blurry scene. */}
-        {!telegram && (show.xray || show.tokenCheck || show.survivalRadar || show.solanaExtras || show.externalIncinerator) ? (
+        {!telegram && (show.xray || show.tokenCheck || show.solomonPass || show.solanaExtras || show.externalIncinerator) ? (
           <section className="mt-6" aria-label="Solana tools">
             <h2 className="mb-2 px-1 font-mono text-[11px] font-semibold tracking-[0.14em] text-[#e0b86a] uppercase">Solana tools</h2>
             <div className="grid grid-cols-2 gap-3">
               {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign(onMainnet ? "/xray" : PRACTICE_XRAY)} /> : null}
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign(onMainnet ? "/token-check" : PRACTICE_TOKEN_CHECK_USDC)} /> : null}
-              {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
+              {show.solomonPass && !telegram ? <SolanaToolCard artSrc="/solomon-pass.svg" icon={Crown} title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick={() => window.location.assign("/solomon-pass")} /> : null}
               {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {ready && !onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Seal a SOL prize when live, fee 0" onClick={() => setMore("giveaway-links")} /> : null}

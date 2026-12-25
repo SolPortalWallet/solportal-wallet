@@ -50,9 +50,8 @@ test("README Eternal demo door is at top and local key limits are honest", () =>
   assert.doesNotMatch(r, /Judge quick start|Long Tail|Superteam|Consumer Apps track|Analytics, Data & Media/);
   assert.match(r, /open beta and is not independently audited, so mainnet beta caps stay/);
   assert.match(r, /https:\/\/app\.solportalwallet\.com\/token-check/);
-  assert.match(r, /https:\/\/app\.solportalwallet\.com\/survival-radar/);
+  assert.match(r, /\/solomon-pass/);
   assert.match(r, /demo and live tools need no wallet, key, or funds/);
-  assert.match(r, /Analyst-or-above CoinGecko key or shows a clean unavailable/);
   assert.doesNotMatch(r, /\(0\.85% platform fee\)|mainnet, 0\.85% of each swap/);
 });
 

@@ -45,7 +45,7 @@ describe("new-person first screen", () => {
       "xray",
       "token-check",
       "jetton-check",
-      "survival-radar",
+      "solomon-pass",
       "wrapped",
       "claim",
     ]) {

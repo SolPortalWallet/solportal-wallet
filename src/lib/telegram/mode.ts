@@ -7,7 +7,7 @@
  * external apps or sites for non-TON assets, or promote non-TON chains.
  *
  * So in Telegram: Home is TON-first, and an "Assets" entry opens the in-app Solana section (Mainnet
- * Wallet, SOL → GRAM, Solana swaps, staking, cleanup, X-ray, Token Check, Survival Radar). The dApp browser, site
+ * Wallet, SOL → GRAM, Solana swaps, staking, cleanup, X-ray, Token Check, Solomon Pass). The dApp browser, site
  * connections, external-wallet connections, Explore, the web multichain Market, the web promo banners, Buy, Invite and every link
  * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram Solana leads, with only the existing
  * read-only TON tools secondary in More (2026-12-14).
@@ -95,8 +95,8 @@ export type Visibility = {
   xray: boolean;
   /** Token Check (in-app page). */
   tokenCheck: boolean;
-  /** Survival Radar (in-app page): web Solana settings, and only Tools for Solana in Telegram. */
-  survivalRadar: boolean;
+  /** Solomon Pass (in-app page): web Solana settings, and only Tools for Solana in Telegram. */
+  solomonPass: boolean;
   /** Read-only TON Jetton Check: Telegram More/Market, secondary Tools for TON on web. */
   jettonCheck: boolean;
   /** Local-only TON contacts in Telegram More. */
@@ -144,7 +144,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
       externalIncinerator: true,
       xray: true,
       tokenCheck: true,
-      survivalRadar: true,
+      solomonPass: true,
       jettonCheck: true,
       tonContacts: false,
       tonClaimGram: false,
@@ -174,7 +174,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
     externalIncinerator: false,
     xray: true,
     tokenCheck: true,
-    survivalRadar: true,
+    solomonPass: true,
     jettonCheck: true,
     tonContacts: true,
     tonClaimGram: true,
