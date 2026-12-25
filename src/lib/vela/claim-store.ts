@@ -87,7 +87,7 @@ function validSecret(secret: unknown, network: ClaimNetwork): secret is StoredCl
 }
 
 /** Strict record validation; anything short of this is preserved verbatim but never trusted. */
-function validClaimLink(x: unknown): x is ClaimLinkRecord {
+export function validClaimLink(x: unknown): x is ClaimLinkRecord {
   if (!isRecord(x) || x.v !== 1) return false;
   if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
   if (x.network !== "mainnet" && x.network !== "devnet") return false;
@@ -213,4 +213,17 @@ export function removeClaimLink(store: KV, id: string): void {
   const at = trustedIndex(entries, id);
   if (at < 0) return;
   write(store, entries.filter((_, i) => i !== at));
+}
+
+/** Atomic batch add: validate all first, single write with readback. Existing ids skipped. */
+export function addClaimLinksBatch(store: KV, recs: ClaimLinkRecord[]): number {
+  for (const rec of recs) {
+    if (rec.network === "mainnet" && rec.secret.kind === "plain") throw new Error("A mainnet claim link must be sealed on this device.");
+    if (!validClaimLink(rec)) throw new Error("This claim link record could not be saved. Nothing was imported.");
+  }
+  const entries = writableEntries(store);
+  const existing = new Set(trusted(entries).map((r) => r.id));
+  const fresh = recs.filter((r) => !existing.has(r.id));
+  if (fresh.length) write(store, [...fresh, ...entries]);
+  return fresh.length;
 }
