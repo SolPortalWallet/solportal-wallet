@@ -12,6 +12,18 @@ describe("Solomon Pass tiers", () => {
     assert.match(SOLOMON_PASS_TIERS[2].price, /^1 SOL/);
   });
 
+  it("ships bronze first with Gold and Diamond coming soon, each with its own art card", () => {
+    assert.deepEqual(SOLOMON_PASS_TIERS.map((t) => t.comingSoon), [false, true, true]);
+    assert.deepEqual(SOLOMON_PASS_TIERS.map((t) => t.art), [
+      "/solomon-pass-tier-earned.svg",
+      "/solomon-pass-tier-gold.svg",
+      "/solomon-pass-tier-diamond.svg",
+    ]);
+    // Public wording is bronze badge, never soulbound badge (Joe 2026-12-25).
+    assert.match(SOLOMON_PASS_TIERS[0].perks.join(" "), /Bronze badge by your address/);
+    assert.doesNotMatch(SOLOMON_PASS_TIERS.flatMap((t) => t.perks).join(" "), /soulbound/i);
+  });
+
   it("states caps exactly and never promises profit", () => {
     const all = SOLOMON_PASS_TIERS.flatMap((t) => t.perks).join(" ");
     assert.match(all, /1 free reclaim every month/);

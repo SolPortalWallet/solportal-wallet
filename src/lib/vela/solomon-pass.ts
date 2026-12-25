@@ -11,6 +11,10 @@ export type SolomonPassTier = {
   name: string;
   price: string;
   perks: string[];
+  /** Per-tier art card (Joe's 2026-12-25 art: Tier 1 reads "Bronze badge"). */
+  art: string;
+  /** Bronze ships first; Gold and Diamond stay coming soon (Joe 2026-12-25). */
+  comingSoon: boolean;
 };
 
 export const SOLOMON_PASS_SEASON_MONTHS = 12;
@@ -18,6 +22,8 @@ export const SOLOMON_PASS_SEASON_MONTHS = 12;
 export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
   {
     id: "earned",
+    art: "/solomon-pass-tier-earned.svg",
+    comingSoon: false,
     name: "Tier 1 · Earned",
     price: "Free — earned, not bought",
     perks: [
@@ -29,6 +35,8 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
   },
   {
     id: "gold",
+    art: "/solomon-pass-tier-gold.svg",
+    comingSoon: true,
     name: "Tier 2 · Gold",
     price: "0.25 SOL · 12-month season",
     perks: [
@@ -40,6 +48,8 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
   },
   {
     id: "diamond",
+    art: "/solomon-pass-tier-diamond.svg",
+    comingSoon: true,
     name: "Tier 3 · Diamond",
     price: "1 SOL · 12-month season",
     perks: [
