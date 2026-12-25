@@ -13,6 +13,9 @@
  * sealed, in this device's storage. It is never sent to a server.
  *
  * The bearer URL is never rendered — no text, attribute, toast, Share sheet or reveal. The
+ * per-claim take-back backup code is the one deliberate exception: bearer-equivalent, shown
+ * only on the create card and behind an explicit tap in the detail sheet, always with its
+ * warning, copied sensitive, never shared, logged or sent anywhere. The
  * ready card is sealed (amount, network, handle) and every claim copy path is sensitive
  * (copy-fallback.tsx). A saved-links store that cannot be read pauses creation before any
  * funding, with the raw bytes preserved; a new record is funding-pending until its funding
@@ -86,6 +89,7 @@ import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { PasswordField } from "@/components/vela/password-field";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { decryptRecallBackup, encryptRecallBackup, requestStoragePersist } from "@/lib/vela/claim-recall-backup";
+import { claimBackupCodeFromFragment, encodeClaimBackupCode, parseClaimBackupCode, restoredClaimRecord } from "@/lib/vela/claim-backup-code";
 import { base58Encode } from "@/lib/vela/crypto";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 
@@ -316,7 +320,7 @@ type Review = {
 };
 
 /** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
-type Made = { url: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string };
+type Made = { url: string; backupCode: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string };
 
 
 /** Search X name: live suggestions (house account), shared by Send + Request.
@@ -425,10 +429,16 @@ function ClaimLinksSender() {
     | { kind: "error" }
   >({ kind: "loading" });
   const detailSeq = useRef(0);
+  // Id of the record whose detail sheet is open right now; async detail work checks
+  // it (with detailSeq) before writing, so a late result cannot land in another sheet.
+  const detailIdRef = useRef<string | null>(null);
   const [storeCorrupt, setStoreCorrupt] = useState(false);
   const [backupPass, setBackupPass] = useState("");
   const [backupPass2, setBackupPass2] = useState("");
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [restoreCode, setRestoreCode] = useState("");
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
+  const [detailCode, setDetailCode] = useState<string | null>(null);
   const [status, setStatus] = useState<Record<string, ClaimRowStatus>>({});
   // Per-link check counter: only the newest check of a link may write its row (a check started
   // before funding must not overwrite the one started after funding confirmed).
@@ -697,7 +707,7 @@ function ClaimLinksSender() {
           /* device-only convenience; failing to remember never blocks the link */
         }
       }
-      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature });
+      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), backupCode: encodeClaimBackupCode({ network: plan.network, seed, claimAddress: plan.claimAddress }), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature });
       setReview(null);
       setAmount("");
       setHandle("");
@@ -722,6 +732,62 @@ function ClaimLinksSender() {
       return;
     }
     void copyLater(async () => buildClaimUrl(await openSecret(r.secret, r.claimAddress), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
+  }
+
+  /**
+   * Restore take-back from a per-claim backup code: parse strictly, re-seal locally
+   * (SolPortal seal, or device seal for an outside-wallet sender; mainnet never plain),
+   * and batch-add so a duplicate restore changes nothing. The code itself is never
+   * logged or sent anywhere, and leaves the input once it has done its job.
+   */
+  async function restoreBackupCode() {
+    setRestoreMsg(null);
+    try {
+      assertClaimStoreWritable(localStorage);
+      const parsed = parseClaimBackupCode(restoreCode);
+      if (!parsed) return setRestoreMsg("That code could not be read. Check every group and try again. Nothing was restored.");
+      if (!claimNetworkAllowedHere(parsed.network)) return setRestoreMsg(CLAIM_DEVNET_ONLY_MESSAGE);
+      if (links.some((r) => r.id === parsed.claimAddress)) {
+        setRestoreCode("");
+        return setRestoreMsg("That link is already saved here. Nothing changed.");
+      }
+      void requestStoragePersist();
+      const fragment = encodeClaimFragment({ network: parsed.network, seed: parsed.seed }, mainnetOn);
+      const rec = restoredClaimRecord(parsed, await sealSecret(parsed.network, fragment, parsed.claimAddress), Date.now());
+      if (!validClaimLink(rec)) throw new Error("That code could not be restored safely. Nothing was restored.");
+      const added = addClaimLinksBatch(localStorage, [rec]);
+      setRestoreCode("");
+      void refreshStatus(loadLinks());
+      setRestoreMsg(added ? "Take-back restored for that link. It is saved sealed on this browser — find it in your dispatches above." : "That link is already saved here. Nothing changed.");
+    } catch (e) {
+      setRestoreMsg(e instanceof Error ? e.message : "Restore failed. Nothing was restored.");
+    }
+  }
+
+  /** Closing the sheet invalidates any in-flight detail work and drops the shown code. */
+  function closeDetail() {
+    detailSeq.current++;
+    detailIdRef.current = null;
+    setDetail(null);
+    setDetailCode(null);
+  }
+
+  /** Re-show a saved link's take-back code, only from the explicit detail-sheet tap. */
+  async function showDetailCode(r: ClaimLinkRecord) {
+    // Capture sheet identity before the await: if the user closes this sheet and
+    // opens another record before openSecret resolves, this bearer code must not
+    // render in that other sheet.
+    const seq = detailSeq.current;
+    const id = r.id;
+    try {
+      const code = claimBackupCodeFromFragment(await openSecret(r.secret, r.claimAddress), r.claimAddress);
+      if (detailSeq.current !== seq || detailIdRef.current !== id) return;
+      if (!code) throw new Error("This saved link is damaged.");
+      setDetailCode(code);
+    } catch (e) {
+      if (detailSeq.current !== seq || detailIdRef.current !== id) return;
+      setToast(await mainnetErrText(e));
+    }
   }
 
   async function takeBack(r: ClaimLinkRecord) {
@@ -760,6 +826,8 @@ function ClaimLinksSender() {
    */
   async function openDetail(r: ClaimLinkRecord) {
     const seq = ++detailSeq.current;
+    detailIdRef.current = r.id;
+    setDetailCode(null);
     setDetail(r);
     const stored = { funding: r.fundingSignature ?? null, sweep: r.sweepSignature ?? null };
     const swept = r.takenBack || status[r.id]?.kind === "empty" || !status[r.id] || status[r.id]?.kind === "checking" || status[r.id]?.kind === "error";
@@ -867,7 +935,7 @@ function ClaimLinksSender() {
     <section className="mt-2" data-testid="claim-connect-wallet">
       <LedgerRule left="Fund it from" />
       <p className="mt-3 text-sm text-pretty text-muted">Seal it from a wallet you already have.</p>
-      <p className="mt-1 text-xs text-pretty text-muted">You can take a link back anytime before it is claimed, if this browser still has your saved copy. Clearing browser data, Safari storage cleanup, or switching devices can destroy take-back. Save an encrypted recall backup below.</p>
+      <p className="mt-1 text-xs text-pretty text-muted">You can take a link back anytime before it is claimed, if this browser still has your saved copy. Clearing browser data, Safari storage cleanup, or switching devices can destroy take-back. Save your take-back code when you make a link, or use the advanced encrypted recall backup below.</p>
       {terms.acked === false ? <ExternalTermsGate onAccept={terms.accept} /> : terms.acked ? (
         detected.length ? <div className="mt-3 grid gap-2">{detected.map((w) => (
           <button key={w.name} type="button" disabled={connecting !== null} onClick={() => void connectExternal(w)} className={`${stampedPrimary} disabled:opacity-40`}>
@@ -1058,6 +1126,15 @@ function ClaimLinksSender() {
             <button type="button" className="mt-2 block w-full text-center text-sm text-accent underline" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
               Copy link only
             </button>
+            <div className="mt-5 border border-[#e0b86a]/50 p-4" data-testid="claim-backup-code">
+              <h3 className="text-base font-semibold text-[#f3ead8]">Save your take-back code</h3>
+              <p className="mt-1 text-sm text-pretty text-muted">Keep this code private. Anyone with it can take back or claim this link. If you lose it and clear browser data, take-back is gone.</p>
+              <p className="mt-3 font-mono text-[13px] leading-relaxed break-all text-[#f3e3bd] select-all">{made.backupCode}</p>
+              <button type="button" className={`${stampedPrimary} mt-3`} onClick={() => void copy(made.backupCode, "Your take-back code", "Take-back code copied", { sensitive: true })}>
+                <Copy className="mr-2 size-4" aria-hidden /> Copy take-back code
+              </button>
+              <p className="mt-2 text-xs text-pretty text-muted">Paste it somewhere private that survives this browser. On a new device, restore take-back with it below your dispatches.</p>
+            </div>
             <div className="mt-5 border-t border-line/60 pt-4">
               <button type="button" className="flex h-11 w-full items-center justify-center rounded-control border border-line text-sm text-muted" onClick={() => void sharePicture()}>
                 <Share2 className="mr-2 size-4" aria-hidden /> Share the picture
@@ -1164,7 +1241,7 @@ function ClaimLinksSender() {
             </button>
             {copyChecked === true ? <p className="mt-1 text-xs text-muted">Copy works here — the sealed link will copy after you sew.</p> : null}
             {copyChecked === false ? <p className="mt-1 text-xs text-danger">Copy is blocked here. Open this page in Safari or Chrome before sealing, so the link is not trapped.</p> : null}
-            {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">You can take a link back anytime before it is claimed, if this browser still has your saved copy. Clearing browser data, Safari storage cleanup, or switching devices can destroy take-back. Save an encrypted recall backup below.</p> : null}
+            {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">You can take a link back anytime before it is claimed, if this browser still has your saved copy. Clearing browser data, Safari storage cleanup, or switching devices can destroy take-back. Save your take-back code when you make a link, or use the advanced encrypted recall backup below.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
             {busy === "send" ? <p className="mt-2 animate-pulse text-sm text-muted" role="status">Sewing the stitches — approve in your wallet if asked, then confirming on Solana, usually under a minute. Nothing is sealed until it lands.</p> : null}
             <button
@@ -1312,14 +1389,14 @@ function ClaimLinksSender() {
                   <li key={r.id} className="flex items-center gap-1 border-b border-line/70 px-3.5 py-2 last:border-b-0">
                     <button
                       type="button"
-                      aria-label={`Details and proof for ${r.amount} ${r.token}, ${label}`}
+                      aria-label={`Details and proof for ${r.restored ? "a restored link" : `${r.amount} ${r.token}`}, ${label}`}
                       className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
                       onClick={() => void openDetail(r)}
                     >
                     <Link2 className="size-5 shrink-0 text-muted" aria-hidden />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] font-medium">
-                        {r.amount} {r.token}
+                        {r.restored ? "Restored link" : `${r.amount} ${r.token}`}
                         {r.network === "devnet" ? <span className="ml-2 text-xs text-muted">devnet</span> : <span className="ml-2 text-xs text-[#e0b86a]">mainnet beta</span>}
                       </span>
                       <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
@@ -1365,9 +1442,20 @@ function ClaimLinksSender() {
         </section>) : null}
 
         {tab === "send" ? (<section className="mt-6">
-          <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Recall backup</h2>
+          <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Restore take-back</h2>
           <div className={`${engravedGoldCard} p-5`}>
-            <p className="text-sm text-pretty text-muted">Take-back lives in this browser. Clearing data, Safari storage cleanup, or switching devices can destroy it. Export an encrypted backup and import it on a new device to restore take-back. Anyone with the file and passphrase can claim these links — keep both private.</p>
+            <p className="text-sm text-pretty text-muted">Cleared browser data or switched devices? Paste a link&apos;s take-back code to restore take-back for that one claim here. Keep this code private. Anyone with it can take back or claim this link. If you lose it and clear browser data, take-back is gone.</p>
+            <label className="mt-3 block text-xs text-muted" htmlFor="claim-restore-code">Take-back code</label>
+            <textarea id="claim-restore-code" value={restoreCode} onChange={(e) => setRestoreCode(e.target.value)} placeholder="SPB1-XXXX-XXXX-…" autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} rows={3} className={`${engravedInsetTray} mt-1 w-full px-3 py-2 font-mono text-sm break-all`} />
+            <button type="button" disabled={!restoreCode.trim() || storeCorrupt} onClick={() => void restoreBackupCode()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Restore take-back</button>
+            {restoreMsg ? <p className="mt-3 text-sm text-pretty text-muted" aria-live="polite">{restoreMsg}</p> : null}
+          </div>
+        </section>) : null}
+
+        {tab === "send" ? (<section className="mt-6">
+          <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Recall backup (advanced)</h2>
+          <div className={`${engravedGoldCard} p-5`}>
+            <p className="text-sm text-pretty text-muted">Take-back lives in this browser. Clearing data, Safari storage cleanup, or switching devices can destroy it. Advanced: export an encrypted backup file for all your links and import it on a new device to restore take-back. Anyone with the file and passphrase can claim these links — keep both private.</p>
             <PasswordField name="backup-passphrase" value={backupPass} onChange={(e) => setBackupPass(e.target.value)} placeholder="Backup passphrase (16+ characters to export)" aria-label="Backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
             <PasswordField name="backup-passphrase-confirm" value={backupPass2} onChange={(e) => setBackupPass2(e.target.value)} placeholder="Confirm passphrase to export" aria-label="Confirm backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
             <button type="button" disabled={!links.length || backupPass.length < 16 || backupPass !== backupPass2} onClick={() => void exportRecallBackup()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Export encrypted recall backup</button>
@@ -1382,12 +1470,12 @@ function ClaimLinksSender() {
       </div>
 
       {detail ? (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="Dispatch details and proof" onClick={() => setDetail(null)}>
+        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="Dispatch details and proof" onClick={closeDetail}>
           <div className={`${engravedGoldCard} max-h-[88dvh] w-full overflow-y-auto rounded-b-none p-5 pb-[max(env(safe-area-inset-bottom),1.25rem)]`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="font-mono text-[11px] tracking-[0.18em] text-[#e0b86a] uppercase">Dispatch proof</p>
-                <p className="mt-1 text-xl font-semibold" style={SERIF}>{detail.amount} {detail.token}</p>
+                <p className="mt-1 text-xl font-semibold" style={SERIF}>{detail.restored ? "Restored link" : `${detail.amount} ${detail.token}`}</p>
                 <p className="mt-0.5 text-sm text-muted">
                   {detail.takenBack ? "RECALLED · " : ""}{claimRowLabel(status[detail.id], detail.takenBack)}
                   {detail.network === "devnet" ? " · devnet" : " · mainnet beta"}
@@ -1396,7 +1484,7 @@ function ClaimLinksSender() {
                 {detail.note ? <p className="mt-0.5 truncate text-sm text-muted">{detail.note}</p> : null}
                 <p className="mt-0.5 text-xs text-muted">Made {new Date(detail.createdAt).toLocaleString()}</p>
               </div>
-              <button type="button" aria-label="Close details" className="-m-1 grid size-11 shrink-0 place-items-center text-muted" onClick={() => setDetail(null)}>
+              <button type="button" aria-label="Close details" className="-m-1 grid size-11 shrink-0 place-items-center text-muted" onClick={closeDetail}>
                 <X className="size-5" aria-hidden />
               </button>
             </div>
@@ -1460,7 +1548,26 @@ function ClaimLinksSender() {
                     </button>
                   ) : null;
                 })()}
+                {detail.restored ? <p className="text-xs text-pretty text-muted">Restored from a take-back code. The amount is not in the code, so none is shown — the status above reads from Solana.</p> : null}
                 <p className="text-center text-xs text-muted">Proof shows the money moved. The label is not identity proof — anyone holding the private link could claim it.</p>
+              </div>
+            ) : null}
+            {!detail.takenBack ? (
+              <div className="mt-4 border-t border-line/60 pt-4">
+                {detailCode ? (
+                  <>
+                    <h3 className="text-base font-semibold text-[#f3ead8]">Your take-back code</h3>
+                    <p className="mt-1 text-sm text-pretty text-muted">Keep this code private. Anyone with it can take back or claim this link. If you lose it and clear browser data, take-back is gone.</p>
+                    <p className="mt-3 font-mono text-[13px] leading-relaxed break-all text-[#f3e3bd] select-all">{detailCode}</p>
+                    <button type="button" className={`${stampedPrimary} mt-3`} onClick={() => void copy(detailCode, "Your take-back code", "Take-back code copied", { sensitive: true })}>
+                      <Copy className="mr-2 size-4" aria-hidden /> Copy take-back code
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="flex h-11 w-full items-center justify-center rounded-control border border-line text-sm text-muted" onClick={() => void showDetailCode(detail)}>
+                    Show take-back code
+                  </button>
+                )}
               </div>
             ) : null}
           </div>

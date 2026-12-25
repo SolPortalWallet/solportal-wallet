@@ -65,7 +65,7 @@ export async function decryptRecallBackup(fileText: string, passphrase: string):
     const decoded = decodeClaimFragment(r.fragment);
     if (!decoded || decoded.network !== r.network || claimKeypair(decoded.seed).publicKey.toBase58() !== r.claimAddress || r.id !== r.claimAddress) throw new Error("That backup file could not be read. Nothing was imported.");
     seen.add(r.id);
-    out.push({ v: 1, id: r.id, network: r.network, token: r.token, amount: r.amount, handle: r.handle ?? null, note: r.note ?? null, createdAt: r.createdAt, claimAddress: r.claimAddress, ref: r.ref ?? null, takenBack: r.takenBack, ...(r.funding ? { funding: r.funding } : {}), fragment: r.fragment });
+    out.push({ v: 1, id: r.id, network: r.network, token: r.token, amount: r.amount, handle: r.handle ?? null, note: r.note ?? null, createdAt: r.createdAt, claimAddress: r.claimAddress, ref: r.ref ?? null, takenBack: r.takenBack, ...(r.funding ? { funding: r.funding } : {}), ...(r.restored === true ? { restored: true } : {}), fragment: r.fragment });
   }
   return out;
 }

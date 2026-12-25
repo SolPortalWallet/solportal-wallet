@@ -41,6 +41,13 @@ export type ClaimLinkRecord = {
   ref: string | null;
   takenBack: boolean;
   /**
+   * Restored from a per-claim take-back backup code (claim-backup-code.ts), which carries
+   * network + claim address + seed only — no amount or token. Such a record stores
+   * amount "0" as an explicit unknown (never displayed as a balance; status reads from
+   * chain) and is the only record allowed a zero amount.
+   */
+  restored?: boolean;
+  /**
    * New records only: "pending" from the moment the link is saved before funding, "confirmed"
    * only on a confirmed funding success. A send error stays pending, because landing can be
    * ambiguous. Absent on legacy records, which are never rewritten to guess.
@@ -92,7 +99,10 @@ export function validClaimLink(x: unknown): x is ClaimLinkRecord {
   if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
   if (x.network !== "mainnet" && x.network !== "devnet") return false;
   if (x.token !== "SOL" && x.token !== "USDC") return false;
-  if (typeof x.amount !== "string" || x.amount.length > 32 || !/^\d+(\.\d+)?$/.test(x.amount) || /^0+(\.0+)?$/.test(x.amount)) return false;
+  if (x.restored !== undefined && typeof x.restored !== "boolean") return false;
+  if (typeof x.amount !== "string" || x.amount.length > 32 || !/^\d+(\.\d+)?$/.test(x.amount)) return false;
+  // Zero amount is the restored-from-code unknown, and only that: a made link always has one.
+  if (/^0+(\.0+)?$/.test(x.amount) && x.restored !== true) return false;
   if ((x.amount.split(".")[1] ?? "").length > tokenDecimals(x.token)) return false;
   if (x.handle !== null && (typeof x.handle !== "string" || !/^@[A-Za-z0-9_]{1,15}$/.test(x.handle))) return false;
   if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80)) return false;

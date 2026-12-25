@@ -37,7 +37,12 @@ test("M1: the ready card is sealed — the bearer URL is never rendered, titled 
   assert.match(card, /\{made\.amount\} \{made\.token\}/);
   assert.match(card, /Anyone with the link can claim it\. Private DM only/);
   assert.match(card, /View the funding transaction/);
-  assert.ok(!/Reveal|Show link|shareText|break-all/.test(card), "no reveal, no URL box");
+  assert.ok(!/Reveal|Show link|shareText/.test(card), "no link reveal, no share text");
+  // The one deliberate exception: the take-back backup code, rendered only with its
+  // warning and a sensitive copy tap — the bearer URL above stays unrendered.
+  assert.match(card, /Save your take-back code/);
+  assert.match(card, /Anyone with it can take back or claim this link/);
+  assert.match(card, /copy\(made\.backupCode, "Your take-back code", "Take-back code copied", \{ sensitive: true \}\)/);
   assert.match(card, /Share the picture/, "public zone shares a picture only");
 });
 
@@ -53,7 +58,7 @@ test("M1: the sensitive fallback cannot render or share the text — it is never
   const sealed = slice(copy, "function SensitiveCopyFallback", "export function useCopy");
   assert.ok(!/manual\.text|shareText|canShare|Share2|\{text\}|select-all/.test(sealed));
   assert.match(sealed, /Copy again/);
-  assert.match(sealed, /never shown on screen/);
+  assert.match(sealed, /anyone who can see it can claim it/);
   assert.match(sealed, /My claim links, where Take back is too/);
   assert.match(copy, /manual\.sensitive \? \(/);
   assert.match(copy, /options\?\.sensitive === true/);
