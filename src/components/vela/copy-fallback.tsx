@@ -36,7 +36,7 @@ function SensitiveCopyFallback({ label, onCopyAgain, onClose }: { label: string;
           </button>
         </div>
         <p className="mt-1 text-xs text-pretty text-muted">
-          Your browser blocked the copy. The link stays sealed — it is never shown on screen, because anyone who can see it can claim it. Tap Copy
+          Your browser blocked the copy. It stays sealed in here — anyone who can see it can claim it. Tap Copy
           again, or use the saved link in My claim links, where Take back is too.
         </p>
         <button
