@@ -55,7 +55,7 @@ import {
 } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { FUNDING_RECHECK_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, type ClaimRowStatus } from "@/lib/vela/claim-status";
-import { addClaimLink, assertClaimStoreWritable, markFundingConfirmed, markTakenBack, readClaimLinksState, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
+import { addClaimLink, addClaimLinksBatch, assertClaimStoreWritable, validClaimLink, markFundingConfirmed, markTakenBack, readClaimLinksState, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
 import { postClaimFeeStats } from "@/lib/vela/claim-fee-stats-client";
@@ -84,6 +84,7 @@ import { externalFunded, verifyExternalFundSigned, verifyExternalTransferSigned,
 import { walletBrowseLinks } from "@/lib/vela/claim-wallet-links";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
+import { decryptRecallBackup, encryptRecallBackup, requestStoragePersist } from "@/lib/vela/claim-recall-backup";
 import { base58Encode } from "@/lib/vela/crypto";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 
@@ -424,6 +425,9 @@ function ClaimLinksSender() {
   >({ kind: "loading" });
   const detailSeq = useRef(0);
   const [storeCorrupt, setStoreCorrupt] = useState(false);
+  const [backupPass, setBackupPass] = useState("");
+  const [backupPass2, setBackupPass2] = useState("");
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [status, setStatus] = useState<Record<string, ClaimRowStatus>>({});
   // Per-link check counter: only the newest check of a link may write its row (a check started
   // before funding must not overwrite the one started after funding confirmed).
@@ -443,6 +447,39 @@ function ClaimLinksSender() {
     setLinks(records);
     return records;
   }, []);
+  async function exportRecallBackup() {
+    setBackupMsg(null);
+    if (backupPass !== backupPass2) return setBackupMsg("Passphrases do not match. Nothing was exported.");
+    void requestStoragePersist();
+    try {
+      const records = [];
+      for (const r of links) { const { secret, ...rest } = r; records.push({ ...rest, fragment: await openSecret(secret, r.claimAddress) }); }
+      const file = await encryptRecallBackup(records, backupPass);
+      const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" }));
+      const a = document.createElement("a"); a.href = url; a.download = "solportal-claim-recall-backup.json"; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setBackupPass(""); setBackupPass2(""); setBackupMsg(`Download started for ${records.length} link${records.length === 1 ? "" : "s"} — check the file exists. Snapshot only: export again after making new links. Keep file and passphrase separate and private; SolPortal cannot recover the passphrase.`);
+    } catch (e) { setBackupMsg(e instanceof Error ? e.message : "Backup failed. Nothing was exported."); }
+  }
+  async function importRecallBackup(file: File) {
+    setBackupMsg(null);
+    try {
+      assertClaimStoreWritable(localStorage);
+      if (file.size > 1_000_000) throw new Error("That backup file is too large. Nothing was imported.");
+      void requestStoragePersist();
+      const records = await decryptRecallBackup(await file.text(), backupPass);
+      const sealed = [];
+      for (const r of records) {
+        const { fragment, ...rest } = r;
+        const rec = { ...rest, secret: await sealSecret(r.network, fragment, r.claimAddress) };
+        if (!validClaimLink(rec)) throw new Error("That backup file could not be read. Nothing was imported.");
+        sealed.push(rec);
+      }
+      const added = addClaimLinksBatch(localStorage, sealed);
+      loadLinks(); setBackupPass(""); setBackupPass2("");
+      setBackupMsg(added ? `Imported ${added} recall link${added === 1 ? "" : "s"} and re-sealed on this device.` : "Those links are already saved here. Nothing changed.");
+    } catch (e) { setBackupMsg(e instanceof Error ? e.message : "Import failed. Nothing was imported."); }
+  }
+
 
   useEffect(() => {
     let live = true;
@@ -829,7 +866,7 @@ function ClaimLinksSender() {
     <section className="mt-2" data-testid="claim-connect-wallet">
       <LedgerRule left="Fund it from" />
       <p className="mt-3 text-sm text-pretty text-muted">Seal it from a wallet you already have.</p>
-      <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in {browserRoom}. Open this page in the same browser to take a link back.</p>
+      <p className="mt-1 text-xs text-pretty text-muted">You can take a link back anytime before it is claimed, if this browser still has your saved copy. Clearing browser data, Safari storage cleanup, or switching devices can destroy take-back. Save an encrypted recall backup below.</p>
       {terms.acked === false ? <ExternalTermsGate onAccept={terms.accept} /> : terms.acked ? (
         detected.length ? <div className="mt-3 grid gap-2">{detected.map((w) => (
           <button key={w.name} type="button" disabled={connecting !== null} onClick={() => void connectExternal(w)} className={`${stampedPrimary} disabled:opacity-40`}>
@@ -1126,7 +1163,7 @@ function ClaimLinksSender() {
             </button>
             {copyChecked === true ? <p className="mt-1 text-xs text-muted">Copy works here — the sealed link will copy after you sew.</p> : null}
             {copyChecked === false ? <p className="mt-1 text-xs text-danger">Copy is blocked here. Open this page in Safari or Chrome before sealing, so the link is not trapped.</p> : null}
-            {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in {browserRoom}. Open this page in the same browser to take a link back.</p> : null}
+            {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">You can take a link back anytime before it is claimed, if this browser still has your saved copy. Clearing browser data, Safari storage cleanup, or switching devices can destroy take-back. Save an encrypted recall backup below.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
             {busy === "send" ? <p className="mt-2 animate-pulse text-sm text-muted" role="status">Sewing the stitches — approve in your wallet if asked, then confirming on Solana, usually under a minute. Nothing is sealed until it lands.</p> : null}
             <button
@@ -1324,6 +1361,21 @@ function ClaimLinksSender() {
               })}
             </ul>
           )}
+        </section>) : null}
+
+        {tab === "send" ? (<section className="mt-6">
+          <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Recall backup</h2>
+          <div className={`${engravedGoldCard} p-5`}>
+            <p className="text-sm text-pretty text-muted">Take-back lives in this browser. Clearing data, Safari storage cleanup, or switching devices can destroy it. Export an encrypted backup and import it on a new device to restore take-back. Anyone with the file and passphrase can claim these links — keep both private.</p>
+            <input type="password" value={backupPass} onChange={(e) => setBackupPass(e.target.value)} placeholder="Backup passphrase (16+ characters to export)" aria-label="Backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
+            <input type="password" value={backupPass2} onChange={(e) => setBackupPass2(e.target.value)} placeholder="Confirm passphrase to export" aria-label="Confirm backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
+            <button type="button" disabled={!links.length || backupPass.length < 16 || backupPass !== backupPass2} onClick={() => void exportRecallBackup()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Export encrypted recall backup</button>
+            <label className="mt-3 flex h-12 cursor-pointer items-center justify-center rounded-control border border-[#e0b86a]/70 px-4 text-base text-[#f3e3bd]">
+              Import recall backup
+              <input type="file" accept="application/json,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importRecallBackup(f); e.target.value = ""; }} />
+            </label>
+            {backupMsg ? <p className="mt-3 text-sm text-pretty text-muted" aria-live="polite">{backupMsg}</p> : null}
+          </div>
         </section>) : null}
         {referralsOn ? <InviteCard address={referralAddress} /> : null}
       </div>
