@@ -59,17 +59,25 @@ export function SolomonPassView() {
   );
 }
 
-/** Home wallet-card badge pill (Phase 1): honest preview/sample, never fake ownership. */
-export function SolomonPassBadge({ sample = false }: { sample?: boolean }) {
+/**
+ * Mainnet Home header badge (Joe 2026-12-25): top-right beside SOLPORTAL,
+ * mainnet only — Practice carries no badge at all. Read-only state for now:
+ * no holder read yet, so it names the pass itself and never a tier a wallet
+ * has not earned. The Mainnet/Practice pill never shows on mainnet Home
+ * (showNetworkPill is Practice-only), so the full text always fits beside
+ * the title at 390px.
+ */
+export function SolomonPassBadge() {
   return (
     <button
       type="button"
+      data-testid="solomon-pass-badge"
       onClick={() => window.location.assign("/solomon-pass")}
-      aria-label={sample ? "Solomon Pass sample badge — open Solomon Pass" : "Solomon Pass coming soon — open Solomon Pass"}
-      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[#e0b86a]/60 bg-black/70 px-3 font-mono text-[11px] font-bold tracking-wide text-[#e0b86a] backdrop-blur-sm"
+      aria-label="Solomon Pass — open Solomon Pass"
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/60 bg-black/70 px-3 font-mono text-[11px] font-bold tracking-wide whitespace-nowrap text-[#e0b86a] backdrop-blur-sm min-h-11"
     >
       <span aria-hidden>◆</span>
-      {sample ? "TIER 2 GOLD · SAMPLE" : "SOLOMON PASS · COMING SOON"}
+      SOLOMON PASS
     </button>
   );
 }
