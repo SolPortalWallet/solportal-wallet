@@ -17,6 +17,7 @@ import { Route as ClaimTonRouteImport } from './routes/claim-ton'
 import { Route as DropTestSeedRouteImport } from './routes/drop-test-seed'
 import { Route as JettonCheckRouteImport } from './routes/jetton-check'
 import { Route as PartnerRouteImport } from './routes/partner'
+import { Route as SolomonPassRouteImport } from './routes/solomon-pass'
 import { Route as SurvivalRadarRouteImport } from './routes/survival-radar'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as TonConnectDemoRouteImport } from './routes/ton-connect-demo'
@@ -55,7 +56,6 @@ import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiStonfiQuoteRouteImport } from './routes/api/stonfi-quote'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
-import { Route as ApiSurvivalRadarRouteImport } from './routes/api/survival-radar'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTelegramAuthRouteImport } from './routes/api/telegram-auth'
 import { Route as ApiTelegramStatsRouteImport } from './routes/api/telegram-stats'
@@ -98,7 +98,6 @@ import { Route as ApiPartnerClaimFeeRouteImport } from './routes/api/partner/cla
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
 import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
-import { Route as ApiSurvivalRadarOgRouteImport } from './routes/api/survival-radar_.og'
 import { Route as ApiTokenCheckOgRouteImport } from './routes/api/token-check_.og'
 import { Route as ApiXUserSearchRouteImport } from './routes/api/x/user-search'
 import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
@@ -151,6 +150,11 @@ const JettonCheckRoute = JettonCheckRouteImport.update({
 const PartnerRoute = PartnerRouteImport.update({
   id: '/partner',
   path: '/partner',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SolomonPassRoute = SolomonPassRouteImport.update({
+  id: '/solomon-pass',
+  path: '/solomon-pass',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SurvivalRadarRoute = SurvivalRadarRouteImport.update({
@@ -341,11 +345,6 @@ const ApiStonfiQuoteRoute = ApiStonfiQuoteRouteImport.update({
 const ApiSupportRoute = ApiSupportRouteImport.update({
   id: '/api/support',
   path: '/api/support',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiSurvivalRadarRoute = ApiSurvivalRadarRouteImport.update({
-  id: '/api/survival-radar',
-  path: '/api/survival-radar',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSwapBuildRoute = ApiSwapBuildRouteImport.update({
@@ -560,11 +559,6 @@ const ApiPartnerStatsRoute = ApiPartnerStatsRouteImport.update({
   path: '/api/partner/stats',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiSurvivalRadarOgRoute = ApiSurvivalRadarOgRouteImport.update({
-  id: '/api/survival-radar_/og',
-  path: '/api/survival-radar/og',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiTokenCheckOgRoute = ApiTokenCheckOgRouteImport.update({
   id: '/api/token-check_/og',
   path: '/api/token-check/og',
@@ -640,6 +634,7 @@ export interface FileRoutesByFullPath {
   '/drop-test-seed': typeof DropTestSeedRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
+  '/solomon-pass': typeof SolomonPassRoute
   '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
@@ -678,7 +673,6 @@ export interface FileRoutesByFullPath {
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
-  '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -721,7 +715,6 @@ export interface FileRoutesByFullPath {
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
-  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
   '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
@@ -745,6 +738,7 @@ export interface FileRoutesByTo {
   '/drop-test-seed': typeof DropTestSeedRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
+  '/solomon-pass': typeof SolomonPassRoute
   '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
@@ -783,7 +777,6 @@ export interface FileRoutesByTo {
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
-  '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -826,7 +819,6 @@ export interface FileRoutesByTo {
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
-  '/api/survival-radar/og': typeof ApiSurvivalRadarOgRoute
   '/api/token-check/og': typeof ApiTokenCheckOgRoute
   '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
@@ -851,6 +843,7 @@ export interface FileRoutesById {
   '/drop-test-seed': typeof DropTestSeedRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
+  '/solomon-pass': typeof SolomonPassRoute
   '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
@@ -889,7 +882,6 @@ export interface FileRoutesById {
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
-  '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -932,7 +924,6 @@ export interface FileRoutesById {
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
-  '/api/survival-radar_/og': typeof ApiSurvivalRadarOgRoute
   '/api/token-check_/og': typeof ApiTokenCheckOgRoute
   '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
@@ -958,6 +949,7 @@ export interface FileRouteTypes {
     | '/drop-test-seed'
     | '/jetton-check'
     | '/partner'
+    | '/solomon-pass'
     | '/survival-radar'
     | '/token-check'
     | '/ton-connect-demo'
@@ -996,7 +988,6 @@ export interface FileRouteTypes {
     | '/api/stake-wallet'
     | '/api/stonfi-quote'
     | '/api/support'
-    | '/api/survival-radar'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1039,7 +1030,6 @@ export interface FileRouteTypes {
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
-    | '/api/survival-radar/og'
     | '/api/token-check/og'
     | '/api/x/user-search'
     | '/api/xchain/admin'
@@ -1063,6 +1053,7 @@ export interface FileRouteTypes {
     | '/drop-test-seed'
     | '/jetton-check'
     | '/partner'
+    | '/solomon-pass'
     | '/survival-radar'
     | '/token-check'
     | '/ton-connect-demo'
@@ -1101,7 +1092,6 @@ export interface FileRouteTypes {
     | '/api/stake-wallet'
     | '/api/stonfi-quote'
     | '/api/support'
-    | '/api/survival-radar'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1144,7 +1134,6 @@ export interface FileRouteTypes {
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
-    | '/api/survival-radar/og'
     | '/api/token-check/og'
     | '/api/x/user-search'
     | '/api/xchain/admin'
@@ -1168,6 +1157,7 @@ export interface FileRouteTypes {
     | '/drop-test-seed'
     | '/jetton-check'
     | '/partner'
+    | '/solomon-pass'
     | '/survival-radar'
     | '/token-check'
     | '/ton-connect-demo'
@@ -1206,7 +1196,6 @@ export interface FileRouteTypes {
     | '/api/stake-wallet'
     | '/api/stonfi-quote'
     | '/api/support'
-    | '/api/survival-radar'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -1249,7 +1238,6 @@ export interface FileRouteTypes {
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
-    | '/api/survival-radar_/og'
     | '/api/token-check_/og'
     | '/api/x/user-search'
     | '/api/xchain/admin'
@@ -1274,6 +1262,7 @@ export interface RootRouteChildren {
   DropTestSeedRoute: typeof DropTestSeedRoute
   JettonCheckRoute: typeof JettonCheckRoute
   PartnerRoute: typeof PartnerRoute
+  SolomonPassRoute: typeof SolomonPassRoute
   SurvivalRadarRoute: typeof SurvivalRadarRoute
   TokenCheckRoute: typeof TokenCheckRoute
   TonConnectDemoRoute: typeof TonConnectDemoRoute
@@ -1312,7 +1301,6 @@ export interface RootRouteChildren {
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
   ApiStonfiQuoteRoute: typeof ApiStonfiQuoteRoute
   ApiSupportRoute: typeof ApiSupportRoute
-  ApiSurvivalRadarRoute: typeof ApiSurvivalRadarRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
   ApiTelegramAuthRoute: typeof ApiTelegramAuthRoute
   ApiTelegramStatsRoute: typeof ApiTelegramStatsRoute
@@ -1355,7 +1343,6 @@ export interface RootRouteChildren {
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
   ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
-  ApiSurvivalRadarOgRoute: typeof ApiSurvivalRadarOgRoute
   ApiTokenCheckOgRoute: typeof ApiTokenCheckOgRoute
   ApiXUserSearchRoute: typeof ApiXUserSearchRoute
   ApiXchainAdminRoute: typeof ApiXchainAdminRoute
@@ -1427,6 +1414,13 @@ declare module '@tanstack/react-router' {
       path: '/partner'
       fullPath: '/partner'
       preLoaderRoute: typeof PartnerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/solomon-pass': {
+      id: '/solomon-pass'
+      path: '/solomon-pass'
+      fullPath: '/solomon-pass'
+      preLoaderRoute: typeof SolomonPassRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/survival-radar': {
@@ -1693,13 +1687,6 @@ declare module '@tanstack/react-router' {
       path: '/api/support'
       fullPath: '/api/support'
       preLoaderRoute: typeof ApiSupportRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/survival-radar': {
-      id: '/api/survival-radar'
-      path: '/api/survival-radar'
-      fullPath: '/api/survival-radar'
-      preLoaderRoute: typeof ApiSurvivalRadarRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/swap-build': {
@@ -1996,13 +1983,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPartnerStatsRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/survival-radar_/og': {
-      id: '/api/survival-radar_/og'
-      path: '/api/survival-radar/og'
-      fullPath: '/api/survival-radar/og'
-      preLoaderRoute: typeof ApiSurvivalRadarOgRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/token-check_/og': {
       id: '/api/token-check_/og'
       path: '/api/token-check/og'
@@ -2106,6 +2086,7 @@ const rootRouteChildren: RootRouteChildren = {
   DropTestSeedRoute: DropTestSeedRoute,
   JettonCheckRoute: JettonCheckRoute,
   PartnerRoute: PartnerRoute,
+  SolomonPassRoute: SolomonPassRoute,
   SurvivalRadarRoute: SurvivalRadarRoute,
   TokenCheckRoute: TokenCheckRoute,
   TonConnectDemoRoute: TonConnectDemoRoute,
@@ -2144,7 +2125,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStakeWalletRoute: ApiStakeWalletRoute,
   ApiStonfiQuoteRoute: ApiStonfiQuoteRoute,
   ApiSupportRoute: ApiSupportRoute,
-  ApiSurvivalRadarRoute: ApiSurvivalRadarRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,
   ApiTelegramAuthRoute: ApiTelegramAuthRoute,
   ApiTelegramStatsRoute: ApiTelegramStatsRoute,
@@ -2187,7 +2167,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
   ApiPartnerStatsRoute: ApiPartnerStatsRoute,
-  ApiSurvivalRadarOgRoute: ApiSurvivalRadarOgRoute,
   ApiTokenCheckOgRoute: ApiTokenCheckOgRoute,
   ApiXUserSearchRoute: ApiXUserSearchRoute,
   ApiXchainAdminRoute: ApiXchainAdminRoute,

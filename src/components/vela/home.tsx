@@ -19,6 +19,7 @@ import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
 import { MainnetHome } from "@/components/vela/mainnet-home";
 import { CardNetworkBadge, NetworkPill } from "@/components/vela/mainnet-ui";
+import { SolomonPassBadge } from "@/components/vela/solomon-pass-view";
 import { homeScreen, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
@@ -194,7 +195,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           void navigator.clipboard?.writeText(wallet.address);
           setToast("Demo address copied. Do not send real funds to it.");
         }}
-        badge={<CardNetworkBadge network="demo" />}
+        badge={<><CardNetworkBadge network="demo" /><SolomonPassBadge sample /></>}
         amount={formatUsd(total)}
         change={total > 0 ? describeChange(history, range) : null}
         chart={total > 0 ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}

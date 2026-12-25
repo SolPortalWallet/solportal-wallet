@@ -1,0 +1,24 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { SOLOMON_PASS_FOOTER, SOLOMON_PASS_SEASON_MONTHS, SOLOMON_PASS_TIERS } from "./solomon-pass.ts";
+
+describe("Solomon Pass tiers", () => {
+  it("is a 12-month season with the three locked tiers and prices", () => {
+    assert.equal(SOLOMON_PASS_SEASON_MONTHS, 12);
+    assert.deepEqual(SOLOMON_PASS_TIERS.map((t) => t.id), ["earned", "gold", "diamond"]);
+    assert.match(SOLOMON_PASS_TIERS[0].price, /Free/);
+    assert.match(SOLOMON_PASS_TIERS[1].price, /0\.25 SOL/);
+    assert.match(SOLOMON_PASS_TIERS[2].price, /^1 SOL/);
+  });
+
+  it("states caps exactly and never promises profit", () => {
+    const all = SOLOMON_PASS_TIERS.flatMap((t) => t.perks).join(" ");
+    assert.match(all, /1 free reclaim every month/);
+    assert.match(all, /up to 5 SOL of swaps every month/);
+    assert.match(all, /Unlimited fee-free reclaims/);
+    assert.match(all, /up to 25 SOL a month of swaps and claim links/);
+    assert.match(SOLOMON_PASS_FOOTER, /No profit promised/);
+    assert.doesNotMatch(all + SOLOMON_PASS_FOOTER, /guaranteed|profit share|airdrop/i);
+  });
+});

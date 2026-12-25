@@ -28,7 +28,7 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.match(root, /show\.xray && !telegram/);
     assert.match(root, /show\.tokenCheck && !telegram/);
     assert.match(root, /!telegram && \(show\.solanaStake \|\| show\.buy\)/);
-    for (const title of ["Stake SOL", "Wallet X-ray", "Token Check", "Survival Radar", "Mainnet Wallet", "SOL → GRAM"])
+    for (const title of ["Stake SOL", "Wallet X-ray", "Token Check", "Solomon Pass", "Mainnet Wallet", "SOL → GRAM"])
       assert.match(assets, new RegExp(`title="${title}"`), title);
   });
 

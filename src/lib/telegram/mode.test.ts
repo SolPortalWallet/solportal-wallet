@@ -30,7 +30,7 @@ const FLAGS = [
   "externalIncinerator",
   "xray",
   "tokenCheck",
-  "survivalRadar",
+  "solomonPass",
   "solanaStake",
   "buy",
   "invite",
@@ -103,9 +103,9 @@ describe("telegram mode visibility", () => {
     assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore"));
   });
 
-  it("inside Telegram the in-app Solana features are on: wallet, SOL → GRAM, swap, stake, cleanup, X-ray, Token Check, Survival Radar", () => {
+  it("inside Telegram the in-app Solana features are on: wallet, SOL → GRAM, swap, stake, cleanup, X-ray, Token Check, Solomon Pass", () => {
     const v = telegramVisibility(true);
-    for (const k of ["solanaWallet", "solToTon", "solanaSwap", "solanaStake", "solanaCleanup", "xray", "tokenCheck", "survivalRadar"] as const) {
+    for (const k of ["solanaWallet", "solToTon", "solanaSwap", "solanaStake", "solanaCleanup", "xray", "tokenCheck", "solomonPass"] as const) {
       assert.equal(v[k], true, k);
     }
   });
@@ -282,22 +282,16 @@ describe("telegram mode visibility", () => {
     assert.match(web, /label: "Open Mainnet Wallet", onClick: \(\) => setMore\("mainnet"\)/);
   });
 
-  it("Survival Radar wiring: web Solana settings and Telegram Tools for Solana only, with its engraved art", () => {
+  it("Solomon Pass wiring: web Solana settings and Telegram Tools for Solana only", () => {
     const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
     const assets = readFileSync(new URL("../../components/vela/telegram-assets.tsx", import.meta.url), "utf8");
-    const ui = readFileSync(new URL("../../components/vela/more-ui.tsx", import.meta.url), "utf8");
-    const art = readFileSync(new URL("../../../public/more-art/survival-radar.svg", import.meta.url), "utf8");
-    // Beside Token Check on the web; withheld from Telegram's TON-first More root,
-    // where the same row lives one level down in the secondary Solana tools.
-    assert.match(more, /show\.survivalRadar && !telegram/);
-    assert.equal(more.match(/window\.location\.assign\("\/survival-radar"\)/g)?.length, 1);
-    assert.match(assets, /show\.survivalRadar/);
-    assert.equal(assets.match(/window\.location\.assign\("\/survival-radar"\)/g)?.length, 1);
-    assert.match(more, /art="survival-radar\.svg" icon=\{Radar\} title="Survival Radar" subtitle="See how many liquidity pools survive"/);
-    assert.match(assets, /art="survival-radar\.svg" icon=\{Radar\} tone="gold" title="Survival Radar" subtitle="See how many liquidity pools survive"/);
-    // Bare art names keep meaning .webp; an explicit extension is honoured.
-    assert.match(ui, /art\.includes\("\."\) \? art : `\$\{art\}\.webp`/);
-    assert.match(art, /^<svg[^>]*><image[^>]*href="data:image\/webp;base64,/);
+    assert.match(more, /show\.solomonPass && !telegram/);
+    assert.equal(more.match(/window\.location\.assign\("\/solomon-pass"\)/g)?.length, 1);
+    assert.match(assets, /show\.solomonPass/);
+    assert.equal(assets.match(/window\.location\.assign\("\/solomon-pass"\)/g)?.length, 1);
+    assert.match(more, /title="Solomon Pass"/);
+    assert.match(assets, /title="Solomon Pass"/);
+    assert.doesNotMatch(more + assets, /Survival Radar/);
   });
 
   it("Incinerator and Solana Market back land Home, never the Solana wallet screen", () => {

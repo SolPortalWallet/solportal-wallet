@@ -16,6 +16,7 @@ import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { engravedGoldButton, engravedSerifTitle, HairlineLabel, TokenMark } from "@/components/vela/ui";
 import { CardNetworkBadge, NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
+import { SolomonPassBadge } from "@/components/vela/solomon-pass-view";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
@@ -177,7 +178,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         address={address}
         onCopy={copy}
         identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Open Mainnet Wallet", onClick: () => setMore("mainnet") }}
-        badge={<CardNetworkBadge network="mainnet" />}
+        badge={<><CardNetworkBadge network="mainnet" /><SolomonPassBadge /></>}
         amount={amount}
         change={change}
         chart={showChart ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}

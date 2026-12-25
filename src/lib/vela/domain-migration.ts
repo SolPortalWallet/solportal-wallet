@@ -224,7 +224,7 @@ const REDIRECT_QUERY: Record<string, readonly string[]> = {
   "/": ["ref", "source"],
   "/burn": ["connect"],
   "/jetton-check": ["address"],
-  "/survival-radar": [],
+  "/solomon-pass": [],
   "/token-check": ["address"],
   "/ton-connect-demo": [],
   "/ton-nfts": ["address", "own"],

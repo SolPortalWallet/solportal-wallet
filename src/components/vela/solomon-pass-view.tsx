@@ -1,0 +1,75 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Solomon Pass page (/solomon-pass), Phase 1 preview: tier art and exact perks,
+ * coming soon. No mint, no sale, no fee waiver yet — those are later phases.
+ */
+import { Check } from "lucide-react";
+import { SOLOMON_PASS_FOOTER, SOLOMON_PASS_TIERS } from "@/lib/vela/solomon-pass";
+import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
+
+export function SolomonPassView() {
+  return (
+    <main className="mx-auto w-full max-w-3xl px-4 pt-5 pb-10 sm:px-5">
+      <div className="flex items-center justify-between gap-2">
+        <ToolWalletBack />
+        <span className="rounded-full border border-[#e0b86a]/45 bg-black/50 px-3 py-1.5 font-mono text-[11px] font-bold tracking-[0.14em] text-[#e0b86a] uppercase">
+          12-month season pass
+        </span>
+      </div>
+
+      <h1 className="mt-5 text-center font-serif text-4xl tracking-wide text-[#f3e3bd]">Solomon Pass</h1>
+      <p className="mt-2 text-center text-sm text-muted">
+        Earn the badge. Waive the fees. Perks only in the wallet holding the NFT.
+      </p>
+
+      <img
+        src="/solomon-pass.jpg"
+        alt="Solomon Pass NFT tiers: Tier 1 Earned free, Tier 2 Gold 0.25 SOL, Tier 3 Diamond 1 SOL"
+        className="mt-5 w-full rounded-[28px] border border-[#e0b86a]/40 object-cover shadow-[0_18px_44px_rgb(0_0_0/0.5)]"
+        loading="eager"
+      />
+
+      <div className="mt-6 grid gap-3">
+        {SOLOMON_PASS_TIERS.map((tier) => (
+          <section key={tier.id} aria-label={tier.name} className="rounded-card border border-[#e0b86a]/30 bg-surface p-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-base font-bold text-[#f3e3bd]">{tier.name}</h2>
+              <p className="font-mono text-xs font-bold text-[#e0b86a]">{tier.price}</p>
+            </div>
+            <ul className="mt-3 grid gap-2">
+              {tier.perks.map((perk) => (
+                <li key={perk} className="flex items-start gap-2 text-sm text-fg">
+                  <Check className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+                  <span>{perk}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+
+      <p className="mt-6 rounded-card border border-line bg-surface p-4 text-center text-sm font-semibold text-fg">
+        Coming soon — not open yet. No mint or sale yet.
+      </p>
+      <p className="mt-3 text-center text-xs text-muted">{SOLOMON_PASS_FOOTER}</p>
+      <p className="mt-1 text-center text-xs text-muted">
+        Monthly caps reset on the 1st (UTC). Beta safety caps stay the same for every tier.
+      </p>
+    </main>
+  );
+}
+
+/** Home wallet-card badge pill (Phase 1): honest preview/sample, never fake ownership. */
+export function SolomonPassBadge({ sample = false }: { sample?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => window.location.assign("/solomon-pass")}
+      aria-label={sample ? "Solomon Pass sample badge — open Solomon Pass" : "Solomon Pass coming soon — open Solomon Pass"}
+      className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-[#e0b86a]/60 bg-black/70 px-3 font-mono text-[11px] font-bold tracking-wide text-[#e0b86a] backdrop-blur-sm"
+    >
+      <span aria-hidden>◆</span>
+      {sample ? "TIER 2 GOLD · SAMPLE" : "SOLOMON PASS · COMING SOON"}
+    </button>
+  );
+}
