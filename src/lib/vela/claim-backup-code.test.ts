@@ -190,3 +190,30 @@ test("UI guards: code shown with warning, sensitive copy, restore re-seals, file
   assert.match(page, /Recall backup \(advanced\)/);
   assert.ok(page.indexOf("Restore take-back") < page.indexOf("Recall backup (advanced)"), "code restore sits above the advanced file backup");
 });
+
+test("M1 race guard: a late detail-code open cannot render in another sheet", () => {
+  const page = readFileSync(fileURLToPath(new URL("../../components/vela/claim-links-page.tsx", import.meta.url)), "utf8");
+  const show = page.slice(page.indexOf("async function showDetailCode"), page.indexOf("async function takeBack"));
+  // Identity is captured before the await, not read after it.
+  assert.match(show, /const seq = detailSeq\.current;/);
+  assert.match(show, /const id = r\.id;/);
+  assert.ok(show.indexOf("const seq") < show.indexOf("await openSecret"), "seq captured before await");
+  assert.ok(show.indexOf("const id") < show.indexOf("await openSecret"), "record id captured before await");
+  // The stale-result guard sits between the await and the only setDetailCode call:
+  // removing either condition (or the guard) fails this test.
+  const guard = "if (detailSeq.current !== seq || detailIdRef.current !== id) return;";
+  assert.ok(show.includes(guard), "late result discarded unless seq and open record id still match");
+  assert.ok(show.indexOf("await openSecret") < show.indexOf(guard), "guard runs after the await");
+  assert.ok(show.indexOf(guard) < show.indexOf("setDetailCode(code)"), "guard runs before the code is set");
+  assert.equal(show.match(/setDetailCode\(/g)?.length, 1, "no unconditional setDetailCode path");
+  // Opening binds the ref the guard checks; closing clears code + id and bumps the seq.
+  const open = page.slice(page.indexOf("async function openDetail"), page.indexOf("async function connectExternal"));
+  assert.match(open, /detailIdRef\.current = r\.id;/);
+  const close = page.slice(page.indexOf("function closeDetail"), page.indexOf("async function showDetailCode"));
+  assert.match(close, /detailSeq\.current\+\+;/);
+  assert.match(close, /detailIdRef\.current = null;/);
+  assert.match(close, /setDetail\(null\);/);
+  assert.match(close, /setDetailCode\(null\);/);
+  assert.equal(page.match(/onClick=\{closeDetail\}/g)?.length, 2, "backdrop and close button both use closeDetail");
+  assert.ok(!page.includes("setDetail(null); setDetailCode(null);"), "no close path bypasses closeDetail");
+});

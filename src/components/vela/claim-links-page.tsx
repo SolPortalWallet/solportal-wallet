@@ -429,6 +429,9 @@ function ClaimLinksSender() {
     | { kind: "error" }
   >({ kind: "loading" });
   const detailSeq = useRef(0);
+  // Id of the record whose detail sheet is open right now; async detail work checks
+  // it (with detailSeq) before writing, so a late result cannot land in another sheet.
+  const detailIdRef = useRef<string | null>(null);
   const [storeCorrupt, setStoreCorrupt] = useState(false);
   const [backupPass, setBackupPass] = useState("");
   const [backupPass2, setBackupPass2] = useState("");
@@ -761,13 +764,28 @@ function ClaimLinksSender() {
     }
   }
 
+  /** Closing the sheet invalidates any in-flight detail work and drops the shown code. */
+  function closeDetail() {
+    detailSeq.current++;
+    detailIdRef.current = null;
+    setDetail(null);
+    setDetailCode(null);
+  }
+
   /** Re-show a saved link's take-back code, only from the explicit detail-sheet tap. */
   async function showDetailCode(r: ClaimLinkRecord) {
+    // Capture sheet identity before the await: if the user closes this sheet and
+    // opens another record before openSecret resolves, this bearer code must not
+    // render in that other sheet.
+    const seq = detailSeq.current;
+    const id = r.id;
     try {
       const code = claimBackupCodeFromFragment(await openSecret(r.secret, r.claimAddress), r.claimAddress);
+      if (detailSeq.current !== seq || detailIdRef.current !== id) return;
       if (!code) throw new Error("This saved link is damaged.");
       setDetailCode(code);
     } catch (e) {
+      if (detailSeq.current !== seq || detailIdRef.current !== id) return;
       setToast(await mainnetErrText(e));
     }
   }
@@ -808,6 +826,7 @@ function ClaimLinksSender() {
    */
   async function openDetail(r: ClaimLinkRecord) {
     const seq = ++detailSeq.current;
+    detailIdRef.current = r.id;
     setDetailCode(null);
     setDetail(r);
     const stored = { funding: r.fundingSignature ?? null, sweep: r.sweepSignature ?? null };
@@ -1451,7 +1470,7 @@ function ClaimLinksSender() {
       </div>
 
       {detail ? (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="Dispatch details and proof" onClick={() => { setDetail(null); setDetailCode(null); }}>
+        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="Dispatch details and proof" onClick={closeDetail}>
           <div className={`${engravedGoldCard} max-h-[88dvh] w-full overflow-y-auto rounded-b-none p-5 pb-[max(env(safe-area-inset-bottom),1.25rem)]`} onClick={(e) => e.stopPropagation()}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -1465,7 +1484,7 @@ function ClaimLinksSender() {
                 {detail.note ? <p className="mt-0.5 truncate text-sm text-muted">{detail.note}</p> : null}
                 <p className="mt-0.5 text-xs text-muted">Made {new Date(detail.createdAt).toLocaleString()}</p>
               </div>
-              <button type="button" aria-label="Close details" className="-m-1 grid size-11 shrink-0 place-items-center text-muted" onClick={() => { setDetail(null); setDetailCode(null); }}>
+              <button type="button" aria-label="Close details" className="-m-1 grid size-11 shrink-0 place-items-center text-muted" onClick={closeDetail}>
                 <X className="size-5" aria-hidden />
               </button>
             </div>
