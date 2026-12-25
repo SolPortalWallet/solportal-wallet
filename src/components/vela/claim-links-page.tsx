@@ -83,6 +83,7 @@ import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { externalFunded, verifyExternalFundSigned, verifyExternalTransferSigned, verifyFundedTxMessage, verifyTransferMessage } from "@/lib/vela/claim-external";
 import { walletBrowseLinks } from "@/lib/vela/claim-wallet-links";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { PasswordField } from "@/components/vela/password-field";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { decryptRecallBackup, encryptRecallBackup, requestStoragePersist } from "@/lib/vela/claim-recall-backup";
 import { base58Encode } from "@/lib/vela/crypto";
@@ -1367,8 +1368,8 @@ function ClaimLinksSender() {
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Recall backup</h2>
           <div className={`${engravedGoldCard} p-5`}>
             <p className="text-sm text-pretty text-muted">Take-back lives in this browser. Clearing data, Safari storage cleanup, or switching devices can destroy it. Export an encrypted backup and import it on a new device to restore take-back. Anyone with the file and passphrase can claim these links — keep both private.</p>
-            <input type="password" value={backupPass} onChange={(e) => setBackupPass(e.target.value)} placeholder="Backup passphrase (16+ characters to export)" aria-label="Backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
-            <input type="password" value={backupPass2} onChange={(e) => setBackupPass2(e.target.value)} placeholder="Confirm passphrase to export" aria-label="Confirm backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
+            <PasswordField name="backup-passphrase" value={backupPass} onChange={(e) => setBackupPass(e.target.value)} placeholder="Backup passphrase (16+ characters to export)" aria-label="Backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
+            <PasswordField name="backup-passphrase-confirm" value={backupPass2} onChange={(e) => setBackupPass2(e.target.value)} placeholder="Confirm passphrase to export" aria-label="Confirm backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
             <button type="button" disabled={!links.length || backupPass.length < 16 || backupPass !== backupPass2} onClick={() => void exportRecallBackup()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Export encrypted recall backup</button>
             <label className="mt-3 flex h-12 cursor-pointer items-center justify-center rounded-control border border-[#e0b86a]/70 px-4 text-base text-[#f3e3bd]">
               Import recall backup
