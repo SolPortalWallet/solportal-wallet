@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
-import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, mainnetTermsPrompt, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
+import { BUY_SOL_URL, CLAIM_LINKS_URL, INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, TOKEN_CHECK_URL, mainnetTermsPrompt, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -326,7 +326,7 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       <div className="tools" aria-label="Tools">
         <p className="engraved">Tools</p>
         <a className="promo" href={xrayUrl(state.address)} target="_blank" rel="noreferrer" data-testid="tool-xray">
-          <img src="/banners/xray-dragon.svg" alt="" />
+          <img src="/banners/xray.webp" alt="" />
           <span className="promo-text">
             <span className="promo-kicker">Free scan</span>
             <span className="promo-title">Wallet X-ray</span>
@@ -342,6 +342,15 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
             <span className="promo-body">Close empty accounts and get rent SOL back. You approve each step.</span>
             <span className="promo-cta">Clean up →</span>
           </span>
+        </a>
+        <a className="door" href={CLAIM_LINKS_URL} target="_blank" rel="noreferrer" data-testid="tool-claim-links">
+          <span><strong>Claim Links · Mainnet web app</strong><small>Opens the web app wallet, not this extension wallet. Private DM only — anyone with the link can claim.</small></span><span aria-hidden="true">→</span>
+        </a>
+        <a className="door" href={TOKEN_CHECK_URL} target="_blank" rel="noreferrer" data-testid="tool-token-check">
+          <span><strong>Token Check</strong><small>See token signals before you swap.</small></span><span aria-hidden="true">→</span>
+        </a>
+        <a className="door" href={BUY_SOL_URL} target="_blank" rel="noreferrer" data-testid="tool-buy-sol">
+          <span><strong>Buy SOL · Mainnet web app</strong><small>Opens the web app wallet, not this extension wallet. Pick an amount, continue to Coinbase.</small></span><span aria-hidden="true">→</span>
         </a>
       </div>
       <div className="card">

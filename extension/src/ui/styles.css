@@ -74,6 +74,10 @@ a.promo::after { content: ""; position: absolute; inset: 0; background: linear-g
 .promo-body { font-size: 12px; line-height: 1.35; color: #e9e2d2; }
 .promo-cta { margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--gold); }
 @media (prefers-reduced-motion: reduce) { a.promo { transition: none; } a.promo:hover { transform: none; } }
+a.door { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-radius: 12px; border: 1px solid rgba(224,184,106,.45); background: #0b0b0d; color: var(--gold); text-decoration: none; }
+a.door:hover, a.door:focus-visible { border-color: var(--gold); outline: none; }
+a.door strong { display: block; font-family: Georgia, "Times New Roman", serif; font-size: 16px; line-height: 1.15; }
+a.door small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.35; color: #e9e2d2; }
 .password-field { position: relative; display: block; }
 .password-field input { padding-right: 40px; }
 .password-field button { position: absolute; top: 50%; right: 2px; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; background: transparent; color: var(--muted); }

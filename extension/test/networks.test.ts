@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { Buffer } from "buffer";
 import {
+  BUY_SOL_URL,
+  CLAIM_LINKS_URL,
+  TOKEN_CHECK_URL,
   batchCap,
   betaCheck,
   capStatus,
@@ -47,6 +50,10 @@ test("network constants: devnet default, public RPCs, both chains advertised", (
   assert.equal(OVER_SEND_CAP_MESSAGE, "Over the beta send limit (1 SOL)");
   assert.equal(explorerTx("sig", "devnet"), "https://explorer.solana.com/tx/sig?cluster=devnet");
   assert.equal(explorerTx("sig", "mainnet"), "https://explorer.solana.com/tx/sig");
+  // 0.3.0 Tools doors stay on the existing app host (no new host permission).
+  assert.equal(CLAIM_LINKS_URL, "https://app.solportalwallet.com/claim-links?v=3");
+  assert.equal(TOKEN_CHECK_URL, "https://app.solportalwallet.com/token-check?v=1");
+  assert.equal(BUY_SOL_URL, "https://app.solportalwallet.com/");
 });
 
 test("chain must match the selected network", () => {
