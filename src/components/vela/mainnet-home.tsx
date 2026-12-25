@@ -15,7 +15,7 @@ import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { engravedGoldButton, engravedSerifTitle, HairlineLabel, TokenMark } from "@/components/vela/ui";
-import { CardNetworkBadge, NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
+import { CardNetworkBadge, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { SolomonPassBadge } from "@/components/vela/solomon-pass-view";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
@@ -143,7 +143,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     <div className="px-5 pt-5 pb-6">
       <div className="mb-3 flex items-center justify-between gap-2">
         <span className={engravedSerifTitle}>SolPortal</span>
-        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+        <SolomonPassBadge />
       </div>
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
       {backupPending ? (
@@ -178,7 +178,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         address={address}
         onCopy={copy}
         identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Open Mainnet Wallet", onClick: () => setMore("mainnet") }}
-        badge={<><CardNetworkBadge network="mainnet" /><SolomonPassBadge /></>}
+        badge={<CardNetworkBadge network="mainnet" />}
         amount={amount}
         change={change}
         chart={showChart ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
