@@ -24,6 +24,11 @@ export type MarketDoorToken = {
   decimals: number | null;
   priceUsd: number | null;
   image: string | null;
+  /** Feed-reported exact-mint stats for the coin detail page; absent/null = dash. */
+  change24hPct?: number | null;
+  marketCapUsd?: number | null;
+  volume24hUsd?: number | null;
+  txns24h?: number | null;
 };
 
 /** A door token whose decimals are proven — the only shape Buy/Sell plans accept. */
@@ -72,11 +77,17 @@ export function marketDoorToken(input: {
   decimals: number | null | undefined;
   priceUsd: number | null;
   image: string | null;
+  change24hPct?: number | null;
+  marketCapUsd?: number | null;
+  volume24hUsd?: number | null;
+  txns24h?: number | null;
 }): MarketDoorToken | null {
   if (input.network !== "sol") return null;
   const mint = validSolanaMint(input.address);
   if (!mint || !input.symbol.trim()) return null;
   const decimals = validCoinDecimals(input.decimals);
+  const stat = (v: number | null | undefined): number | null =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
   return {
     symbol: input.symbol,
     name: input.name,
@@ -84,6 +95,11 @@ export function marketDoorToken(input: {
     decimals,
     priceUsd: input.priceUsd !== null && Number.isFinite(input.priceUsd) && input.priceUsd >= 0 ? input.priceUsd : null,
     image: input.image,
+    change24hPct:
+      typeof input.change24hPct === "number" && Number.isFinite(input.change24hPct) ? input.change24hPct : null,
+    marketCapUsd: stat(input.marketCapUsd),
+    volume24hUsd: stat(input.volume24hUsd),
+    txns24h: stat(input.txns24h),
   };
 }
 

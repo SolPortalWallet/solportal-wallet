@@ -85,9 +85,10 @@ describe("Home + Incinerator v2 visual", () => {
   it("Home rows have NO graph column on mainnet or Practice (Joe 2026-12-22), chart doors stay", () => {
     assert.ok(!home.includes("Sparkline"), "no sparkline render or import on Home");
     assert.ok(!home.includes("sparkId") && !mainnetHome.includes("sparkId"), "no graph slot plumbing");
-    // Tap behavior unchanged: rows still open Swap / practice cross-chain / asset sheet.
-    assert.ok(home.includes("openSwap({") && home.includes("openPracticeXchain"));
-    assert.ok(mainnetHome.includes("openSwap({") && mainnetHome.includes("openXchain"));
+    // Option 2 (Joe, 2026-12-26): rows open each coin's own detail page;
+    // Swap / cross-chain doors live inside it, still no graph column.
+    assert.ok(home.includes("<CoinDetail") && home.includes("openPracticeXchain"));
+    assert.ok(mainnetHome.includes("<CoinDetail") && mainnetHome.includes("openXchain"));
     // Shared sparkline data layer stays for Market/Explore/chart pages.
     assert.ok(src("../../components/vela/explore-markets.tsx").includes("Sparkline"));
   });

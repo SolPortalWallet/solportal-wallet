@@ -162,7 +162,7 @@ describe("fix 3: Market tap opens the coin sheet for viewing", () => {
     assert.match(open, /validSolanaMint/, "exact mint still required to view");
     const view = read("../../components/vela/market-view.tsx");
     assert.match(view, /marketDoorTradeToken/, "trade gated on proven decimals in the door");
-    assert.match(view, /tradeBlocked/, "sheet told plainly when swap is blocked");
+    assert.match(view, /decimals: trade\?\.decimals \?\? null/, "detail page told plainly when swap is blocked (Option 2)");
   });
 });
 

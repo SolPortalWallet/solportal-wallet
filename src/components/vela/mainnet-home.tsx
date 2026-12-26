@@ -25,6 +25,10 @@ import { HomeBanners } from "@/components/vela/explore-banners";
 import { AssetRow, AssetSearch, HeroFrame, HomeTokenSearchResults, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
+import { CoinDetail } from "@/components/vela/coin-detail";
+import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
+import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { BackupReminder } from "@/components/vela/backup-reminder";
 import { BackupNowFlow } from "@/components/vela/mainnet-reveal";
 
@@ -120,6 +124,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
+  const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null } | null>(null);
   const backupPending = useBackupPending(address);
   const [backingUp, setBackingUp] = useState(false);
   // Once per app launch: a full-screen reminder while this wallet still isn't backed up.
@@ -273,20 +278,38 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                 priceDelayed={row.priceDelayed}
                 change24hPct={row.change24hPct}
                 onClick={() => {
-                  // ETH / BTC live on other chains: open "Swap to other chains" (SOL -> native coin), not Jupiter.
+                  // Option 2: each coin opens its own detail page; Swap inside is the door.
                   if (row.xchain) {
-                    if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
-                    writePreference("mainnet");
-                    return openXchain(destinationForTarget(row.xchain));
+                    setDetail({
+                      amount: row.amount,
+                      usd: row.usd,
+                      coin: {
+                        kind: "other",
+                        targetId: row.xchain,
+                        symbol: row.symbol,
+                        name: row.name,
+                        networkName: row.chain ? XCHAIN_CHAINS[row.chain].name : row.name,
+                        icon: row.icon,
+                        priceUsd: row.priceUsd,
+                        change24hPct: row.change24hPct,
+                        priceDelayed: row.priceDelayed,
+                      },
+                    });
+                    return;
                   }
-                  // Tap a coin: open mainnet Swap to buy it with SOL (SOL itself: buy with USDC). The flip button sells.
-                  writePreference("mainnet");
-                  const isSol = row.symbol === "SOL";
-                  openSwap({
-                    input: isSol ? "USDC" : "SOL",
-                    output: row.symbol,
-                    buy: true,
-                    token: { symbol: row.symbol, name: row.name, mint: row.mint, decimals: row.decimals, priceUsd: row.priceUsd, image: row.icon },
+                  setDetail({
+                    amount: row.amount,
+                    usd: row.usd,
+                    coin: {
+                      kind: "solana",
+                      mint: row.mint,
+                      symbol: row.symbol,
+                      name: row.name,
+                      decimals: row.decimals,
+                      icon: row.icon,
+                      priceUsd: row.priceUsd,
+                      change24hPct: row.change24hPct,
+                    },
                   });
                 }}
               />
@@ -332,7 +355,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           </li>
         ) : null}
         {!loading && solLamports !== null ? (
-          <li className="px-4 py-3 text-xs text-muted">Tap a coin to buy it with Swap.</li>
+          <li className="px-4 py-3 text-xs text-muted">Tap a coin to open its page.</li>
         ) : null}
       </ul>
       {/* Wider search waits until holdings are known: before that, a held coin would list as "don't hold" with a $0 sheet (never fake 0). Chain rows' wrapped mints are known too, so wrapped ETH/BTC never duplicate the native rows. */}
@@ -340,6 +363,51 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         <HomeTokenSearchResults query={query} knownMints={portfolio.rows.map((row) => row.mint).filter(Boolean)} />
       ) : null}
 
+      {detail ? (
+        <CoinDetail
+          key={detail.coin.kind === "solana" ? detail.coin.mint : detail.coin.targetId ?? detail.coin.symbol}
+          eyebrow="HOME"
+          coin={detail.coin}
+          balance={{ amount: detail.amount, usd: detail.usd }}
+          onClose={() => setDetail(null)}
+          onEnvelope={() => { setDetail(null); setMore("claim-links"); }}
+          onStake={() => { setDetail(null); setMore("stake"); }}
+          onSell={() => {
+            if (detail.coin.kind !== "solana" || detail.coin.decimals === null) return;
+            const coin = { ...detail.coin, decimals: detail.coin.decimals };
+            setDetail(null);
+            writePreference("mainnet");
+            openSwap(marketDoorSellPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
+          }}
+          onSwap={() => {
+            const coin = detail.coin;
+            if (coin.kind === "other") {
+              if (!coin.targetId) return;
+              if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+              setDetail(null);
+              writePreference("mainnet");
+              openXchain(destinationForTarget(coin.targetId as (typeof MAINNET_OTHER_CHAINS)[number]["xchain"]));
+              return;
+            }
+            if (coin.decimals === null) return;
+            setDetail(null);
+            writePreference("mainnet");
+            openSwap(marketDoorBuyPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
+          }}
+          onBuy={() => {
+            const coin = detail.coin;
+            if (coin.kind === "solana" && coin.mint === WSOL_MINT) {
+              setDetail(null);
+              setMore("buy");
+              return;
+            }
+            if (coin.kind !== "solana" || coin.decimals === null) return;
+            setDetail(null);
+            writePreference("mainnet");
+            openSwap(marketDoorBuyPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
+          }}
+        />
+      ) : null}
       <div id="incinerator" className="scroll-mt-4">
         <IncineratorCard />
       </div>

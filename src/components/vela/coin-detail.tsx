@@ -1,0 +1,608 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Option 2 coin detail page (Joe-approved no-chips still, 2026-12-26):
+ * each coin is its own separate page from Home and ECOSYSTEM, live and
+ * Practice. No top selector chips — the middle Swap button is the door
+ * between coins. Solomon arch header (real /ecosystem-solomon.svg art),
+ * real price/chart/timeframes only (15m/1H/4H/1D credited-pool candles
+ * for Solana mints; other-chain chart unavailable, never fabricated),
+ * Balance, SOL-only Jito stake row, Stats/Transactions/Token Check/
+ * About from real fields only (dash/unavailable otherwise, PnL always
+ * unavailable — no cost basis is tracked), sticky envelope/Sell/Swap/
+ * Buy with honest gated states from lib/vela/coin-detail.
+ *
+ * This page moves no money itself: every door routes to an existing
+ * flow (claim links, Swap prefill, cross-chain Instaswap panel,
+ * Coinbase buy page, staking) with its own caps/fees/signing checks.
+ * Practice doors stay in Practice. Async answers are identity-bound:
+ * a late price/chart/Token Check for a coin already left is dropped.
+ */
+import { useEffect, useRef, useState } from "react";
+import { ArrowLeftRight, Info, Mail, X } from "lucide-react";
+import type { CoinTimeframe } from "@/lib/telegram/coin-chart";
+import {
+  coinDetailAbout,
+  coinDetailDoors,
+  coinDetailKey,
+  coinDetailSmallPrint,
+  coinDetailStats,
+  coinDetailTxns,
+  isSolCoin,
+  txnBarSplit,
+  type CoinDetailCoin,
+} from "@/lib/vela/coin-detail";
+import { formatAmt, formatCompactUsd, formatUsd, shortAddr } from "@/lib/vela/format";
+import { MAINNET_BETA_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL } from "@/lib/vela/mainnet-core";
+import { privateImageSrc } from "@/lib/vela/private-image";
+import {
+  coinSheetChangeText,
+  coinSheetHeaderPrice,
+  coinSheetPriceText,
+  coinSheetUnverifiedNote,
+  parseJupiterCoinPrice,
+  parseSolanaCoinChart,
+  solanaChartRetryDelay,
+  type SolanaCoinChartAnswer,
+} from "@/lib/vela/solana-coin-sheet";
+import { CopyAddressButton } from "@/components/vela/address-actions";
+import { SolanaCoinChartPanel, type SolanaCoinSheetChart, type SolanaCoinSheetPrice } from "@/components/vela/solana-coin-sheet";
+import { TokenCheckSheet, useTokenCheck, type TokenCheckState } from "@/components/vela/token-check-ui";
+
+export type CoinDetailBalance = {
+  /** Coin amount, null = unread (dash, never a fake 0). */
+  amount: number | null;
+  /** Exact proven digits when the caller read them. */
+  amountText?: string | null;
+  usd: number | null;
+};
+
+export type CoinDetailCallbacks = {
+  onClose: () => void;
+  onEnvelope: () => void;
+  onSell: () => void;
+  onSwap: () => void;
+  onBuy: () => void;
+  onStake: () => void;
+};
+
+export function CoinDetail({
+  coin,
+  practice = false,
+  eyebrow,
+  balance,
+  unverified = false,
+  ...cb
+}: {
+  coin: CoinDetailCoin;
+  practice?: boolean;
+  eyebrow: string;
+  balance: CoinDetailBalance;
+  unverified?: boolean;
+} & CoinDetailCallbacks) {
+  const mint = coin.kind === "solana" ? coin.mint : null;
+  const tokenCheck = useTokenCheck(mint);
+  const [tf, setTf] = useState<CoinTimeframe>("15m");
+  const [mode, setMode] = useState<"candles" | "line">("candles");
+  const [attempt, setAttempt] = useState(0);
+  const [chart, setChart] = useState<SolanaCoinSheetChart & { key: string }>({ key: "", status: "loading", answer: null });
+  const [price, setPrice] = useState<SolanaCoinSheetPrice>({ priceUsd: null, change24hPct: null });
+  const proved = useRef(new Map<string, SolanaCoinChartAnswer>());
+  const key = mint ? `${mint}:${tf}` : "";
+
+  // One Jupiter price on open, exact mint only. No polling. Identity is
+  // captured before the await; a late answer for a left coin is dropped.
+  useEffect(() => {
+    setPrice({ priceUsd: null, change24hPct: null });
+    if (!mint) return;
+    const ctrl = new AbortController();
+    let live = true;
+    void fetch(`/api/price?mint=${encodeURIComponent(mint)}`, { cache: "no-store", signal: ctrl.signal })
+      .then((r) => r.json().catch(() => null))
+      .catch(() => null)
+      .then((body: unknown) => {
+        if (live) setPrice(parseJupiterCoinPrice(body, mint));
+      });
+    return () => {
+      live = false;
+      ctrl.abort();
+    };
+  }, [mint]);
+
+  useEffect(() => {
+    if (!mint) return;
+    const hit = proved.current.get(key);
+    if (hit) {
+      setChart({ key, status: "ready", answer: hit });
+      return;
+    }
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let tick: ReturnType<typeof setInterval> | undefined;
+    let lastStale: SolanaCoinChartAnswer | null = null;
+    const ctrl = new AbortController();
+    setChart({ key, status: "loading", answer: null });
+    const schedule = (delay: number, retries: number) => {
+      const deadline = Date.now() + delay;
+      const paint = () =>
+        setChart((prev) => (prev.key === key ? { ...prev, retryInSec: Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) } : prev));
+      paint();
+      tick = setInterval(paint, 1_000);
+      timer = setTimeout(() => {
+        if (tick) clearInterval(tick);
+        if (live) load(retries + 1);
+      }, delay);
+    };
+    const load = (retries: number) => {
+      void fetch(`/api/solana-coin-chart?mint=${encodeURIComponent(mint)}&tf=${tf}`, { signal: ctrl.signal })
+        .then((r) => r.json().catch(() => null))
+        .catch(() => null)
+        .then((body: unknown) => {
+          if (!live) return;
+          const answer = parseSolanaCoinChart(body, mint, tf);
+          if (answer?.candles.length) {
+            if (!answer.stale) proved.current.set(key, answer);
+            else lastStale = answer;
+            setChart({ key, status: "ready", answer, retryInSec: null });
+            const delay = answer.stale ? solanaChartRetryDelay(answer.retryMs, retries) : null;
+            if (delay !== null) schedule(delay, retries);
+            return;
+          }
+          const delay = solanaChartRetryDelay(answer ? answer.retryMs : 5_000, retries);
+          if (delay === null) {
+            lastStale = null;
+            setChart({ key, status: "unavailable", answer, retryInSec: null });
+            return;
+          }
+          if (lastStale?.asOf && Date.now() - lastStale.asOf > 6 * 60 * 60_000) lastStale = null;
+          setChart(
+            lastStale
+              ? { key, status: "ready", answer: lastStale, retryInSec: Math.ceil(delay / 1000) }
+              : { key, status: "busy", answer, retryInSec: Math.ceil(delay / 1000) },
+          );
+          schedule(delay, retries);
+        });
+    };
+    load(0);
+    return () => {
+      live = false;
+      ctrl.abort();
+      if (timer) clearTimeout(timer);
+      if (tick) clearInterval(tick);
+    };
+  }, [mint, tf, key, attempt]);
+
+  return (
+    <CoinDetailView
+      coin={coin}
+      practice={practice}
+      eyebrow={eyebrow}
+      balance={balance}
+      unverified={unverified}
+      price={price}
+      chart={chart.key === key ? chart : { status: "loading", answer: null }}
+      tf={tf}
+      mode={mode}
+      onTf={setTf}
+      onMode={setMode}
+      onRetryChart={() => setAttempt((n) => n + 1)}
+      tokenCheck={tokenCheck}
+      onRetryCheck={tokenCheck.retry}
+      {...cb}
+    />
+  );
+}
+
+/** The page itself, props in and pixels out, so 390px renders need no network. */
+export function CoinDetailView({
+  coin,
+  practice = false,
+  eyebrow,
+  balance,
+  unverified = false,
+  price,
+  chart,
+  tf,
+  mode,
+  onTf,
+  onMode,
+  onRetryChart,
+  tokenCheck,
+  onRetryCheck,
+  onClose,
+  onEnvelope,
+  onSell,
+  onSwap,
+  onBuy,
+  onStake,
+}: {
+  coin: CoinDetailCoin;
+  practice?: boolean;
+  eyebrow: string;
+  balance: CoinDetailBalance;
+  unverified?: boolean;
+  price: SolanaCoinSheetPrice;
+  chart: SolanaCoinSheetChart;
+  tf: CoinTimeframe;
+  mode: "candles" | "line";
+  onTf: (tf: CoinTimeframe) => void;
+  onMode: (mode: "candles" | "line") => void;
+  onRetryChart: () => void;
+  tokenCheck: TokenCheckState;
+  onRetryCheck: () => void;
+} & CoinDetailCallbacks) {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const doors = coinDetailDoors(coin, practice);
+  const sol = isSolCoin(coin);
+  // Token Check only when it names this exact mint; another coin's
+  // check is still loading here, never borrowed.
+  const check: TokenCheckState =
+    coin.kind === "solana" && tokenCheck.kind === "done" && tokenCheck.result.address !== coin.mint
+      ? { kind: "loading" }
+      : tokenCheck;
+  const checkData = check.kind === "done" ? check.result.data : null;
+  const answer = coin.kind === "solana" ? chart.answer : null;
+  const header =
+    coin.kind === "solana"
+      ? coinSheetHeaderPrice(price, { priceUsd: coin.priceUsd, change24hPct: coin.change24hPct }, answer?.candles.at(-1)?.c)
+      : { priceUsd: coin.priceUsd, change24hPct: coin.change24hPct, source: coin.priceUsd !== null ? ("known" as const) : ("none" as const) };
+  const priceText = coinSheetPriceText(header.priceUsd);
+  const change = header.change24hPct;
+  const balanceUsd =
+    balance.usd ?? (balance.amount !== null && header.priceUsd !== null ? balance.amount * header.priceUsd : null);
+  const stats = coinDetailStats({
+    marketCapUsd: coin.marketCapUsd ?? checkData?.marketCapUsd ?? null,
+    poolLiquidityUsd: answer?.liquidityUsd ?? null,
+    volume24hUsd: coin.volume24hUsd ?? answer?.volume24hUsd ?? null,
+    holderCount: checkData?.holderCount ?? null,
+  });
+  const creditedPool = answer?.pool ? checkData?.pools.find((p) => p.address === answer.pool) : undefined;
+  const txns = coinDetailTxns({
+    sample:
+      checkData?.trades?.source === "pool"
+        ? { buys: checkData.trades.buys, sells: checkData.trades.sells, buyUsd: checkData.trades.buyUsd, sellUsd: checkData.trades.sellUsd }
+        : null,
+    poolBuys24h: creditedPool?.buys24h ?? null,
+    poolSells24h: creditedPool?.sells24h ?? null,
+    feedTxns24h: coin.txns24h ?? null,
+  });
+  const about = coinDetailAbout(coin);
+  const note = coin.kind === "solana" ? coinSheetUnverifiedNote(unverified) : null;
+  const gatedReasons = [doors.envelope, doors.sell, doors.swap, doors.buy]
+    .filter((d) => !d.enabled && d.reason)
+    .map((d) => d.reason!);
+  const smallPrint = coinDetailSmallPrint({
+    coin,
+    practice,
+    swapCapSol: MAINNET_SWAP_CAP_SOL,
+    xchainCapSol: MAINNET_SEND_CAP_SOL,
+    claimCapSol: MAINNET_BETA_CAP_SOL,
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={`${coin.name} ${coin.symbol}`} onClick={onClose}>
+      <div
+        className="mx-auto h-[96dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-3"
+        onClick={(event) => event.stopPropagation()}
+        data-testid="coin-detail"
+        data-coin={coinDetailKey(coin)}
+      >
+        {/* Solomon arch header: real art right, identity + real price left. No chips. */}
+        <div className="relative overflow-hidden rounded-t-[72px] rounded-b-[24px] border border-[#e0b86a]/55 bg-[linear-gradient(180deg,#181209_0%,#100d08_58%,#0b0906_100%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.25)]">
+          <img
+            src="/ecosystem-solomon.svg"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="pointer-events-none absolute top-0 right-0 h-full w-[128px] object-cover object-top opacity-95 [mask-image:linear-gradient(90deg,transparent_0%,black_38%)] [-webkit-mask-image:linear-gradient(90deg,transparent_0%,black_38%)]"
+          />
+          <span aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.96)_0%,rgba(10,8,5,0.86)_54%,rgba(10,8,5,0.15)_80%,rgba(10,8,5,0.4)_100%)]" />
+          <div className="relative px-4 pt-4 pb-4">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={onClose}
+                className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-black/60 text-[#f3e3bd]"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+              <p className="min-w-0 truncate text-[10px] font-bold tracking-[0.32em] text-[#e0b86a]">{eyebrow}</p>
+              {practice ? (
+                <span data-testid="coin-detail-practice" className="inline-flex h-6 shrink-0 items-center rounded-full border border-[#5a3f16] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_42%,#c99b45_100%)] px-3 text-[10px] font-extrabold tracking-[0.08em] text-black">
+                  PRACTICE
+                </span>
+              ) : null}
+            </div>
+            <h2 className="mt-3 flex min-w-0 items-baseline gap-2 pr-24">
+              <CoinIcon symbol={coin.symbol} src={coin.icon} />
+              <span className="min-w-0 truncate font-serif text-[28px] leading-none font-bold text-[#f7efdd]">{coin.name}</span>
+              <span className="shrink-0 text-sm font-bold text-[#e0b86a]">{coin.symbol}</span>
+            </h2>
+            <p className={`mt-2 leading-none font-semibold whitespace-nowrap tabular-nums text-[#f7efdd] ${priceText.length > 12 ? "text-3xl" : "text-[40px]"}`} data-testid="coin-detail-price">
+              {priceText}
+            </p>
+            <p className={`mt-2 text-base font-semibold tabular-nums ${change === null ? "text-muted" : change < 0 ? "text-danger" : "text-[#82b99b]"}`} data-testid="coin-detail-change">
+              {coinSheetChangeText(change)}
+              {coin.kind === "other" && coin.priceDelayed && header.priceUsd !== null ? (
+                <span className="text-sm font-medium text-muted"> · delayed price</span>
+              ) : null}
+            </p>
+          </div>
+        </div>
+
+        {note ? (
+          <p className="mt-3 rounded-control border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-300" data-testid="coin-detail-unverified">
+            {note}
+          </p>
+        ) : null}
+
+        <div className="mt-3">
+          {coin.kind === "solana" ? (
+            <SolanaCoinChartPanel mint={coin.mint} chart={chart} tf={tf} mode={mode} onTf={onTf} onMode={onMode} onRetry={onRetryChart} />
+          ) : (
+            <div className="grid h-[180px] place-items-center rounded-card border border-[#e0b86a]/35 bg-[linear-gradient(180deg,rgba(224,184,106,0.08),transparent_45%)] px-4 text-center" data-testid="coin-detail-chart-unavailable">
+              <p className="text-sm text-pretty text-muted">
+                Chart unavailable for {coin.symbol} here — no candles are invented. The price above is real
+                {coin.priceDelayed ? " (delayed)" : ""}, and Swap shows a live quote before anything moves.
+              </p>
+            </div>
+          )}
+        </div>
+        {answer?.pool ? (
+          <p className="mt-2 text-[11px] text-pretty text-muted" data-testid="coin-detail-source">
+            Chart: one credited GeckoTerminal pool for this exact mint. Liquidity and volume are CoinGecko-reported for that pool. Jupiter may route
+            elsewhere, so your quote can differ. A dash means unread, never 0.
+          </p>
+        ) : null}
+
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid="coin-detail-balance">
+            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{practice ? "Practice balance" : "Balance"}</p>
+            <p className="mt-1 truncate text-base font-semibold tabular-nums">{balanceUsd !== null ? formatUsd(balanceUsd) : "—"}</p>
+            <p className="truncate text-xs text-muted tabular-nums">
+              {balance.amountText ?? (balance.amount === null ? "—" : `${formatAmt(balance.amount, 6)} ${coin.symbol}`)}
+            </p>
+          </div>
+          <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid="coin-detail-pnl">
+            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Unrealized PnL</p>
+            <p className="mt-1 text-base font-semibold tabular-nums">—</p>
+            <p className="text-xs text-muted">Not tracked yet</p>
+          </div>
+        </div>
+
+        {doors.stake ? (
+          <div className="mt-4" data-testid="coin-detail-stake">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="font-serif text-lg font-bold">Stake</h3>
+              <span className="text-[11px] font-semibold tracking-widest text-[#e0b86a] uppercase">SOL only</span>
+            </div>
+            <button
+              type="button"
+              onClick={onStake}
+              className="mt-2 flex w-full items-center gap-3 rounded-card border border-[#e0b86a]/35 bg-surface px-3 py-3 text-left active:bg-[#e0b86a]/5"
+            >
+              <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 font-serif text-base font-bold text-[#e0b86a]">J</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">Stake SOL with Jito</span>
+                <span className="block truncate text-xs text-muted">
+                  {practice ? "Practice · simulated JitoSOL" : "JitoSOL liquid staking"}
+                </span>
+              </span>
+              <span className="shrink-0 rounded-full border border-[#e0b86a]/60 px-4 py-2 text-sm font-bold text-[#e0b86a]">Stake</span>
+            </button>
+          </div>
+        ) : null}
+
+        <h3 className="mt-5 flex items-center gap-1.5 font-serif text-lg font-bold">
+          Stats <Info className="size-4 text-muted" aria-hidden />
+        </h3>
+        <div className="mt-2 grid grid-cols-2 gap-2" data-testid="coin-detail-stats">
+          {stats.map((stat) => (
+            <div key={stat.label} className="min-w-0 rounded-card border border-line bg-surface px-3 py-3">
+              <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{stat.label}</p>
+              <p className="mt-1 truncate text-base font-semibold tabular-nums">
+                {stat.value === null ? "—" : stat.kind === "usd" ? formatCompactUsd(stat.value) : Math.round(stat.value).toLocaleString("en-US")}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <h3 className="mt-5 font-serif text-lg font-bold">Transactions</h3>
+        <div className="mt-2 rounded-card border border-line bg-surface px-3 py-3" data-testid="coin-detail-txns">
+          {txns.buys !== null || txns.sells !== null ? (
+            <>
+              <TxnBar
+                left={txns.buys}
+                right={txns.sells}
+                leftText={txns.buys === null ? "— buys" : `${Math.round(txns.buys).toLocaleString("en-US")} buys`}
+                rightText={txns.sells === null ? "— sells" : `${Math.round(txns.sells).toLocaleString("en-US")} sells`}
+              />
+              {txns.buyUsd !== null || txns.sellUsd !== null ? (
+                <TxnBar
+                  left={txns.buyUsd}
+                  right={txns.sellUsd}
+                  leftText={txns.buyUsd === null ? "— buy vol" : `${formatCompactUsd(txns.buyUsd)} buy vol`}
+                  rightText={txns.sellUsd === null ? "— sell vol" : `${formatCompactUsd(txns.sellUsd)} sell vol`}
+                />
+              ) : null}
+              <p className="mt-2 text-[11px] text-muted">
+                {txns.sample ? "Recent trade sample from one credited pool — not a census." : "Reported for one credited pool, past 24h."}
+              </p>
+            </>
+          ) : txns.total24h !== null ? (
+            <p className="text-sm tabular-nums">
+              {Math.round(txns.total24h).toLocaleString("en-US")} transactions <span className="text-muted">past 24h · buy/sell split unavailable</span>
+            </p>
+          ) : (
+            <p className="text-sm text-muted">Transaction data unavailable for this coin right now.</p>
+          )}
+        </div>
+
+        {coin.kind === "solana" ? (
+          <div className="mt-4 rounded-card border border-[#e0b86a]/35 bg-surface px-3 py-3" data-testid="coin-detail-token-check">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="text-[11px] font-bold tracking-[0.18em] text-[#e0b86a] uppercase">Token Check</p>
+              {check.kind === "done" ? (
+                <button type="button" onClick={() => setDetailsOpen(true)} className="shrink-0 text-xs font-semibold text-[#e0b86a]">
+                  {check.result.verdict.label} · signals ›
+                </button>
+              ) : check.kind === "error" ? (
+                <button type="button" onClick={onRetryCheck} className="shrink-0 text-xs font-semibold text-[#e0b86a]">
+                  Unavailable · retry
+                </button>
+              ) : (
+                <span className="shrink-0 text-xs text-muted">checking…</span>
+              )}
+            </div>
+            <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+              <Signal label="Mint" value={checkData ? (checkData.mintAuthority === "yes" ? "active" : checkData.mintAuthority === "no" ? "revoked" : "—") : "—"} />
+              <Signal label="Freeze" value={checkData ? (checkData.freezeAuthority === "yes" ? "active" : checkData.freezeAuthority === "no" ? "none" : "—") : "—"} />
+              <Signal label="Top 10" value={checkData?.top10Pct != null ? `${Math.round(checkData.top10Pct)}%` : "—"} />
+              <Signal label="Liquidity" value={answer?.liquidityUsd != null ? formatCompactUsd(answer.liquidityUsd) : "—"} />
+            </div>
+            <p className="mt-2 text-[11px] text-muted">Signals only — not a safety verdict. A dash means unread, never safe.</p>
+          </div>
+        ) : (
+          <div className="mt-4 rounded-card border border-line bg-surface px-3 py-3" data-testid="coin-detail-token-check">
+            <p className="text-[11px] font-bold tracking-[0.18em] text-[#e0b86a] uppercase">Token Check</p>
+            <p className="mt-1 text-sm text-muted">Token Check reads Solana mints — it doesn&apos;t cover {coin.symbol} on {coin.networkName}.</p>
+          </div>
+        )}
+
+        <h3 className="mt-5 font-serif text-lg font-bold">About</h3>
+        {about ? <p className="mt-1 text-sm text-pretty text-muted">{about}</p> : null}
+        <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{coin.kind === "solana" ? "Mint address" : "Network"}</p>
+            {coin.kind === "solana" ? (
+              <p className="mt-1 flex items-center gap-1 font-mono text-xs break-all select-text" data-testid="coin-detail-mint">
+                <span className="min-w-0 truncate" title={coin.mint}>{shortAddr(coin.mint)}</span>
+                <CopyAddressButton address={coin.mint} label="mint" />
+              </p>
+            ) : (
+              <p className="mt-1 truncate font-semibold">{coin.networkName}</p>
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Ticker</p>
+            <p className="mt-1 truncate font-semibold">{coin.symbol}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Network</p>
+            <p className="mt-1 truncate font-semibold">{coin.kind === "solana" ? "Solana" : coin.networkName}</p>
+          </div>
+        </div>
+
+        <p className="mt-4 flex items-center gap-2 rounded-card border border-[#e0b86a]/30 bg-[#e0b86a]/5 px-3 py-2.5 text-xs text-muted" data-testid="coin-detail-bronze">
+          <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 font-serif font-bold text-[#e0b86a]">B</span>
+          Bronze Pass perk — holder perks unlock in Solomon Pass. No price promise.
+        </p>
+
+        <p className="mt-3 text-[11px] text-pretty text-muted" data-testid="coin-detail-small-print">{smallPrint}</p>
+        {gatedReasons.length ? (
+          <ul className="mt-1 space-y-0.5 text-[11px] text-pretty text-muted" data-testid="coin-detail-gated">
+            {[...new Set(gatedReasons)].map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        ) : null}
+        {sol && practice ? <p className="mt-1 text-[11px] text-muted">Practice Buy never reaches Coinbase.</p> : null}
+
+        <div
+          className="sticky bottom-0 -mx-4 mt-3 flex items-center gap-2 border-t border-[#e0b86a]/25 bg-bg px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"
+          data-testid="coin-detail-sticky"
+        >
+          <button
+            type="button"
+            data-testid="coin-detail-envelope"
+            aria-label={practice ? "Send practice SOL by DM claim link" : "Send by DM claim link"}
+            title={doors.envelope.reason ?? "Send by DM claim link"}
+            onClick={onEnvelope}
+            disabled={!doors.envelope.enabled}
+            className="relative grid size-14 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 bg-surface text-[#e0b86a] disabled:opacity-35"
+          >
+            <Mail className="size-6" aria-hidden />
+            <span aria-hidden className="absolute right-2.5 bottom-2.5 size-2 rounded-full bg-[#e0b86a]" />
+          </button>
+          <button
+            type="button"
+            data-testid="coin-detail-sell"
+            title={doors.sell.reason ?? undefined}
+            onClick={onSell}
+            disabled={!doors.sell.enabled}
+            className="h-14 min-w-0 flex-1 rounded-full border border-line bg-surface text-base font-black disabled:opacity-35"
+          >
+            Sell
+          </button>
+          <button
+            type="button"
+            data-testid="coin-detail-swap"
+            title={doors.swap.reason ?? undefined}
+            onClick={onSwap}
+            disabled={!doors.swap.enabled}
+            className="flex h-14 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border-2 border-[#e0b86a] bg-surface text-base font-black text-[#f3e3bd] shadow-[0_0_0_1px_rgba(0,0,0,0.7),0_4px_24px_rgba(224,184,106,0.25)] disabled:opacity-35"
+          >
+            <ArrowLeftRight className="size-4 shrink-0" aria-hidden />
+            Swap
+          </button>
+          <button
+            type="button"
+            data-testid="coin-detail-buy"
+            title={doors.buy.reason ?? undefined}
+            onClick={onBuy}
+            disabled={!doors.buy.enabled}
+            className="h-14 min-w-0 flex-1 rounded-full bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-base font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.35)] disabled:opacity-35"
+          >
+            Buy
+          </button>
+        </div>
+        {detailsOpen && check.kind === "done" ? <TokenCheckSheet result={check.result} onClose={() => setDetailsOpen(false)} /> : null}
+      </div>
+    </div>
+  );
+}
+
+function CoinIcon({ symbol, src }: { symbol: string; src: string | null }) {
+  const [failed, setFailed] = useState(false);
+  const image = privateImageSrc(src);
+  if (image && !failed)
+    return (
+      <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-full border border-[#e0b86a]/40 bg-black/60">
+        <img src={image} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
+      </span>
+    );
+  return (
+    <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-black/60 font-mono text-xs text-[#e0b86a]">
+      {symbol.slice(0, 1)}
+    </span>
+  );
+}
+
+function Signal({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="min-w-0">
+      <p className="truncate text-[11px] text-muted">{label}</p>
+      <p className="truncate text-sm font-bold tabular-nums">{value}</p>
+    </div>
+  );
+}
+
+function TxnBar({ left, right, leftText, rightText }: { left: number | null; right: number | null; leftText: string; rightText: string }) {
+  const split = txnBarSplit(left, right);
+  return (
+    <div className="mt-2 first:mt-0">
+      <div className="flex h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
+        {split !== null ? (
+          <>
+            <span className="bg-[#82b99b]" style={{ width: `${Math.round(split * 100)}%` }} />
+            <span className="flex-1 bg-[#e2947e]" />
+          </>
+        ) : null}
+      </div>
+      <div className="mt-1 flex justify-between gap-2 text-xs tabular-nums">
+        <span className="min-w-0 truncate">{leftText}</span>
+        <span className="min-w-0 truncate text-right">{rightText}</span>
+      </div>
+    </div>
+  );
+}

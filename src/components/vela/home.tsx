@@ -29,6 +29,11 @@ import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { filterHomeSearchResults, shouldSearchHomeTokens } from "@/lib/vela/home-token-search";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
+import { CoinDetail } from "@/components/vela/coin-detail";
+import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
+import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
+import { XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
 
 /** Wrapped-mint price legs for the Practice big-four rows (ETH/BTC); BNB/GRAM ride the native leg. */
 const PRACTICE_CHAIN_PRICE_MINTS = [PORTAL_ETH_MINT, PORTAL_BTC_MINT];
@@ -155,6 +160,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   const [range, setRange] = useState<PortfolioRange>("1D");
   const history = usePortfolioHistory(chartHoldings, total, range);
   const [query, setQuery] = useState("");
+  const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null; xchain?: { id: string; chain: "ton" | "eth" | "bsc" | "btc"; symbol: string; name: string; native: boolean } } | null>(null);
   const heldRows = walletTokens().filter((token) => {
     const amount = holdings[token.symbol] ?? 0;
     if (amount <= 0.0000001) return false;
@@ -263,13 +269,20 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
                 change24hPct={quote?.change24hPct ?? null}
                 token2022={token.standard === "token-2022"}
                 onClick={() => {
-                  // Same as Mainnet Home: tap a coin to buy it with Swap (SOL itself: buy with USDC). Practice funds only.
-                  const isSol = token.symbol === "SOL";
-                  openSwap({
-                    input: isSol ? "USDC" : "SOL",
-                    output: token.symbol,
-                    buy: true,
-                    token: { symbol: token.symbol, name: token.name, mint: token.mint, decimals: token.decimals, priceUsd: price, image },
+                  // Option 2 Practice: each coin opens its own PRACTICE page. Practice funds only.
+                  setDetail({
+                    amount,
+                    usd: amount * price,
+                    coin: {
+                      kind: "solana",
+                      mint: token.mint,
+                      symbol: token.symbol,
+                      name: token.name,
+                      decimals: token.decimals,
+                      icon: image,
+                      priceUsd: price,
+                      change24hPct: quote?.change24hPct ?? null,
+                    },
                   });
                 }}
               />
@@ -293,16 +306,75 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
               priceUsd={chainPrice}
               priceDelayed={Boolean(chainPrice !== null && chainQuote && "delayed" in chainQuote && chainQuote.delayed)}
               change24hPct={chainPrice === null ? null : (chainQuote?.change24hPct ?? null)}
-              onClick={() => openPracticeXchain({ id: row.targetId, chain: row.chain, symbol: row.symbol, name: row.name, native: row.native })}
+              onClick={() =>
+                setDetail({
+                  xchain: { id: row.targetId, chain: row.chain, symbol: row.symbol, name: row.name, native: row.native },
+                  amount: row.amount,
+                  usd: row.amount === 0 ? 0 : chainPrice !== null ? row.amount * chainPrice : row.usd,
+                  coin: {
+                    kind: "other",
+                    targetId: row.targetId,
+                    symbol: row.symbol,
+                    name: row.name,
+                    networkName: XCHAIN_CHAINS[row.chain].name,
+                    icon: row.icon,
+                    priceUsd: chainPrice,
+                    change24hPct: chainPrice === null ? null : (chainQuote?.change24hPct ?? null),
+                    priceDelayed: Boolean(chainPrice !== null && chainQuote && "delayed" in chainQuote && chainQuote.delayed),
+                  },
+                })
+              }
             />
           );
         })}
         {rows.length > 0 || chainRows.length > 0 ? (
-          <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap. Other-chain balances are practice-only, from Practice cross-chain swaps.</li>
+          <li className="px-4 py-3 text-xs text-muted">Tap a coin to open its Practice page. Other-chain balances are practice-only, from Practice cross-chain swaps.</li>
         ) : null}
       </ul>
       <HomeTokenSearchResults query={query} knownMints={[...walletTokens().map((token) => token.mint), PORTAL_ETH_MINT, PORTAL_BTC_MINT]} />
 
+      {detail ? (
+        <CoinDetail
+          key={detail.coin.kind === "solana" ? detail.coin.mint : detail.coin.targetId ?? detail.coin.symbol}
+          eyebrow="HOME"
+          practice
+          coin={detail.coin}
+          balance={{ amount: detail.amount, usd: detail.usd }}
+          onClose={() => setDetail(null)}
+          onEnvelope={() => { setDetail(null); setMore("claim-links"); }}
+          onStake={() => { setDetail(null); setMore("stake"); }}
+          onSell={() => {
+            if (detail.coin.kind !== "solana" || detail.coin.decimals === null) return;
+            const coin = { ...detail.coin, decimals: detail.coin.decimals };
+            setDetail(null);
+            openSwap(marketDoorSellPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
+          }}
+          onSwap={() => {
+            const coin = detail.coin;
+            if (coin.kind === "other") {
+              if (!coin.targetId || !detail.xchain || detail.xchain.id !== coin.targetId) return;
+              const dest = detail.xchain;
+              setDetail(null);
+              openPracticeXchain(dest);
+              return;
+            }
+            if (coin.decimals === null) return;
+            setDetail(null);
+            openSwap(marketDoorBuyPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
+          }}
+          onBuy={() => {
+            const coin = detail.coin;
+            if (coin.kind === "solana" && coin.mint === WSOL_MINT) {
+              setDetail(null);
+              setMore("buy");
+              return;
+            }
+            if (coin.kind !== "solana" || coin.decimals === null) return;
+            setDetail(null);
+            openSwap(marketDoorBuyPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
+          }}
+        />
+      ) : null}
       <div id="incinerator" className="scroll-mt-4">
         <IncineratorCard holdings={holdings} />
       </div>

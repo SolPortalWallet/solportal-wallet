@@ -34,7 +34,7 @@ describe("toast lifecycle", () => {
     assert.match(open, /!validSolanaMint\(coin\.address\)/);
     const view = read("../../components/vela/market-view.tsx");
     assert.match(view, /marketDoorTradeToken/, "trade gated on proven decimals");
-    assert.match(view, /tradeBlocked=\{trade === null\}/, "sheet told swap is blocked");
+    assert.match(view, /decimals: trade\?\.decimals \?\? null/, "detail page told swap is blocked (Option 2)");
   });
 
   it("a proven coin clears the stale card before it opens, in Practice and mainnet alike", () => {
