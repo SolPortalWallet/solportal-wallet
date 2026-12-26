@@ -13,8 +13,6 @@
  * signatures are sent.
  */
 
-import { ed25519 } from "@noble/curves/ed25519.js";
-
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
   allowanceMonth,
@@ -63,6 +61,9 @@ async function signBronzeMessage(wallet: string, message: string): Promise<strin
     const m = await loadMainnet();
     const session = m.getSession();
     if (!session || session.publicKey.toBase58() !== wallet) return null;
+    // Lazy: @noble/curves is keystore-chunk-only; a static import here
+    // would pull the keystore into the startup graph (import cycle).
+    const { ed25519 } = await import("@noble/curves/ed25519.js");
     const sig = ed25519.sign(new TextEncoder().encode(message), session.secretKey.slice(0, 32));
     return base58Encode(sig);
   } catch {
