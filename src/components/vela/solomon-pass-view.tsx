@@ -1,8 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Solomon Pass page (/solomon-pass), Phase 1 preview: each tier's art card with
- * its description directly under it. Bronze (Tier 1 Earned) ships first; Gold
- * and Diamond are coming soon (Joe 2026-12-25). The art cards flash with the
+ * its full description directly under it. Bronze (Tier 1 Earned) ships first;
+ * Gold and Diamond show their full descriptions with "Coming soon" after the
+ * perks, never instead of them (Joe 2026-12-25). The art cards flash with the
  * staggered gold shine sweep from Joe's reference video — Tier 1, then Gold,
  * then Diamond — via the shared .banner-sheen sweep (off under Reduce Motion).
  * No mint, no sale, no fee waiver yet — those are later phases.
@@ -45,20 +46,19 @@ export function SolomonPassView() {
                 <h2 className="text-base font-bold text-[#f3e3bd]">{tier.name}</h2>
                 <p className="font-mono text-xs font-bold text-[#e0b86a]">{tier.price}</p>
               </div>
-              {tier.comingSoon ? (
-                <p className="mt-3 flex items-start gap-2 text-sm text-fg">
-                  <Check className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+              <ul className="mt-3 grid gap-2">
+                {tier.perks.map((perk) => (
+                  <li key={perk} className="flex items-start gap-2 text-sm text-fg">
+                    <Check className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+                    <span>{perk}</span>
+                  </li>
+                ))}
+              </ul>
+              {tier.comingSoon && (
+                <p className="mt-3 flex items-start gap-2 text-sm font-semibold text-[#e0b86a]">
+                  <Check className="mt-0.5 size-4 shrink-0" aria-hidden />
                   <span>Coming soon</span>
                 </p>
-              ) : (
-                <ul className="mt-3 grid gap-2">
-                  {tier.perks.map((perk) => (
-                    <li key={perk} className="flex items-start gap-2 text-sm text-fg">
-                      <Check className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
-                      <span>{perk}</span>
-                    </li>
-                  ))}
-                </ul>
               )}
             </div>
           </section>

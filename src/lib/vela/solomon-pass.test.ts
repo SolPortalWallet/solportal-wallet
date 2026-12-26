@@ -1,7 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import { SOLOMON_PASS_FOOTER, SOLOMON_PASS_SEASON_MONTHS, SOLOMON_PASS_TIERS } from "./solomon-pass.ts";
+
+const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), "utf8");
+const passView = read("../../components/vela/solomon-pass-view.tsx");
+const styles = read("../../styles.css");
 
 describe("Solomon Pass tiers", () => {
   it("is a 12-month season with the three locked tiers and prices", () => {
@@ -32,5 +38,40 @@ describe("Solomon Pass tiers", () => {
     assert.match(all, /up to 25 SOL a month of swaps and claim links/);
     assert.match(SOLOMON_PASS_FOOTER, /No profit promised/);
     assert.doesNotMatch(all + SOLOMON_PASS_FOOTER, /guaranteed|profit share|airdrop/i);
+  });
+
+  // Joe 2026-12-25: "Add the descriptions still for gold and diamond but
+  // just put coming soon after" — full perks first, Coming soon after them,
+  // never instead of them.
+  it("shows the full Gold and Diamond descriptions, with Coming soon after the perks", () => {
+    assert.deepEqual(SOLOMON_PASS_TIERS[1].perks, [
+      "0 fees on up to 5 SOL of swaps every month",
+      "Fee caps on reclaims and claim links (5 SOL/month each)",
+      "Gold badge by your address",
+      "Events + Creator Kit",
+    ]);
+    assert.deepEqual(SOLOMON_PASS_TIERS[2].perks, [
+      "Unlimited fee-free reclaims",
+      "0 fees on up to 25 SOL a month of swaps and claim links",
+      "Diamond badge by your address",
+      "VIP events",
+    ]);
+    // The view renders every tier's perk list; comingSoon only adds the
+    // Coming soon line after it, it never replaces the description.
+    assert.doesNotMatch(passView, /tier\.comingSoon \? \(/);
+    const perksRender = passView.indexOf("tier.perks.map");
+    const comingSoon = passView.indexOf("<span>Coming soon</span>");
+    assert.ok(perksRender >= 0 && comingSoon > perksRender, "Coming soon renders after the perk list");
+    assert.match(passView, /Bronze first\. Gold \+ Diamond coming soon\. No mint or sale yet\./);
+  });
+
+  it("keeps the staggered flash, off under Reduce Motion", () => {
+    assert.match(passView, /banner-sheen/);
+    assert.match(passView, /animationDelay: `\$\{index \* 1\.4\}s`/);
+    assert.match(
+      styles,
+      /\.banner-sheen::before \{\s*animation: none;\s*display: none;\s*\}/,
+      "banner-sheen flash is off under Reduce Motion",
+    );
   });
 });
