@@ -106,3 +106,5 @@ Mainnet anything; metadata/display in wallets; shared-mint topology;
 earn→mint queue end to end; badge read wired into Home; allowance
 reserve/commit/release against a real badge; independent security
 review. Devnet ≠ mainnet ≠ live ≠ phone-proved.
+
+Reproduce with `scripts/solomon-pass-bronze-devnet.ts` (devnet opt-in required).
