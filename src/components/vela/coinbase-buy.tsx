@@ -75,7 +75,7 @@ export function CoinbaseBuyPage({ mode = "staging" }: { mode?: "staging" | "prod
           </div>
           <p className="mt-3 text-lg font-semibold">Buy SOL with Coinbase</p>
           <p className="mt-2 text-sm text-pretty text-muted">
-            {mode === "staging" ? "Staging test. " : ""}Pick an amount. Coinbase opens with it already filled in.
+            {mode === "staging" ? "Staging test. " : ""}Pick an amount here, then continue to Coinbase checkout. Coinbase shows the final amount and limits there.
           </p>
           {gate === "ok" ? (
             <>
@@ -173,7 +173,7 @@ export function CoinbaseBuyPage({ mode = "staging" }: { mode?: "staging" | "prod
             <p className="text-lg font-semibold">Prove this wallet is yours</p>
             <p className="mt-2 text-sm text-pretty text-muted">
               SolPortal asks your wallet to sign a short message naming Coinbase Buy SOL, ${amountUsd.toLocaleString("en-US")} USD and this address. No
-              transaction, no fee, and it cannot move funds. Then you leave for Coinbase with that amount filled in.
+              transaction, no fee, and it cannot move funds. Then you continue to Coinbase checkout, where Coinbase shows the final amount and limits.
             </p>
             <p className="mt-3 rounded-control border border-line bg-surface px-3 py-3 font-mono text-xs break-all">{mainnetAddress}</p>
             <div className="mt-4 grid gap-2">

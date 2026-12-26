@@ -78,7 +78,7 @@ describe("Solana web More lists each destination once, by job", () => {
       "show.externalIncinerator", "show.dappConnections", "show.invite && referralLinksEnabled()",
       "!telegram && (show.solanaStake || show.buy)", "mainnetVault && show.practiceMode",
       "wallet && !onMainnet && !telegram",
-      'buyNetwork === "mainnet" ? "Coming soon" : "Practice — card buy not live yet"',
+      'buyNetwork === "mainnet" ? "Buy SOL with Coinbase" : "Practice — Coinbase card buy live only on mainnet"',
       "watching ? \"NFTs in the watched wallet\"", "wallet?.phrase",
     ]) assert.ok(root.includes(gate), gate);
     // No empty web group can render if a flag is ever turned off.
