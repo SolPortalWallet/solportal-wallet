@@ -13,7 +13,7 @@ import { AssetSheet } from "@/components/vela/asset-sheet";
 import { CardSkinSheet } from "@/components/vela/balance-card";
 import { AddWalletSheet, WalletsSheet } from "@/components/vela/wallets-sheet";
 import { PlaygroundOnlySheet } from "@/components/vela/playground-prompt";
-import { DangerButton, GhostButton, Overlay, PercentChips, percentAmount, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { DangerButton, engravedGoldButton, GhostButton, Overlay, PercentChips, percentAmount, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 
 export function Sheets() {
@@ -248,11 +248,28 @@ function SendSheet() {
 
   return (
     <Overlay label="Send" onClose={cancelToHome}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-xl font-semibold">Send</h2>
+      {/* Option 4 twin (Joe 2026-12-25): same Big Amount design as mainnet Send SOL, honest Practice pill. */}
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="font-serif text-[28px] leading-none font-semibold text-[#f7f1e3]" style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}>
+          Send
+        </h2>
+        <span className="rounded-full border border-[#e0b86a]/55 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Practice</span>
+      </div>
+      <div className="mt-3 flex items-center justify-between gap-3">
+        <div className="flex min-w-0 gap-2 overflow-x-auto">
+          {walletTokens().filter((item) => (holdings[item.symbol] ?? 0) > 0).map((item) => (
+            <button
+              key={item.symbol}
+              onClick={() => setSymbol(item.symbol)}
+              className={`h-10 shrink-0 rounded-full border px-3 text-sm ${symbol === item.symbol ? "border-accent bg-accent text-on-accent" : "border-line"}`}
+            >
+              {item.symbol}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
-          className="text-sm text-accent"
+          className="shrink-0 text-sm text-accent"
           onClick={() => {
             setSheet(null);
             setMore("collectibles");
@@ -261,47 +278,64 @@ function SendSheet() {
           Send an NFT
         </button>
       </div>
-      <div className="mt-3 flex gap-2 overflow-x-auto">
-        {walletTokens().filter((item) => (holdings[item.symbol] ?? 0) > 0).map((item) => (
-          <button
-            key={item.symbol}
-            onClick={() => setSymbol(item.symbol)}
-            className={`h-10 shrink-0 rounded-full border px-3 text-sm ${symbol === item.symbol ? "border-accent bg-accent text-on-accent" : "border-line"}`}
-          >
-            {item.symbol}
-          </button>
-        ))}
+      <div aria-hidden className="relative my-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.55),transparent)]">
+        <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#e0b86a]/80 bg-[#14110c]" />
       </div>
-      <div className="mt-4 flex items-center gap-3">
-        <TokenMark symbol={symbol} />
-        <input
-          inputMode="decimal"
-          value={amount}
-          placeholder="0"
-          onChange={(event) => setAmount(event.target.value.replace(/[^0-9.]/g, ""))}
-          className="w-full bg-transparent text-3xl font-semibold tabular-nums outline-none"
+      <div data-send-hero="amount" className="relative px-2 pt-1 pb-2 text-center">
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 top-7 h-28 rounded-[50%] border border-[#e0b86a]/25" />
+        <span aria-hidden className="pointer-events-none absolute inset-x-6 top-10 h-24 rounded-[50%] border border-[#e0b86a]/15" />
+        <label htmlFor="practice-send-amount" className="relative font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">
+          Amount ({symbol})
+        </label>
+        <div className="relative mt-2 flex items-center justify-center gap-3">
+          <TokenMark symbol={symbol} />
+          <input
+            id="practice-send-amount"
+            inputMode="decimal"
+            value={amount}
+            placeholder="0.00"
+            onChange={(event) => setAmount(event.target.value.replace(/[^0-9.]/g, ""))}
+            className={`w-full min-w-0 bg-transparent text-center font-semibold tracking-tight text-[#fffaf0] tabular-nums caret-[#e0b86a] outline-none placeholder:text-[#fffaf0]/85 ${
+              amount.length > 9 ? "text-4xl" : amount.length > 6 ? "text-5xl" : "text-6xl"
+            }`}
+          />
+          <span aria-hidden className="size-10 shrink-0" />
+        </div>
+        <span aria-hidden className="relative mx-auto mt-3 block h-px w-44 bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.85),transparent)]" />
+        <p className="relative mt-3 text-xs text-muted">Balance {formatAmt(holdings[symbol] ?? 0)}</p>
+        <PercentChips
+          className="relative mt-4 [&>button]:h-12 [&>button]:border-[#e0b86a]/35 [&>button]:bg-black/35 [&>button]:text-[15px] [&>button]:font-bold [&>button]:text-[#f7f1e3]"
+          disabled={!(holdings[symbol] ?? 0)}
+          onPick={(pct) => {
+            const bal = holdings[symbol] ?? 0;
+            // Keep a little SOL for network fees.
+            setAmount(percentAmount(bal, symbol === "SOL" ? bal - 0.01 : bal, pct));
+          }}
         />
       </div>
-      <p className="text-xs text-muted">Balance {formatAmt(holdings[symbol] ?? 0)}</p>
-      <PercentChips
-        className="mt-2"
-        disabled={!(holdings[symbol] ?? 0)}
-        onPick={(pct) => {
-          const bal = holdings[symbol] ?? 0;
-          // Keep a little SOL for network fees.
-          setAmount(percentAmount(bal, symbol === "SOL" ? bal - 0.01 : bal, pct));
-        }}
-      />
+      <label htmlFor="practice-send-to" className="mt-4 block text-sm font-medium text-[#f7f1e3]">
+        Recipient
+      </label>
       <input
+        id="practice-send-to"
         value={to}
         onChange={(event) => setTo(event.target.value)}
         placeholder="Destination address"
-        className="mt-3 h-12 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs outline-none"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        className="mt-2 h-14 w-full rounded-2xl border border-[#e0b86a]/35 bg-black/50 px-4 font-mono text-[14px] text-[#f7f1e3] outline-none placeholder:text-[#f7f1e3]/55 focus:border-[#e0b86a]/80"
       />
-      <div className="mt-4">
-        <PrimaryButton disabled={!enough} onClick={review}>
+      <div aria-hidden className="relative mt-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.5),transparent)]">
+        <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#e0b86a]/80 bg-[#14110c]" />
+      </div>
+      <div className="mt-5 grid grid-cols-2 gap-3">
+        <GhostButton plain className="h-14 rounded-2xl border border-white/10 text-[15px] font-bold" style={{ backgroundColor: "#17171a" }} onClick={cancelToHome}>
+          Cancel
+        </GhostButton>
+        <button type="button" disabled={!enough} onClick={review} className={`flex h-14 w-full items-center justify-center rounded-2xl px-4 text-[15px] ${engravedGoldButton}`}>
           Review send
-        </PrimaryButton>
+        </button>
       </div>
     </Overlay>
   );

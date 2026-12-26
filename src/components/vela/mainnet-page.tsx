@@ -2017,14 +2017,68 @@ function SendPanel({
   const reviewDisabled = !validTo || !check.ok || exists === null || stage.kind === "preparing";
 
   return (
-    <div className="mt-4 rounded-2xl bg-[#18181B] p-4">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Send SOL</h3>
-        <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
+    <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[radial-gradient(circle_at_50%_0%,rgba(224,184,106,0.12),transparent_46%),linear-gradient(180deg,#171410,#0d0c0a_62%)] p-5 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-serif text-[28px] leading-none font-semibold text-[#f7f1e3]" style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}>
+          Send SOL
+        </h3>
+        <span className="rounded-full border border-[#e0b86a]/55 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Mainnet</span>
       </div>
 
       {stage.kind === "form" || stage.kind === "preparing" ? (
         <>
+          <div aria-hidden className="relative my-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.55),transparent)]">
+            <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#e0b86a]/80 bg-[#14110c]" />
+          </div>
+          {/* Option 4 (Joe 2026-12-25): amount is the hero, recipient below. */}
+          <div data-send-hero="amount" className="relative px-2 pt-1 pb-2 text-center">
+            <span aria-hidden className="pointer-events-none absolute inset-x-0 top-7 h-28 rounded-[50%] border border-[#e0b86a]/25" />
+            <span aria-hidden className="pointer-events-none absolute inset-x-6 top-10 h-24 rounded-[50%] border border-[#e0b86a]/15" />
+            <label htmlFor="send-sol-amount" className="relative font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">
+              Amount (SOL)
+            </label>
+            <input
+              id="send-sol-amount"
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => {
+                setSendAll(false);
+                setPctChip(null);
+                setAmount(e.target.value.replace(/[^0-9.]/g, ""));
+              }}
+              placeholder="0.00"
+              className={`relative mt-2 w-full bg-transparent text-center font-semibold tracking-tight text-[#fffaf0] tabular-nums caret-[#e0b86a] outline-none placeholder:text-[#fffaf0]/85 ${
+                amount.length > 9 ? "text-4xl" : amount.length > 6 ? "text-5xl" : "text-6xl"
+              }`}
+            />
+            <span aria-hidden className="relative mx-auto mt-3 block h-px w-44 bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.85),transparent)]" />
+            <div className="relative mt-5 grid grid-cols-4 gap-2">
+              {[25, 50, 75, 100].map((pct) => {
+                const on = pctChip === pct;
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    disabled={balance === null}
+                    aria-pressed={on}
+                    aria-label={pct === 100 ? "Send all (100%)" : `Send ${pct}%`}
+                    onClick={() => {
+                      if (balance === null) return;
+                      setPctChip(pct);
+                      setSendAll(pct === 100);
+                      setAmount(lamportsToInput(percentSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin, pct)));
+                    }}
+                    className={`h-12 rounded-full border text-[15px] font-bold tabular-nums transition-colors disabled:opacity-40 ${
+                      on ? "border-[#e0b86a] bg-[#e0b86a]/20 text-[#f3e3bd]" : "border-[#e0b86a]/35 bg-black/35 text-[#f7f1e3] active:bg-[#e0b86a]/15"
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <Field label="Recipient">
             <div className="flex gap-2">
               <input
@@ -2034,15 +2088,15 @@ function SendPanel({
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                className={`${inputCls} min-w-0 font-mono text-[14px]`}
+                className="h-14 min-w-0 flex-1 rounded-2xl border border-[#e0b86a]/35 bg-black/50 px-4 font-mono text-[14px] text-[#f7f1e3] outline-none placeholder:text-[#f7f1e3]/55 focus:border-[#e0b86a]/80"
               />
               <button
                 type="button"
                 aria-expanded={picking}
                 disabled={!book.length}
                 onClick={() => setPicking((v) => !v)}
-                className={`h-12 shrink-0 rounded-control px-3 text-sm font-semibold whitespace-nowrap disabled:opacity-40 ${
-                  picking ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#0E0E10] text-fg"
+                className={`h-14 shrink-0 rounded-2xl px-4 text-sm font-bold whitespace-nowrap disabled:opacity-40 ${
+                  picking ? "border border-[#e0b86a] bg-[#e0b86a]/20 text-[#f3e3bd]" : "border border-[#e0b86a]/45 bg-[#e0b86a]/10 text-[#f3e3bd]"
                 }`}
               >
                 Saved{book.length ? ` (${book.length})` : ""}
@@ -2074,45 +2128,7 @@ function SendPanel({
             <p className="mt-1.5 text-xs text-amber-300">New address: it has never held SOL, so the first send must be at least {formatSol(rentMin)} SOL.</p>
           ) : null}
 
-          <Field label="Amount (SOL)">
-            <input
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => {
-                setSendAll(false);
-                setPctChip(null);
-                setAmount(e.target.value.replace(/[^0-9.]/g, ""));
-              }}
-              placeholder="0.00"
-              className={`${inputCls} tabular-nums`}
-            />
-            <div className="mt-2 grid grid-cols-4 gap-2">
-              {[25, 50, 75, 100].map((pct) => {
-                const on = pctChip === pct;
-                return (
-                  <button
-                    key={pct}
-                    type="button"
-                    disabled={balance === null}
-                    aria-pressed={on}
-                    aria-label={pct === 100 ? "Send all (100%)" : `Send ${pct}%`}
-                    onClick={() => {
-                      if (balance === null) return;
-                      setPctChip(pct);
-                      setSendAll(pct === 100);
-                      setAmount(lamportsToInput(percentSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin, pct)));
-                    }}
-                    className={`h-11 rounded-control text-sm font-semibold tabular-nums disabled:opacity-40 ${
-                      on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#0E0E10] text-fg"
-                    }`}
-                  >
-                    {pct}%
-                  </button>
-                );
-              })}
-            </div>
-          </Field>
-          <p className="mt-1.5 text-[11px] text-muted">
+          <p className="mt-4 border-l-2 border-[#e0b86a]/70 pl-3 text-[13px] leading-relaxed text-[#f7f1e3]/80">
             {sendAll ? "100%: sends everything minus the network fee. This wallet ends at 0 SOL." : `Partial sends must leave at least ${formatSol(rentMin)} SOL, or tap 100%.`}
           </p>
 
@@ -2121,11 +2137,14 @@ function SendPanel({
           ) : null}
           {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-          <div className="mt-4 grid grid-cols-2 gap-2">
-            <GhostButton plain style={{ backgroundColor: "#0E0E10" }} onClick={onClose}>Cancel</GhostButton>
-            <PrimaryButton disabled={reviewDisabled} onClick={() => void review()}>
+          <div aria-hidden className="relative mt-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.5),transparent)]">
+            <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#e0b86a]/80 bg-[#14110c]" />
+          </div>
+          <div className="mt-5 grid grid-cols-2 gap-3">
+            <GhostButton plain className="h-14 rounded-2xl border border-white/10 text-[15px] font-bold" style={{ backgroundColor: "#17171a" }} onClick={onClose}>Cancel</GhostButton>
+            <button type="button" disabled={reviewDisabled} onClick={() => void review()} className={`flex h-14 w-full items-center justify-center rounded-2xl px-4 text-[15px] ${engravedGoldButton}`}>
               {stage.kind === "preparing" ? "Simulating…" : overCapNow ? "Over limit" : "Review"}
-            </PrimaryButton>
+            </button>
           </div>
         </>
       ) : null}
