@@ -428,7 +428,7 @@ function MoreRoot() {
           />
           ) : null}
           {show.buy ? (
-          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Buy SOL with Coinbase" : "Practice — Coinbase card buy live only on mainnet"} onClick={() => setMore("buy")} />
+          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title={buyNetwork === "mainnet" ? "Buy SOL with Coinbase" : "Buy crypto"} subtitle={buyNetwork === "mainnet" ? "Pick an amount, continue to Coinbase checkout" : "Practice — Coinbase card buy live only on mainnet"} onClick={() => setMore("buy")} />
           ) : null}
         </SettingsGroup>
         ) : null}
