@@ -1,16 +1,16 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, Check, FlaskConical, RefreshCw } from "lucide-react";
+import { ArrowDown, Check, RefreshCw } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
-import { GhostButton, HScrollFade, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { XchainChainGrid, XchainOption2Header } from "@/components/vela/xchain-panel-ui";
+import { XCHAIN_CHAIN_ICON as CHAIN_ICON, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import {
   DEFAULT_XCHAIN_TARGET,
   XCHAIN_CHAINS,
-  XCHAIN_CHAIN_IDS,
   XCHAIN_MAX_SOL,
   bigXchainDestination,
   destinationForTarget,
-  targetLabel,
   targetsOnChain,
   validateXchainRecipient,
   type XchainChainId,
@@ -28,14 +28,7 @@ import { useVela } from "@/lib/vela/store";
  */
 
 const GOLD = "#e0b86a";
-const inputCls = "h-12 w-full rounded-control border border-white/10 bg-[#18181B] px-3 text-[16px] outline-none focus:border-[#e0b86a]";
-
-const CHAIN_ICON: Record<XchainChainId, string> = {
-  ton: "/tokens/ton.svg",
-  eth: "/tokens/eth.webp",
-  bsc: "/tokens/bnb.svg",
-  btc: "/tokens/btc.webp",
-};
+const inputCls = "h-12 w-full overflow-hidden rounded-full border border-[#ffd21f]/60 bg-black px-4 text-[16px] text-ellipsis whitespace-nowrap outline-none focus:border-[#ffd21f]";
 
 type Stage = { kind: "form" } | { kind: "review"; amount: string; estimate: PracticeEstimate } | { kind: "running"; amount: string; estimate: PracticeEstimate; step: number } | { kind: "done"; result: PracticeResult; outcome: PracticeXchainOutcome };
 
@@ -50,7 +43,7 @@ function stepLabel(i: number, sym: string): string {
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="mt-3 block">
-      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+      <span className="mb-1.5 block text-sm font-bold text-fg">{label}</span>
       {children}
     </label>
   );
@@ -67,15 +60,6 @@ function Row({ k, v, strong, gold }: { k: string; v: ReactNode; strong?: boolean
   );
 }
 
-function PracticeBadge() {
-  return (
-    <p data-testid="xchain-practice-label" className="mt-2 flex items-center gap-2 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2 text-xs font-medium text-[#e0b86a]">
-      <FlaskConical className="size-3.5 shrink-0" aria-hidden />
-      {PRACTICE_LABEL}
-    </p>
-  );
-}
-
 export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { simulatedSol: number | null; initialTarget?: XchainDestination; onClose: () => void }) {
   const [picked, setPicked] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
   // Big coins only in Practice too: a handed-over random coin becomes its chain's native.
@@ -83,7 +67,6 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const sym = target.symbol;
   const chain = target.chain;
   const net = XCHAIN_CHAINS[chain];
-  const chipDests: XchainDestination[] = targetsOnChain(chain).map((t) => destinationForTarget(t.id));
   const [amount, setAmount] = useState("");
   // Auto-filled practice address: the sandbox wallet already "has" one for
   // the demo, and it can never receive real funds. Editing it is allowed;
@@ -150,58 +133,21 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
 
   return (
     <div data-testid="xchain-practice">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="font-semibold">Swap to other chains</h3>
-        <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Practice · Solana → {net.name}</span>
+      <div data-testid="xchain-practice-label">
+        <XchainOption2Header title="Swap to other chains" route={`Practice · Solana > ${net.name}`} banner={PRACTICE_LABEL} />
       </div>
-      <PracticeBadge />
 
       {stage.kind === "form" ? (
         <>
-          <HScrollFade role="radiogroup" aria-label="Network to receive on" fadeFrom="#0E0E10" className="mt-3 pb-1">
-            {XCHAIN_CHAIN_IDS.map((id) => {
-              const on = id === chain;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  onClick={() => pickChain(id)}
-                  className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
-                >
-                  <img src={CHAIN_ICON[id]} alt="" width={18} height={18} draggable={false} className="size-[18px] rounded-full object-cover" />
-                  {XCHAIN_CHAINS[id].name}
-                </button>
-              );
-            })}
-          </HScrollFade>
-          <div role="radiogroup" aria-label={`Coin to receive on ${net.name}`} className="mt-2 grid grid-cols-3 gap-1.5">
-            {chipDests.map((dest) => {
-              const on = dest.id === target.id;
-              return (
-                <button
-                  key={dest.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  aria-label={targetLabel(dest.id)}
-                  onClick={() => setPicked(dest)}
-                  className={`h-11 rounded-control text-sm font-semibold ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
-                >
-                  {dest.symbol}
-                </button>
-              );
-            })}
-          </div>
+          <XchainChainGrid chain={chain} onPick={pickChain} />
           <p className="mt-2.5 text-xs leading-relaxed text-muted">
             Swap practice SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to your practice address there. Simulated on this device — nothing is sent and no order is made; when it finishes, the practice {sym} shows on Practice Home. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
           </p>
 
           <div className="relative mt-3">
-            <div className="rounded-card border border-line bg-surface p-4">
+            <div className={xchainOption2CardCls}>
               <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold tracking-wide text-muted uppercase">You pay</p>
+                <p className="text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase">You pay</p>
                 <div className="flex gap-1.5">
                   {[25, 50, 75, 100].map((pct) => (
                     <button
@@ -209,7 +155,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                       type="button"
                       aria-label={`Use ${pct}% of practice balance`}
                       disabled={practicePercentAmount(simulatedSol, pct) === null}
-                      className="h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15 disabled:opacity-40"
+                      className={xchainOption2PercentCls}
                       onClick={() => {
                         const next = practicePercentAmount(simulatedSol, pct);
                         if (next) setAmount(next);
@@ -221,7 +167,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                 </div>
               </div>
               <div className="mt-2 flex items-center gap-3">
-                <span className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                <span className={xchainOption2CoinPillCls}>
                   <TokenMark small symbol="SOL" />
                   <span className="text-base font-semibold">SOL</span>
                 </span>
@@ -234,19 +180,19 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                   className="w-full min-w-0 scroll-mb-36 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none"
                 />
               </div>
-              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
+              <div className="mt-2 flex items-center justify-between gap-3 pr-14 text-xs text-muted">
                 <span className="truncate">{simulatedSol !== null ? <>Balance {formatAmt(simulatedSol)} practice SOL</> : "Balance … practice SOL"}</span>
                 <span className="shrink-0 tabular-nums">{estimate ? `≈ ${formatUsd(estimate.estimatedOutUsd + estimate.feeUsd)}` : ""}</span>
               </div>
             </div>
-            <div aria-hidden className="absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent">
+            <div aria-hidden className={xchainOption2MedallionCls}>
               <ArrowDown className="size-4" />
             </div>
             <div className="h-2" />
-            <div className="rounded-card border border-line bg-surface p-4">
-              <p className="text-xs font-semibold tracking-wide text-muted uppercase">You receive</p>
+            <div className={xchainOption2CardCls}>
+              <p className="text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase">You receive</p>
               <div className="mt-2 flex items-center gap-3">
-                <span className="inline-flex h-11 max-w-[60%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                <span className={`${xchainOption2CoinPillCls} max-w-[60%]`}>
                   <span className="relative shrink-0">
                     <TokenMark small symbol={sym} src={CHAIN_ICON[chain]} />
                     <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />
@@ -261,7 +207,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                 </output>
               </div>
               <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
-                <span className="truncate">Estimated, not guaranteed · simulated estimate, not a live quote</span>
+                <span>Estimated, not guaranteed · simulated estimate, not a live quote</span>
                 <span className="shrink-0 tabular-nums">{estimate ? `≈ ${formatUsd(estimate.estimatedOutUsd)}` : ""}</span>
               </div>
             </div>

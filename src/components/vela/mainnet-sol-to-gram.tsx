@@ -5,7 +5,7 @@ import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, lamportsToInput, overCap, p
 import { errText, prepareTransfer, signAndSend, solscanTx, type Prepared } from "@/lib/vela/mainnet";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
-import { GhostButton, HScrollFade, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { rateLine } from "@/lib/vela/swap-quote";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { xchainQuoteStatusText } from "@/components/vela/mainnet-sol-to-gram-text";
@@ -13,7 +13,6 @@ import { OutLink } from "@/components/vela/out-link";
 import {
   DEFAULT_XCHAIN_TARGET,
   XCHAIN_CHAINS,
-  XCHAIN_CHAIN_IDS,
   XCHAIN_MAX_SOL,
   XCHAIN_STEPS,
   XCHAIN_TARGETS,
@@ -24,7 +23,6 @@ import {
   isXchainTarget,
   parseXchainAmount,
   targetChain,
-  targetLabel,
   targetsOnChain,
   telegramXchainForwardDestination,
   xchainInitialDirection,
@@ -38,8 +36,8 @@ import {
   type XchainSwap,
 } from "@/lib/vela/xchain";
 import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, isTonToSolLocalSwap, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, solDepositOutcome, type LocalSwap } from "@/lib/vela/xchain-client";
-import { XchainCountdown as Countdown, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
-import { XCHAIN_GOLD as GOLD, xchainEtaText as etaText, xchainExpired as expired } from "@/components/vela/xchain-panel-format";
+import { XchainChainGrid, XchainCountdown as Countdown, XchainOption2Header, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
+import { XCHAIN_CHAIN_ICON as CHAIN_ICON, XCHAIN_GOLD as GOLD, xchainEtaText as etaText, xchainExpired as expired, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import { TELEGRAM_COIN_OPTIONS, forwardPanelIdAllowed, localSwapLabel, localSwapVisible, reverseBlockedReason, xchainDisplaySymbol, xchainStepLabel } from "@/components/vela/telegram-xchain-ui";
 import { TonToSolPanel } from "@/components/vela/mainnet-ton-to-sol";
 import { XCHAIN_OUT_TOLERANCE, checkXchainOrder } from "@/lib/vela/xchain-guard";
@@ -69,15 +67,7 @@ function sameAddress(a: string, b: string): boolean {
   return a === b || (a.startsWith("0x") && a.toLowerCase() === b.toLowerCase());
 }
 
-const inputCls = "h-12 w-full rounded-control border border-white/10 bg-[#18181B] px-3 text-[16px] outline-none focus:border-[#e0b86a]";
-
-/** Bundled chain marks. No remote images. */
-const CHAIN_ICON: Record<XchainChainId, string> = {
-  ton: "/tokens/ton.svg",
-  eth: "/tokens/eth.webp",
-  bsc: "/tokens/bnb.svg",
-  btc: "/tokens/btc.webp",
-};
+const inputCls = "h-12 w-full overflow-hidden rounded-full border border-[#ffd21f]/60 bg-black px-4 text-[16px] text-ellipsis whitespace-nowrap outline-none focus:border-[#ffd21f]";
 
 /** Coin logo for the receive pill: the curated target's bundled icon, else the letter mark. */
 function destIcon(d: XchainDestination): string | null {
@@ -158,8 +148,6 @@ export function SolToGramPanel({
   const sym = tonOnly ? xchainDisplaySymbol(target.id, true) : target.symbol;
   const chain = target.chain;
   const net = XCHAIN_CHAINS[chain];
-  /** Coin chips for this network: the curated targets, plus the Market coin that opened the sheet when it is not one of them. */
-  const chipDests: XchainDestination[] = targetsOnChain(chain, tonOnly).map((t) => destinationForTarget(t.id));
   const [amount, setAmount] = useState("");
   const [recipient, setRecipient] = useState("");
   /** Last address filled in automatically, so a chain change replaces it but never a pasted one. */
@@ -464,10 +452,7 @@ export function SolToGramPanel({
           </div>
         </div>
       ) : (
-        <div className="flex items-center justify-between gap-3">
-          <h3 className="font-semibold">{heading}</h3>
-          <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">{`Solana → ${net.name}`}</span>
-        </div>
+        <XchainOption2Header title={heading} route={`Solana > ${net.name}`} banner="Live quote — estimate not guaranteed" />
       )}
 
       {tonOnly && stage.kind === "form" && !reverseLocked ? (
@@ -539,44 +524,7 @@ export function SolToGramPanel({
         <>
           {tonOnly ? null : (
             <>
-          <HScrollFade role="radiogroup" aria-label="Network to receive on" fadeFrom="#0E0E10" className="mt-3 pb-1">
-            {XCHAIN_CHAIN_IDS.map((id) => {
-              const on = id === chain;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  disabled={stage.kind === "creating"}
-                  onClick={() => pickChain(id)}
-                  className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
-                >
-                  <img src={CHAIN_ICON[id]} alt="" width={18} height={18} draggable={false} className="size-[18px] rounded-full object-cover" />
-                  {XCHAIN_CHAINS[id].name}
-                </button>
-              );
-            })}
-          </HScrollFade>
-          <div role="radiogroup" aria-label={`Coin to receive on ${net.name}`} className="mt-2 grid grid-cols-3 gap-1.5">
-            {chipDests.map((dest) => {
-              const on = dest.id === target.id;
-              return (
-                <button
-                  key={dest.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  aria-label={targetLabel(dest.id)}
-                  disabled={stage.kind === "creating"}
-                  onClick={() => setPicked(dest)}
-                  className={`h-11 rounded-control text-sm font-semibold ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
-                >
-                  {dest.symbol}
-                </button>
-              );
-            })}
-          </div>
+          <XchainChainGrid chain={chain} disabled={stage.kind === "creating"} onPick={pickChain} />
             </>
           )}
           {tonOnly ? (
@@ -604,9 +552,9 @@ export function SolToGramPanel({
           </p>
 
           <div className="relative mt-3">
-            <div className={tonOnly ? "rounded-[24px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_0%_0%,rgba(224,184,106,0.14),transparent_45%),linear-gradient(180deg,#211a10,#14110c)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]" : "rounded-card border border-line bg-surface p-4"}>
+            <div className={tonOnly ? "rounded-[24px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_0%_0%,rgba(224,184,106,0.14),transparent_45%),linear-gradient(180deg,#211a10,#14110c)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]" : xchainOption2CardCls}>
               <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold tracking-wide text-muted uppercase">You pay</p>
+                <p className={tonOnly ? "text-xs font-semibold tracking-wide text-muted uppercase" : "text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase"}>You pay</p>
                 <div className="flex gap-1.5">
                   {external ? null : [25, 50, 75, 100].map((pct) => (
                     <button
@@ -614,7 +562,7 @@ export function SolToGramPanel({
                       type="button"
                       aria-label={`Use ${pct}% of balance`}
                       disabled={balance === null || stage.kind === "creating"}
-                      className="h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15 disabled:opacity-40"
+                      className={tonOnly ? "h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15 disabled:opacity-40" : xchainOption2PercentCls}
                       onClick={() => {
                         if (balance === null) return;
                         // Same rule as Send's chips: keeps fee + rent minimum on a partial share, never above the per-send cap.
@@ -627,7 +575,7 @@ export function SolToGramPanel({
                 </div>
               </div>
               <div className="mt-2 flex items-center gap-3">
-                <span className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                <span className={tonOnly ? "inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1" : xchainOption2CoinPillCls}>
                   <TokenMark small symbol="SOL" />
                   <span className="text-base font-semibold">SOL</span>
                 </span>
@@ -647,15 +595,15 @@ export function SolToGramPanel({
             </div>
             <div
               aria-hidden
-              className="absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent"
+              className={tonOnly ? "absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent" : xchainOption2MedallionCls}
             >
               <ArrowDown className="size-4" />
             </div>
             <div className="h-2" />
-            <div className={tonOnly ? "rounded-[24px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_100%_0%,rgba(224,184,106,0.14),transparent_45%),linear-gradient(180deg,#211a10,#14110c)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]" : "rounded-card border border-line bg-surface p-4"}>
-              <p className="text-xs font-semibold tracking-wide text-muted uppercase">You receive</p>
+            <div className={tonOnly ? "rounded-[24px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_100%_0%,rgba(224,184,106,0.14),transparent_45%),linear-gradient(180deg,#211a10,#14110c)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]" : xchainOption2CardCls}>
+              <p className={tonOnly ? "text-xs font-semibold tracking-wide text-muted uppercase" : "text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase"}>You receive</p>
               <div className="mt-2 flex items-center gap-3">
-                <span className="inline-flex h-11 max-w-[60%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                <span className={tonOnly ? "inline-flex h-11 max-w-[60%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1" : `${xchainOption2CoinPillCls} max-w-[60%]`}>
                   <span className="relative shrink-0">
                     <TokenMark small symbol={sym} src={destIcon(target)} />
                     <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />
@@ -673,7 +621,7 @@ export function SolToGramPanel({
                 </output>
               </div>
               <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
-                <span className="truncate">Estimated, not guaranteed · live Instaswap quote</span>
+                <span>Estimated, not guaranteed · live Instaswap quote</span>
                 <span className="shrink-0 tabular-nums">{quote?.estimatedOutUsd != null ? `≈ ${formatUsd(quote.estimatedOutUsd)}` : ""}</span>
               </div>
             </div>
