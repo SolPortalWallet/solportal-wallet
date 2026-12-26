@@ -356,12 +356,12 @@ function MoreRoot() {
             <div className="grid grid-cols-2 gap-3">
               {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign(onMainnet ? "/xray" : PRACTICE_XRAY)} /> : null}
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign(onMainnet ? "/token-check" : PRACTICE_TOKEN_CHECK_USDC)} /> : null}
-              {show.solomonPass && !telegram ? <SolanaToolCard artSrc="/solomon-pass.svg" icon={Crown} title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick={() => window.location.assign("/solomon-pass")} /> : null}
-              {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
+              {show.solomonPass && !telegram ? <SolanaToolCard art="solomon-pass-emblem.svg" icon={Crown} title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick={() => window.location.assign("/solomon-pass")} /> : null}
+              {show.solanaExtras ? <SolanaToolCard art="claim-links-emblem.svg" icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {ready && !onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Seal a SOL prize when live, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
-              {ready && !onMainnet && show.solanaStake && wallet ? <SolanaToolCard art="stake.webp" icon={Layers} title="Staking" subtitle="Practice: simulated SOL staking" onClick={() => setMore("stake")} /> : null}
-              {ready && onMainnet && show.solanaStake && mainnetVault ? <SolanaToolCard art="stake.webp" icon={Layers} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick={() => setMore("stake")} /> : null}
+              {ready && !onMainnet && show.solanaStake && wallet ? <SolanaToolCard art="stake-emblem.svg" icon={Layers} title="Staking" subtitle="Practice: simulated SOL staking" onClick={() => setMore("stake")} /> : null}
+              {ready && onMainnet && show.solanaStake && mainnetVault ? <SolanaToolCard art="stake-emblem.svg" icon={Layers} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick={() => setMore("stake")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>
@@ -419,7 +419,7 @@ function MoreRoot() {
         <SettingsGroup title="Earn & Buy" emphasis>
           {show.solanaStake ? (
           <SettingsRow
-            art="stake" icon={Layers}
+            art="stake-emblem.svg" icon={Layers}
             tone="sky"
             title="Stake"
             subtitle={onMainnet ? "Liquid staking: JitoSOL, mSOL, JupSOL and more" : "Liquid or native SOL staking"}

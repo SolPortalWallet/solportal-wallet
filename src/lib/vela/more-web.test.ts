@@ -65,7 +65,7 @@ describe("Solana web More lists each destination once, by job", () => {
       assert.ok(tools.includes(`title="${t}"`), t);
     assert.ok(!root.includes("Wallet Wrapped"), "Wrapped card replaced by Claim Links");
     assert.ok(tools.includes("Send SOL by DM — no address needed"));
-    assert.ok(tools.includes("artSrc={CLAIM_ENVELOPE_DATA_URL}"), "sealed envelope art");
+    assert.ok(tools.includes('art="claim-links-emblem.svg"'), "straight centered envelope emblem (Option 1, 2026-12-26)");
     const wallet = between('title="Wallet"', 'title="Earn & Buy"');
     for (const t of ["Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites"])
       assert.ok(wallet.includes(`title="${t}"`), t);
