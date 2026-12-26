@@ -60,6 +60,12 @@ import {
   practiceCoinSheetBalances,
 } from "@/lib/vela/practice-pitch";
 import { tokenByMint } from "@/lib/vela/tokens";
+import {
+  xchainOption2CardCls,
+  xchainOption2CoinPillCls,
+  xchainOption2MedallionCls,
+  xchainOption2PercentCls,
+} from "@/components/vela/xchain-panel-format";
 
 function asSwapSideToken(token: Token): CustomToken {
   const custom = customTokenLookup(token.symbol);
@@ -84,6 +90,11 @@ export function SwapView() {
   // Telegram mode: no "Add funds with card" (Buy is hidden there).
   const show = useVisibility();
   const telegram = show.tonHome;
+  // Option 2 "Solomon Portal" (Joe-approved 2026-12-26): web regular Swap
+  // only, Practice + mainnet twins. Telegram's Solana swap (Assets) keeps
+  // its existing screen untouched. Visual/layout only — every handler,
+  // quote, cap, fee and signer path below is unchanged.
+  const option2 = !telegram;
   const amountRef = useRef<HTMLInputElement>(null);
   const [focusTick, setFocusTick] = useState(0);
   const [inTok, setInTok] = useState<CustomToken>(() => defaultToken("SOL"));
@@ -527,27 +538,87 @@ export function SwapView() {
     );
 
   return (
-    <div className="px-5 pt-5 pb-6">
+    <div
+      data-testid={option2 ? "regular-swap-option2" : undefined}
+      className={
+        option2
+          ? "regular-swap-frame relative m-2 rounded-[28px] border-[1.5px] border-[#ffd21f]/90 bg-black px-4 pt-4 pb-32 shadow-[inset_0_0_0_5px_#000,inset_0_0_0_6px_rgba(255,210,31,0.32)]"
+          : "px-5 pt-5 pb-6"
+      }
+    >
       <div className="flex items-center justify-between gap-3">
-        <span className="flex items-center gap-2">
-          <SectionLabel>Jupiter</SectionLabel>
-          {onMainnet ? <MainnetBadge label="Mainnet" /> : null}
+        <span className="flex min-w-0 items-center gap-2">
+          {option2 ? (
+            <>
+              <span className="text-xs font-extrabold tracking-[0.26em] text-[#e9dfba] uppercase">Jupiter</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border-[1.5px] border-[#ffd21f] bg-[#171204] px-2.5 py-1 text-[10px] font-black tracking-[0.18em] text-[#ffd21f] uppercase">
+                <span className="size-1.5 rounded-full bg-[#ffd21f]" aria-hidden />
+                {onMainnet ? "Mainnet" : "Practice"}
+              </span>
+            </>
+          ) : (
+            <>
+              <SectionLabel>Jupiter</SectionLabel>
+              {onMainnet ? <MainnetBadge label="Mainnet" /> : null}
+            </>
+          )}
         </span>
         <button
           type="button"
           aria-expanded={showSettings}
           aria-label="Slippage settings"
           onClick={() => setShowSettings((open) => !open)}
-          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs ${showSettings ? "border-accent text-accent" : "border-line text-fg"}`}
+          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs ${
+            option2
+              ? "border-[#ffd21f]/60 bg-[#0d0c07] font-bold text-[#f3e9c8]"
+              : showSettings
+                ? "border-accent text-accent"
+                : "border-line text-fg"
+          }`}
         >
-          <SlidersHorizontal className="size-3.5" />
+          <SlidersHorizontal className={`size-3.5 ${option2 ? "text-[#ffd21f]" : ""}`} />
           Slippage {slippageLabel(slippageBps)}
         </button>
       </div>
-      <div className="mt-1 flex items-center justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
-        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
-      </div>
+      {option2 ? (
+        <div className="relative mt-3 overflow-hidden rounded-[20px] border-[1.5px] border-[#ffd21f] bg-[#0a0903]">
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0 bg-[repeating-radial-gradient(circle_at_84%_46%,transparent_0_17px,rgba(255,210,31,0.13)_17px_18px,transparent_18px_34px)]"
+          />
+          <img
+            src="/ecosystem-solomon.svg"
+            alt=""
+            aria-hidden
+            draggable={false}
+            className="pointer-events-none absolute top-0 right-0 h-full w-[150px] object-cover object-[50%_18%] [mask-image:linear-gradient(90deg,transparent_0%,black_40%)] [-webkit-mask-image:linear-gradient(90deg,transparent_0%,black_40%)]"
+          />
+          <span aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#050505_38%,rgba(5,5,5,0.72)_62%,rgba(5,5,5,0)_90%)]" />
+          <span
+            aria-hidden
+            className="absolute top-0 left-1/2 grid h-[15px] w-[26px] -translate-x-1/2 place-items-center bg-[#ffd21f] text-[8px] font-black text-black [clip-path:polygon(18%_0,82%_0,100%_100%,0_100%)]"
+          >
+            ◆
+          </span>
+          <div className="relative px-4 py-3.5 pr-[104px]">
+            <p className="text-[11px] font-extrabold tracking-[0.34em] text-[#ffd21f]">◆ SOLPORTAL</p>
+            <h1 className="mt-1 text-[34px] leading-[1.05] font-extrabold tracking-tight text-white">Swap</h1>
+            <p className="mt-1 text-xs leading-snug font-semibold text-[#e9e2cb]">
+              {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : PRACTICE_SWAP_SUBTITLE}
+            </p>
+            {net.showPill ? (
+              <div className="mt-2">
+                <NetworkPill network={net.network} onChange={net.setNetwork} />
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-1 flex items-center justify-between gap-3">
+          <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
+          {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+        </div>
+      )}
       {net.vault && !onMainnet ? (
         <button
           type="button"
@@ -558,9 +629,11 @@ export function SwapView() {
           <span className="shrink-0 font-mono font-semibold tracking-widest uppercase">Mainnet</span>
         </button>
       ) : null}
-      <p className="mt-1 text-sm text-muted">
-        {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : PRACTICE_SWAP_SUBTITLE}
-      </p>
+      {option2 ? null : (
+        <p className="mt-1 text-sm text-muted">
+          {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : PRACTICE_SWAP_SUBTITLE}
+        </p>
+      )}
 
       {!telegram && !onMainnet && wallet && !watchAddress ? (
         <button
@@ -574,7 +647,7 @@ export function SwapView() {
         </button>
       ) : null}
 
-      {showSettings ? <SlippagePanel bps={slippageBps} onChange={setSlippageBps} /> : null}
+      {showSettings ? <SlippagePanel bps={slippageBps} onChange={setSlippageBps} option2={option2} /> : null}
       {slippageTooHigh ? <p className="mt-2 text-xs text-danger">Mainnet beta allows up to {slippageLabel(MAINNET_MAX_SLIPPAGE_BPS)} slippage.</p> : null}
 
       {onMainnet && net.vault && !net.unlocked ? (
@@ -591,6 +664,7 @@ export function SwapView() {
 
       <div className="relative mt-4">
         <TokenField
+          option2={option2}
           label="You pay"
           inputRef={amountRef}
           token={inTok}
@@ -627,13 +701,14 @@ export function SwapView() {
         <button
           type="button"
           aria-label="Flip pair"
-          className="absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent"
+          className={option2 ? xchainOption2MedallionCls : "absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent"}
           onClick={flip}
         >
           <ArrowDown className="size-4" />
         </button>
         <div className="h-2" />
         <TokenField
+          option2={option2}
           label="You receive"
           token={outTok}
           icon={outTok.image ?? meta[outTok.mint]?.icon}
@@ -649,7 +724,11 @@ export function SwapView() {
                 data-testid="swap-coin-chart"
                 aria-label={`Chart for ${outTok.symbol}`}
                 onClick={() => setChartMint(outTok.mint)}
-                className="inline-flex h-9 shrink-0 items-center rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3.5 text-xs font-black text-[#e0b86a] active:bg-[#e0b86a]/20"
+                className={
+                  option2
+                    ? "inline-flex h-8 shrink-0 items-center rounded-full bg-[#ffd21f] px-4 text-xs font-black text-black shadow-[0_0_0_3px_rgba(255,210,31,0.16)]"
+                    : "inline-flex h-9 shrink-0 items-center rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3.5 text-xs font-black text-[#e0b86a] active:bg-[#e0b86a]/20"
+                }
               >
                 Chart
               </button>
@@ -679,7 +758,9 @@ export function SwapView() {
         </p>
       ) : null}
 
-      <TokenCheckCard state={tokenCheck} symbol={outTok.symbol} onDetails={() => setCheckOpen(true)} onRetry={tokenCheck.retry} />
+      <div className={option2 ? "[&_.tc-panel]:border-[#ffd21f]/70" : undefined}>
+        <TokenCheckCard state={tokenCheck} symbol={outTok.symbol} onDetails={() => setCheckOpen(true)} onRetry={tokenCheck.retry} />
+      </div>
 
       <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
         <span className="inline-flex min-w-0 items-center gap-2">
@@ -699,7 +780,7 @@ export function SwapView() {
       {status === "estimated" && error ? <p className="mt-1 px-1 text-xs text-amber-300/80">Live quote unavailable ({error}). Showing an estimate.</p> : null}
 
       {shown ? (
-        <dl className="mt-3 space-y-2 rounded-card border border-line bg-surface p-4 text-sm">
+        <dl className={option2 ? `mt-3 space-y-1.5 text-[13px] ${xchainOption2CardCls}` : "mt-3 space-y-2 rounded-card border border-line bg-surface p-4 text-sm"}>
           <Row k="Route" v={shown.route} />
           <Row
             k="Price impact"
@@ -709,6 +790,7 @@ export function SwapView() {
           <Row k="Min after slippage" v={`${formatAmt(shown.minOutUi, 6)} ${outTok.symbol}`} />
           <Row k="Slippage" v={slippageLabel(slippageBps)} />
           <Row
+            tone={option2 ? "font-bold text-[#ffd21f]" : undefined}
             k="Platform fee"
             v={onMainnet ? (mainnetFeesEnabled() ? "0.85% on SOL / USDC / USDT pairs" : "None") : `${PLATFORM_FEE_BPS} bps · ${formatUsd(shown.feeUsd)} · simulated, not collected`}
           />
@@ -744,7 +826,7 @@ export function SwapView() {
       ) : null}
       {mainnetError ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">{mainnetError}</p> : null}
       <div className="mt-4">
-        <PrimaryButton disabled={blocked} onClick={startReview}>
+        <PrimaryButton disabled={blocked} onClick={startReview} className={option2 ? "rounded-full font-extrabold" : undefined} style={option2 ? { background: "#ffd21f", color: "#000" } : undefined}>
           {onMainnet
             ? mainnetLocked
               ? "Unlock to swap"
@@ -870,13 +952,13 @@ export function SwapView() {
   );
 }
 
-function SlippagePanel({ bps, onChange }: { bps: number; onChange: (bps: number) => void }) {
+function SlippagePanel({ bps, onChange, option2 }: { bps: number; onChange: (bps: number) => void; option2?: boolean }) {
   const preset = (SLIPPAGE_PRESETS_BPS as readonly number[]).includes(bps);
   const [custom, setCustom] = useState(preset ? "" : String(bps / 100));
   const [editing, setEditing] = useState(!preset);
   const parsed = useMemo(() => (custom ? parseSlippagePct(custom) : null), [custom]);
   return (
-    <div className="mt-3 rounded-card border border-line bg-surface p-3">
+    <div className={option2 ? `mt-3 ${xchainOption2CardCls}` : "mt-3 rounded-card border border-line bg-surface p-3"}>
       <p className="text-xs text-muted">Max slippage</p>
       <div className="mt-2 grid grid-cols-4 gap-2">
         {SLIPPAGE_PRESETS_BPS.map((value) => (
@@ -953,6 +1035,7 @@ function CountdownRing({ seconds }: { seconds: number }) {
 }
 
 function TokenField({
+  option2,
   label,
   token,
   icon,
@@ -967,6 +1050,7 @@ function TokenField({
   action,
 }: {
   inputRef?: React.Ref<HTMLInputElement>;
+  option2?: boolean;
   label: string;
   token: CustomToken;
   icon?: string | null;
@@ -981,9 +1065,9 @@ function TokenField({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="rounded-card border border-line bg-surface p-4">
+    <div className={option2 ? xchainOption2CardCls : "rounded-card border border-line bg-surface p-4"}>
       <div className="flex items-center justify-between">
-        <p className="text-xs text-muted">{label}</p>
+        <p className={option2 ? "text-[11px] font-black tracking-[0.24em] text-[#ffd21f] uppercase" : "text-xs text-muted"}>{label}</p>
         {onPercent ? (
           <div className="flex gap-1.5">
             {[25, 50, 75, 100].map((pct) => (
@@ -991,7 +1075,7 @@ function TokenField({
                 key={pct}
                 type="button"
                 aria-label={`Use ${pct}% of balance`}
-                className="h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15"
+                className={option2 ? xchainOption2PercentCls : "h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15"}
                 onClick={() => onPercent(pct)}
               >
                 {pct}%
@@ -1006,7 +1090,7 @@ function TokenField({
         <button
           type="button"
           aria-label={`${label}: ${token.symbol}. Change token`}
-          className="inline-flex h-11 max-w-[55%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-2.5 pl-1"
+          className={option2 ? `${xchainOption2CoinPillCls} max-w-[55%]` : "inline-flex h-11 max-w-[55%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-2.5 pl-1"}
           onClick={onPick}
         >
           <TokenMark small symbol={token.symbol} src={icon} />
@@ -1021,10 +1105,10 @@ function TokenField({
           value={amount}
           placeholder="0"
           onChange={(event) => onAmount?.(event.target.value.replace(/[^0-9.]/g, ""))}
-          className="w-full min-w-0 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none"
+          className={option2 ? "w-full min-w-0 bg-transparent text-right text-[28px] font-extrabold text-white tabular-nums outline-none" : "w-full min-w-0 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none"}
         />
       </div>
-      <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
+      <div className={`mt-2 flex items-center justify-between gap-3 text-xs ${option2 ? "text-[#cfc5a2]" : "text-muted"}`}>
         <span className="truncate">{hint}</span>
         <span className="shrink-0 tabular-nums">{usd > 0 ? `≈ ${formatUsd(usd)}` : ""}</span>
       </div>
