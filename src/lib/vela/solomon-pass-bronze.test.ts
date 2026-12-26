@@ -188,7 +188,7 @@ describe("Bronze allowance (cap approved by Joe 2026-12-25)", () => {
     assert.equal(rival.code, "active_other");
     assert.equal(rival.waiveFee, false);
     const commit = await store.applyAllowance(
-      allowanceFor(w, { action: "commit", accounts: undefined, feeLamports: undefined, expiresAtMs: undefined, txSignature: earnSig(21) }),
+      allowanceFor(w, { action: "commit", accounts: undefined, feeLamports: undefined, txSignature: earnSig(21) }),
       NOW,
     );
     assert.equal(commit.code, "committed");
@@ -216,17 +216,17 @@ describe("Bronze allowance (cap approved by Joe 2026-12-25)", () => {
     await store.claim(claimFor(w), NOW);
     await store.applyAllowance(allowanceFor(w), NOW);
     const release = await store.applyAllowance(
-      allowanceFor(w, { action: "release", accounts: undefined, feeLamports: undefined, expiresAtMs: undefined }),
+      allowanceFor(w, { action: "release", accounts: undefined, feeLamports: undefined }),
       NOW,
     );
     assert.equal(release.code, "released");
     assert.equal((await store.applyAllowance(allowanceFor(w, { reservationId: "reservation-0002" }), NOW)).waiveFee, true);
     await store.applyAllowance(
-      allowanceFor(w, { action: "commit", reservationId: "reservation-0002", accounts: undefined, feeLamports: undefined, expiresAtMs: undefined }),
+      allowanceFor(w, { action: "commit", reservationId: "reservation-0002", accounts: undefined, feeLamports: undefined }),
       NOW,
     );
     const uncommit = await store.applyAllowance(
-      allowanceFor(w, { action: "release", reservationId: "reservation-0002", accounts: undefined, feeLamports: undefined, expiresAtMs: undefined }),
+      allowanceFor(w, { action: "release", reservationId: "reservation-0002", accounts: undefined, feeLamports: undefined }),
       NOW,
     );
     assert.equal(uncommit.code, "already_committed_same");
@@ -251,7 +251,7 @@ describe("Bronze allowance (cap approved by Joe 2026-12-25)", () => {
     await store.claim(claimFor(w), NOW);
     await store.applyAllowance(allowanceFor(w), NOW);
     await store.applyAllowance(
-      allowanceFor(w, { action: "commit", accounts: undefined, feeLamports: undefined, expiresAtMs: undefined }),
+      allowanceFor(w, { action: "commit", accounts: undefined, feeLamports: undefined }),
       NOW,
     );
     const january = Date.UTC(2027, 0, 1, 0, 0, 1);

@@ -30,7 +30,7 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
     perks: [
       "Bronze Status activates after a mainnet reclaim or swap",
       "Bronze Status by your address — no NFT",
-      "1 free burn/reclaim transaction every month",
+      "1 free burn/reclaim transaction every month (up to 10 accounts, fee cap 0.0005 SOL)",
       "Community events",
     ],
   },
@@ -63,4 +63,4 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
 ];
 
 export const SOLOMON_PASS_FOOTER =
-  "Bronze Status activates for the earning address after a mainnet reclaim or swap — no NFT. It includes 1 free burn/reclaim transaction every month (fee cap applies). Gold + Diamond coming soon. Utility only. Not an investment. No profit promised.";
+  "Bronze Status activation is coming soon: after a mainnet reclaim or swap (normal fee applies), it activates for the earning address — no NFT. It includes 1 free burn/reclaim transaction every month, up to 10 accounts, fee waived up to 0.0005 SOL. Gold + Diamond coming soon. Utility only. Not an investment. No profit promised.";

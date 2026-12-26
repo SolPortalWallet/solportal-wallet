@@ -240,7 +240,9 @@ local badge = redis.call("GET", KEYS[1])
 if badge then
   local parts = {}
   for part in string.gmatch(badge, "[^|]+") do parts[#parts + 1] = part end
-  if parts[1] ~= "b" or parts[2] ~= wallet or not parts[3] then
+  if #parts ~= 6 or parts[1] ~= "b" or parts[2] ~= wallet or not parts[3]
+     or (parts[4] ~= "reclaim" and parts[4] ~= "swap")
+     or not tonumber(parts[5]) or tonumber(parts[5]) < 1 or not tonumber(parts[6]) then
     return {"unavailable", badge}
   end
   return {"already_earned_same", badge}
@@ -280,7 +282,11 @@ local badge = redis.call("GET", KEYS[1])
 if not badge then return {"no_badge", ""} end
 local bparts = {}
 for part in string.gmatch(badge, "[^|]+") do bparts[#bparts + 1] = part end
-if bparts[1] ~= "b" or bparts[2] ~= wallet then return {"unavailable", ""} end
+if #bparts ~= 6 or bparts[1] ~= "b" or bparts[2] ~= wallet
+   or (bparts[4] ~= "reclaim" and bparts[4] ~= "swap")
+   or not tonumber(bparts[5]) or tonumber(bparts[5]) < 1 or not tonumber(bparts[6]) then
+  return {"unavailable", ""}
+end
 local raw = redis.call("GET", KEYS[2])
 local kind, srid, swallet, sexpires = nil, nil, nil, nil
 if raw then
@@ -288,7 +294,11 @@ if raw then
   for part in string.gmatch(raw, "[^|]+") do parts[#parts + 1] = part end
   kind, srid, swallet = parts[1], parts[2], parts[3]
   if kind == "r" then sexpires = tonumber(parts[4]) end
-  if (kind ~= "r" and kind ~= "c") or not srid or not swallet or (kind == "r" and not sexpires) then
+  local sfee, saccts = tonumber(parts[5]), tonumber(parts[6])
+  if (kind ~= "r" and kind ~= "c") or not srid or not swallet
+     or (kind == "r" and (#parts ~= 6 or not sexpires or not sfee or sfee < 1 or sfee > 500000
+          or not saccts or saccts < 1 or saccts > 10))
+     or (kind == "c" and #parts ~= 4 and #parts ~= 5) then
     return {"unavailable", raw}
   end
 end
@@ -299,7 +309,8 @@ if action == "reserve" then
   if not kind then code, next = "reserved", reserved
   elseif kind == "c" then code, next = same and "already_committed_same" or "used", raw
   elseif same then
-    if sexpires > now then code, next = "already_reserved_same", reserved
+    -- One-shot terms: active hold keeps original fee/accounts/expiry.
+    if sexpires > now then code, next = "already_reserved_same", raw
     else code, next = "reserved", reserved end
   elseif sexpires <= now then code, next = "reserved_replaced_expired", reserved
   else code, next = "active_other", raw end

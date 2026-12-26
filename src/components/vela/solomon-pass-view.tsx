@@ -25,7 +25,7 @@ export function SolomonPassView() {
 
       <h1 className="mt-5 text-center font-serif text-4xl tracking-wide text-[#f3e3bd]">Solomon Pass</h1>
       <p className="mt-2 text-center text-sm text-muted">
-        Bronze Status activates after a mainnet reclaim or swap. No NFT.
+        Bronze Status activation coming soon — after a mainnet reclaim or swap. No NFT.
       </p>
 
       <div className="mt-5 grid gap-6">
@@ -37,7 +37,7 @@ export function SolomonPassView() {
             >
               <img
                 src={tier.art}
-                alt={`${tier.name} Solomon Pass NFT art — ${tier.price}`}
+                alt={tier.id === "earned" ? `${tier.name} Bronze Status art — ${tier.price}` : `${tier.name} Solomon Pass NFT art — ${tier.price}`}
                 className="block w-full object-cover"
                 loading={index === 0 ? "eager" : "lazy"}
               />

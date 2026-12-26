@@ -274,6 +274,7 @@ export function bronzeClaimMessage(req: Omit<BronzeClaimRequest, "signature">): 
 }
 
 export function validateClaimRequest(req: BronzeClaimRequest, nowMs: number): BronzeClaimCode | null {
+  if (!Number.isFinite(nowMs)) return "invalid";
   if (!req || typeof req !== "object") return "invalid";
   const proofCode = validateEarnProof(req.proof, nowMs);
   if (proofCode) return proofCode;
@@ -358,7 +359,7 @@ export type BronzeAllowanceRequest = {
   accounts?: number;
   /** Exact normal fee being waived, lamports (reserve only; 1..cap). */
   feeLamports?: number;
-  /** Reservation expiry, ms epoch (reserve only). */
+  /** Signed-request expiry, ms epoch (every action; replay window). */
   expiresAtMs?: number;
   /** Landed reclaim transaction signature (commit only, optional). */
   txSignature?: string;
@@ -384,9 +385,9 @@ export function bronzeAllowanceMessage(req: Omit<BronzeAllowanceRequest, "signat
   if (req.action === "reserve") {
     lines.push(`Accounts: ${req.accounts}`);
     lines.push(`Fee waived lamports: ${req.feeLamports}`);
-    lines.push(`Expires: ${new Date(req.expiresAtMs ?? 0).toISOString()}`);
   }
   if (req.action === "commit" && req.txSignature) lines.push(`Transaction: ${req.txSignature}`);
+  lines.push(`Expires: ${new Date(req.expiresAtMs ?? 0).toISOString()}`);
   return lines.join("\n");
 }
 
@@ -396,6 +397,7 @@ export function bronzeAllowanceMessage(req: Omit<BronzeAllowanceRequest, "signat
  * before midnight UTC on the 1st can still settle.
  */
 export function validateAllowanceRequest(req: BronzeAllowanceRequest, nowMs: number): BronzeAllowanceCode | null {
+  if (!Number.isFinite(nowMs)) return "invalid";
   if (!req || typeof req !== "object") return "invalid";
   if (req.action !== "reserve" && req.action !== "commit" && req.action !== "release") return "invalid";
   if (!isCanonicalPubkey(req.wallet)) return "invalid";
@@ -414,6 +416,11 @@ export function validateAllowanceRequest(req: BronzeAllowanceRequest, nowMs: num
     if (req.expiresAtMs! < nowMs - BRONZE_CLOCK_SKEW_MS) return "invalid";
     if (req.expiresAtMs! > nowMs + RESERVATION_TTL_MS + BRONZE_CLOCK_SKEW_MS) return "invalid";
   } else {
+    // Commit/release signatures also expire: a leaked signed release or
+    // commit must not stay replayable for the whole month.
+    if (!Number.isFinite(req.expiresAtMs)) return "invalid";
+    if (req.expiresAtMs! < nowMs - BRONZE_CLOCK_SKEW_MS) return "invalid";
+    if (req.expiresAtMs! > nowMs + CLAIM_INTENT_TTL_MS + BRONZE_CLOCK_SKEW_MS) return "invalid";
     if (req.month !== current && req.month !== previousAllowanceMonth(current)) return "invalid";
     if (req.action === "commit" && req.txSignature !== undefined && !isCanonicalSignature(req.txSignature)) {
       return "invalid";
@@ -490,7 +497,12 @@ export function bronzeAllowanceTransition(
       return { code: sameHolder ? "already_committed_same" : "used", next: state };
     }
     if (sameHolder) {
-      return { code: state.expiresAtMs > nowMs ? "already_reserved_same" : "reserved", next };
+      // One-shot terms: an active hold keeps its original fee/accounts/
+      // expiry; re-reserving cannot extend or reprice it. Only an expired
+      // hold may be renewed with fresh signed terms.
+      return state.expiresAtMs > nowMs
+        ? { code: "already_reserved_same", next: state }
+        : { code: "reserved", next };
     }
     if (state.expiresAtMs <= nowMs) return { code: "reserved_replaced_expired", next };
     return { code: "active_other", next: state };
