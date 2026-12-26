@@ -143,7 +143,6 @@ function localDeps(over: Partial<GiveawayMainnetDeps> & { captured?: Captured; s
     store: new MemoryGiveawayStore(),
     verifier: async () => true,
     rateStore: { consume: async () => ({ ok: true }) } as never,
-    rpc,
     priceCents: async () => 12_000n,
     randomBytes: (len: number) => {
       const out = new Uint8Array(len);
