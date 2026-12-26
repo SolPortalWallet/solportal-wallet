@@ -203,7 +203,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
       {/* Telegram: the engraved tile its Assets row already carries, beside the same words. The
           form below stays plain in both modes; the web header is unchanged. */}
       <div className={telegram ? "flex items-start gap-3" : undefined}>
-        {telegram ? <IconTile icon={Layers} tone="sky" size="lg" art="stake" /> : null}
+        {telegram ? <IconTile icon={Layers} tone="sky" size="lg" art="stake-emblem.svg" /> : null}
         <p className="text-sm text-pretty text-muted">
           Liquid staking with real SOL. You get an LST that earns staking rewards and can be swapped back to SOL anytime through Jupiter. No SolPortal fee. Up to {MAINNET_BETA_CAP_SOL} SOL per stake in the beta.
         </p>

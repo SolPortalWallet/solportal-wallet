@@ -51,7 +51,7 @@ export function TelegramAssetsPage() {
           ) : null}
           <SettingsRow art="activity" icon={BarChart3} tone="gold" title="Solana Market" subtitle="Solana token prices, in the app" onClick={() => setMore("solana-market")} />
           {show.solanaStake ? (
-            <SettingsRow art="stake" icon={Layers} tone="sky" title="Stake SOL" subtitle="Liquid staking in the app" onClick={() => setMore("stake")} />
+            <SettingsRow art="stake-emblem.svg" icon={Layers} tone="sky" title="Stake SOL" subtitle="Liquid staking in the app" onClick={() => setMore("stake")} />
           ) : null}
           {show.solanaCleanup ? (
             <SettingsRow

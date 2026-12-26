@@ -4,7 +4,8 @@
  * Giveaway Links (Joe 2026-12-22 screenshot: "Add staking to the empty
  * spot"). Mainnet card added 2026-12-22 (Joe "Add mainnet cards") beside
  * the mainnet Giveaway Links card, vault-gated, honest mainnet copy.
- * Reuses the existing stake art, Layers icon and "stake" destination;
+ * Layers icon and "stake" destination; emblem swapped to the engraved
+ * coin-stack Option 1 art 2026-12-26 (more-emblems.test.ts).
  * the Earn & Buy Stake row stays. Practice staking is simulated, so the
  * copy must say so and promise no yield. Gated on a Practice wallet too:
  * sandbox + mainnet vault + no playground wallet would route the dual
@@ -19,10 +20,10 @@ const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8"
 const moreView = read("../../components/vela/more-view.tsx");
 
 describe("staking card in the empty Practice More spot", () => {
-  it("shows a Staking card right after Giveaway Links, Practice-gated, reusing stake art/route", () => {
+  it("shows a Staking card right after Giveaway Links, Practice-gated, stake emblem/route", () => {
     assert.match(
       moreView,
-      /ready && !onMainnet && show\.solanaStake && wallet \? <SolanaToolCard art="stake\.webp" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
+      /ready && !onMainnet && show\.solanaStake && wallet \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
     );
     const giveawayAt = moreView.indexOf('title="Giveaway Links"');
     const stakingAt = moreView.indexOf('title="Staking"');
@@ -37,9 +38,9 @@ describe("staking card in the empty Practice More spot", () => {
     assert.match(moreView, /more === "stake" \? MainnetStakePage/);
   });
 
-  it("reuses the existing stake emblem asset, no new art", () => {
-    const art = new URL("../../../public/more-art/stake.webp", import.meta.url);
-    assert.ok(statSync(art).size > 0, "public/more-art/stake.webp exists");
+  it("wears the Option 1 stake emblem asset (2026-12-26), hash-pinned in more-emblems.test.ts", () => {
+    const art = new URL("../../../public/more-art/stake-emblem.svg", import.meta.url);
+    assert.ok(statSync(art).size > 0, "public/more-art/stake-emblem.svg exists");
   });
 
   it("Practice destination stays simulated with honest no-broadcast copy", () => {

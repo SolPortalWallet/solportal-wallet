@@ -41,11 +41,11 @@ describe("mainnet More cards", () => {
   it("mainnet Staking card: vault-gated, honest mainnet copy, existing destination, Practice exact", () => {
     assert.match(
       moreView,
-      /ready && onMainnet && show\.solanaStake && mainnetVault \? <SolanaToolCard art="stake\.webp" icon=\{Layers\} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
+      /ready && onMainnet && show\.solanaStake && mainnetVault \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
     );
     assert.match(
       moreView,
-      /ready && !onMainnet && show\.solanaStake && wallet \? <SolanaToolCard art="stake\.webp" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
+      /ready && !onMainnet && show\.solanaStake && wallet \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
     );
     assert.doesNotMatch(moreView, /title="Staking" subtitle="[^"]*(yield|APY|earn \d)/i, "no yield promise");
   });
