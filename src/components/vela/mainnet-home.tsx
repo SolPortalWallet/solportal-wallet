@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
 import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
@@ -17,6 +17,7 @@ import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-hi
 import { engravedGoldButton, engravedSerifTitle, HairlineLabel, TokenMark } from "@/components/vela/ui";
 import { CardNetworkBadge, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { SolomonPassBadge } from "@/components/vela/solomon-pass-view";
+import { fetchBronzeStatus } from "@/lib/vela/solomon-pass-bronze-client";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
@@ -36,6 +37,20 @@ import { BackupNowFlow } from "@/components/vela/mainnet-reveal";
  */
 export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const address = net.mainnetAddress!;
+  // Bronze Status badge read (gated server-side): default SOLOMON PASS,
+  // BRONZE STATUS only when the badge record read says earned for THIS
+  // address. Late answers for a previous wallet are discarded.
+  const [bronzeStatus, setBronzeStatus] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setBronzeStatus(false);
+    void fetchBronzeStatus(address).then((status) => {
+      if (live) setBronzeStatus(status.badge);
+    });
+    return () => {
+      live = false;
+    };
+  }, [address]);
   const setMore = useVela((state) => state.setMore);
   const openSwap = useVela((state) => state.openSwap);
   const openMainnetAction = useVela((state) => state.openMainnetAction);
@@ -143,7 +158,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     <div className="px-5 pt-5 pb-6">
       <div className="mb-3 flex items-center justify-between gap-2">
         <span className={engravedSerifTitle}>SolPortal</span>
-        <SolomonPassBadge />
+        <SolomonPassBadge bronzeStatus={bronzeStatus} />
       </div>
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
       {backupPending ? (

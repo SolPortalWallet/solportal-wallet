@@ -66,6 +66,9 @@ export const EARN_PROOF_MAX_AGE_MS = 5 * 60_000;
 /** Committed/reserved allowance keys outlive their month by this long. */
 export const ALLOWANCE_KEY_GRACE_MS = 48 * 3600_000;
 
+/** Persisted pending earn-claim records live this long for settle retry. */
+export const PENDING_CLAIM_TTL_MS = 30 * 24 * 3600_000;
+
 export type BronzeEarnKind = "reclaim" | "swap";
 
 /**
@@ -128,6 +131,40 @@ export function bronzeEarnKey(signature: string): string {
 /** Redis key for one address's allowance in one UTC month. */
 export function bronzeAllowanceKey(wallet: string, month: string): string {
   return `sp:bronze-allow:v1:${wallet}:${month}`;
+}
+
+/** Redis key for one persisted pending earn-claim settle (retry record). */
+export function bronzePendingClaimKey(wallet: string, txSignature: string): string {
+  return `sp:bronze-pending-claim:v1:${wallet}:${txSignature}`;
+}
+
+/**
+ * A wallet-signed earn claim whose finalized transaction could not be
+ * fetched/settled yet. Persisted server-side (and mirrored client-side)
+ * so a closed tab or a finalized-fetch race cannot silently lose the
+ * badge; retry re-verifies the transaction from scratch, this record
+ * alone never enables anything.
+ */
+export type BronzePendingClaim = {
+  wallet: string;
+  txSignature: string;
+  kind: BronzeEarnKind;
+  recordedAtMs: number;
+};
+
+export function serializePendingClaim(pending: BronzePendingClaim): string {
+  return `pc|${pending.wallet}|${pending.txSignature}|${pending.kind}|${pending.recordedAtMs}`;
+}
+
+export function parsePendingClaim(raw: unknown): BronzePendingClaim | null {
+  if (typeof raw !== "string") return null;
+  const parts = raw.split("|");
+  if (parts[0] !== "pc" || parts.length !== 5) return null;
+  const recordedAtMs = Number(parts[4]);
+  if (!isCanonicalPubkey(parts[1]) || !isCanonicalSignature(parts[2])) return null;
+  if (parts[3] !== "reclaim" && parts[3] !== "swap") return null;
+  if (!Number.isFinite(recordedAtMs) || recordedAtMs < 0) return null;
+  return { wallet: parts[1]!, txSignature: parts[2]!, kind: parts[3] as BronzeEarnKind, recordedAtMs };
 }
 
 /** UTC calendar month "YYYY-MM" containing `nowMs`; resets on the 1st UTC. */
@@ -308,7 +345,7 @@ export function parseBadgeRecord(raw: unknown): BronzeBadgeRecord | null {
   };
 }
 
-export type BronzeAllowanceAction = "reserve" | "commit" | "release";
+export type BronzeAllowanceAction = "reserve" | "hold" | "commit" | "release";
 
 /**
  * Every outcome the allowance can report. Only a held reservation may
@@ -321,6 +358,7 @@ export type BronzeAllowanceCode =
   | "reserved_replaced_expired"
   | "committed"
   | "already_committed_same"
+  | "pending_commit"
   | "released"
   | "active_other"
   | "used"
@@ -355,13 +393,13 @@ export type BronzeAllowanceRequest = {
   wallet: string;
   month: string;
   reservationId: string;
-  /** Accounts in the reclaim batch (reserve only; 1..10). */
+  /** Accounts in the reclaim batch (reserve and commit; 1..10, signed). */
   accounts?: number;
-  /** Exact normal fee being waived, lamports (reserve only; 1..cap). */
+  /** Exact normal fee being waived, lamports (reserve and commit; 1..cap, signed). */
   feeLamports?: number;
   /** Signed-request expiry, ms epoch (every action; replay window). */
   expiresAtMs?: number;
-  /** Landed reclaim transaction signature (commit only, optional). */
+  /** Landed reclaim transaction signature (commit only, required, signed). */
   txSignature?: string;
   /** Base58 ed25519 signature by `wallet` over bronzeAllowanceMessage(). */
   signature: string;
@@ -382,11 +420,14 @@ export function bronzeAllowanceMessage(req: Omit<BronzeAllowanceRequest, "signat
     `Month: ${req.month}`,
     `Reservation: ${req.reservationId}`,
   ];
-  if (req.action === "reserve") {
+  if (req.action === "reserve" || req.action === "hold" || req.action === "commit") {
+    // Commit terms are signed too: the landed batch size and the exact
+    // fee being waived are bound to the reservation, never unsigned
+    // client decoration the server merely compares when present.
     lines.push(`Accounts: ${req.accounts}`);
     lines.push(`Fee waived lamports: ${req.feeLamports}`);
   }
-  if (req.action === "commit" && req.txSignature) lines.push(`Transaction: ${req.txSignature}`);
+  if (req.action === "commit") lines.push(`Transaction: ${req.txSignature}`);
   lines.push(`Expires: ${new Date(req.expiresAtMs ?? 0).toISOString()}`);
   return lines.join("\n");
 }
@@ -399,7 +440,7 @@ export function bronzeAllowanceMessage(req: Omit<BronzeAllowanceRequest, "signat
 export function validateAllowanceRequest(req: BronzeAllowanceRequest, nowMs: number): BronzeAllowanceCode | null {
   if (!Number.isFinite(nowMs)) return "invalid";
   if (!req || typeof req !== "object") return "invalid";
-  if (req.action !== "reserve" && req.action !== "commit" && req.action !== "release") return "invalid";
+  if (req.action !== "reserve" && req.action !== "hold" && req.action !== "commit" && req.action !== "release") return "invalid";
   if (!isCanonicalPubkey(req.wallet)) return "invalid";
   if (!isAllowanceMonth(req.month) || !isReservationId(req.reservationId)) return "invalid";
   if (!isCanonicalSignature(req.signature)) return "invalid";
@@ -422,8 +463,18 @@ export function validateAllowanceRequest(req: BronzeAllowanceRequest, nowMs: num
     if (req.expiresAtMs! < nowMs - BRONZE_CLOCK_SKEW_MS) return "invalid";
     if (req.expiresAtMs! > nowMs + CLAIM_INTENT_TTL_MS + BRONZE_CLOCK_SKEW_MS) return "invalid";
     if (req.month !== current && req.month !== previousAllowanceMonth(current)) return "invalid";
-    if (req.action === "commit" && req.txSignature !== undefined && !isCanonicalSignature(req.txSignature)) {
-      return "invalid";
+    // Hold is current-month-only like reserve: a previous-month hold
+    // broadcasting into the new month would strand settle and free a
+    // second waiver. Commit/release may still name the previous month.
+    if (req.action === "hold" && req.month !== current) return "invalid";
+    if (req.action === "hold" || req.action === "commit") {
+      if (req.action === "commit" && !isCanonicalSignature(req.txSignature)) return "invalid";
+      if (!Number.isInteger(req.accounts) || req.accounts! < 1 || req.accounts! > MAX_ACCOUNTS_PER_FREE_RECLAIM) {
+        return "invalid";
+      }
+      if (!Number.isInteger(req.feeLamports) || req.feeLamports! < 1 || req.feeLamports! > MAX_FEE_WAIVED_LAMPORTS) {
+        return "invalid";
+      }
     }
   }
   return null;
@@ -432,13 +483,54 @@ export function validateAllowanceRequest(req: BronzeAllowanceRequest, nowMs: num
 /** Stored allowance state for one address+month, pipe-delimited in Redis. */
 export type BronzeAllowanceState =
   | { kind: "reserved"; reservationId: string; wallet: string; expiresAtMs: number; feeLamports: number; accounts: number }
-  | { kind: "committed"; reservationId: string; wallet: string; txSignature: string; committedAtMs: number };
+  | {
+      kind: "pending";
+      reservationId: string;
+      wallet: string;
+      txSignature: string;
+      accounts: number;
+      feeLamports: number;
+      pendingSinceMs: number;
+    }
+  | {
+      kind: "held";
+      reservationId: string;
+      wallet: string;
+      accounts: number;
+      feeLamports: number;
+      heldSinceMs: number;
+    }
+  | {
+      kind: "committed";
+      reservationId: string;
+      wallet: string;
+      txSignature: string;
+      committedAtMs: number;
+      accounts: number;
+      feeLamports: number;
+      waivedFeeLamports: number;
+    };
 
 export function serializeAllowanceState(state: BronzeAllowanceState): string {
-  return state.kind === "reserved"
-    ? `r|${state.reservationId}|${state.wallet}|${state.expiresAtMs}|${state.feeLamports}|${state.accounts}`
-    : `c|${state.reservationId}|${state.wallet}|${state.txSignature}|${state.committedAtMs}`;
+  if (state.kind === "reserved") {
+    return `r|${state.reservationId}|${state.wallet}|${state.expiresAtMs}|${state.feeLamports}|${state.accounts}`;
+  }
+  if (state.kind === "held") {
+    return `h|${state.reservationId}|${state.wallet}|${state.accounts}|${state.feeLamports}|${state.heldSinceMs}`;
+  }
+  if (state.kind === "pending") {
+    return `p|${state.reservationId}|${state.wallet}|${state.txSignature}|${state.accounts}|${state.feeLamports}|${state.pendingSinceMs}`;
+  }
+  return `c|${state.reservationId}|${state.wallet}|${state.txSignature}|${state.committedAtMs}|${state.accounts}|${state.feeLamports}|${state.waivedFeeLamports}`;
 }
+
+const validTerms = (accounts: number, feeLamports: number): boolean =>
+  Number.isInteger(accounts) &&
+  accounts >= 1 &&
+  accounts <= MAX_ACCOUNTS_PER_FREE_RECLAIM &&
+  Number.isInteger(feeLamports) &&
+  feeLamports >= 1 &&
+  feeLamports <= MAX_FEE_WAIVED_LAMPORTS;
 
 export function parseAllowanceState(raw: unknown): BronzeAllowanceState | null {
   if (typeof raw !== "string") return null;
@@ -448,20 +540,69 @@ export function parseAllowanceState(raw: unknown): BronzeAllowanceState | null {
     const feeLamports = Number(parts[4]);
     const accounts = Number(parts[5]);
     if (!isReservationId(parts[1]) || !isCanonicalPubkey(parts[2])) return null;
-    if (!Number.isFinite(expiresAtMs) || !Number.isInteger(feeLamports) || !Number.isInteger(accounts)) return null;
+    if (!Number.isFinite(expiresAtMs) || !validTerms(accounts, feeLamports)) return null;
     return { kind: "reserved", reservationId: parts[1]!, wallet: parts[2]!, expiresAtMs, feeLamports, accounts };
   }
-  if (parts[0] === "c" && parts.length === 5) {
-    const committedAtMs = Number(parts[4]);
+  if (parts[0] === "p" && parts.length === 7) {
+    const accounts = Number(parts[4]);
+    const feeLamports = Number(parts[5]);
+    const pendingSinceMs = Number(parts[6]);
+    if (!isReservationId(parts[1]) || !isCanonicalPubkey(parts[2]) || !isCanonicalSignature(parts[3])) return null;
+    if (!validTerms(accounts, feeLamports) || !Number.isFinite(pendingSinceMs) || pendingSinceMs < 0) return null;
+    return {
+      kind: "pending",
+      reservationId: parts[1]!,
+      wallet: parts[2]!,
+      txSignature: parts[3]!,
+      accounts,
+      feeLamports,
+      pendingSinceMs,
+    };
+  }
+  if (parts[0] === "h" && parts.length === 6) {
+    const accounts = Number(parts[3]);
+    const feeLamports = Number(parts[4]);
+    const heldSinceMs = Number(parts[5]);
     if (!isReservationId(parts[1]) || !isCanonicalPubkey(parts[2])) return null;
-    if (parts[3] !== "" && !isCanonicalSignature(parts[3])) return null;
-    if (!Number.isFinite(committedAtMs)) return null;
-    return { kind: "committed", reservationId: parts[1]!, wallet: parts[2]!, txSignature: parts[3]!, committedAtMs };
+    if (!validTerms(accounts, feeLamports) || !Number.isFinite(heldSinceMs) || heldSinceMs < 0) return null;
+    return { kind: "held", reservationId: parts[1]!, wallet: parts[2]!, accounts, feeLamports, heldSinceMs };
+  }
+  if (parts[0] === "c" && parts.length === 8) {
+    const committedAtMs = Number(parts[4]);
+    const accounts = Number(parts[5]);
+    const feeLamports = Number(parts[6]);
+    const waivedFeeLamports = Number(parts[7]);
+    if (!isReservationId(parts[1]) || !isCanonicalPubkey(parts[2]) || !isCanonicalSignature(parts[3])) return null;
+    if (!validTerms(accounts, feeLamports)) return null;
+    if (!Number.isInteger(waivedFeeLamports) || waivedFeeLamports < 1 || waivedFeeLamports > feeLamports) return null;
+    if (!Number.isFinite(committedAtMs) || committedAtMs < 0) return null;
+    return {
+      kind: "committed",
+      reservationId: parts[1]!,
+      wallet: parts[2]!,
+      txSignature: parts[3]!,
+      committedAtMs,
+      accounts,
+      feeLamports,
+      waivedFeeLamports,
+    };
   }
   return null;
 }
 
 export type BronzeAllowanceTransition = { code: BronzeAllowanceCode; next: BronzeAllowanceState | null };
+
+/** Server-measured landed terms for commit; never client-supplied. */
+export type BronzeVerifiedCommit = {
+  waivedFeeLamports: number;
+  /** Landed batch size when the server verified the fee-free tx itself. */
+  landedAccounts?: number;
+};
+
+type AllowanceTransitionReq = Pick<
+  BronzeAllowanceRequest,
+  "action" | "wallet" | "reservationId" | "accounts" | "feeLamports" | "expiresAtMs" | "txSignature"
+>;
 
 /**
  * The allowance state machine as one pure transition; the Redis Lua in
@@ -472,15 +613,24 @@ export type BronzeAllowanceTransition = { code: BronzeAllowanceCode; next: Bronz
  * - An expired reservation may be replaced; the old holder's later commit
  *   then mismatches, so wiring must re-check the hold before broadcasting
  *   a fee-free reclaim.
- * - Commit from absent succeeds (signed by the badge wallet): if a
- *   reservation expired after the fee-free reclaim landed, marking the
- *   month used prevents a second free reclaim.
- * - Release can never un-commit. A used month stays used.
+ * - Commit binds to the stored reservation: same id + wallet, signed
+ *   accounts/fee exactly equal to the stored terms, a landed transaction
+ *   signature, and the server-measured waived fee (derived from gross
+ *   rent in the landed tx) at most the stored fee and at most the cap.
+ *   Commit from absent, from another reservation, or with unsigned /
+ *   mismatched terms never settles the month.
+ * - A pending commit (landed tx claimed, finalized fetch not yet
+ *   verified) holds the month: no new reserve, no release, until the
+ *   same reservation + transaction settles or the key's month+grace TTL
+ *   ends. Unknown send outcome therefore cannot free a second waiver.
+ * - Release can never un-commit or release a pending commit. A used
+ *   month stays used.
  */
 export function bronzeAllowanceTransition(
   state: BronzeAllowanceState | null,
-  req: Pick<BronzeAllowanceRequest, "action" | "wallet" | "reservationId" | "accounts" | "feeLamports" | "expiresAtMs" | "txSignature">,
+  req: AllowanceTransitionReq,
   nowMs: number,
+  verified?: BronzeVerifiedCommit,
 ): BronzeAllowanceTransition {
   const sameHolder = state !== null && state.reservationId === req.reservationId && state.wallet === req.wallet;
   if (req.action === "reserve") {
@@ -496,6 +646,7 @@ export function bronzeAllowanceTransition(
     if (state.kind === "committed") {
       return { code: sameHolder ? "already_committed_same" : "used", next: state };
     }
+    if (state.kind === "pending" || state.kind === "held") return { code: "pending_commit", next: state };
     if (sameHolder) {
       // One-shot terms: an active hold keeps its original fee/accounts/
       // expiry; re-reserving cannot extend or reprice it. Only an expired
@@ -507,24 +658,169 @@ export function bronzeAllowanceTransition(
     if (state.expiresAtMs <= nowMs) return { code: "reserved_replaced_expired", next };
     return { code: "active_other", next: state };
   }
-  if (req.action === "commit") {
-    const next: BronzeAllowanceState = {
-      kind: "committed",
-      reservationId: req.reservationId,
-      wallet: req.wallet,
-      txSignature: req.txSignature ?? "",
-      committedAtMs: nowMs,
-    };
-    if (!state) return { code: "committed", next };
+  if (req.action === "hold") {
+    // Pre-broadcast hold: the fee-free reclaim is about to be sent, so
+    // the reservation stops expiring into a second waiver if the send
+    // outcome is unknown or the tab closes mid-send. Release stays
+    // possible for the same holder (provable not-landed path only).
+    if (!validTerms(req.accounts ?? 0, req.feeLamports ?? 0)) return { code: "mismatch", next: state };
+    if (!state) return { code: "not_found", next: null };
     if (state.kind === "committed") {
       return { code: sameHolder ? "already_committed_same" : "used", next: state };
     }
-    if (sameHolder) return { code: "committed", next };
-    if (state.expiresAtMs <= nowMs) return { code: "committed", next };
-    return { code: "mismatch", next: state };
+    if (state.kind === "pending") return { code: "pending_commit", next: state };
+    if (!sameHolder) return { code: "mismatch", next: state };
+    if (state.accounts !== req.accounts || state.feeLamports !== req.feeLamports) {
+      return { code: "mismatch", next: state };
+    }
+    if (state.kind === "held") return { code: "pending_commit", next: state };
+    return {
+      code: "pending_commit",
+      next: {
+        kind: "held",
+        reservationId: req.reservationId,
+        wallet: req.wallet,
+        accounts: state.accounts,
+        feeLamports: state.feeLamports,
+        heldSinceMs: nowMs,
+      },
+    };
+  }
+  if (req.action === "commit") {
+    const waived = verified?.waivedFeeLamports;
+    if (
+      !isCanonicalSignature(req.txSignature) ||
+      !validTerms(req.accounts ?? 0, req.feeLamports ?? 0) ||
+      !Number.isInteger(waived) ||
+      waived! < 1 ||
+      (waived! > req.feeLamports! &&
+        !(
+          Number.isInteger(verified?.landedAccounts) &&
+          verified!.landedAccounts! >= 1 &&
+          verified!.landedAccounts! <= MAX_ACCOUNTS_PER_FREE_RECLAIM
+        ))
+    ) {
+      return { code: "mismatch", next: state };
+    }
+    if (!state) return { code: "not_found", next: null };
+    if (waived! > MAX_FEE_WAIVED_LAMPORTS) {
+      // Landed fee-free close waived more than the cap (rent topped up
+      // after reserve): hold the month pending with the landed tx so it
+      // can never be released into a second waiver.
+      if (state.kind === "committed") {
+        const sameTx = sameHolder && state.txSignature === req.txSignature;
+        return { code: sameTx ? "already_committed_same" : "used", next: state };
+      }
+      if (state.wallet !== req.wallet) return { code: "mismatch", next: state };
+      return {
+        code: "pending_commit",
+        next: {
+          kind: "pending",
+          reservationId: state.reservationId,
+          wallet: req.wallet,
+          txSignature: req.txSignature,
+          accounts: verified!.landedAccounts!,
+          feeLamports: MAX_FEE_WAIVED_LAMPORTS,
+          pendingSinceMs: nowMs,
+        },
+      };
+    }
+    if (state.kind === "committed") {
+      const sameTx = sameHolder && state.txSignature === req.txSignature;
+      return { code: sameTx ? "already_committed_same" : "used", next: state };
+    }
+    const landedAccounts = verified?.landedAccounts;
+    if (
+      !sameHolder ||
+      state.accounts !== req.accounts ||
+      state.feeLamports !== req.feeLamports ||
+      waived! > state.feeLamports ||
+      (state.kind === "pending" && state.txSignature !== req.txSignature)
+    ) {
+      // A server-verified landed fee-free close by this wallet consumed
+      // the waiver even when its terms drifted from the reservation
+      // (e.g. rent topped up after reserve): settle the month as used
+      // with the landed terms, never leave it releasable for a second
+      // waiver. Without landed proof this stays a plain mismatch.
+      if (state.wallet === req.wallet && validTerms(landedAccounts ?? 0, waived!)) {
+        return {
+          code: "committed",
+          next: {
+            kind: "committed",
+            reservationId: state.reservationId,
+            wallet: req.wallet,
+            txSignature: req.txSignature,
+            committedAtMs: nowMs,
+            accounts: landedAccounts!,
+            feeLamports: waived!,
+            waivedFeeLamports: waived!,
+          },
+        };
+      }
+      return { code: state.kind === "pending" && !sameHolder ? "pending_commit" : "mismatch", next: state };
+    }
+    return {
+      code: "committed",
+      next: {
+        kind: "committed",
+        reservationId: req.reservationId,
+        wallet: req.wallet,
+        txSignature: req.txSignature,
+        committedAtMs: nowMs,
+        accounts: state.accounts,
+        feeLamports: state.feeLamports,
+        waivedFeeLamports: waived!,
+      },
+    };
   }
   if (!state) return { code: "not_found", next: null };
   if (state.kind === "committed") return { code: sameHolder ? "already_committed_same" : "used", next: state };
+  if (state.kind === "pending") return { code: "pending_commit", next: state };
   if (sameHolder) return { code: "released", next: null };
   return { code: "mismatch", next: state };
+}
+
+/**
+ * Move a held reservation to pending-commit when the fee-free reclaim
+ * has been broadcast/landed but the finalized transaction cannot be
+ * fetched or verified yet. Same stored-reservation binding as commit
+ * (signed terms must equal stored terms); idempotent for the same
+ * reservation + transaction. Pending holds the month against any new
+ * reserve or release until settle retry verifies the landed tx.
+ */
+export function bronzePendingCommitTransition(
+  state: BronzeAllowanceState | null,
+  req: AllowanceTransitionReq,
+  nowMs: number,
+): BronzeAllowanceTransition {
+  const sameHolder = state !== null && state.reservationId === req.reservationId && state.wallet === req.wallet;
+  if (!isCanonicalSignature(req.txSignature) || !validTerms(req.accounts ?? 0, req.feeLamports ?? 0)) {
+    return { code: "mismatch", next: state };
+  }
+  if (!state) return { code: "not_found", next: null };
+  if (state.kind === "committed") {
+    const sameTx = sameHolder && state.txSignature === req.txSignature;
+    return { code: sameTx ? "already_committed_same" : "used", next: state };
+  }
+  if (!sameHolder) return { code: state.kind === "pending" ? "pending_commit" : "mismatch", next: state };
+  if (state.accounts !== req.accounts || state.feeLamports !== req.feeLamports) {
+    return { code: "mismatch", next: state };
+  }
+  if (state.kind === "pending") {
+    return state.txSignature === req.txSignature
+      ? { code: "pending_commit", next: state }
+      : { code: "mismatch", next: state };
+  }
+  return {
+    code: "pending_commit",
+    next: {
+      kind: "pending",
+      reservationId: req.reservationId,
+      wallet: req.wallet,
+      txSignature: req.txSignature,
+      accounts: state.accounts,
+      feeLamports: state.feeLamports,
+      pendingSinceMs: nowMs,
+    },
+  };
 }
