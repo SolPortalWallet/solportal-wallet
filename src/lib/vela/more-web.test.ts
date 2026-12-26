@@ -19,9 +19,11 @@ describe("Solana web More lists each destination once, by job", () => {
     for (const title of [
       "Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Incinerator for Phantom & Solflare",
       "Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites",
-      "Stake", "Buy crypto", "Support chat", "SolPortal guide", "About SolPortal",
+      "Stake", "Support chat", "SolPortal guide", "About SolPortal",
       "Recovery & security", "Manage wallets", "Card style", "Practice mode", "Reset demo for recording", "Erase demo wallet",
     ]) assert.equal(count(root, `title="${title}"`), 1, title);
+    // Buy row title is network-conditional: Coinbase on mainnet, Buy crypto in Practice.
+    assert.equal(count(root, 'title={buyNetwork === "mainnet" ? "Buy SOL with Coinbase" : "Buy crypto"}'), 1, "Buy row");
     // Profile card, socials and legal links stay.
     assert.match(root, /<ProfileCard/);
     assert.match(root, /SOCIAL_LINKS\.map/);
