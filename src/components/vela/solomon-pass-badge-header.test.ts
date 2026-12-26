@@ -44,7 +44,7 @@ describe("Solomon Pass badge in the mainnet Home header only", () => {
     // the label is prop-driven from a real badge-record read, default off.
     assert.match(passView, /bronzeStatus = false/);
     assert.match(passView, /bronzeStatus \? "BRONZE STATUS" : "SOLOMON PASS"/);
-    assert.match(passView, /aria-label="Solomon Pass — open Solomon Pass"/);
+    assert.match(passView, /"Bronze Status active — open Solomon Pass" : "Solomon Pass — open Solomon Pass"/);
     assert.match(passView, /window\.location\.assign\("\/solomon-pass"\)/);
     assert.match(passView, /\bmin-h-11\b/, "tap target stays at least 44px");
     assert.match(passView, /data-testid="solomon-pass-badge"/);
