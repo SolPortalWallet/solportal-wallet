@@ -28,6 +28,7 @@ const store = read("./store.ts");
 const onboarding = read("../../components/vela/onboarding.tsx");
 const walletsSheet = read("../../components/vela/wallets-sheet.tsx");
 const pitch = read("./practice-pitch.ts");
+const coinbaseBuy = read("../../components/vela/coinbase-buy.tsx");
 
 describe("Practice claim is simulated only", () => {
   it("link carries no fragment or secret", () => {
@@ -129,10 +130,34 @@ describe("Practice Buy (Option A)", () => {
     assert.match(more, /function MainnetBuyPage[\s\S]*useCoinbaseStaging/);
   });
 
-  it("copy is honest: not live production, staging in review, never live", () => {
-    assert.match(PRACTICE_BUY_COPY.body, /not live in production/);
-    assert.match(PRACTICE_BUY_COPY.body, /Coinbase staging is in review/);
-    assert.doesNotMatch(PRACTICE_BUY_COPY.body, /Coinbase is live|buy now/i);
+  it("copy is honest: live only on mainnet, Practice opens nothing", () => {
+    assert.equal(
+      PRACTICE_BUY_COPY.body,
+      "This is live only on mainnet. Nothing here in Practice opens a checkout, takes a card, or moves real money.",
+    );
+    assert.equal(
+      PRACTICE_BUY_COPY.detail,
+      "In Practice you already have practice funds — swap, check a coin, or seal a practice claim link instead. To buy SOL with a card, switch to your Mainnet Wallet.",
+    );
+    const practiceBuy = more.slice(more.indexOf("function PracticeBuyPage"), more.indexOf("function BuyComingSoon"));
+    assert.match(practiceBuy, /Coinbase card buy is live only on mainnet/);
+    assert.match(more, /Practice — Coinbase card buy live only on mainnet/);
+    for (const src of [PRACTICE_BUY_COPY.body, PRACTICE_BUY_COPY.detail, practiceBuy]) {
+      assert.doesNotMatch(src, /not live|staging is in review|filled in|prefill/i);
+    }
+  });
+
+  it("mainnet Buy labels Coinbase and never promises a filled-in amount", () => {
+    assert.match(coinbaseBuy, /Buy SOL with Coinbase/);
+    assert.match(
+      coinbaseBuy,
+      /Pick an amount here, then continue to Coinbase checkout\. Coinbase shows the final amount and limits there\./,
+    );
+    assert.match(coinbaseBuy, /continue to Coinbase checkout, where Coinbase shows the final amount and limits/);
+    assert.doesNotMatch(coinbaseBuy, /filled in|prefill/i);
+    const fallback = more.slice(more.indexOf("function BuyComingSoon"), more.indexOf("function SitesPage"));
+    assert.match(fallback, /Buy SOL with Coinbase/);
+    assert.doesNotMatch(fallback, /not live|staging is in review|filled in|prefill/i);
   });
 });
 

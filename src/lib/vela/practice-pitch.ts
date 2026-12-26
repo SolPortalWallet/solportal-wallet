@@ -28,9 +28,9 @@ export const PRACTICE_SWAP_SUBTITLE =
 
 export const PRACTICE_BUY_COPY = {
   title: "Buy SOL — practice",
-  body: "Card buy is not live in production yet. Coinbase staging is in review; nothing here opens a checkout, takes a card, or moves real money.",
+  body: "This is live only on mainnet. Nothing here in Practice opens a checkout, takes a card, or moves real money.",
   detail:
-    "In Practice you already have practice funds — swap, check a coin, or seal a practice claim link instead. On mainnet today, fund your wallet by sending SOL to its address from another wallet or exchange.",
+    "In Practice you already have practice funds — swap, check a coin, or seal a practice claim link instead. To buy SOL with a card, switch to your Mainnet Wallet.",
 } as const;
 
 /** Banner dismissal keys the recording reset clears (sessionStorage, web banners only). */

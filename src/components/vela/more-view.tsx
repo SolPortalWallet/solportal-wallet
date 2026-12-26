@@ -428,7 +428,7 @@ function MoreRoot() {
           />
           ) : null}
           {show.buy ? (
-          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Practice — card buy not live yet"} onClick={() => setMore("buy")} />
+          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Buy SOL with Coinbase" : "Practice — Coinbase card buy live only on mainnet"} onClick={() => setMore("buy")} />
           ) : null}
         </SettingsGroup>
         ) : null}
@@ -1042,7 +1042,7 @@ function MainnetBuyPage() {
   return <BuyComingSoon />;
 }
 
-/** Practice: card buy is not live production; Coinbase staging is in review. Nothing opens. */
+/** Practice: Coinbase card buy is live only on mainnet. Nothing opens here. */
 function PracticeBuyPage() {
   const setMore = useVela((state) => state.setMore);
   const openSwap = useVela((state) => state.openSwap);
@@ -1051,7 +1051,7 @@ function PracticeBuyPage() {
       <div className="rounded-card border border-[#e0b86a]/35 bg-surface px-4 py-6 text-center">
         <IconTile icon={CreditCard} tone="emerald" size="lg" />
         <p className="mt-3 font-mono text-[11px] font-bold tracking-[0.18em] text-[#5fd4c4] uppercase">Demo · Practice</p>
-        <p className="mt-2 text-lg font-semibold">Card buy is not live yet</p>
+        <p className="mt-2 text-lg font-semibold">Coinbase card buy is live only on mainnet</p>
         <p className="mt-2 text-sm text-pretty text-muted">{PRACTICE_BUY_COPY.body}</p>
         <p className="mt-2 text-sm text-pretty text-muted">{PRACTICE_BUY_COPY.detail}</p>
       </div>
@@ -1063,15 +1063,15 @@ function PracticeBuyPage() {
   );
 }
 
-/** Mainnet: no approved card partner yet, so nothing opens and nothing is charged. */
+/** Mainnet fallback when Coinbase Buy is not configured/available: nothing opens, nothing is charged. */
 function BuyComingSoon() {
   return (
     <SubPage title="Buy" backdrop>
       <div className="rounded-card border border-line bg-surface px-4 py-6 text-center">
         <IconTile icon={CreditCard} tone="emerald" size="lg" />
-        <p className="mt-3 text-lg font-semibold">Buy coming soon</p>
+        <p className="mt-3 text-lg font-semibold">Buy SOL with Coinbase</p>
         <p className="mt-2 text-sm text-pretty text-muted">
-          Buying SOL with a card is not live on mainnet yet. Coinbase staging is in review. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
+          Coinbase card buy isn&apos;t available here right now, so nothing opens and nothing is charged. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
         </p>
       </div>
     </SubPage>
