@@ -235,9 +235,24 @@ export async function reserveBronzeFreeReclaim(
   accounts: number,
   feeLamports: number,
 ): Promise<BronzeAllowanceReply & { reservation: BronzeReservation }> {
+  const month = allowanceMonth(Date.now());
+  const heldMirror = readPendingSettle(wallet, "commit");
+  if (heldMirror?.kind === "commit" && heldMirror.reservation.month === month) {
+    // A prior fee-free reclaim this month is held/pending settle (its
+    // server hold may have been lost with the tab): re-hold it and
+    // refuse a second waiver until it settles or is released on a
+    // provable not-landed outcome.
+    if (!heldMirror.txSignature) await holdBronzeFreeReclaim(wallet, heldMirror.reservation);
+    return {
+      waiveFee: false,
+      code: "pending_commit",
+      month,
+      reservation: heldMirror.reservation,
+    };
+  }
   const reservation: BronzeReservation = {
     reservationId: newBronzeReservationId(),
-    month: allowanceMonth(Date.now()),
+    month,
     accounts,
     feeLamports,
   };
@@ -271,7 +286,6 @@ export async function commitBronzeFreeReclaim(
     reply.code === "committed" ||
     reply.code === "already_committed_same" ||
     reply.code === "used" ||
-    reply.code === "mismatch" ||
     reply.code === "not_found" ||
     reply.code === "invalid"
   ) {

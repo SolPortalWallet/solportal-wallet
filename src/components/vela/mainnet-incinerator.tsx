@@ -30,7 +30,7 @@ import {
   retryBronzePendingSettle,
   type BronzeReservation,
 } from "@/lib/vela/solomon-pass-bronze-client";
-import { MAX_ACCOUNTS_PER_FREE_RECLAIM, MAX_FEE_WAIVED_LAMPORTS } from "@/lib/vela/solomon-pass-bronze";
+import { allowanceMonth, MAX_ACCOUNTS_PER_FREE_RECLAIM, MAX_FEE_WAIVED_LAMPORTS } from "@/lib/vela/solomon-pass-bronze";
 import { IconTile } from "@/components/vela/more-ui";
 
 const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
@@ -361,9 +361,25 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
             let sentSig: string | undefined;
             const progress = prepared.batches.map(() => ({}));
             setRun({ kind: "sending", prepared, bronzeReservation, progress });
-            // Hold the Bronze reservation before broadcast so an unknown
-            // outcome or closed tab cannot expire into a second waiver.
-            if (bronzeReservation) await holdBronzeFreeReclaim(address, bronzeReservation);
+            // Broadcast fee-free only on a successful hold in the
+            // current month: a failed hold or a month-boundary send
+            // could otherwise land a waiver the ledger never settles
+            // and free a second one. Abort to re-review instead; the
+            // reclaim itself is never blocked, only the waiver.
+            if (bronzeReservation) {
+              const hold =
+                bronzeReservation.month === allowanceMonth(Date.now())
+                  ? await holdBronzeFreeReclaim(address, bronzeReservation)
+                  : null;
+              if (!hold || hold.code !== "pending_commit") {
+                if (!hold) void releaseBronzeFreeReclaim(address, bronzeReservation);
+                setRun({ kind: "idle" });
+                setError(
+                  "Your Bronze free reclaim couldn't be held for this month, so nothing was sent. Review again to continue with the normal fee or a fresh reservation.",
+                );
+                return;
+              }
+            }
             try {
               // In flight: a stale-deploy failure shows the reload banner instead of reloading mid-burn.
               const sigs = await runCritical(async () => {

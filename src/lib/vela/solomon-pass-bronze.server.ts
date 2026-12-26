@@ -60,6 +60,7 @@ import {
   CLAIM_INTENT_TTL_MS,
   isCanonicalPubkey,
   isCanonicalSignature,
+  MAX_FEE_WAIVED_LAMPORTS,
   parseAllowanceState,
   parseBadgeRecord,
   parsePendingClaim,
@@ -490,8 +491,9 @@ end
 local same = kind ~= nil and srid == rid and swallet == wallet
 local termsOk = isInt(accounts) and accounts >= 1 and accounts <= 10
   and isInt(fee) and fee >= 1 and fee <= 500000
-local landedOk = isInt(landedAccts) and landedAccts >= 1 and landedAccts <= 10
-  and isInt(waived) and waived >= 1 and waived <= 500000
+local landedShape = isInt(landedAccts) and landedAccts >= 1 and landedAccts <= 10
+  and isInt(waived) and waived >= 1
+local landedOk = landedShape and waived <= 500000
 local code, next = nil, nil
 if action == "reserve" then
   local reserved = "r|" .. rid .. "|" .. wallet .. "|" .. expiresStr .. "|" .. feeStr .. "|" .. accountsStr
@@ -517,10 +519,17 @@ elseif action == "hold" then
       "h|" .. rid .. "|" .. wallet .. "|" .. accountsStr .. "|" .. feeStr .. "|" .. nowStr
   end
 elseif action == "commit" then
-  if not termsOk or txsig == "" or not isInt(waived) or waived < 1 or waived > 500000
-     or (waived > fee and not landedOk) then
+  if not termsOk or txsig == "" or not isInt(waived) or waived < 1
+     or (waived > fee and not landedShape) then
     code, next = "mismatch", raw
   elseif not kind then code, next = "not_found", nil
+  elseif waived > 500000 then
+    if kind == "c" then
+      code, next = (same and stx == txsig) and "already_committed_same" or "used", raw
+    elseif swallet == wallet and landedShape then
+      code, next = "pending_commit",
+        "p|" .. srid .. "|" .. wallet .. "|" .. txsig .. "|" .. landedAcctsStr .. "|500000|" .. nowStr
+    else code, next = "mismatch", raw end
   elseif kind == "c" then
     code, next = (same and stx == txsig) and "already_committed_same" or "used", raw
   elseif not same or saccts ~= accounts or sfee ~= fee or waived > sfee
@@ -737,6 +746,18 @@ export class RedisBronzeBadgeStore implements BronzeBadgeStore {
           stored.wallet !== req.wallet ||
           stored.accounts !== req.accounts ||
           stored.feeLamports !== req.feeLamports
+        ) {
+          return bronzeAllowanceDecision("unavailable", req.month);
+        }
+      }
+      if (code === "pending_commit" && luaAction === "commit") {
+        if (
+          !stored ||
+          stored.kind !== "pending" ||
+          stored.wallet !== req.wallet ||
+          stored.txSignature !== req.txSignature ||
+          stored.accounts !== verified?.landedAccounts ||
+          stored.feeLamports !== MAX_FEE_WAIVED_LAMPORTS
         ) {
           return bronzeAllowanceDecision("unavailable", req.month);
         }

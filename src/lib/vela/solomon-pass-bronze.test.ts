@@ -415,6 +415,22 @@ describe("Bronze Mediums: commit binding + pending settle", () => {
     const third = await store.applyAllowance(allowanceFor(w, { reservationId: "reservation-0003", expiresAtMs: later + 10 * 60_000 }), later);
     assert.equal(third.code, "used");
     assert.equal(third.waiveFee, false);
+    // Over-cap landed close holds the month pending, never releasable.
+    const store2 = new MemoryBronzeBadgeStore();
+    const w2 = makeWallet();
+    await store2.claim(claimFor(w2), NOW);
+    await store2.applyAllowance(allowanceFor(w2), NOW);
+    const overCap = await store2.applyAllowance(
+      allowanceFor(w2, { action: "commit", txSignature: earnSig(52) }),
+      NOW,
+      { waivedFeeLamports: 600_000, landedAccounts: 10 },
+    );
+    assert.equal(overCap.code, "pending_commit");
+    assert.equal((await store2.applyAllowance(allowanceFor(w2, { action: "release" }), NOW)).code, "pending_commit");
+    const reReserve = await store2.applyAllowance(allowanceFor(w2, { reservationId: "reservation-0009" }), NOW);
+    assert.equal(reReserve.code, "pending_commit");
+    assert.equal(reReserve.waiveFee, false);
+
     // Held state serialises round-trip.
     const held = {
       kind: "held" as const,

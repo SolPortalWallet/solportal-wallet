@@ -169,7 +169,7 @@ export function verifyFreeReclaimTx(
   month?: string,
 ):
   | { ok: true; accounts: number; closedAccounts: string[]; grossLamports: number; waivedFeeLamports: number }
-  | { ok: false; reason: string } {
+  | { ok: false; reason: string; accounts?: number; waivedFeeLamports?: number } {
   const root = asRec(unwrapRpc(rpcResult));
   const meta = asRec(root?.meta);
   const tx = asRec(root?.transaction);
@@ -256,9 +256,20 @@ export function verifyFreeReclaimTx(
     gross += BigInt(pre[idx] as number);
   }
   const waived = (gross * EARN_RECLAIM_FEE_BPS) / 10_000n;
-  if (waived < 1n || waived > BigInt(MAX_FEE_WAIVED_LAMPORTS)) return { ok: false, reason: "waived_over_cap" };
+  if (waived < 1n) return { ok: false, reason: "waived_over_cap" };
   const walletDelta = BigInt(post[0] as number) - BigInt(pre[0] as number);
   if (walletDelta !== gross - BigInt(networkFee)) return { ok: false, reason: "balance_mismatch" };
+  if (waived > BigInt(MAX_FEE_WAIVED_LAMPORTS)) {
+    // Verified landed fee-free close over the waiver cap: report the
+    // landed terms so the store holds the month used instead of
+    // leaving the reservation releasable for a second waiver.
+    return {
+      ok: false,
+      reason: "waived_over_cap",
+      accounts: closes.size,
+      waivedFeeLamports: Number(waived),
+    };
+  }
   if (gross > BigInt(Number.MAX_SAFE_INTEGER)) return { ok: false, reason: "malformed" };
   return {
     ok: true,
@@ -473,8 +484,16 @@ export async function handleBronzePost(request: Request, deps: BronzeWiringDeps 
         return json({ code: held.code, waiveFee: false, blockReclaim: false, month: req.month }, status);
       }
       const free = verifyFreeReclaimTx(rpcResult, req.wallet, req.txSignature, req.month);
-      if (!free.ok) {
+      if (!free.ok && free.reason !== "waived_over_cap") {
         return json({ code: "mismatch", waiveFee: false, blockReclaim: false, month: req.month }, 400);
+      }
+      if (!free.ok) {
+        verifiedCommit = { waivedFeeLamports: free.waivedFeeLamports!, landedAccounts: free.accounts! };
+        const heldDecision = await store.applyAllowance(req, nowMs, verifiedCommit);
+        return json(
+          { code: heldDecision.code, waiveFee: false, blockReclaim: false, month: req.month },
+          heldDecision.code === "pending_commit" ? 503 : 400,
+        );
       }
       // Landed terms go to the store even on drift from the signed /
       // stored reservation: a verified fee-free close consumed the

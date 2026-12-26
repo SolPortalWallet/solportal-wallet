@@ -689,12 +689,38 @@ export function bronzeAllowanceTransition(
       !validTerms(req.accounts ?? 0, req.feeLamports ?? 0) ||
       !Number.isInteger(waived) ||
       waived! < 1 ||
-      waived! > MAX_FEE_WAIVED_LAMPORTS ||
-      (waived! > req.feeLamports! && !validTerms(verified?.landedAccounts ?? 0, waived!))
+      (waived! > req.feeLamports! &&
+        !(
+          Number.isInteger(verified?.landedAccounts) &&
+          verified!.landedAccounts! >= 1 &&
+          verified!.landedAccounts! <= MAX_ACCOUNTS_PER_FREE_RECLAIM
+        ))
     ) {
       return { code: "mismatch", next: state };
     }
     if (!state) return { code: "not_found", next: null };
+    if (waived! > MAX_FEE_WAIVED_LAMPORTS) {
+      // Landed fee-free close waived more than the cap (rent topped up
+      // after reserve): hold the month pending with the landed tx so it
+      // can never be released into a second waiver.
+      if (state.kind === "committed") {
+        const sameTx = sameHolder && state.txSignature === req.txSignature;
+        return { code: sameTx ? "already_committed_same" : "used", next: state };
+      }
+      if (state.wallet !== req.wallet) return { code: "mismatch", next: state };
+      return {
+        code: "pending_commit",
+        next: {
+          kind: "pending",
+          reservationId: state.reservationId,
+          wallet: req.wallet,
+          txSignature: req.txSignature,
+          accounts: verified!.landedAccounts!,
+          feeLamports: MAX_FEE_WAIVED_LAMPORTS,
+          pendingSinceMs: nowMs,
+        },
+      };
+    }
     if (state.kind === "committed") {
       const sameTx = sameHolder && state.txSignature === req.txSignature;
       return { code: sameTx ? "already_committed_same" : "used", next: state };
