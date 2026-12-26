@@ -33,12 +33,12 @@ describe("Solana wallet Receive and notes, by mode", () => {
     }
   });
 
-  it("web, phrase wallet: both notes are word for word what they were", () => {
+  it("web, phrase wallet: beta note names Coinbase Buy, no stale not-live copy", () => {
     const n = notes(false, true);
     assert.equal(n.backup, "Your recovery phrase is your backup. Deleting the Home Screen app or clearing Safari data removes this wallet from this device.");
     assert.equal(
       n.beta,
-      "Beta: up to 1 SOL per send, 2 SOL per swap and 0.5 SOL per site approval. Swap, Incinerator and the in-app browser use this wallet. Card buy is not live yet (Coinbase staging is in review). To practice with practice funds, turn on Practice mode in More › Settings & security.",
+      "Beta: up to 1 SOL per send, 2 SOL per swap and 0.5 SOL per site approval. Swap, Incinerator and the in-app browser use this wallet. Buy SOL with Coinbase from More › Earn & Buy. To practice with practice funds, turn on Practice mode in More › Settings & security.",
     );
   });
 

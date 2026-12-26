@@ -357,7 +357,7 @@ function Warning({ onAccept, onBack, tonFirst = false }: { onAccept: () => void;
               <li>• SolPortal is in beta. We suggest starting with small amounts.</li>
               <li>• Each send is limited to {MAINNET_SEND_CAP_SOL} SOL and each swap to {MAINNET_SWAP_CAP_SOL} SOL during the beta.</li>
               <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
-              <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet once it exists. Card buy is not live yet.</li>
+              <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet once it exists. Buy SOL with Coinbase from More › Earn & Buy.</li>
             </>
           )}
         </ul>
