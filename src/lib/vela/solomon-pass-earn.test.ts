@@ -23,6 +23,9 @@ const WSOL = "So11111111111111111111111111111111111111112";
 const USDC_DEVNET = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
 const MEME = "Meme111111111111111111111111111111111111111";
 const FEE_ATA = "FeeAta1111111111111111111111111111111111111";
+const SRC_ACCT = "SrcAcct111111111111111111111111111111111111";
+const DST_ACCT = "DstAcct111111111111111111111111111111111111";
+const EVENT_AUTH = "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf";
 const NOW = 1_767_000_000_000;
 
 // base58 encode for Jupiter ix data fixtures
@@ -56,11 +59,13 @@ function txResult(opts: {
   err?: unknown;
   sig?: string;
   signers?: string[];
+  preToken?: unknown[];
+  postToken?: unknown[];
 }) {
   return {
     slot: 123_456,
     blockTime: Math.floor(NOW / 1000) - 60,
-    meta: { err: opts.err ?? null, fee: opts.fee ?? 5_000, preBalances: opts.pre, postBalances: opts.post, innerInstructions: [] },
+    meta: { err: opts.err ?? null, fee: opts.fee ?? 5_000, preBalances: opts.pre, postBalances: opts.post, preTokenBalances: opts.preToken ?? [], postTokenBalances: opts.postToken ?? [], innerInstructions: [] },
     transaction: {
       signatures: [opts.sig ?? SIG],
       message: {
@@ -105,23 +110,23 @@ describe("Solomon Pass earn verifier — reclaim", () => {
   });
 
   it("accepts two small closes under the lamport floor", () => {
-    const g = 500_000, fee = 5_000;
+    const g = 750_000, fee = 5_000, feeLeg = 30_000; // exact 2% of 1_500_000 gross
     const r = verifyEarnTx(txResult({
-      keys: [WALLET, ACCT_A, ACCT_B], pre: [10_000_000, g, g],
-      post: [10_000_000 + 2 * g - fee, 0, 0],
-      ixs: [closeIx(ACCT_A), closeIx(ACCT_B, TOKEN22)], fee,
+      keys: [WALLET, ACCT_A, ACCT_B, FEE_WALLET], pre: [10_000_000, g, g, 0],
+      post: [10_000_000 + 2 * g - feeLeg - fee, 0, 0, feeLeg],
+      ixs: [closeIx(ACCT_A), closeIx(ACCT_B, TOKEN22), feeIx(feeLeg)], fee,
     }), reclaimClaim, baseOpts);
     assert.equal(r.ok, true);
     if (r.ok) assert.equal(r.record.closeCount, 2);
   });
 
   it("rejects one dust close below both floors", () => {
-    const g = 900_000, fee = 5_000;
+    const g = 900_000, fee = 5_000, feeLeg = 18_000;
     const r = verifyEarnTx(txResult({
-      keys: [WALLET, ACCT_A], pre: [10_000_000, g], post: [10_000_000 + g - fee, 0],
-      ixs: [closeIx(ACCT_A)], fee,
+      keys: [WALLET, ACCT_A, FEE_WALLET], pre: [10_000_000, g, 0], post: [10_000_000 + g - feeLeg - fee, 0, feeLeg],
+      ixs: [closeIx(ACCT_A), feeIx(feeLeg)], fee,
     }), reclaimClaim, baseOpts);
-    assert.deepEqual([r.ok, r.ok ? "" : r.reason], [false, "below_floor"]);
+    assert.equal(r.ok, false); // below net floor and below the minimum fee leg
   });
 
   it("rejects dummy accounts created in the same transaction", () => {
@@ -161,6 +166,26 @@ describe("Solomon Pass earn verifier — reclaim", () => {
     assert.equal(r.ok, false);
   });
 
+  it("rejects zero-fee, dust-fee, underpaid and split fee legs (sybil farming)", () => {
+    const gross = 2_039_280, fee = 5_000;
+    const mk = (legs: number[]) => {
+      const total = legs.reduce((a, b) => a + b, 0);
+      return txResult({
+        keys: [WALLET, ACCT_A, FEE_WALLET], pre: [10_000_000, gross, 0],
+        post: [10_000_000 + gross - total - fee, 0, total],
+        ixs: [closeIx(ACCT_A), ...legs.map((l) => feeIx(l))], fee,
+      });
+    };
+    assert.equal(verifyEarnTx(mk([]), reclaimClaim, baseOpts).ok, false); // zero fee: the farming hole
+    assert.equal(verifyEarnTx(mk([1]), reclaimClaim, baseOpts).ok, false); // dust fee
+    assert.equal(verifyEarnTx(mk([40_784]), reclaimClaim, baseOpts).ok, false); // 1 lamport under exact 2%
+    assert.equal(verifyEarnTx(mk([20_000, 20_785]), reclaimClaim, baseOpts).ok, false); // split legs
+    assert.equal(verifyEarnTx(mk([40_785]), reclaimClaim, baseOpts).ok, true); // exact leg passes
+    // fee wallet balance delta must equal the leg (no phantom fee)
+    const phantom = reclaimTx({ post: [10_000_000 + gross - 40_785 - fee, 0, 0] });
+    assert.equal(verifyEarnTx(phantom, reclaimClaim, baseOpts).ok, false);
+  });
+
   it("rejects when the wallet balance delta does not reconcile (hidden outflow)", () => {
     const r = verifyEarnTx(reclaimTx({ post: [10_000_000, 0, 40_785] }), reclaimClaim, baseOpts);
     assert.equal(r.ok, false);
@@ -175,16 +200,46 @@ describe("Solomon Pass earn verifier — reclaim", () => {
   });
 });
 
+// route_v2 fixed accounts (Jupiter IDL): [authority, userSource, userDestination,
+// sourceMint, destinationMint, sourceTokenProgram, destinationTokenProgram,
+// destinationTokenAccount?, eventAuthority, program, ...remaining]. There is NO
+// named platform_fee_account slot in v2 — the fee account rides in remaining,
+// so position alone proves nothing: the verifier also requires the pinned fee
+// account's token-balance delta to show the fee actually arriving.
+function jupiterAccounts(inMint: string, outMint: string, feeAt: number | "remaining" = "remaining"): string[] {
+  const fixed = [WALLET, SRC_ACCT, DST_ACCT, inMint, outMint, TOKEN, TOKEN, DST_ACCT, EVENT_AUTH, JUPITER];
+  if (feeAt === "remaining") return [...fixed, FEE_ATA];
+  const a = [...fixed]; a[feeAt] = FEE_ATA; return a;
+}
+const tokenBal = (accountIndex: number, mint: string, owner: string, amount: bigint) => ({
+  accountIndex, mint, owner, uiTokenAmount: { amount: amount.toString(), decimals: 9 },
+});
+/** Fee the pinned account receives: 85bps of the treasury side (input exact, output grossed up). */
+function expectedFee(inMint: string, outMint: string, inAmount: bigint, quotedOut: bigint): { mint: string; amount: bigint } {
+  for (const mint of [WSOL, USDC_DEVNET]) {
+    if (mint === inMint) return { mint, amount: (inAmount * 85n) / 10_000n };
+    if (mint === outMint) return { mint, amount: (quotedOut * 85n) / 9_915n };
+  }
+  return { mint: WSOL, amount: 0n };
+}
 function swapTx(inMint: string, outMint: string, inAmount: bigint, quotedOut: bigint, over: Record<string, unknown> = {}) {
+  const fee = expectedFee(inMint, outMint, inAmount, quotedOut);
+  const keys = [WALLET, SRC_ACCT, DST_ACCT, inMint, outMint, FEE_ATA];
+  const { companions, feeDelta, feeOwner, feeMint, accounts, data, ...rest } = over as Record<string, unknown>;
   return txResult({
-    keys: [WALLET, inMint, outMint, FEE_ATA],
-    pre: [100_000_000, 0, 0, 0], post: [99_995_000, 0, 0, 0],
-    ixs: [{
-      programId: JUPITER,
-      accounts: [WALLET, "srcAcct", "dstAcct", inMint, outMint, FEE_ATA],
-      data: jupiterData(inAmount, quotedOut),
-      ...over,
-    }],
+    keys,
+    pre: [100_000_000, 0, 0, 0, 0, 0], post: [99_995_000, 0, 0, 0, 0, 0],
+    preToken: [tokenBal(5, (feeMint as string) ?? fee.mint, (feeOwner as string) ?? FEE_WALLET, 1_000n)],
+    postToken: [tokenBal(5, (feeMint as string) ?? fee.mint, (feeOwner as string) ?? FEE_WALLET, 1_000n + ((feeDelta as bigint) ?? fee.amount))],
+    ixs: [
+      ...((companions as Ix[]) ?? []),
+      {
+        programId: JUPITER,
+        accounts: (accounts as string[]) ?? jupiterAccounts(inMint, outMint),
+        data: (data as string) ?? jupiterData(inAmount, quotedOut),
+      },
+    ],
+    ...rest,
   });
 }
 const swapOpts = { ...baseOpts, pinnedFeeAccounts: [FEE_ATA], solUsdPriceMicro: 150_000_000n }; // $150/SOL
@@ -220,11 +275,75 @@ describe("Solomon Pass earn verifier — swap", () => {
     assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n), swapClaim, { ...swapOpts, pinnedFeeAccounts: [] }).ok, false);
     const zeroFee = swapTx(WSOL, MEME, 50_000_000n, 1n, { data: jupiterData(50_000_000n, 1n, 0) });
     assert.equal(verifyEarnTx(zeroFee, swapClaim, swapOpts).ok, false);
-    const wrongAuth = swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts: [OTHER, "s", "d", WSOL, MEME, FEE_ATA] });
+    const wrongAuth = swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts: [OTHER, SRC_ACCT, DST_ACCT, WSOL, MEME, TOKEN, TOKEN, DST_ACCT, EVENT_AUTH, JUPITER, FEE_ATA] });
     assert.equal(verifyEarnTx(wrongAuth, swapClaim, swapOpts).ok, false);
     const two = swapTx(WSOL, MEME, 50_000_000n, 1n);
-    (two.transaction.message.instructions as Ix[]).push({ programId: JUPITER, accounts: [WALLET, "s", "d", WSOL, MEME, FEE_ATA], data: jupiterData(50_000_000n, 1n) });
+    (two.transaction.message.instructions as Ix[]).push({ programId: JUPITER, accounts: jupiterAccounts(WSOL, MEME), data: jupiterData(50_000_000n, 1n) });
     assert.equal(verifyEarnTx(two, swapClaim, swapOpts).ok, false);
+  });
+});
+
+describe("Solomon Pass earn verifier — swap fee pinning (farming fix)", () => {
+  it("rejects dust/overstated platform fee bps; only SolPortal's exact 85 counts", () => {
+    for (const bps of [1, 84, 86, 500]) {
+      const tx = swapTx(WSOL, MEME, 50_000_000n, 1n, { data: jupiterData(50_000_000n, 1n, bps) });
+      assert.equal(verifyEarnTx(tx, swapClaim, swapOpts).ok, false, `bps ${bps}`);
+    }
+  });
+
+  it("rejects the pinned fee account listed in a fixed slot instead of remaining", () => {
+    for (const at of [1, 2, 5, 7, 9]) {
+      const tx = swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts: jupiterAccounts(WSOL, MEME, at) });
+      assert.equal(verifyEarnTx(tx, swapClaim, swapOpts).ok, false, `slot ${at}`);
+    }
+  });
+
+  it("rejects a dummy fee listing: no fee actually arrives in the pinned account", () => {
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { feeDelta: 0n }), swapClaim, swapOpts).ok, false);
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { feeDelta: 1n }), swapClaim, swapOpts).ok, false);
+    // 85bps of 0.05 SOL = 425_000 lamports; one lamport under the floor refuses
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { feeDelta: 424_999n }), swapClaim, swapOpts).ok, false);
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { feeDelta: 425_000n }), swapClaim, swapOpts).ok, true);
+    // fee arriving to the wrong owner or in the wrong mint proves nothing
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { feeOwner: OTHER }), swapClaim, swapOpts).ok, false);
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { feeMint: MEME }), swapClaim, swapOpts).ok, false);
+  });
+
+  it("rejects extra companion instructions (fake fee transfer, memo, stranger ATA)", () => {
+    const transfer = { programId: TOKEN, parsed: { type: "transferChecked", info: { source: SRC_ACCT, destination: FEE_ATA, authority: WALLET, tokenAmount: { amount: "425000" } } } };
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { companions: [transfer] }), swapClaim, swapOpts).ok, false);
+    const memo = { programId: "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", parsed: { type: "memo", info: "hi" } };
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { companions: [memo] }), swapClaim, swapOpts).ok, false);
+    const strangerAta = { programId: "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", parsed: { type: "createIdempotent", info: { account: ACCT_A, mint: WSOL, source: WALLET, wallet: OTHER } } };
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { companions: [strangerAta] }), swapClaim, swapOpts).ok, false);
+    const drain = { programId: SYSTEM, parsed: { type: "transfer", info: { source: WALLET, destination: OTHER, lamports: 1 } } };
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { companions: [drain] }), swapClaim, swapOpts).ok, false);
+  });
+
+  it("accepts the honest companion set: compute budget, wrap, syncNative, own ATA, unwrap close", () => {
+    const companions = [
+      { programId: "ComputeBudget111111111111111111111111111111", parsed: { type: "setComputeUnitLimit", info: { units: 400_000 } } },
+      { programId: SYSTEM, parsed: { type: "transfer", info: { source: WALLET, destination: SRC_ACCT, lamports: 50_000_000 } } },
+      { programId: TOKEN, parsed: { type: "syncNative", info: { account: SRC_ACCT } } },
+    ];
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { companions }), swapClaim, swapOpts).ok, true);
+  });
+
+  it("accepts shared_accounts_route_v2 with the fee account in remaining", () => {
+    const buf = Buffer.alloc(9 + 22 + 4);
+    Buffer.from("d19853937cfed8e9", "hex").copy(buf, 0);
+    buf.writeBigUInt64LE(50_000_000n, 9); buf.writeBigUInt64LE(1n, 17);
+    buf.writeUInt16LE(50, 25); buf.writeUInt16LE(85, 27); buf.writeUInt16LE(0, 29);
+    const accounts = [OTHER, WALLET, SRC_ACCT, ACCT_A, ACCT_B, DST_ACCT, WSOL, MEME, TOKEN, TOKEN, EVENT_AUTH, JUPITER, FEE_ATA];
+    const tx = swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts, data: b58encode(buf) });
+    assert.equal(verifyEarnTx(tx, swapClaim, swapOpts).ok, true);
+    const fixedSlot = [...accounts]; fixedSlot[12] = ACCT_A; fixedSlot[5] = FEE_ATA;
+    assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts: fixedSlot, data: b58encode(buf) }), swapClaim, swapOpts).ok, false);
+  });
+
+  it("rejects a devnet treasury mint presented as mainnet proof (wrong network)", () => {
+    const tx = swapTx(USDC_DEVNET, MEME, 7_500_000n, 1n);
+    assert.equal(verifyEarnTx(tx, swapClaim, { ...swapOpts, network: "mainnet" }).ok, false);
   });
 });
 
@@ -239,13 +358,25 @@ describe("replay / consumption design (pure)", () => {
     assert.equal(planEarnMint(r.record, { signatureConsumed: false, walletAlreadyMinted: false }).action, "mint");
     assert.equal(planEarnMint(r.record, { signatureConsumed: true, walletAlreadyMinted: false }).action, "refuse");
     assert.equal(planEarnMint(r.record, { signatureConsumed: false, walletAlreadyMinted: true }).action, "refuse");
+    const mainnetKeys = earnConsumptionKeys({ ...r.record, network: "mainnet" });
+    assert.notEqual(keys.signatureKey, mainnetKeys.signatureKey);
+    assert.notEqual(keys.walletKey, mainnetKeys.walletKey);
   });
 
   it("binds the opt-in claim intent to wallet + signature + nonce + expiry", () => {
-    const msg = earnClaimMessage({ wallet: WALLET, signature: SIG, nonce: "abc12345", expiresAt: NOW + 60_000 });
+    const msg = earnClaimMessage({ wallet: WALLET, signature: SIG, network: "devnet", kind: "reclaim", nonce: "abc12345", expiresAt: NOW + 60_000 });
     assert.match(msg, new RegExp(WALLET));
     assert.match(msg, new RegExp(SIG));
+    assert.match(msg, /Network: devnet/);
+    assert.match(msg, /Kind: reclaim/);
     assert.match(msg, /abc12345/);
-    assert.throws(() => earnClaimMessage({ wallet: WALLET, signature: SIG, nonce: "bad nonce!", expiresAt: NOW }));
+    // a devnet/reclaim intent can never be replayed as mainnet/swap: the signed bytes differ
+    const other = earnClaimMessage({ wallet: WALLET, signature: SIG, network: "mainnet", kind: "swap", nonce: "abc12345", expiresAt: NOW + 60_000 });
+    assert.notEqual(msg, other);
+    assert.throws(() => earnClaimMessage({ wallet: WALLET, signature: SIG, network: "devnet", kind: "reclaim", nonce: "bad nonce!", expiresAt: NOW }));
+    // @ts-expect-error wrong network must throw at runtime too
+    assert.throws(() => earnClaimMessage({ wallet: WALLET, signature: SIG, network: "testnet", kind: "reclaim", nonce: "abc12345", expiresAt: NOW }));
+    // @ts-expect-error wrong kind must throw at runtime too
+    assert.throws(() => earnClaimMessage({ wallet: WALLET, signature: SIG, network: "devnet", kind: "stake", nonce: "abc12345", expiresAt: NOW }));
   });
 });
