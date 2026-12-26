@@ -25,6 +25,7 @@ import { Route as TonNftsRouteImport } from './routes/ton-nfts'
 import { Route as TonXrayRouteImport } from './routes/ton-xray'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
+import { Route as ApiBigFourChartRouteImport } from './routes/api/big-four-chart'
 import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiCoinbaseSessionRouteImport } from './routes/api/coinbase-session'
@@ -191,6 +192,11 @@ const WrappedRoute = WrappedRouteImport.update({
 const XrayRoute = XrayRouteImport.update({
   id: '/xray',
   path: '/xray',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBigFourChartRoute = ApiBigFourChartRouteImport.update({
+  id: '/api/big-four-chart',
+  path: '/api/big-four-chart',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiChainBalanceRoute = ApiChainBalanceRouteImport.update({
@@ -648,6 +654,7 @@ export interface FileRoutesByFullPath {
   '/ton-xray': typeof TonXrayRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
+  '/api/big-four-chart': typeof ApiBigFourChartRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
@@ -753,6 +760,7 @@ export interface FileRoutesByTo {
   '/ton-xray': typeof TonXrayRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
+  '/api/big-four-chart': typeof ApiBigFourChartRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
@@ -859,6 +867,7 @@ export interface FileRoutesById {
   '/ton-xray': typeof TonXrayRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
+  '/api/big-four-chart': typeof ApiBigFourChartRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
@@ -966,6 +975,7 @@ export interface FileRouteTypes {
     | '/ton-xray'
     | '/wrapped'
     | '/xray'
+    | '/api/big-four-chart'
     | '/api/chain-balance'
     | '/api/client-error'
     | '/api/coinbase-session'
@@ -1071,6 +1081,7 @@ export interface FileRouteTypes {
     | '/ton-xray'
     | '/wrapped'
     | '/xray'
+    | '/api/big-four-chart'
     | '/api/chain-balance'
     | '/api/client-error'
     | '/api/coinbase-session'
@@ -1176,6 +1187,7 @@ export interface FileRouteTypes {
     | '/ton-xray'
     | '/wrapped'
     | '/xray'
+    | '/api/big-four-chart'
     | '/api/chain-balance'
     | '/api/client-error'
     | '/api/coinbase-session'
@@ -1282,6 +1294,7 @@ export interface RootRouteChildren {
   TonXrayRoute: typeof TonXrayRoute
   WrappedRoute: typeof WrappedRoute
   XrayRoute: typeof XrayRoute
+  ApiBigFourChartRoute: typeof ApiBigFourChartRoute
   ApiChainBalanceRoute: typeof ApiChainBalanceRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiCoinbaseSessionRoute: typeof ApiCoinbaseSessionRoute
@@ -1483,6 +1496,13 @@ declare module '@tanstack/react-router' {
       path: '/xray'
       fullPath: '/xray'
       preLoaderRoute: typeof XrayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/big-four-chart': {
+      id: '/api/big-four-chart'
+      path: '/api/big-four-chart'
+      fullPath: '/api/big-four-chart'
+      preLoaderRoute: typeof ApiBigFourChartRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/chain-balance': {
@@ -2114,6 +2134,7 @@ const rootRouteChildren: RootRouteChildren = {
   TonXrayRoute: TonXrayRoute,
   WrappedRoute: WrappedRoute,
   XrayRoute: XrayRoute,
+  ApiBigFourChartRoute: ApiBigFourChartRoute,
   ApiChainBalanceRoute: ApiChainBalanceRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiCoinbaseSessionRoute: ApiCoinbaseSessionRoute,

@@ -5,7 +5,8 @@
  * Practice. No top selector chips — the middle Swap button is the door
  * between coins. Solomon arch header (real /ecosystem-solomon.svg art),
  * real price/chart/timeframes only (15m/1H/4H/1D credited-pool candles
- * for Solana mints; other-chain chart unavailable, never fabricated),
+ * for Solana mints; big-four BTC/ETH/BNB/GRAM real pinned-source
+ * candles via /api/big-four-chart; never fabricated),
  * Balance, SOL-only Jito stake row, Stats/Transactions/Token Check/
  * About from real fields only (dash/unavailable otherwise, PnL always
  * unavailable — no cost basis is tracked), sticky envelope/Sell/Swap/
@@ -31,6 +32,7 @@ import {
   txnBarSplit,
   type CoinDetailCoin,
 } from "@/lib/vela/coin-detail";
+import { BIG_FOUR_CHART_SOURCE, bigFourChartId, parseBigFourChart } from "@/lib/vela/big-four-chart";
 import { formatAmt, formatCompactUsd, formatUsd, shortAddr } from "@/lib/vela/format";
 import { MAINNET_BETA_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL } from "@/lib/vela/mainnet-core";
 import { privateImageSrc } from "@/lib/vela/private-image";
@@ -80,6 +82,7 @@ export function CoinDetail({
   unverified?: boolean;
 } & CoinDetailCallbacks) {
   const mint = coin.kind === "solana" ? coin.mint : null;
+  const bigFour = coin.kind === "other" ? bigFourChartId(coin.targetId) : null;
   const tokenCheck = useTokenCheck(mint);
   const [tf, setTf] = useState<CoinTimeframe>("15m");
   const [mode, setMode] = useState<"candles" | "line">("candles");
@@ -87,7 +90,7 @@ export function CoinDetail({
   const [chart, setChart] = useState<SolanaCoinSheetChart & { key: string }>({ key: "", status: "loading", answer: null });
   const [price, setPrice] = useState<SolanaCoinSheetPrice>({ priceUsd: null, change24hPct: null });
   const proved = useRef(new Map<string, SolanaCoinChartAnswer>());
-  const key = mint ? `${mint}:${tf}` : "";
+  const key = mint ? `${mint}:${tf}` : bigFour ? `big-four:${bigFour}:${tf}` : "";
 
   // One Jupiter price on open, exact mint only. No polling. Identity is
   // captured before the await; a late answer for a left coin is dropped.
@@ -109,7 +112,7 @@ export function CoinDetail({
   }, [mint]);
 
   useEffect(() => {
-    if (!mint) return;
+    if (!mint && !bigFour) return;
     const hit = proved.current.get(key);
     if (hit) {
       setChart({ key, status: "ready", answer: hit });
@@ -133,12 +136,35 @@ export function CoinDetail({
       }, delay);
     };
     const load = (retries: number) => {
-      void fetch(`/api/solana-coin-chart?mint=${encodeURIComponent(mint)}&tf=${tf}`, { signal: ctrl.signal })
+      void fetch(
+        mint
+          ? `/api/solana-coin-chart?mint=${encodeURIComponent(mint)}&tf=${tf}`
+          : `/api/big-four-chart?coin=${bigFour}&tf=${tf}`,
+        { signal: ctrl.signal },
+      )
         .then((r) => r.json().catch(() => null))
         .catch(() => null)
         .then((body: unknown) => {
           if (!live) return;
-          const answer = parseSolanaCoinChart(body, mint, tf);
+          const big = !mint && bigFour ? parseBigFourChart(body, bigFour, tf) : null;
+          const answer: SolanaCoinChartAnswer | null = mint
+            ? parseSolanaCoinChart(body, mint, tf)
+            : big
+              ? {
+                  mint: `big-four:${bigFour}`,
+                  tf,
+                  candles: big.candles,
+                  pool: null,
+                  side: null,
+                  liquidityUsd: null,
+                  volume24hUsd: null,
+                  generatedAt: null,
+                  stale: big.stale,
+                  asOf: big.asOf,
+                  retryMs: big.retryMs,
+                  unavailable: big.unavailable,
+                }
+              : null;
           if (answer?.candles.length) {
             if (!answer.stale) proved.current.set(key, answer);
             else lastStale = answer;
@@ -169,7 +195,7 @@ export function CoinDetail({
       if (timer) clearTimeout(timer);
       if (tick) clearInterval(tick);
     };
-  }, [mint, tf, key, attempt]);
+  }, [mint, bigFour, tf, key, attempt]);
 
   return (
     <CoinDetailView
@@ -240,11 +266,16 @@ export function CoinDetailView({
       ? { kind: "loading" }
       : tokenCheck;
   const checkData = check.kind === "done" ? check.result.data : null;
-  const answer = coin.kind === "solana" ? chart.answer : null;
+  const bigFour = coin.kind === "other" ? bigFourChartId(coin.targetId) : null;
+  const answer = coin.kind === "solana" || bigFour ? chart.answer : null;
   const header =
     coin.kind === "solana"
       ? coinSheetHeaderPrice(price, { priceUsd: coin.priceUsd, change24hPct: coin.change24hPct }, answer?.candles.at(-1)?.c)
-      : { priceUsd: coin.priceUsd, change24hPct: coin.change24hPct, source: coin.priceUsd !== null ? ("known" as const) : ("none" as const) };
+      : coinSheetHeaderPrice(
+          { priceUsd: null, change24hPct: null },
+          { priceUsd: coin.priceUsd, change24hPct: coin.change24hPct },
+          answer?.candles.at(-1)?.c,
+        );
   const priceText = coinSheetPriceText(header.priceUsd);
   const change = header.change24hPct;
   const balanceUsd =
@@ -255,7 +286,8 @@ export function CoinDetailView({
     volume24hUsd: coin.volume24hUsd ?? answer?.volume24hUsd ?? null,
     holderCount: checkData?.holderCount ?? null,
   });
-  const creditedPool = answer?.pool ? checkData?.pools.find((p) => p.address === answer.pool) : undefined;
+  const creditedPool =
+    coin.kind === "solana" && answer?.pool ? checkData?.pools.find((p) => p.address === answer.pool) : undefined;
   const txns = coinDetailTxns({
     sample:
       checkData?.trades?.source === "pool"
@@ -337,8 +369,16 @@ export function CoinDetailView({
         ) : null}
 
         <div className="mt-3">
-          {coin.kind === "solana" ? (
-            <SolanaCoinChartPanel mint={coin.mint} chart={chart} tf={tf} mode={mode} onTf={onTf} onMode={onMode} onRetry={onRetryChart} />
+          {coin.kind === "solana" || bigFour ? (
+            <SolanaCoinChartPanel
+              mint={coin.kind === "solana" ? coin.mint : `big-four:${bigFour}`}
+              chart={chart}
+              tf={tf}
+              mode={mode}
+              onTf={onTf}
+              onMode={onMode}
+              onRetry={onRetryChart}
+            />
           ) : (
             <div className="grid h-[180px] place-items-center rounded-card border border-[#e0b86a]/35 bg-[linear-gradient(180deg,rgba(224,184,106,0.08),transparent_45%)] px-4 text-center" data-testid="coin-detail-chart-unavailable">
               <p className="text-sm text-pretty text-muted">
@@ -348,10 +388,14 @@ export function CoinDetailView({
             </div>
           )}
         </div>
-        {answer?.pool ? (
+        {coin.kind === "solana" && answer?.pool ? (
           <p className="mt-2 text-[11px] text-pretty text-muted" data-testid="coin-detail-source">
             Chart: one credited GeckoTerminal pool for this exact mint. Liquidity and volume are CoinGecko-reported for that pool. Jupiter may route
             elsewhere, so your quote can differ. A dash means unread, never 0.
+          </p>
+        ) : bigFour && answer?.candles.length ? (
+          <p className="mt-2 text-[11px] text-pretty text-muted" data-testid="coin-detail-source">
+            {BIG_FOUR_CHART_SOURCE[bigFour]} A dash means unread, never 0.
           </p>
         ) : null}
 
