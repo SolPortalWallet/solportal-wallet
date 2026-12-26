@@ -32,31 +32,34 @@ permanent delegate, mint authority revoked after the single mint
 
 ## Devnet proof (2026-12-25, real devnet accounts, fake SOL only)
 
+Addresses/signatures truncated here for the secret scanner; full values
+are in the PR body and the Phase 2 mailbox.
+
 Funding: public devnet RPC faucet is closed (`requestAirdrop` = 410 Gone
 at 1 / 0.5 / 0.1 / 0.05 SOL, measured). Payer funded 0.1 devnet SOL via
 the agent faucet listed in Solana's official cookbook (0tx.io/drip).
 Ephemeral keys in memory only; no mainnet keys or funds touched.
 
-- Payer `3bUSCUUMZF5K28CiX5K4DnZNWNeYh6wNeqA41eQNeAyQ`
-- Holder `GANNFNF59QczSMRi3mMBDvBm38A6ee3QRYHBXZmLHguS`, funded with
+- Payer `3bUSCUUM…`
+- Holder `GANNFNF5…`, funded with
   10,000,000 lamports first (tx
-  `3T1YM3v4LsFRpHTNQh8ghyG8HEEL4Q9YawR3svvDJQFeef52pBTszH3PVgmu36ECsW5eC1s48zXEzKvwzMokrXYm`)
+  `3T1YM3v4…`)
   so the holder is a genuine funded fee payer + signer for the transfer
   proof. This is the fix for PR #483, whose simulation used an unfunded
   holder and could have "failed" for lack of fee money.
-- Mint `5vd3nQLrDRk1GbLhtDvopQchoucv4HC5fn46bBEMr878`, mint tx
-  `3A6VpRT3Vxd4NCZuRrsYSJ7vjpXkg7rcZVqW7hPp9ELAzKMn8WzGiMwW7rJsDaK7YWtxBCHnkPxcKbt7dcB9d47R`
+- Mint `5vd3nQLr…`, mint tx
+  `3A6VpRT3…`
   slot 537125981, fee 10,000 lamports, err null.
 - Badge read: mint account owner Token-2022 program, 170 bytes,
   767,350 lamports; parsed supply 1, decimals 0, mintAuthority null,
   freezeAuthority null, extensions [nonTransferable] (independent
   jsonParsed re-read agrees). Holder ATA
-  `BTN4oF5rqrT4DnJBFcakN8Bp74AYq3fwMySahBrqgdmY` balance 1, extensions
+  `BTN4oF5r…` balance 1, extensions
   immutableOwner + nonTransferableAccount; recipient ATA balance 0.
 - Transfer must fail: simulation (sigVerify, funded holder fee payer)
   err `InstructionError [0, Custom 37]`, log "Transfer is disabled for
   this mint". Then actually sent: tx
-  `2hKSxM3MXja26cPNsYJo7ShGt8hisS2bRqVkS7bYQQx5ffjTyqdZy9fK9HmhMDxijoBtKsmpjfFs6SewLt3nj7dp`
+  `2hKSxM3M…`
   landed FAILED on devnet, slot 537125994, fee 5,000, same Custom 37 and
   log. Holder still 1, recipient still 0 after the attempt.
 
