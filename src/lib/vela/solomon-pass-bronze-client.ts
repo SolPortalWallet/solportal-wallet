@@ -20,6 +20,11 @@ import {
   bronzeAllowanceMessage,
   bronzeClaimMessage,
   CLAIM_INTENT_TTL_MS,
+  isCanonicalPubkey,
+  isCanonicalSignature,
+  isReservationId,
+  MAX_ACCOUNTS_PER_FREE_RECLAIM,
+  MAX_FEE_WAIVED_LAMPORTS,
   RESERVATION_TTL_MS,
   type BronzeAllowanceAction,
 } from "@/lib/vela/solomon-pass-bronze";
@@ -34,6 +39,88 @@ export type BronzeReservation = {
 };
 
 const ENDPOINT = "/api/solomon-pass-bronze";
+
+/**
+ * Persisted pending settle mirror. The server persists pending earn /
+ * pending-commit records too; this local copy is what drives a retry
+ * with a fresh signed intent after a tab close, a finalized-fetch race,
+ * or an unknown send outcome. It holds only public addresses,
+ * transaction signatures, and reservation terms — never secrets.
+ */
+export type BronzePendingSettle =
+  | { kind: "claim"; wallet: string; txSignature: string; earnKind: "reclaim" | "swap"; recordedAtMs: number }
+  | { kind: "commit"; wallet: string; reservation: BronzeReservation; txSignature?: string; recordedAtMs: number };
+
+const pendingKey = (wallet: string, kind: BronzePendingSettle["kind"]) =>
+  `sp:bronze-pending-settle:v1:${wallet}:${kind}`;
+
+function savePendingSettle(pending: BronzePendingSettle): void {
+  try {
+    localStorage.setItem(pendingKey(pending.wallet, pending.kind), JSON.stringify(pending));
+  } catch {
+    // Storage unavailable: the server pending record still holds state.
+  }
+}
+
+function clearPendingSettle(wallet: string, kind: BronzePendingSettle["kind"]): void {
+  try {
+    localStorage.removeItem(pendingKey(wallet, kind));
+  } catch {
+    // Best-effort cleanup only.
+  }
+}
+
+function readPendingSettle(wallet: string, kind: BronzePendingSettle["kind"]): BronzePendingSettle | null {
+  try {
+    const raw = localStorage.getItem(pendingKey(wallet, kind));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed.wallet !== wallet || !isCanonicalPubkey(wallet)) return null;
+    // Claim mirrors always carry the earn signature; commit mirrors are
+    // saved pre-broadcast (hold) before any signature exists.
+    if (kind === "claim" && !isCanonicalSignature(parsed.txSignature)) return null;
+    if (parsed.txSignature !== undefined && !isCanonicalSignature(parsed.txSignature)) return null;
+    if (kind === "claim") {
+      if (parsed.earnKind !== "reclaim" && parsed.earnKind !== "swap") return null;
+      return {
+        kind,
+        wallet,
+        txSignature: parsed.txSignature as string,
+        earnKind: parsed.earnKind,
+        recordedAtMs: typeof parsed.recordedAtMs === "number" ? parsed.recordedAtMs : 0,
+      };
+    }
+    const r = parsed.reservation as Record<string, unknown> | null;
+    if (
+      !r ||
+      !isReservationId(r.reservationId) ||
+      typeof r.month !== "string" ||
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(r.month) ||
+      !Number.isInteger(r.accounts) ||
+      (r.accounts as number) < 1 ||
+      (r.accounts as number) > MAX_ACCOUNTS_PER_FREE_RECLAIM ||
+      !Number.isInteger(r.feeLamports) ||
+      (r.feeLamports as number) < 1 ||
+      (r.feeLamports as number) > MAX_FEE_WAIVED_LAMPORTS
+    ) {
+      return null;
+    }
+    return {
+      kind,
+      wallet,
+      reservation: {
+        reservationId: r.reservationId,
+        month: r.month,
+        accounts: r.accounts as number,
+        feeLamports: r.feeLamports as number,
+      },
+      txSignature: parsed.txSignature as string | undefined,
+      recordedAtMs: typeof parsed.recordedAtMs === "number" ? parsed.recordedAtMs : 0,
+    };
+  } catch {
+    return null;
+  }
+}
 
 async function post(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
   try {
@@ -86,10 +173,17 @@ export async function claimBronzeEarn(
     proof: { wallet, signature: txSignature, kind, network: "mainnet", feeLamports: 1, verifiedAtMs: Date.now() },
     expiresAtMs,
   });
+  savePendingSettle({ kind: "claim", wallet, txSignature, earnKind: kind, recordedAtMs: Date.now() });
   const intentSignature = await signBronzeMessage(wallet, message);
   if (!intentSignature) return { badge: false, code: "locked" };
   const data = await post({ action: "claim", wallet, txSignature, kind, expiresAtMs, intentSignature });
-  return { badge: data?.badge === true, code: typeof data?.code === "string" ? data.code : "unavailable" };
+  const code = typeof data?.code === "string" ? data.code : "unavailable";
+  // gated_off keeps the mirror so the earn retry resumes if the flag
+  // returns; only terminal outcomes clear it.
+  if (data?.badge === true || code === "invalid" || code === "earn_signature_replayed") {
+    clearPendingSettle(wallet, "claim");
+  }
+  return { badge: data?.badge === true, code };
 }
 
 /** Random reservation id (replay nonce), canonical shape only. */
@@ -151,19 +245,82 @@ export async function reserveBronzeFreeReclaim(
   return { ...reply, reservation };
 }
 
+/**
+ * Hold a reservation before broadcasting the fee-free reclaim: saves
+ * the pending mirror and moves the server reservation to held, so an
+ * unknown send outcome or a closed tab cannot expire into a second
+ * waiver. Best-effort; never blocks the reclaim.
+ */
+export async function holdBronzeFreeReclaim(
+  wallet: string,
+  reservation: BronzeReservation,
+): Promise<BronzeAllowanceReply> {
+  savePendingSettle({ kind: "commit", wallet, reservation, recordedAtMs: Date.now() });
+  return allowanceCall("hold", wallet, reservation);
+}
+
 /** Settle a reservation after the fee-free reclaim landed. */
-export function commitBronzeFreeReclaim(
+export async function commitBronzeFreeReclaim(
   wallet: string,
   reservation: BronzeReservation,
   txSignature: string,
 ): Promise<BronzeAllowanceReply> {
-  return allowanceCall("commit", wallet, reservation, txSignature);
+  savePendingSettle({ kind: "commit", wallet, reservation, txSignature, recordedAtMs: Date.now() });
+  const reply = await allowanceCall("commit", wallet, reservation, txSignature);
+  if (
+    reply.code === "committed" ||
+    reply.code === "already_committed_same" ||
+    reply.code === "used" ||
+    reply.code === "mismatch" ||
+    reply.code === "not_found" ||
+    reply.code === "invalid"
+  ) {
+    // gated_off keeps the mirror: the server pending-commit still holds
+    // the month, and retry must resume if the flag returns.
+    clearPendingSettle(wallet, "commit");
+  }
+  return reply;
+}
+
+/**
+ * Retry persisted pending settles with fresh signed intents. Called on
+ * Incinerator mount; every failure keeps the pending record for the
+ * next visit and never blocks a reclaim.
+ */
+export async function retryBronzePendingSettle(wallet: string): Promise<void> {
+  const claim = readPendingSettle(wallet, "claim");
+  if (claim?.kind === "claim") await claimBronzeEarn(wallet, claim.txSignature, claim.earnKind);
+  const commit = readPendingSettle(wallet, "commit");
+  // A held mirror without a signature cannot settle yet; the server
+  // hold keeps the month until a signature is known or it is released
+  // on a provable not-landed outcome.
+  if (commit?.kind === "commit" && commit.txSignature) {
+    await commitBronzeFreeReclaim(wallet, commit.reservation, commit.txSignature);
+  }
+}
+
+/**
+ * True only when a send error proves the fee-free reclaim did not and
+ * cannot land (pre-send refusal, provable blockhash expiry, or an
+ * on-chain failure). Unknown outcomes (timeout, network drop after
+ * broadcast) return false: the reservation must not be released, or a
+ * landed free reclaim could be followed by a second waiver.
+ */
+export function bronzeSendOutcomeKnownNotLanded(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return (
+    /nothing was sent/i.test(message) ||
+    /blockhash expired/i.test(message) ||
+    /transaction failed on mainnet/i.test(message)
+  );
 }
 
 /** Give a reservation back (mismatch, failure, sheet closed). Best-effort. */
-export function releaseBronzeFreeReclaim(
+export async function releaseBronzeFreeReclaim(
   wallet: string,
   reservation: BronzeReservation,
 ): Promise<BronzeAllowanceReply> {
-  return allowanceCall("release", wallet, reservation);
+  const reply = await allowanceCall("release", wallet, reservation);
+  if (reply.code === "released" || reply.code === "not_found") clearPendingSettle(wallet, "commit");
+  return reply;
 }

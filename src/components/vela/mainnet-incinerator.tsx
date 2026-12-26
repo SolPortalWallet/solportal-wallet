@@ -20,11 +20,14 @@ import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reloa
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import {
+  bronzeSendOutcomeKnownNotLanded,
   claimBronzeEarn,
   commitBronzeFreeReclaim,
+  holdBronzeFreeReclaim,
   fetchBronzeStatus,
   releaseBronzeFreeReclaim,
   reserveBronzeFreeReclaim,
+  retryBronzePendingSettle,
   type BronzeReservation,
 } from "@/lib/vela/solomon-pass-bronze-client";
 import { MAX_ACCOUNTS_PER_FREE_RECLAIM, MAX_FEE_WAIVED_LAMPORTS } from "@/lib/vela/solomon-pass-bronze";
@@ -61,9 +64,14 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   useEffect(() => {
     let live = true;
     setBronzeBadge(false);
-    void fetchBronzeStatus(address).then((status) => {
-      if (live) setBronzeBadge(status.badge);
-    });
+    // Settle any persisted pending earn/commit first (fresh signed
+    // intents), then read the badge so a just-settled earn shows.
+    void retryBronzePendingSettle(address)
+      .catch(() => {})
+      .then(() => fetchBronzeStatus(address))
+      .then((status) => {
+        if (live) setBronzeBadge(status.badge);
+      });
     return () => {
       live = false;
     };
@@ -350,15 +358,20 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
           }}
           onSend={async (prepared) => {
             const bronzeReservation = run.kind === "confirm" ? run.bronzeReservation : undefined;
+            let sentSig: string | undefined;
             const progress = prepared.batches.map(() => ({}));
             setRun({ kind: "sending", prepared, bronzeReservation, progress });
+            // Hold the Bronze reservation before broadcast so an unknown
+            // outcome or closed tab cannot expire into a second waiver.
+            if (bronzeReservation) await holdBronzeFreeReclaim(address, bronzeReservation);
             try {
               // In flight: a stale-deploy failure shows the reload banner instead of reloading mid-burn.
               const sigs = await runCritical(async () => {
                 const { sendIncineration } = await importFresh(() => import("@/lib/vela/mainnet-incinerator-client"));
-                return sendIncineration(address, prepared, feeWallet, (i, state) =>
-                  setRun((r) => (r.kind === "sending" ? { ...r, progress: r.progress.map((p, j) => (j === i ? { ...p, ...state } : p)) } : r)),
-                );
+                return sendIncineration(address, prepared, feeWallet, (i, state) => {
+                  if (state.sig) sentSig = state.sig;
+                  setRun((r) => (r.kind === "sending" ? { ...r, progress: r.progress.map((p, j) => (j === i ? { ...p, ...state } : p)) } : r));
+                });
               });
               setRun({ kind: "done", prepared, sigs });
               // Bronze settle/earn, best-effort after landing: commit the
@@ -369,7 +382,18 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
                 else if (!bronzeBadge && prepared.feeLamports > 0) void claimBronzeEarn(address, sigs[0], "reclaim");
               }
             } catch (e) {
-              if (bronzeReservation) void releaseBronzeFreeReclaim(address, bronzeReservation);
+              if (bronzeReservation) {
+                if (bronzeSendOutcomeKnownNotLanded(e)) {
+                  void releaseBronzeFreeReclaim(address, bronzeReservation);
+                } else if (sentSig) {
+                  // Unknown outcome with a known signature: persist
+                  // pending-commit and settle-retry; never release, or a
+                  // landed free reclaim could earn a second waiver.
+                  void commitBronzeFreeReclaim(address, bronzeReservation, sentSig);
+                }
+                // Unknown outcome, no signature: keep the reservation
+                // held until expiry rather than freeing the slot.
+              }
               // The failing batch shows its error in the sheet; a missing chunk means nothing was sent yet.
               const friendly = chunkErrorText(e);
               if (friendly) {

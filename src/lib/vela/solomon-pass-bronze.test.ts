@@ -9,8 +9,12 @@ import {
   bronzeAllowanceMessage,
   bronzeClaimMessage,
   MAX_FEE_WAIVED_LAMPORTS,
+  parseAllowanceState,
   parseBadgeRecord,
+  parsePendingClaim,
+  serializeAllowanceState,
   serializeBadgeRecord,
+  serializePendingClaim,
   validateAllowanceRequest,
   validateEarnProof,
   type BronzeAllowanceRequest,
@@ -188,8 +192,9 @@ describe("Bronze allowance (cap approved by Joe 2026-12-25)", () => {
     assert.equal(rival.code, "active_other");
     assert.equal(rival.waiveFee, false);
     const commit = await store.applyAllowance(
-      allowanceFor(w, { action: "commit", accounts: undefined, feeLamports: undefined, txSignature: earnSig(21) }),
+      allowanceFor(w, { action: "commit", txSignature: earnSig(21) }),
       NOW,
+      { waivedFeeLamports: 408_000 },
     );
     assert.equal(commit.code, "committed");
     const after = await store.applyAllowance(allowanceFor(w, { reservationId: "reservation-0003" }), NOW);
@@ -222,8 +227,9 @@ describe("Bronze allowance (cap approved by Joe 2026-12-25)", () => {
     assert.equal(release.code, "released");
     assert.equal((await store.applyAllowance(allowanceFor(w, { reservationId: "reservation-0002" }), NOW)).waiveFee, true);
     await store.applyAllowance(
-      allowanceFor(w, { action: "commit", reservationId: "reservation-0002", accounts: undefined, feeLamports: undefined }),
+      allowanceFor(w, { action: "commit", reservationId: "reservation-0002", txSignature: earnSig(22) }),
       NOW,
+      { waivedFeeLamports: 408_000 },
     );
     const uncommit = await store.applyAllowance(
       allowanceFor(w, { action: "release", reservationId: "reservation-0002", accounts: undefined, feeLamports: undefined }),
@@ -250,10 +256,9 @@ describe("Bronze allowance (cap approved by Joe 2026-12-25)", () => {
     const w = makeWallet();
     await store.claim(claimFor(w), NOW);
     await store.applyAllowance(allowanceFor(w), NOW);
-    await store.applyAllowance(
-      allowanceFor(w, { action: "commit", accounts: undefined, feeLamports: undefined }),
-      NOW,
-    );
+    await store.applyAllowance(allowanceFor(w, { action: "commit", txSignature: earnSig(23) }), NOW, {
+      waivedFeeLamports: 408_000,
+    });
     const january = Date.UTC(2027, 0, 1, 0, 0, 1);
     const next = allowanceFor(w, {
       month: allowanceMonth(january),
@@ -261,6 +266,195 @@ describe("Bronze allowance (cap approved by Joe 2026-12-25)", () => {
       expiresAtMs: january + 10 * 60_000,
     });
     assert.equal((await store.applyAllowance(next, january)).code, "reserved");
+  });
+});
+
+
+describe("Bronze Mediums: commit binding + pending settle", () => {
+  it("commit binds stored reservation terms and server-measured waived fee", async () => {
+    const store = new MemoryBronzeBadgeStore();
+    const w = makeWallet();
+    await store.claim(claimFor(w), NOW);
+    await store.applyAllowance(allowanceFor(w), NOW); // 10 accounts, 408_000 fee
+    // Unsigned/missing terms are invalid, never decoration.
+    const unsigned = allowanceFor(w, { action: "commit", accounts: undefined, feeLamports: undefined, txSignature: earnSig(31) });
+    assert.equal(validateAllowanceRequest(unsigned, NOW), "invalid");
+    assert.equal((await store.applyAllowance(unsigned, NOW, { waivedFeeLamports: 408_000 })).code, "invalid");
+    // No server-measured waived fee: mismatch, reservation untouched.
+    const noVerified = await store.applyAllowance(allowanceFor(w, { action: "commit", txSignature: earnSig(31) }), NOW);
+    assert.equal(noVerified.code, "mismatch");
+    // Mismatched signed accounts/fee vs stored terms: mismatch.
+    const wrongAccounts = await store.applyAllowance(
+      allowanceFor(w, { action: "commit", accounts: 9, txSignature: earnSig(31) }),
+      NOW,
+      { waivedFeeLamports: 367_200 },
+    );
+    assert.equal(wrongAccounts.code, "mismatch");
+    const wrongFee = await store.applyAllowance(
+      allowanceFor(w, { action: "commit", feeLamports: 407_999, txSignature: earnSig(31) }),
+      NOW,
+      { waivedFeeLamports: 407_999 },
+    );
+    assert.equal(wrongFee.code, "mismatch");
+    // Measured waived above stored fee / above cap: mismatch.
+    const overStored = await store.applyAllowance(allowanceFor(w, { action: "commit", txSignature: earnSig(31) }), NOW, {
+      waivedFeeLamports: 408_001,
+    });
+    assert.equal(overStored.code, "mismatch");
+    // Another reservation id cannot settle this hold.
+    const other = await store.applyAllowance(
+      allowanceFor(w, { action: "commit", reservationId: "reservation-9999", txSignature: earnSig(31) }),
+      NOW,
+      { waivedFeeLamports: 408_000 },
+    );
+    assert.equal(other.code, "mismatch");
+    // Exact stored terms + measured waived at cap boundary settles.
+    const ok = await store.applyAllowance(allowanceFor(w, { action: "commit", txSignature: earnSig(31) }), NOW, {
+      waivedFeeLamports: 408_000,
+    });
+    assert.equal(ok.code, "committed");
+    const again = await store.applyAllowance(allowanceFor(w, { action: "commit", txSignature: earnSig(31) }), NOW, {
+      waivedFeeLamports: 408_000,
+    });
+    assert.equal(again.code, "already_committed_same");
+    const differentTx = await store.applyAllowance(allowanceFor(w, { action: "commit", txSignature: earnSig(32) }), NOW, {
+      waivedFeeLamports: 408_000,
+    });
+    assert.equal(differentTx.code, "used");
+  });
+
+  it("commit from absent never settles the month", async () => {
+    const store = new MemoryBronzeBadgeStore();
+    const w = makeWallet();
+    await store.claim(claimFor(w), NOW);
+    const commit = await store.applyAllowance(allowanceFor(w, { action: "commit", txSignature: earnSig(33) }), NOW, {
+      waivedFeeLamports: 408_000,
+    });
+    assert.equal(commit.code, "not_found");
+    assert.equal((await store.applyAllowance(allowanceFor(w), NOW)).waiveFee, true);
+  });
+
+  it("pending commit holds the month: no second reserve, no release, settle retry commits", async () => {
+    const store = new MemoryBronzeBadgeStore();
+    const w = makeWallet();
+    await store.claim(claimFor(w), NOW);
+    await store.applyAllowance(allowanceFor(w), NOW);
+    const commitReq = allowanceFor(w, { action: "commit", txSignature: earnSig(34) });
+    assert.equal((await store.markPendingCommit(commitReq, NOW)).code, "pending_commit");
+    // Idempotent same reservation + tx; different tx mismatches.
+    assert.equal((await store.markPendingCommit(commitReq, NOW)).code, "pending_commit");
+    const otherTx = allowanceFor(w, { action: "commit", txSignature: earnSig(35) });
+    assert.equal((await store.markPendingCommit(otherTx, NOW)).code, "mismatch");
+    // Even after the original reservation would have expired, pending
+    // holds: a fresh reserve gets no waiver and release cannot free it.
+    const later = NOW + 60 * 60_000;
+    const second = await store.applyAllowance(
+      allowanceFor(w, { reservationId: "reservation-0002", expiresAtMs: later + 10 * 60_000 }),
+      later,
+    );
+    assert.equal(second.code, "pending_commit");
+    assert.equal(second.waiveFee, false);
+    const release = await store.applyAllowance(
+      allowanceFor(w, { action: "release", expiresAtMs: later + 5 * 60_000 }),
+      later,
+    );
+    assert.equal(release.code, "pending_commit");
+    // Settle retry with fresh signed intent + measured waived commits.
+    const retry = allowanceFor(w, { action: "commit", txSignature: earnSig(34), expiresAtMs: later + 5 * 60_000 });
+    assert.equal((await store.applyAllowance(retry, later, { waivedFeeLamports: 400_000 })).code, "committed");
+    const after = await store.applyAllowance(
+      allowanceFor(w, { reservationId: "reservation-0003", expiresAtMs: later + 10 * 60_000 }),
+      later,
+    );
+    assert.equal(after.code, "used");
+  });
+
+  it("pending claim persists, is signature-bound, and clears on earn", async () => {
+    const store = new MemoryBronzeBadgeStore();
+    const w = makeWallet();
+    const attacker = makeWallet();
+    const unsigned = { wallet: w.wallet, txSignature: earnSig(7), kind: "reclaim" as const, expiresAtMs: NOW + 5 * 60_000 };
+    const message = bronzeClaimMessage({
+      proof: { wallet: w.wallet, signature: earnSig(7), kind: "reclaim", network: "mainnet", feeLamports: 1, verifiedAtMs: NOW },
+      expiresAtMs: unsigned.expiresAtMs,
+    });
+    const forged = await store.recordPendingClaim({ ...unsigned, signature: attacker.sign(message) }, NOW);
+    assert.equal(forged.code, "invalid");
+    assert.equal(await store.readPendingClaim(w.wallet, earnSig(7)), null);
+    const recorded = await store.recordPendingClaim({ ...unsigned, signature: w.sign(message) }, NOW);
+    assert.equal(recorded.code, "pending_claim");
+    assert.equal((await store.readPendingClaim(w.wallet, earnSig(7)))?.kind, "reclaim");
+    assert.equal((await store.claim(claimFor(w), NOW)).code, "earned");
+    assert.equal(await store.readPendingClaim(w.wallet, earnSig(7)), null);
+  });
+
+  it("held reservation and landed-mismatch consume never free a second waiver", async () => {
+    const store = new MemoryBronzeBadgeStore();
+    const w = makeWallet();
+    await store.claim(claimFor(w), NOW);
+    await store.applyAllowance(allowanceFor(w), NOW); // 10 accounts, 408_000 fee
+    // Pre-broadcast hold: month held past reservation expiry, no re-reserve.
+    const hold = await store.applyAllowance(allowanceFor(w, { action: "hold" }), NOW);
+    assert.equal(hold.code, "pending_commit");
+    assert.equal(hold.waiveFee, false);
+    const later = NOW + 60 * 60_000;
+    const second = await store.applyAllowance(allowanceFor(w, { reservationId: "reservation-0002", expiresAtMs: later + 10 * 60_000 }), later);
+    assert.equal(second.code, "pending_commit");
+    assert.equal(second.waiveFee, false);
+    // Landed fee-free close drifted over the reserved fee (rent topped
+    // up after reserve): month settles used with landed terms.
+    const consumed = await store.applyAllowance(
+      allowanceFor(w, { action: "commit", txSignature: earnSig(51), expiresAtMs: later + 5 * 60_000 }),
+      later,
+      { waivedFeeLamports: 450_000, landedAccounts: 10 },
+    );
+    assert.equal(consumed.code, "committed");
+    // Release after landing cannot reopen the month.
+    const release = await store.applyAllowance(allowanceFor(w, { action: "release", expiresAtMs: later + 5 * 60_000 }), later);
+    assert.equal(release.code, "already_committed_same");
+    const third = await store.applyAllowance(allowanceFor(w, { reservationId: "reservation-0003", expiresAtMs: later + 10 * 60_000 }), later);
+    assert.equal(third.code, "used");
+    assert.equal(third.waiveFee, false);
+    // Held state serialises round-trip.
+    const held = {
+      kind: "held" as const,
+      reservationId: "reservation-0001",
+      wallet: w.wallet,
+      accounts: 10,
+      feeLamports: 408_000,
+      heldSinceMs: NOW,
+    };
+    assert.deepEqual(parseAllowanceState(serializeAllowanceState(held)), held);
+  });
+
+  it("pending/committed allowance states serialise round-trip, garbage is null", () => {
+    const w = makeWallet();
+    const pending = {
+      kind: "pending" as const,
+      reservationId: "reservation-0001",
+      wallet: w.wallet,
+      txSignature: earnSig(41),
+      accounts: 3,
+      feeLamports: 122_400,
+      pendingSinceMs: NOW,
+    };
+    assert.deepEqual(parseAllowanceState(serializeAllowanceState(pending)), pending);
+    const committed = {
+      kind: "committed" as const,
+      reservationId: "reservation-0001",
+      wallet: w.wallet,
+      txSignature: earnSig(41),
+      committedAtMs: NOW,
+      accounts: 3,
+      feeLamports: 122_400,
+      waivedFeeLamports: 122_400,
+    };
+    assert.deepEqual(parseAllowanceState(serializeAllowanceState(committed)), committed);
+    assert.equal(parseAllowanceState(serializeAllowanceState({ ...committed, waivedFeeLamports: 122_401 })), null);
+    assert.equal(parseAllowanceState("c|reservation-0001|garbage"), null);
+    const pc = { wallet: w.wallet, txSignature: earnSig(42), kind: "swap" as const, recordedAtMs: NOW };
+    assert.deepEqual(parsePendingClaim(serializePendingClaim(pc)), pc);
+    assert.equal(parsePendingClaim("pc|garbage"), null);
   });
 });
 
@@ -331,6 +525,12 @@ describe("Bronze store gating and Redis shape", () => {
     assert.match(BRONZE_CLAIM_LUA, /already_earned_same/);
     assert.match(BRONZE_ALLOWANCE_LUA, /no_badge/);
     assert.match(BRONZE_ALLOWANCE_LUA, /unavailable/);
+    assert.match(BRONZE_ALLOWANCE_LUA, /pending_commit/);
+    assert.match(BRONZE_ALLOWANCE_LUA, /waived > sfee/);
+    assert.match(BRONZE_ALLOWANCE_LUA, /saccts ~= accounts/);
+    assert.match(BRONZE_ALLOWANCE_LUA, /action == "hold"/);
+    assert.match(BRONZE_ALLOWANCE_LUA, /landedOk/);
+    assert.match(BRONZE_ALLOWANCE_LUA, /isInt\(waived\)/);
     // No mint/NFT machinery anywhere in the Bronze path.
     assert.doesNotMatch(BRONZE_CLAIM_LUA + BRONZE_ALLOWANCE_LUA, /mint/i);
   });

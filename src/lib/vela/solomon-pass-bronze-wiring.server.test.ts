@@ -12,6 +12,7 @@ import {
   RESERVATION_TTL_MS,
 } from "./solomon-pass-bronze.ts";
 import { MemoryBronzeBadgeStore } from "./solomon-pass-bronze.server.ts";
+import { bronzeSendOutcomeKnownNotLanded } from "./solomon-pass-bronze-client.ts";
 import { handleBronzePost, verifyFreeReclaimTx } from "./solomon-pass-bronze-wiring.server.ts";
 
 const NOW = Date.UTC(2026, 11, 26, 1, 0, 0);
@@ -231,12 +232,156 @@ describe("Bronze wiring handler (gated)", () => {
     assert.equal(commit.code, "committed");
 
     assert.equal(verifyFreeReclaimTx(reclaimTx(w.wallet, 40_785), w.wallet, EARN_SIG).ok, false);
-    assert.equal(verifyFreeReclaimTx(reclaimTx(w.wallet, 0), w.wallet, FREE_SIG).ok, true);
+    const free = verifyFreeReclaimTx(reclaimTx(w.wallet, 0), w.wallet, FREE_SIG);
+    assert.equal(free.ok, true);
+    if (free.ok) {
+      assert.equal(free.accounts, 1);
+      assert.equal(free.grossLamports, 2_039_280);
+      assert.equal(free.waivedFeeLamports, 40_785);
+    }
+    // Hidden balance leg breaks gross reconciliation.
+    const skimmed = reclaimTx(w.wallet, 0) as ReturnType<typeof reclaimTx>;
+    skimmed.meta.postBalances[0] -= 1_000;
+    assert.equal(verifyFreeReclaimTx(skimmed, w.wallet, FREE_SIG).ok, false);
     assert.equal(verifyFreeReclaimTx(reclaimTx(w.wallet, 0), makeWallet().wallet, FREE_SIG).ok, false);
 
     const wrongDest = reclaimTx(w.wallet, 0) as ReturnType<typeof reclaimTx>;
     (wrongDest.transaction.message.instructions[0] as { parsed: { info: { destination: string } } }).parsed.info.destination =
       makeWallet().wallet;
     assert.equal(verifyFreeReclaimTx(wrongDest, w.wallet, FREE_SIG).ok, false);
+  });
+
+  it("finalized-fetch race: claim retries boundedly and pending record persists then clears", async () => {
+    const w = makeWallet();
+    const store = new MemoryBronzeBadgeStore();
+    let calls = 0;
+    const deps = {
+      env: envOn,
+      store,
+      skipGuards: true,
+      now: () => NOW,
+      fetchTxRetryDelaysMs: [0, 1, 1],
+      sleep: async () => {},
+      fetchTx: async () => {
+        calls += 1;
+        return calls < 3 ? null : reclaimTx(w.wallet, 40_785);
+      },
+    };
+    const res = (await (await handleBronzePost(post(claimBody(w)), deps)).json()) as Record<string, unknown>;
+    assert.equal(res.code, "earned");
+    assert.equal(calls, 3);
+    assert.equal(await store.readPendingClaim(w.wallet, EARN_SIG), null);
+
+    // Fetch never lands: pending_claim, record persisted for retry.
+    const w2 = makeWallet();
+    const store2 = new MemoryBronzeBadgeStore();
+    let calls2 = 0;
+    const deps2 = {
+      env: envOn,
+      store: store2,
+      skipGuards: true,
+      now: () => NOW,
+      fetchTxRetryDelaysMs: [0, 1],
+      sleep: async () => {},
+      fetchTx: async () => {
+        calls2 += 1;
+        return null;
+      },
+    };
+    const pendingRes = await handleBronzePost(post(claimBody(w2)), deps2);
+    assert.equal(pendingRes.status, 503);
+    assert.equal(((await pendingRes.json()) as Record<string, unknown>).code, "pending_claim");
+    assert.equal(calls2, 2);
+    assert.equal((await store2.readPendingClaim(w2.wallet, EARN_SIG))?.kind, "reclaim");
+    assert.equal(await store2.readBadge(w2.wallet), null);
+  });
+
+  it("commit fetch race persists pending-commit, blocks second reserve, settle retry commits", async () => {
+    const w = makeWallet();
+    const store = new MemoryBronzeBadgeStore();
+    let freeVisible = false;
+    const deps = {
+      env: envOn,
+      store,
+      skipGuards: true,
+      now: () => NOW,
+      fetchTxRetryDelaysMs: [0, 1],
+      sleep: async () => {},
+      fetchTx: async (sig: string) =>
+        sig === EARN_SIG ? reclaimTx(w.wallet, 40_785) : freeVisible ? reclaimTx(w.wallet, 0) : null,
+    };
+    await handleBronzePost(post(claimBody(w)), deps);
+    const month = allowanceMonth(NOW);
+    const reserveReq = {
+      action: "reserve" as const,
+      wallet: w.wallet,
+      month,
+      reservationId: "reservation-bronze-0002",
+      accounts: 1,
+      feeLamports: 40_785,
+      expiresAtMs: NOW + RESERVATION_TTL_MS,
+    };
+    const reserve = (await (
+      await handleBronzePost(post({ ...reserveReq, signature: w.sign(bronzeAllowanceMessage(reserveReq)) }), deps)
+    ).json()) as Record<string, unknown>;
+    assert.equal(reserve.waiveFee, true);
+
+    const commitReq = {
+      action: "commit" as const,
+      wallet: w.wallet,
+      month,
+      reservationId: "reservation-bronze-0002",
+      accounts: 1,
+      feeLamports: 40_785,
+      expiresAtMs: NOW + CLAIM_INTENT_TTL_MS,
+      txSignature: FREE_SIG,
+    };
+    const pendingRes = await handleBronzePost(
+      post({ ...commitReq, signature: w.sign(bronzeAllowanceMessage(commitReq)) }),
+      deps,
+    );
+    assert.equal(pendingRes.status, 503);
+    assert.equal(((await pendingRes.json()) as Record<string, unknown>).code, "pending_commit");
+
+    // Pending holds the month: no second waiver, release cannot free it.
+    const secondReq = { ...reserveReq, reservationId: "reservation-bronze-0003" };
+    const second = (await (
+      await handleBronzePost(post({ ...secondReq, signature: w.sign(bronzeAllowanceMessage(secondReq)) }), deps)
+    ).json()) as Record<string, unknown>;
+    assert.equal(second.code, "pending_commit");
+    assert.equal(second.waiveFee, false);
+    const releaseReq = {
+      action: "release" as const,
+      wallet: w.wallet,
+      month,
+      reservationId: "reservation-bronze-0002",
+      expiresAtMs: NOW + CLAIM_INTENT_TTL_MS,
+    };
+    const release = (await (
+      await handleBronzePost(post({ ...releaseReq, signature: w.sign(bronzeAllowanceMessage(releaseReq)) }), deps)
+    ).json()) as Record<string, unknown>;
+    assert.equal(release.code, "pending_commit");
+
+    // A verified landed fee-free close consumes the month even when the
+    // signed terms drifted from the stored reservation: it must never
+    // stay releasable for a second waiver.
+    freeVisible = true;
+    const wrongTerms = { ...commitReq, accounts: 2, feeLamports: 81_570 };
+    const wrong = await handleBronzePost(post({ ...wrongTerms, signature: w.sign(bronzeAllowanceMessage(wrongTerms)) }), deps);
+    assert.equal(wrong.status, 200);
+    assert.equal(((await wrong.json()) as Record<string, unknown>).code, "committed");
+
+    const settled = (await (
+      await handleBronzePost(post({ ...commitReq, signature: w.sign(bronzeAllowanceMessage(commitReq)) }), deps)
+    ).json()) as Record<string, unknown>;
+    assert.equal(settled.code, "already_committed_same");
+  });
+
+  it("unknown send outcome is never known-not-landed", () => {
+    assert.equal(bronzeSendOutcomeKnownNotLanded(new Error("Still confirming after a couple of minutes")), false);
+    assert.equal(bronzeSendOutcomeKnownNotLanded(new Error("network dropped")), false);
+    assert.equal(bronzeSendOutcomeKnownNotLanded(new Error("Unlock your wallet first. Nothing was sent.")), true);
+    assert.equal(bronzeSendOutcomeKnownNotLanded(new Error("blockhash expired")), true);
+    assert.equal(bronzeSendOutcomeKnownNotLanded(new Error("Transaction failed on mainnet: {}")), true);
   });
 });
