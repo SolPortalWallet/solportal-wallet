@@ -19,7 +19,7 @@ describe("Solomon Pass badge in the mainnet Home header only", () => {
     const badge = mainnetHome.indexOf("<SolomonPassBadge");
     const card = mainnetHome.indexOf("<BalanceCard");
     assert.ok(header >= 0 && badge > header && badge < card, "badge is top-right beside SOLPORTAL, above the card");
-    assert.match(mainnetHome, /<SolomonPassBadge \/>/);
+    assert.match(mainnetHome, /<SolomonPassBadge bronzeStatus=\{bronzeStatus\} \/>/);
     // No pill shares this header: showNetworkPill is Practice-only, so the
     // full badge text is the only right-side element beside the title.
     assert.doesNotMatch(mainnetHome, /NetworkPill/);

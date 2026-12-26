@@ -148,7 +148,10 @@ describe("cancel wiring (source guards)", () => {
     assert.match(swap, /label="Swap to other chains \(practice\)" surface="plain" onClose=\{closePracticeXchain\}/);
     assert.match(source("../../components/vela/mainnet-more.tsx"), /onClose=\{\(\) => \{ setPrepared\(null\); cancelToHome\(\); \}\}/);
     assert.match(source("../../components/vela/market-view.tsx"), /onClose=\{\(\) => \{ setToast\(null\); setDoor\(null\); cancelToHome\(\); \}\}/);
-    assert.match(source("../../components/vela/mainnet-incinerator.tsx"), /onClose=\{\(\) => \{ setRun\(\{ kind: "idle" \}\); cancelToHome\(\); \}\}/);
+    assert.match(
+      source("../../components/vela/mainnet-incinerator.tsx"),
+      /onClose=\{\(\) => \{\s*if \(run\.kind === "confirm" && run\.bronzeReservation\) \{\s*void releaseBronzeFreeReclaim\(address, run\.bronzeReservation\);\s*\}\s*setRun\(\{ kind: "idle" \}\);\s*cancelToHome\(\);\s*\}\}/,
+    );
   });
 
   it("mainnet send and cross-chain closes are busy-guarded, then Home", () => {
