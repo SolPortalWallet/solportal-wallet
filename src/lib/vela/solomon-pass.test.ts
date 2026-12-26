@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { SOLOMON_PASS_FOOTER, SOLOMON_PASS_SEASON_MONTHS, SOLOMON_PASS_TIERS } from "./solomon-pass.ts";
+import {
+  bronzeActivatedAddress,
+  SOLOMON_PASS_BRONZE_ACTIVATED_FOOTER,
+  SOLOMON_PASS_BRONZE_ACTIVATED_LABEL,
+  SOLOMON_PASS_BRONZE_ACTIVATED_PERK,
+  SOLOMON_PASS_FOOTER,
+  SOLOMON_PASS_SEASON_MONTHS,
+  SOLOMON_PASS_TIERS,
+} from "./solomon-pass.ts";
 
 const read = (name: string) => readFileSync(fileURLToPath(new URL(name, import.meta.url)), "utf8");
 const passView = read("../../components/vela/solomon-pass-view.tsx");
@@ -66,9 +74,47 @@ describe("Solomon Pass tiers", () => {
     // The view renders every tier's perk list; comingSoon only adds the
     // Coming soon line after it, it never replaces the description.
     assert.doesNotMatch(passView, /tier\.comingSoon \? \(/);
-    const perksRender = passView.indexOf("tier.perks.map");
+    const perksRender = passView.indexOf("perks.map");
     const comingSoon = passView.indexOf("<span>Coming soon</span>");
     assert.ok(perksRender >= 0 && comingSoon > perksRender, "Coming soon renders after the perk list");
+    assert.match(passView, /Bronze first\. Gold \+ Diamond coming soon\. No mint or sale yet\./);
+  });
+
+  it("highlights Bronze as Activated only from the real address-bound status read", () => {
+    assert.equal(SOLOMON_PASS_BRONZE_ACTIVATED_LABEL, "Activated");
+    assert.equal(SOLOMON_PASS_BRONZE_ACTIVATED_PERK, "Bronze Status activated for this wallet");
+    assert.match(SOLOMON_PASS_BRONZE_ACTIVATED_FOOTER, /Bronze Status is activated for this wallet — no NFT/);
+    assert.match(SOLOMON_PASS_BRONZE_ACTIVATED_FOOTER, /1 free burn\/reclaim transaction every month, up to 10 accounts, fee waived up to 0\.0005 SOL/);
+    assert.match(SOLOMON_PASS_BRONZE_ACTIVATED_FOOTER, /Gold \+ Diamond coming soon/);
+    // Active unlocked mainnet vault only; Practice/watch/locked/unknown cannot read.
+    const gate = {
+      ready: true,
+      network: "mainnet" as const,
+      unlocked: true,
+      watchAddress: null,
+      mainnetAddress: "Vault1111111111111111111111111111111111111",
+    };
+    assert.equal(bronzeActivatedAddress(gate), gate.mainnetAddress);
+    assert.equal(bronzeActivatedAddress({ ...gate, ready: false }), null);
+    assert.equal(bronzeActivatedAddress({ ...gate, network: "sandbox" }), null);
+    assert.equal(bronzeActivatedAddress({ ...gate, unlocked: false }), null);
+    assert.equal(bronzeActivatedAddress({ ...gate, watchAddress: "Watch111111111111111111111111111111111111" }), null);
+    assert.equal(bronzeActivatedAddress({ ...gate, mainnetAddress: null }), null);
+    assert.match(passView, /const watchAddress = useVela\(\(state\) => state\.watchAddress\);/);
+    assert.match(passView, /const address = bronzeActivatedAddress\(\{/);
+    assert.match(passView, /unlocked: net\.unlocked,/);
+    assert.match(passView, /const bronzeActivated = Boolean\(address && bronzeState\?\.address === address && bronzeState\.activated\);/);
+    assert.match(passView, /setBronzeState\(null\);\s+if \(!address\)/);
+    assert.match(passView, /fetchBronzeStatus\(address\)/);
+    assert.match(passView, /setBronzeState\(\{ address, activated: status\.badge && !status\.gatedOff \}\)/);
+    assert.match(passView, /\.catch\(\(\) => \{\s+if \(live\) setBronzeState\(\{ address, activated: false \}\);/);
+    assert.match(passView, /const activated = tier\.id === "earned" && bronzeActivated;/);
+    assert.match(passView, /data-bronze-activated=\{activated \|\| undefined\}/);
+    assert.match(passView, /border-\[#ffbe5c\]/);
+    assert.match(passView, /SOLOMON_PASS_BRONZE_ACTIVATED_LABEL/);
+    assert.doesNotMatch(passView, /localStorage.*bronze|setBronzeState\(\{[^}]*activated: true|setBronzeActivated/i);
+    // Inactive/gated copy stays honest until the server read proves Bronze.
+    assert.match(passView, /Bronze Status activation coming soon — after a mainnet reclaim or swap\. No NFT\./);
     assert.match(passView, /Bronze first\. Gold \+ Diamond coming soon\. No mint or sale yet\./);
   });
 

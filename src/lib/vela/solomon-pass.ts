@@ -64,3 +64,25 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
 
 export const SOLOMON_PASS_FOOTER =
   "Bronze Status activation is coming soon: after a mainnet reclaim or swap (normal fee applies), it activates for the earning address — no NFT. It includes 1 free burn/reclaim transaction every month, up to 10 accounts, fee waived up to 0.0005 SOL. Gold + Diamond coming soon. Utility only. Not an investment. No profit promised.";
+
+/** Shown only after the server badge-record read says this wallet earned Bronze. */
+export const SOLOMON_PASS_BRONZE_ACTIVATED_LABEL = "Activated";
+export const SOLOMON_PASS_BRONZE_ACTIVATED_PERK = "Bronze Status activated for this wallet";
+export const SOLOMON_PASS_BRONZE_ACTIVATED_FOOTER =
+  "Bronze Status is activated for this wallet — no NFT. It includes 1 free burn/reclaim transaction every month, up to 10 accounts, fee waived up to 0.0005 SOL. Gold + Diamond coming soon. Utility only. Not an investment. No profit promised.";
+
+/**
+ * Pure honest-state gate for the Bronze Activated card. Only the active,
+ * unlocked mainnet vault may read/show Bronze; Practice/sandbox, watch-only,
+ * locked, unknown, or no wallet returns null and the card stays inactive.
+ */
+export function bronzeActivatedAddress(input: {
+  ready: boolean;
+  network: "mainnet" | "sandbox";
+  unlocked: boolean;
+  watchAddress: string | null;
+  mainnetAddress: string | null;
+}): string | null {
+  if (!input.ready || input.network !== "mainnet" || !input.unlocked || input.watchAddress) return null;
+  return input.mainnetAddress;
+}
