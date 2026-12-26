@@ -28,9 +28,9 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
     name: "Tier 1 · Earned",
     price: "Free — earned, not bought",
     perks: [
-      "Earn it with a mainnet reclaim or swap",
-      "Bronze badge by your address",
-      "1 free reclaim transaction every month",
+      "Bronze Status activates after a mainnet reclaim or swap",
+      "Bronze Status by your address — no NFT",
+      "1 free burn/reclaim transaction every month",
       "Community events",
     ],
   },
@@ -63,4 +63,4 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
 ];
 
 export const SOLOMON_PASS_FOOTER =
-  "Bronze badge is enabled for the earning address — no NFT mint yet. Gold + Diamond coming soon. Utility only. Not an investment. No profit promised.";
+  "Bronze Status activates for the earning address after a mainnet reclaim or swap — no NFT. It includes 1 free burn/reclaim transaction every month (fee cap applies). Gold + Diamond coming soon. Utility only. Not an investment. No profit promised.";

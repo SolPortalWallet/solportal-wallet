@@ -39,7 +39,11 @@ describe("Solomon Pass badge in the mainnet Home header only", () => {
   it("badge is honest read-only state: no fake tier, no sample mode left to reuse", () => {
     assert.doesNotMatch(passView, /sample/i);
     assert.doesNotMatch(passView, /BRONZE BADGE|TIER 2 GOLD|COMING SOON/);
-    assert.match(passView, />\s*SOLOMON PASS\s*</);
+    assert.match(passView, /"SOLOMON PASS"/);
+    // Home words say BRONZE STATUS only after activation (Joe 2026-12-25):
+    // the label is prop-driven from a real badge-record read, default off.
+    assert.match(passView, /bronzeStatus = false/);
+    assert.match(passView, /bronzeStatus \? "BRONZE STATUS" : "SOLOMON PASS"/);
     assert.match(passView, /aria-label="Solomon Pass — open Solomon Pass"/);
     assert.match(passView, /window\.location\.assign\("\/solomon-pass"\)/);
     assert.match(passView, /\bmin-h-11\b/, "tap target stays at least 44px");
