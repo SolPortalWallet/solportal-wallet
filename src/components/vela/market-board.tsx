@@ -248,37 +248,43 @@ export function MarketBoard({
   const empty = watching ? rows.length === 0 : currentFeed !== null && !loading && rows.length === 0;
 
   return (
-    <section aria-label="Markets" className="px-3 sm:px-5">
-      {/* Finished Vault Ledger masthead: 76px, network named once in the
-          selector, no eyebrow or third-party logo. Status is its own strip
-          below, so a Retry tap never stretches the masthead. */}
-      <div className="relative flex h-[76px] items-center gap-3 overflow-hidden rounded-[22px] border border-[#e0b86a]/32 bg-[radial-gradient(circle_at_92%_-55%,rgba(224,184,106,0.16),transparent_42%),linear-gradient(180deg,#17130d_0%,#100e0a_58%,#0b0a08_100%)] px-3.5 shadow-[inset_0_1px_0_rgba(240,205,132,0.22),inset_0_-1px_0_rgba(0,0,0,0.65)] sm:px-4">
-        <svg aria-hidden viewBox="0 0 120 76" className="pointer-events-none absolute inset-y-0 right-0 h-full w-[120px] text-[#e0b86a]/13">
-          <circle cx="118" cy="38" r="58" fill="none" stroke="currentColor" />
-          <circle cx="118" cy="38" r="44" fill="none" stroke="currentColor" />
-          <circle cx="118" cy="38" r="30" fill="none" stroke="currentColor" />
-        </svg>
-        <span aria-hidden className="relative grid size-10 shrink-0 place-items-center rounded-full border border-[#8a6a33] bg-[radial-gradient(circle_at_35%_28%,#332612,#120e08_74%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.45),inset_0_-3px_7px_rgba(0,0,0,0.65)]">
-          <svg viewBox="0 0 40 40" className="size-7 text-[#e0b86a]">
-            <circle cx="20" cy="20" r="15.5" fill="none" stroke="currentColor" strokeOpacity="0.45" />
-            <path d="M12 30V19.5a8 8 0 0 1 16 0V30" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-            <path d="M16 30V20.5a4 4 0 0 1 8 0V30M9.5 30.5h21" fill="none" stroke="currentColor" strokeOpacity="0.72" strokeLinecap="round" />
-            <circle cx="20" cy="8.5" r="1.4" fill="currentColor" />
-          </svg>
+    <section aria-label="Ecosystem" className="px-3 sm:px-5">
+      {/* ECOSYSTEM Solomon banner (Joe-approved Option 2, 2026-12-25):
+          real SolPortal emblem in the left circle, real Solomon full-bleed
+          right, network selector bottom-right. Practice twin adds the
+          PRACTICE pill under the tagline and keeps the same selector.
+          Search, tabs, filters, rows and every tap below are unchanged. */}
+      <div className="relative h-[160px] overflow-hidden rounded-[24px] border border-[#e0b86a]/55 bg-[linear-gradient(180deg,#181209_0%,#100d08_58%,#0b0906_100%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.25),inset_0_-1px_0_rgba(0,0,0,0.7)]">
+        <img
+          src="/ecosystem-solomon.svg"
+          alt=""
+          aria-hidden
+          draggable={false}
+          className="pointer-events-none absolute top-0 right-0 h-full w-[140px] object-cover object-top opacity-95 [mask-image:linear-gradient(90deg,transparent_0%,black_34%)] [-webkit-mask-image:linear-gradient(90deg,transparent_0%,black_34%)]"
+        />
+        <span aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.96)_0%,rgba(10,8,5,0.88)_52%,rgba(10,8,5,0.18)_78%,rgba(10,8,5,0.42)_100%)]" />
+        <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-[linear-gradient(180deg,transparent,rgba(5,4,3,0.72))]" />
+        <span aria-hidden className="absolute top-3.5 left-3 grid size-12 min-[360px]:left-3.5 min-[360px]:size-14 shrink-0 place-items-center overflow-hidden rounded-full border-2 border-[#e0b86a] bg-black shadow-[0_0_0_1px_rgba(0,0,0,0.8),0_8px_22px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,248,220,0.45)]">
+          <img src="/solportal-mark.jpg" alt="" draggable={false} className="absolute max-w-none object-cover" style={{ width: "190%", height: "190%", left: "-45%", top: "-34%" }} />
         </span>
-        <h1 className="relative shrink-0 text-[28px] leading-none font-semibold tracking-tight">Market</h1>
+        <div className="absolute top-[18px] left-[72px] min-w-0 min-[360px]:left-[82px]">
+          <p className="text-[10px] leading-none font-bold tracking-[0.32em] text-[#e0b86a]">SOLPORTAL</p>
+          <h1 className="mt-1.5 font-serif text-[23px] leading-none font-bold min-[360px]:text-[27px] tracking-[0.04em] whitespace-nowrap text-[#f7efdd] [text-shadow:0_2px_12px_rgba(0,0,0,0.85)]">ECOSYSTEM</h1>
+          <p className="mt-2 text-xs leading-none whitespace-nowrap text-[#f0d49a]">Every coin. One portal.</p>
+          {practice ? (
+            <span className="mt-2.5 inline-flex h-6 items-center rounded-full border border-[#5a3f16] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_42%,#c99b45_100%)] px-3 text-[10px] font-extrabold tracking-[0.08em] text-black shadow-[inset_0_1px_0_rgba(255,248,220,0.9)]">PRACTICE</span>
+          ) : null}
+        </div>
         <button
           type="button"
           onClick={() => setPicker(true)}
           aria-haspopup="dialog"
           aria-expanded={picker}
-          className="relative ml-auto flex h-11 max-w-[44%] min-w-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/35 bg-black/50 px-3 text-sm font-medium shadow-[inset_0_1px_0_rgba(240,205,132,0.12)] transition-colors duration-150 active:bg-black/75"
+          className="absolute right-3 bottom-3.5 flex h-11 max-w-[42%] min-w-[84px] min-[360px]:right-3.5 min-[360px]:min-w-[92px] items-center justify-center gap-1.5 rounded-full border border-[#e0b86a]/70 bg-black/72 px-3.5 text-sm font-semibold text-[#f7efdd] shadow-[inset_0_1px_0_rgba(240,205,132,0.18),0_8px_20px_rgba(0,0,0,0.45)] backdrop-blur-[2px] transition-colors duration-150 active:bg-black/85"
         >
           <span className="truncate">{current.name}</span>
           <ChevronDown className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
         </button>
-        <span aria-hidden className="absolute right-4 bottom-[5px] left-4 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.5)_16%,rgba(224,184,106,0.5)_84%,transparent)]" />
-        <span aria-hidden className="absolute right-4 bottom-[2px] left-4 h-px bg-[linear-gradient(90deg,transparent,rgba(138,106,51,0.42)_16%,rgba(138,106,51,0.42)_84%,transparent)]" />
       </div>
       {balanceStatus ? (
         <p className="mt-2 flex items-center gap-3 rounded-2xl border border-[#e0b86a]/18 bg-black/45 px-3 py-1 text-xs text-muted shadow-[inset_0_2px_8px_rgba(0,0,0,0.5)]" role="status">

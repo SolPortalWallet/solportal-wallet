@@ -271,18 +271,19 @@ function Nav({ tabs, tab, engraved = false, onTab }: { tabs: readonly Tab[]; tab
         const Icon = item.icon;
         const active = tab === item.id;
         const swap = item.id === "swap";
+        const label = item.id === "market" && engraved ? "ECOSYSTEM" : item.label;
         return (
           <button
             key={item.id}
             onClick={() => onTab(item.id)}
-            aria-label={item.label}
+            aria-label={label}
             aria-current={active ? "page" : undefined}
             className={`flex h-16 flex-col items-center justify-center gap-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f1d08e] ${active ? (engraved ? "font-semibold text-[#e0b86a]" : "text-fg") : "text-muted"}`}
           >
             <span className={swap ? `grid size-11 place-items-center rounded-full ${engravedGoldButton}` : ""}>
               <Icon className="size-5" />
             </span>
-            {swap ? null : item.label}
+            {swap ? null : <span className={label === "ECOSYSTEM" ? "text-[9px] font-bold tracking-[0.04em] whitespace-nowrap" : undefined}>{label}</span>}
             {engraved && active && !swap ? <span aria-hidden className="size-1 rounded-full bg-[#e0b86a]" /> : null}
           </button>
         );
