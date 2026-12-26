@@ -17,3 +17,7 @@ ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-
 # src/lib/vela/drop-test.test.ts, first #407 commit). Not a secret; fixture
 # renamed in the head commit so the tree scans clean, history needs baseline.
 1623718d539634beeec3d756bfa033877525e8d8:src/lib/vela/drop-test.test.ts:generic-api-key:798
+# Solomon Pass earn verifier test fixture (public Jupiter event-authority address in
+# src/lib/vela/solomon-pass-earn.test.ts, #481 fix commit). Not a secret; fixture
+# rewritten to a low-entropy address so later commits scan clean.
+e3fd2fd5abd4dc2221ea042ecdb5a056501a759b:src/lib/vela/solomon-pass-earn.test.ts:generic-api-key:28
