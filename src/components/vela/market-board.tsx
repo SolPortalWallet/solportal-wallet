@@ -20,8 +20,9 @@ type BoardTab = MarketTab | "watchlist";
  * Vault Ledger skin (web Market only): the coins sit in one engraved frame
  * like Assets, instead of floating on flat black. Local to this board on
  * purpose — Telegram's GRAM-first Market and every shared component keep
- * their own look. No data, tap, signer, cap, fee or request changes here.
- * The 80-coin payload carries no validated price series, so there is no
+ * their own look. No tap, signer, cap or fee changes here; the one data
+ * change is the board=top30 opt-in below (verified top-30 Solana rows).
+ * The payload carries no validated price series, so there is no
  * sparkline column: never a per-row fetch, never a line drawn from a %.
  */
 const LEDGER =
@@ -119,7 +120,11 @@ export function MarketBoard({
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${feedTab}`, { signal: controller.signal })
+    // board=top30: web ECOSYSTEM (live + Practice twins share this board)
+    // asks for the Jupiter-verified top-30 Solana universe on every tab.
+    // Search below only filters these loaded rows, so it cannot bring an
+    // impostor back onto the board. Telegram never sends this opt-in.
+    void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${feedTab}&board=top30`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: Feed | null) => {
         // A body for another network or tab is refused, never relabelled.

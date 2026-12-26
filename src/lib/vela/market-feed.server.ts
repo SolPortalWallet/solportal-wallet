@@ -24,6 +24,8 @@ import { BIG_NATIVE_STAT_SOURCES, enrichBigNativeCoins } from "@/lib/vela/market
 import { clearBigNativeStatsCache, loadBigNativeStats } from "@/lib/vela/market-native-stats.server";
 import { withTransientRetry } from "@/lib/retry-429.server";
 import { spendUpstream } from "@/lib/upstream-budget.server";
+import { ECOSYSTEM_TOP30_BOARD, parseJupiterVerifiedTop30 } from "@/lib/vela/ecosystem-top30";
+import { jupHeaders, JUP_BASE } from "@/lib/vela/jupiter-api.server";
 
 const INSTASWAP_TOKENS = "https://walletlessapi.instaswap.com/tokens";
 const GECKO = "https://api.geckoterminal.com/api/v2/networks";
@@ -33,6 +35,12 @@ const DEX_TOKENS = "https://api.dexscreener.com/tokens/v1";
 const FEED_TTL_MS = 45_000;
 const LIST_TTL_MS = 60 * 60_000;
 const FAIL_TTL_MS = 5_000; // after bounded retries; Try again should not sit out a long failure cache
+// The verified set is the whole tag list (not paginated), so the parsed
+// top 30 is cached longer than a feed page; a last-good copy may serve
+// for up to an hour rather than ever falling back to unverified pools.
+const TOP30_TTL_MS = 5 * 60_000;
+const TOP30_MAX_STALE_MS = 60 * 60_000;
+const JUPITER_VERIFIED_URL = `${JUP_BASE}/tokens/v2/tag?query=verified`;
 
 const SOL_VERIFIED = new Set(TOKENS.map((token) => token.mint));
 
@@ -51,6 +59,8 @@ export type MarketCoinFeed = {
 
 let listCache: Stamp<InstaswapIndex> | null = null;
 let listInflight: Promise<InstaswapIndex | null> | null = null;
+let top30Cache: Stamp<MarketCoin[]> | null = null;
+let top30Inflight: Promise<MarketCoin[]> | null = null;
 const geckoCache = new Map<string, Stamp<unknown | null>>();
 const geckoInflight = new Map<string, Promise<unknown | null>>();
 const feedCache = new Map<string, Stamp<MarketCoinFeed>>();
@@ -59,6 +69,8 @@ const feedInflight = new Map<string, Promise<MarketCoinFeed>>();
 export function clearMarketCoinCache(): void {
   listCache = null;
   listInflight = null;
+  top30Cache = null;
+  top30Inflight = null;
   geckoCache.clear();
   geckoInflight.clear();
   feedCache.clear();
@@ -167,7 +179,48 @@ function markSolana(coins: MarketCoin[]): MarketCoin[] {
   return coins.map((coin) => (coin.network === "sol" && coin.address && SOL_VERIFIED.has(coin.address) ? { ...coin, verified: true } : coin));
 }
 
-async function coinsFor(network: string, tab: MarketTab, index: InstaswapIndex | null): Promise<{ coins: MarketCoin[]; sources: string[] }> {
+/**
+ * Web ECOSYSTEM top 30: Jupiter's verified set ranked by market cap (see
+ * ecosystem-top30.ts). One budgeted Jupiter call per cache window, shared
+ * by every tab and both twins (live + Practice read the same feed). A
+ * denied budget or a failed call serves the bounded last-good copy or
+ * nothing — never the unverified pool list, which is the bug Joe saw.
+ */
+async function loadSolanaTop30(): Promise<MarketCoin[]> {
+  const now = Date.now();
+  if (top30Cache && now - top30Cache.at < TOP30_TTL_MS) return top30Cache.value;
+  if (top30Inflight) return top30Inflight;
+  const lastGood = () => (top30Cache && Date.now() - top30Cache.at < TOP30_MAX_STALE_MS ? top30Cache.value : []);
+  top30Inflight = (async () => {
+    if (!(await spendUpstream(JUPITER_VERIFIED_URL))) return lastGood();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_000);
+    try {
+      const res = await fetch(JUPITER_VERIFIED_URL, { signal: controller.signal, headers: jupHeaders() });
+      if (!res.ok) return lastGood();
+      const coins = parseJupiterVerifiedTop30(await res.json());
+      if (!coins.length) return lastGood();
+      top30Cache = { at: Date.now(), value: coins };
+      return coins;
+    } catch {
+      return lastGood();
+    } finally {
+      clearTimeout(timer);
+    }
+  })().finally(() => {
+    top30Inflight = null;
+  });
+  return top30Inflight;
+}
+
+async function coinsFor(network: string, tab: MarketTab, index: InstaswapIndex | null, board: string | null): Promise<{ coins: MarketCoin[]; sources: string[] }> {
+  // Web ECOSYSTEM board only (board=top30): Solana is the verified top 30
+  // on every tab; the tab/sort chips reorder inside that universe. Without
+  // the opt-in (Telegram's Solana list) the pool feed is unchanged.
+  if (network === "sol" && board === ECOSYSTEM_TOP30_BOARD) {
+    const coins = await loadSolanaTop30();
+    return { coins, sources: coins.length ? ["jupiter"] : [] };
+  }
   const sources: string[] = [];
   const slug = geckoSlug(network);
   let coins: MarketCoin[] = [];
@@ -222,18 +275,21 @@ function dedupe(coins: MarketCoin[]): MarketCoin[] {
   return [...byId.values()];
 }
 
-async function build(network: string, tab: MarketTab): Promise<MarketCoinFeed> {
+async function build(network: string, tab: MarketTab, board: string | null): Promise<MarketCoinFeed> {
   const index = await loadIndex();
   const parts = network === ALL_NETWORK ? [...ALL_NETWORK_PARTS] : [network];
   const sources = new Set<string>();
   const coins: MarketCoin[] = [];
   let unavailable = false;
-  const results = await Promise.all(parts.map((part) => coinsFor(part, tab, index)));
+  const results = await Promise.all(parts.map((part) => coinsFor(part, tab, index, board)));
   for (const result of results) {
     for (const source of result.sources) sources.add(source);
     coins.push(...result.coins);
     if (!result.coins.length && !index && parts.length === 1 && parts[0] !== "sol") unavailable = true;
   }
+  // An empty verified top 30 is unavailable, not an empty board: the web
+  // board shows its honest couldn't-load state with Try again.
+  if (board === ECOSYSTEM_TOP30_BOARD && network === "sol" && !coins.length) unavailable = true;
   if (network !== "sol" && network !== ALL_NETWORK && !index) unavailable = true;
   // Big-four native rows carry price only from the hour-cached Instaswap
   // catalog; enrich with a proven fresh CoinGecko price/MC (same budgeted
@@ -282,16 +338,19 @@ async function build(network: string, tab: MarketTab): Promise<MarketCoinFeed> {
   };
 }
 
-export async function loadMarketCoins(networkRaw: string, tabRaw: string): Promise<MarketCoinFeed> {
+export async function loadMarketCoins(networkRaw: string, tabRaw: string, boardRaw?: string | null): Promise<MarketCoinFeed> {
   const network = isNetworkId(networkRaw) ? networkRaw : ALL_NETWORK;
   const tab: MarketTab = isMarketTab(tabRaw) ? tabRaw : "trending";
-  const key = `${network}:${tab}`;
+  // Only the exact opt-in switches Solana to the verified top 30; any
+  // other value is the legacy feed, so a junk param can never widen it.
+  const board = boardRaw === ECOSYSTEM_TOP30_BOARD ? ECOSYSTEM_TOP30_BOARD : null;
+  const key = `${network}:${tab}:${board ?? ""}`;
   const now = Date.now();
   const hit = feedCache.get(key);
   if (hit && now - hit.at < FEED_TTL_MS) return hit.value;
   const running = feedInflight.get(key);
   if (running) return running;
-  const job = build(network, tab)
+  const job = build(network, tab, board)
     .then((feed) => {
       feedCache.set(key, { at: Date.now(), value: feed });
       return feed;
