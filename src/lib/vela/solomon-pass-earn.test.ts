@@ -25,7 +25,7 @@ const MEME = "Meme111111111111111111111111111111111111111";
 const FEE_ATA = "FeeAta1111111111111111111111111111111111111";
 const SRC_ACCT = "SrcAcct111111111111111111111111111111111111";
 const DST_ACCT = "DstAcct111111111111111111111111111111111111";
-const EVENT_AUTH = "D8cy77BBepLMngZx6ZukaTff5hCt1HrWyKk3Hnd9oitf";
+const EVENT_ACCT = "Event11111111111111111111111111111111111111";
 const NOW = 1_767_000_000_000;
 
 // base58 encode for Jupiter ix data fixtures
@@ -207,7 +207,7 @@ describe("Solomon Pass earn verifier — reclaim", () => {
 // so position alone proves nothing: the verifier also requires the pinned fee
 // account's token-balance delta to show the fee actually arriving.
 function jupiterAccounts(inMint: string, outMint: string, feeAt: number | "remaining" = "remaining"): string[] {
-  const fixed = [WALLET, SRC_ACCT, DST_ACCT, inMint, outMint, TOKEN, TOKEN, DST_ACCT, EVENT_AUTH, JUPITER];
+  const fixed = [WALLET, SRC_ACCT, DST_ACCT, inMint, outMint, TOKEN, TOKEN, DST_ACCT, EVENT_ACCT, JUPITER];
   if (feeAt === "remaining") return [...fixed, FEE_ATA];
   const a = [...fixed]; a[feeAt] = FEE_ATA; return a;
 }
@@ -275,7 +275,7 @@ describe("Solomon Pass earn verifier — swap", () => {
     assert.equal(verifyEarnTx(swapTx(WSOL, MEME, 50_000_000n, 1n), swapClaim, { ...swapOpts, pinnedFeeAccounts: [] }).ok, false);
     const zeroFee = swapTx(WSOL, MEME, 50_000_000n, 1n, { data: jupiterData(50_000_000n, 1n, 0) });
     assert.equal(verifyEarnTx(zeroFee, swapClaim, swapOpts).ok, false);
-    const wrongAuth = swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts: [OTHER, SRC_ACCT, DST_ACCT, WSOL, MEME, TOKEN, TOKEN, DST_ACCT, EVENT_AUTH, JUPITER, FEE_ATA] });
+    const wrongAuth = swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts: [OTHER, SRC_ACCT, DST_ACCT, WSOL, MEME, TOKEN, TOKEN, DST_ACCT, EVENT_ACCT, JUPITER, FEE_ATA] });
     assert.equal(verifyEarnTx(wrongAuth, swapClaim, swapOpts).ok, false);
     const two = swapTx(WSOL, MEME, 50_000_000n, 1n);
     (two.transaction.message.instructions as Ix[]).push({ programId: JUPITER, accounts: jupiterAccounts(WSOL, MEME), data: jupiterData(50_000_000n, 1n) });
@@ -334,7 +334,7 @@ describe("Solomon Pass earn verifier — swap fee pinning (farming fix)", () => 
     Buffer.from("d19853937cfed8e9", "hex").copy(buf, 0);
     buf.writeBigUInt64LE(50_000_000n, 9); buf.writeBigUInt64LE(1n, 17);
     buf.writeUInt16LE(50, 25); buf.writeUInt16LE(85, 27); buf.writeUInt16LE(0, 29);
-    const accounts = [OTHER, WALLET, SRC_ACCT, ACCT_A, ACCT_B, DST_ACCT, WSOL, MEME, TOKEN, TOKEN, EVENT_AUTH, JUPITER, FEE_ATA];
+    const accounts = [OTHER, WALLET, SRC_ACCT, ACCT_A, ACCT_B, DST_ACCT, WSOL, MEME, TOKEN, TOKEN, EVENT_ACCT, JUPITER, FEE_ATA];
     const tx = swapTx(WSOL, MEME, 50_000_000n, 1n, { accounts, data: b58encode(buf) });
     assert.equal(verifyEarnTx(tx, swapClaim, swapOpts).ok, true);
     const fixedSlot = [...accounts]; fixedSlot[12] = ACCT_A; fixedSlot[5] = FEE_ATA;
