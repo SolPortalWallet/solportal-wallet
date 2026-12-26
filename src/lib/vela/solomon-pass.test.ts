@@ -26,17 +26,24 @@ describe("Solomon Pass tiers", () => {
       "/solomon-pass-tier-diamond.svg",
     ]);
     // Public wording is bronze badge, never soulbound badge (Joe 2026-12-25).
-    assert.match(SOLOMON_PASS_TIERS[0].perks.join(" "), /Bronze badge by your address/);
+    assert.match(SOLOMON_PASS_TIERS[0].perks.join(" "), /Bronze Status activates after a mainnet reclaim or swap/);
+    assert.match(SOLOMON_PASS_TIERS[0].perks.join(" "), /Bronze Status by your address — no NFT/);
     assert.doesNotMatch(SOLOMON_PASS_TIERS.flatMap((t) => t.perks).join(" "), /soulbound/i);
   });
 
   it("states caps exactly and never promises profit", () => {
     const all = SOLOMON_PASS_TIERS.flatMap((t) => t.perks).join(" ");
-    assert.match(all, /1 free reclaim every month/);
+    assert.match(all, /1 free burn\/reclaim transaction every month \(up to 10 accounts, fee cap 0\.0005 SOL\)/);
     assert.match(all, /up to 5 SOL of swaps every month/);
     assert.match(all, /Unlimited fee-free reclaims/);
     assert.match(all, /up to 25 SOL a month of swaps and claim links/);
     assert.match(SOLOMON_PASS_FOOTER, /No profit promised/);
+    // Joe 2026-12-25: Bronze is a badge record for the earning address,
+    // no NFT mint; Gold + Diamond coming soon.
+    assert.match(SOLOMON_PASS_FOOTER, /Bronze Status activation is coming soon: after a mainnet reclaim or swap \(normal fee applies\), it activates for the earning address — no NFT/);
+    assert.match(SOLOMON_PASS_FOOTER, /1 free burn\/reclaim transaction every month, up to 10 accounts, fee waived up to 0\.0005 SOL/);
+    assert.match(SOLOMON_PASS_FOOTER, /Gold \+ Diamond coming soon/);
+    assert.doesNotMatch(passView, /Perks only in the wallet holding the NFT/);
     assert.doesNotMatch(all + SOLOMON_PASS_FOOTER, /guaranteed|profit share|airdrop/i);
   });
 

@@ -6,7 +6,8 @@
  * perks, never instead of them (Joe 2026-12-25). The art cards flash with the
  * staggered gold shine sweep from Joe's reference video — Tier 1, then Gold,
  * then Diamond — via the shared .banner-sheen sweep (off under Reduce Motion).
- * No mint, no sale, no fee waiver yet — those are later phases.
+ * Bronze is a badge record for the earning address, no NFT mint (Joe
+ * 2026-12-25); Gold/Diamond paid NFT coming soon. No sale yet.
  */
 import { Check } from "lucide-react";
 import { SOLOMON_PASS_FOOTER, SOLOMON_PASS_TIERS } from "@/lib/vela/solomon-pass";
@@ -24,7 +25,7 @@ export function SolomonPassView() {
 
       <h1 className="mt-5 text-center font-serif text-4xl tracking-wide text-[#f3e3bd]">Solomon Pass</h1>
       <p className="mt-2 text-center text-sm text-muted">
-        Earn the badge. Waive the fees. Perks only in the wallet holding the NFT.
+        Bronze Status activation coming soon — after a mainnet reclaim or swap. No NFT.
       </p>
 
       <div className="mt-5 grid gap-6">
@@ -36,7 +37,7 @@ export function SolomonPassView() {
             >
               <img
                 src={tier.art}
-                alt={`${tier.name} Solomon Pass NFT art — ${tier.price}`}
+                alt={tier.id === "earned" ? `${tier.name} Bronze Status art — ${tier.price}` : `${tier.name} Solomon Pass NFT art — ${tier.price}`}
                 className="block w-full object-cover"
                 loading={index === 0 ? "eager" : "lazy"}
               />
@@ -78,23 +79,25 @@ export function SolomonPassView() {
 
 /**
  * Mainnet Home header badge (Joe 2026-12-25): top-right beside SOLPORTAL,
- * mainnet only — Practice carries no badge at all. Read-only state for now:
- * no holder read yet, so it names the pass itself and never a tier a wallet
- * has not earned. The Mainnet/Practice pill never shows on mainnet Home
- * (showNetworkPill is Practice-only), so the full text always fits beside
- * the title at 390px.
+ * mainnet only — Practice carries no badge at all. Before activation it
+ * names the pass itself; after a mainnet reclaim or swap activates Bronze
+ * Status for the address (badge record, no NFT), the Home words say
+ * BRONZE STATUS. The wiring PR passes `bronzeStatus` only from a real
+ * badge-record read — never a tier a wallet has not earned. The
+ * Mainnet/Practice pill never shows on mainnet Home (showNetworkPill is
+ * Practice-only), so the full text always fits beside the title at 390px.
  */
-export function SolomonPassBadge() {
+export function SolomonPassBadge({ bronzeStatus = false }: { bronzeStatus?: boolean }) {
   return (
     <button
       type="button"
       data-testid="solomon-pass-badge"
       onClick={() => window.location.assign("/solomon-pass")}
-      aria-label="Solomon Pass — open Solomon Pass"
+      aria-label={bronzeStatus ? "Bronze Status active — open Solomon Pass" : "Solomon Pass — open Solomon Pass"}
       className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/60 bg-black/70 px-3 font-mono text-[11px] font-bold tracking-wide whitespace-nowrap text-[#e0b86a] backdrop-blur-sm min-h-11"
     >
       <span aria-hidden>◆</span>
-      SOLOMON PASS
+      {bronzeStatus ? "BRONZE STATUS" : "SOLOMON PASS"}
     </button>
   );
 }
