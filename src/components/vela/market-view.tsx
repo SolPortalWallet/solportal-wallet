@@ -8,7 +8,7 @@ import { useVela } from "@/lib/vela/store";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { useNews } from "@/lib/vela/use-news";
 import { hostOf } from "@/lib/vela/explore-search";
-import { ALL_NETWORK, DEFAULT_MARKET_NETWORK } from "@/lib/vela/market-networks";
+import { ALL_NETWORK, DEFAULT_MARKET_NETWORK, PINNED_NETWORKS } from "@/lib/vela/market-networks";
 import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { Headline } from "@/lib/vela/social";
 import { TokenMark } from "@/components/vela/ui";
@@ -23,8 +23,9 @@ import { duplicateMintLabel, duplicateSolanaTickers, marketPriceText } from "@/l
 import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, marketDoorTradeToken, type MarketDoorToken, type MarketDoorTradeToken } from "@/lib/vela/market-coin-door";
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
-import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
-import { useTokenCheck } from "@/components/vela/token-check-ui";
+import { CoinDetail } from "@/components/vela/coin-detail";
+import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { xchainDestinationForCoin, type MarketCoin } from "@/lib/vela/market-coins";
 import { practiceChartAllowed, practiceCoinSheetBalances } from "@/lib/vela/practice-pitch";
 import { tokenByMint } from "@/lib/vela/tokens";
 import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
@@ -37,8 +38,12 @@ export function MarketView() {
   const practiceWallet = useVela((state) => Boolean(state.wallet));
   const practiceHoldings = useVela((state) => state.holdings);
   const openSwap = useVela((state) => state.openSwap);
+  const openXchain = useVela((state) => state.openXchain);
+  const openPracticeXchain = useVela((state) => state.openPracticeXchain);
+  const setMore = useVela((state) => state.setMore);
   const cancelToHome = useVela((state) => state.cancelToHome);
   const [door, setDoor] = useState<MarketDoorToken | null>(null);
+  const [otherDoor, setOtherDoor] = useState<MarketCoin | null>(null);
   // One gate for both doors: ready mainnet web, not watching, locked
   // included — or Practice, where the same read-only credited sheet shows
   // practice balances and Buy/Sell prefill a practice swap. Watching and
@@ -49,6 +54,7 @@ export function MarketView() {
   // Gate loss clears state, not just the render: no sheet reopens without a tap.
   useEffect(() => {
     setDoor((current) => marketDoorAfterGate(current, credited));
+    if (!credited) setOtherDoor(null);
   }, [credited]);
   // The one holdings read behind every balance line on this screen — board
   // tabs, watchlist, local search and remote search alike. Unlocked mainnet
@@ -76,12 +82,20 @@ export function MarketView() {
         onOpenSolanaCoin={
           credited
             ? (coin) => {
-                const token = marketDoorToken({ network: coin.network, address: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.image });
+                const token = marketDoorToken({ network: coin.network, address: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.image, change24hPct: coin.change24hPct, marketCapUsd: coin.marketCapUsd, volume24hUsd: coin.volume24hUsd, txns24h: coin.txns24h });
                 // Board proved the exact mint; decimals may still be
                 // unproven (viewing opens, Swap gates inside). A
                 // blank-symbol row gets plain words, never silence.
                 if (token) { setToast(null); setDoor(token); }
                 else setToast("This coin has no symbol in the feed, so its sheet can't open. Check its mint instead.");
+              }
+            : undefined
+        }
+        onOpenOtherCoin={
+          credited
+            ? (coin) => {
+                setToast(null);
+                setOtherDoor(coin);
               }
             : undefined
         }
@@ -116,6 +130,43 @@ export function MarketView() {
             setDoor(null);
             openSwap(marketDoorSellPlan(trade));
           }}
+          onEnvelope={() => {
+            setToast(null);
+            setDoor(null);
+            setMore("claim-links");
+          }}
+          onBuySol={() => {
+            setToast(null);
+            setDoor(null);
+            setMore("buy");
+          }}
+          onStake={() => {
+            setToast(null);
+            setDoor(null);
+            setMore("stake");
+          }}
+        />
+      ) : null}
+      {otherDoor && credited ? (
+        <CoinDetail
+          key={otherDoor.id}
+          eyebrow="ECOSYSTEM"
+          practice={practice}
+          coin={otherCoinDetail(otherDoor)}
+          balance={{ amount: null, usd: null }}
+          onClose={() => { setToast(null); setOtherDoor(null); cancelToHome(); }}
+          onEnvelope={() => {}}
+          onSell={() => {}}
+          onBuy={() => {}}
+          onStake={() => {}}
+          onSwap={() => {
+            const dest = xchainDestinationForCoin(otherDoor);
+            if (!dest) return;
+            setToast(null);
+            setOtherDoor(null);
+            if (practice) openPracticeXchain(dest);
+            else openXchain(dest);
+          }}
         />
       ) : null}
     </div>
@@ -140,6 +191,9 @@ function MarketCoinDoor({
   onClose,
   onBuy,
   onSell,
+  onEnvelope,
+  onBuySol,
+  onStake,
 }: {
   token: MarketDoorToken;
   unlocked: boolean;
@@ -150,39 +204,70 @@ function MarketCoinDoor({
   onClose: () => void;
   onBuy: (trade: MarketDoorTradeToken) => void;
   onSell: (trade: MarketDoorTradeToken) => void;
+  onEnvelope: () => void;
+  onBuySol: () => void;
+  onStake: () => void;
 }) {
-  const tokenCheck = useTokenCheck(token.mint);
   const meta = useTokenMeta([token.mint]);
   // Decimals proof: the feed's valid value, or existing verified metadata
-  // for this exact mint. Until one proves, the sheet views and Swap is
+  // for this exact mint. Until one proves, the page views and Swap is
   // blocked honestly — never a guessed default, never buyable unproven.
   const metaToken = meta[token.mint];
   const trade = marketDoorTradeToken(token, metaToken ? { mint: metaToken.mint, decimals: metaToken.decimals } : null);
+  const balances = practice
+    ? practiceCoinSheetBalances({
+        mint: token.mint,
+        solMint: WSOL_MINT,
+        holdings: practiceHoldings,
+        symbolForMint: (mint) => tokenByMint(mint)?.symbol ?? null,
+      })
+    : provenCoinSheetBalances({ mint: token.mint, mainnet: true, unlocked, address, holdings });
+  const sol = token.mint === WSOL_MINT;
   return (
-    <SolanaCoinSheet
-      token={{ symbol: token.symbol, name: token.name, mint: token.mint }}
-      fallbackPrice={{ priceUsd: token.priceUsd, change24hPct: null }}
-      tradeBlocked={trade === null}
-      icon={meta[token.mint]?.icon ?? token.image ?? null}
-      unverified={meta[token.mint]?.verified !== true}
-      tokenCheck={tokenCheck}
-      onRetryCheck={tokenCheck.retry}
+    <CoinDetail
+      eyebrow="ECOSYSTEM"
       practice={practice}
-      balances={
-        practice
-          ? practiceCoinSheetBalances({
-              mint: token.mint,
-              solMint: WSOL_MINT,
-              holdings: practiceHoldings,
-              symbolForMint: (mint) => tokenByMint(mint)?.symbol ?? null,
-            })
-          : provenCoinSheetBalances({ mint: token.mint, mainnet: true, unlocked, address, holdings })
-      }
+      unverified={meta[token.mint]?.verified !== true}
+      coin={{
+        kind: "solana",
+        mint: token.mint,
+        symbol: token.symbol,
+        name: token.name,
+        decimals: trade?.decimals ?? null,
+        icon: meta[token.mint]?.icon ?? token.image ?? null,
+        priceUsd: token.priceUsd,
+        change24hPct: token.change24hPct ?? null,
+        marketCapUsd: token.marketCapUsd ?? null,
+        volume24hUsd: token.volume24hUsd ?? null,
+        txns24h: token.txns24h ?? null,
+      }}
+      balance={{ amount: balances.coin, usd: null }}
       onClose={onClose}
-      onBuy={() => { if (trade) onBuy(trade); }}
+      onEnvelope={onEnvelope}
       onSell={() => { if (trade) onSell(trade); }}
+      onSwap={() => { if (trade) onBuy(trade); }}
+      onBuy={() => { if (sol) onBuySol(); else if (trade) onBuy(trade); }}
+      onStake={onStake}
     />
   );
+}
+
+/** Other-chain ECOSYSTEM row as a coin detail page: feed stats only, Swap is the door. */
+function otherCoinDetail(coin: MarketCoin): CoinDetailCoin {
+  const dest = xchainDestinationForCoin(coin);
+  return {
+    kind: "other",
+    targetId: dest?.id ?? null,
+    symbol: coin.symbol,
+    name: coin.name,
+    networkName: PINNED_NETWORKS.find((n) => n.id === coin.network)?.name ?? coin.network,
+    icon: coin.image,
+    priceUsd: coin.priceUsd,
+    change24hPct: coin.change24hPct,
+    marketCapUsd: coin.marketCapUsd,
+    volume24hUsd: coin.volume24hUsd,
+    txns24h: coin.txns24h,
+  };
 }
 
 // ---------- Search ----------

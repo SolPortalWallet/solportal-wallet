@@ -445,7 +445,8 @@ function VerdictChip({ check, onDetails }: { check: TokenCheckState; onDetails: 
   );
 }
 
-function SolanaCoinChartPanel({
+/** Exported for the Option 2 coin detail page: same real candles, same honesty notes. */
+export function SolanaCoinChartPanel({
   mint,
   chart,
   tf,

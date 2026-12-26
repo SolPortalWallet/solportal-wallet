@@ -80,6 +80,7 @@ export function MarketBoard({
   balanceStatus,
   onRetryBalances,
   onOpenSolanaCoin,
+  onOpenOtherCoin,
   practice = false,
 }: {
   network: string;
@@ -93,6 +94,8 @@ export function MarketBoard({
   onRetryBalances?: () => void;
   /** Credited-sheet door (mainnet + Practice), called for any exact mint; decimals gate Swap inside. Absent keeps straight-to-Swap. */
   onOpenSolanaCoin?: (coin: MarketCoin) => void;
+  /** Option 2 coin detail door for other-chain rows; absent keeps straight-to-Swap. */
+  onOpenOtherCoin?: (coin: MarketCoin) => void;
   /** Practice (sandbox wallet, web, not watching): other-chain rows open the simulated panel, never mainnet. */
   practice?: boolean;
 }) {
@@ -229,6 +232,11 @@ export function MarketBoard({
           image: coin.image,
         },
       });
+      return;
+    }
+    if (onOpenOtherCoin) {
+      setToast(null);
+      onOpenOtherCoin(coin);
       return;
     }
     const dest = xchainDestinationForCoin(coin);
