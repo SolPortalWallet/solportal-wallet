@@ -6,7 +6,8 @@
  * perks, never instead of them (Joe 2026-12-25). The art cards flash with the
  * staggered gold shine sweep from Joe's reference video — Tier 1, then Gold,
  * then Diamond — via the shared .banner-sheen sweep (off under Reduce Motion).
- * No mint, no sale, no fee waiver yet — those are later phases.
+ * Bronze is a badge record for the earning address, no NFT mint (Joe
+ * 2026-12-25); Gold/Diamond paid NFT coming soon. No sale yet.
  */
 import { Check } from "lucide-react";
 import { SOLOMON_PASS_FOOTER, SOLOMON_PASS_TIERS } from "@/lib/vela/solomon-pass";
@@ -24,7 +25,7 @@ export function SolomonPassView() {
 
       <h1 className="mt-5 text-center font-serif text-4xl tracking-wide text-[#f3e3bd]">Solomon Pass</h1>
       <p className="mt-2 text-center text-sm text-muted">
-        Earn the badge. Waive the fees. Perks only in the wallet holding the NFT.
+        Earn the badge. Waive the fees. Bronze badge enabled for your address.
       </p>
 
       <div className="mt-5 grid gap-6">

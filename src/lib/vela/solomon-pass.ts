@@ -1,10 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Solomon Pass tiers (Phase 1: preview only — no mint, no sale, no fee waiver yet).
- * Locked with Joe 2026-12-25: 12-month season, utility only, perks only in the
- * wallet holding the NFT, monthly caps reset on the 1st (UTC) and usage will be
- * tracked by NFT mint so transferring never resets a cap. Beta safety caps are
- * unchanged for every tier — a pass waives fees, it never raises send/swap/claim caps.
+ * Solomon Pass tiers. Locked with Joe 2026-12-25: Bronze first as a badge
+ * record enabled for the earning address — no NFT mint for Bronze (mint
+ * rent is Joe-paid per earner), Gold and Diamond are paid-NFT tiers coming
+ * soon on a 12-month season. Utility only; monthly caps reset on the 1st
+ * (UTC). Beta safety caps are unchanged for every tier — a pass waives
+ * fees, it never raises send/swap/claim caps.
  */
 export type SolomonPassTier = {
   id: "earned" | "gold" | "diamond";
@@ -29,7 +30,7 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
     perks: [
       "Earn it with a mainnet reclaim or swap",
       "Bronze badge by your address",
-      "1 free reclaim every month",
+      "1 free reclaim transaction every month",
       "Community events",
     ],
   },
@@ -62,4 +63,4 @@ export const SOLOMON_PASS_TIERS: SolomonPassTier[] = [
 ];
 
 export const SOLOMON_PASS_FOOTER =
-  "Perks apply only to the wallet holding the NFT. Utility only. Not an investment. No profit promised.";
+  "Bronze badge is enabled for the earning address — no NFT mint yet. Gold + Diamond coming soon. Utility only. Not an investment. No profit promised.";
