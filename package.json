@@ -30,7 +30,8 @@
     "test:ext:e2e": "npm run build:ext && node extension/test/e2e/smoke.mjs",
     "package:ext": "npm run build:ext && node extension/scripts/package.mjs",
     "qvault:fixture": "node --experimental-strip-types --import ./scripts/ts-alias.mjs programs/quantum-vault/scripts/gen-fixture.ts",
-    "qvault:test": "cargo test --release --manifest-path programs/quantum-vault/Cargo.toml"
+    "qvault:test": "cargo test --release --manifest-path programs/quantum-vault/Cargo.toml",
+    "claim-escrow:test": "cargo test --manifest-path programs/claim-escrow/Cargo.toml && node --experimental-strip-types --import ./scripts/ts-alias.mjs --test src/lib/vela/claim-escrow-spec.test.ts src/lib/vela/claim-escrow.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
