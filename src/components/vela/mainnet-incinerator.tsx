@@ -19,6 +19,18 @@ import { useMarket } from "@/lib/vela/use-market";
 import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reload";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { useTelegramMode } from "@/lib/telegram/mode";
+import {
+  bronzeSendOutcomeKnownNotLanded,
+  claimBronzeEarn,
+  commitBronzeFreeReclaim,
+  holdBronzeFreeReclaim,
+  fetchBronzeStatus,
+  releaseBronzeFreeReclaim,
+  reserveBronzeFreeReclaim,
+  retryBronzePendingSettle,
+  type BronzeReservation,
+} from "@/lib/vela/solomon-pass-bronze-client";
+import { allowanceMonth, MAX_ACCOUNTS_PER_FREE_RECLAIM, MAX_FEE_WAIVED_LAMPORTS } from "@/lib/vela/solomon-pass-bronze";
 import { IconTile } from "@/components/vela/more-ui";
 
 const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
@@ -28,7 +40,12 @@ const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
   { kind: "nft", title: "NFTs", hint: "Not selected. Burning removes the NFT" },
 ];
 
-type Run = { kind: "idle" } | { kind: "preparing" } | { kind: "confirm"; prepared: PreparedIncineration } | { kind: "sending"; prepared: PreparedIncineration; progress: Array<{ sig?: string; done?: boolean; error?: string }> } | { kind: "done"; prepared: PreparedIncineration; sigs: string[] };
+type Run =
+  | { kind: "idle" }
+  | { kind: "preparing" }
+  | { kind: "confirm"; prepared: PreparedIncineration; bronzeReservation?: BronzeReservation }
+  | { kind: "sending"; prepared: PreparedIncineration; bronzeReservation?: BronzeReservation; progress: Array<{ sig?: string; done?: boolean; error?: string }> }
+  | { kind: "done"; prepared: PreparedIncineration; sigs: string[] };
 
 export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   const telegram = useTelegramMode();
@@ -41,6 +58,24 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   const [error, setError] = useState<string | null>(null);
   const feeBps = mainnetFeesEnabled() ? incineratorFeeBps() : 0;
   const feeWallet = feeWalletAddress();
+  // Bronze Status (gated server-side): badge read only decides whether a
+  // reservation is attempted. Any failure = normal fee, never blocked.
+  const [bronzeBadge, setBronzeBadge] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setBronzeBadge(false);
+    // Settle any persisted pending earn/commit first (fresh signed
+    // intents), then read the badge so a just-settled earn shows.
+    void retryBronzePendingSettle(address)
+      .catch(() => {})
+      .then(() => fetchBronzeStatus(address))
+      .then((status) => {
+        if (live) setBronzeBadge(status.badge);
+      });
+    return () => {
+      live = false;
+    };
+  }, [address]);
 
   const scan = useCallback(async () => {
     setScanError(null);
@@ -78,7 +113,38 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
     setRun({ kind: "preparing" });
     try {
       const { prepareIncineration } = await importFresh(() => import("@/lib/vela/mainnet-incinerator-client"));
-      setRun({ kind: "confirm", prepared: await prepareIncineration(address, chosen, feeBps, feeWallet) });
+      const prepared = await prepareIncineration(address, chosen, feeBps, feeWallet);
+      // Bronze free reclaim: one transaction, <=10 accounts, fee within
+      // the approved cap. Reserve against the simulated exact batch,
+      // then re-prepare fee-free and require the same accounts; any
+      // mismatch releases the reservation and keeps the normal fee.
+      const batch = prepared.batches.length === 1 ? prepared.batches[0] : undefined;
+      if (
+        bronzeBadge &&
+        batch &&
+        prepared.ok &&
+        batch.plan.items.length >= 1 &&
+        batch.plan.items.length <= MAX_ACCOUNTS_PER_FREE_RECLAIM &&
+        batch.plan.feeLamports >= 1 &&
+        batch.plan.feeLamports <= MAX_FEE_WAIVED_LAMPORTS
+      ) {
+        const reply = await reserveBronzeFreeReclaim(address, batch.plan.items.length, batch.plan.feeLamports);
+        if (reply.waiveFee) {
+          const free = await prepareIncineration(address, batch.plan.items, 0, feeWallet);
+          const sameAccounts =
+            free.batches.length === 1 &&
+            free.ok &&
+            free.feeLamports === 0 &&
+            free.batches[0]!.plan.items.map((i) => i.account).join(",") ===
+              batch.plan.items.map((i) => i.account).join(",");
+          if (sameAccounts) {
+            setRun({ kind: "confirm", prepared: free, bronzeReservation: reply.reservation });
+            return;
+          }
+          void releaseBronzeFreeReclaim(address, reply.reservation);
+        }
+      }
+      setRun({ kind: "confirm", prepared });
     } catch (e) {
       setError(chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't simulate."));
       setRun({ kind: "idle" });
@@ -283,20 +349,67 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
         <ConfirmSheet
           run={run}
           feeBps={feeBps}
-          onClose={() => { setRun({ kind: "idle" }); cancelToHome(); }}
+          onClose={() => {
+            if (run.kind === "confirm" && run.bronzeReservation) {
+              void releaseBronzeFreeReclaim(address, run.bronzeReservation);
+            }
+            setRun({ kind: "idle" });
+            cancelToHome();
+          }}
           onSend={async (prepared) => {
+            const bronzeReservation = run.kind === "confirm" ? run.bronzeReservation : undefined;
+            let sentSig: string | undefined;
             const progress = prepared.batches.map(() => ({}));
-            setRun({ kind: "sending", prepared, progress });
+            setRun({ kind: "sending", prepared, bronzeReservation, progress });
+            // Broadcast fee-free only on a successful hold in the
+            // current month: a failed hold or a month-boundary send
+            // could otherwise land a waiver the ledger never settles
+            // and free a second one. Abort to re-review instead; the
+            // reclaim itself is never blocked, only the waiver.
+            if (bronzeReservation) {
+              const hold =
+                bronzeReservation.month === allowanceMonth(Date.now())
+                  ? await holdBronzeFreeReclaim(address, bronzeReservation)
+                  : null;
+              if (!hold || hold.code !== "pending_commit") {
+                if (!hold) void releaseBronzeFreeReclaim(address, bronzeReservation);
+                setRun({ kind: "idle" });
+                setError(
+                  "Your Bronze free reclaim couldn't be held for this month, so nothing was sent. Review again to continue with the normal fee or a fresh reservation.",
+                );
+                return;
+              }
+            }
             try {
               // In flight: a stale-deploy failure shows the reload banner instead of reloading mid-burn.
               const sigs = await runCritical(async () => {
                 const { sendIncineration } = await importFresh(() => import("@/lib/vela/mainnet-incinerator-client"));
-                return sendIncineration(address, prepared, feeWallet, (i, state) =>
-                  setRun((r) => (r.kind === "sending" ? { ...r, progress: r.progress.map((p, j) => (j === i ? { ...p, ...state } : p)) } : r)),
-                );
+                return sendIncineration(address, prepared, feeWallet, (i, state) => {
+                  if (state.sig) sentSig = state.sig;
+                  setRun((r) => (r.kind === "sending" ? { ...r, progress: r.progress.map((p, j) => (j === i ? { ...p, ...state } : p)) } : r));
+                });
               });
               setRun({ kind: "done", prepared, sigs });
+              // Bronze settle/earn, best-effort after landing: commit the
+              // free reclaim, or claim Bronze from this fee-paying batch.
+              // Failure here never undoes the reclaim.
+              if (sigs[0]) {
+                if (bronzeReservation) void commitBronzeFreeReclaim(address, bronzeReservation, sigs[0]);
+                else if (!bronzeBadge && prepared.feeLamports > 0) void claimBronzeEarn(address, sigs[0], "reclaim");
+              }
             } catch (e) {
+              if (bronzeReservation) {
+                if (bronzeSendOutcomeKnownNotLanded(e)) {
+                  void releaseBronzeFreeReclaim(address, bronzeReservation);
+                } else if (sentSig) {
+                  // Unknown outcome with a known signature: persist
+                  // pending-commit and settle-retry; never release, or a
+                  // landed free reclaim could earn a second waiver.
+                  void commitBronzeFreeReclaim(address, bronzeReservation, sentSig);
+                }
+                // Unknown outcome, no signature: keep the reservation
+                // held until expiry rather than freeing the slot.
+              }
               // The failing batch shows its error in the sheet; a missing chunk means nothing was sent yet.
               const friendly = chunkErrorText(e);
               if (friendly) {

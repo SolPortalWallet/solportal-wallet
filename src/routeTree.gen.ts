@@ -50,6 +50,7 @@ import { Route as ApiPricesRouteImport } from './routes/api/prices'
 import { Route as ApiQuoteRouteImport } from './routes/api/quote'
 import { Route as ApiRpcRouteImport } from './routes/api/rpc'
 import { Route as ApiSolanaCoinChartRouteImport } from './routes/api/solana-coin-chart'
+import { Route as ApiSolomonPassBronzeRouteImport } from './routes/api/solomon-pass-bronze'
 import { Route as ApiSparklinesRouteImport } from './routes/api/sparklines'
 import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
@@ -315,6 +316,11 @@ const ApiRpcRoute = ApiRpcRouteImport.update({
 const ApiSolanaCoinChartRoute = ApiSolanaCoinChartRouteImport.update({
   id: '/api/solana-coin-chart',
   path: '/api/solana-coin-chart',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSolomonPassBronzeRoute = ApiSolomonPassBronzeRouteImport.update({
+  id: '/api/solomon-pass-bronze',
+  path: '/api/solomon-pass-bronze',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSparklinesRoute = ApiSparklinesRouteImport.update({
@@ -667,6 +673,7 @@ export interface FileRoutesByFullPath {
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
+  '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -771,6 +778,7 @@ export interface FileRoutesByTo {
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
+  '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -876,6 +884,7 @@ export interface FileRoutesById {
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
+  '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -982,6 +991,7 @@ export interface FileRouteTypes {
     | '/api/quote'
     | '/api/rpc'
     | '/api/solana-coin-chart'
+    | '/api/solomon-pass-bronze'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -1086,6 +1096,7 @@ export interface FileRouteTypes {
     | '/api/quote'
     | '/api/rpc'
     | '/api/solana-coin-chart'
+    | '/api/solomon-pass-bronze'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -1190,6 +1201,7 @@ export interface FileRouteTypes {
     | '/api/quote'
     | '/api/rpc'
     | '/api/solana-coin-chart'
+    | '/api/solomon-pass-bronze'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -1295,6 +1307,7 @@ export interface RootRouteChildren {
   ApiQuoteRoute: typeof ApiQuoteRoute
   ApiRpcRoute: typeof ApiRpcRoute
   ApiSolanaCoinChartRoute: typeof ApiSolanaCoinChartRoute
+  ApiSolomonPassBronzeRoute: typeof ApiSolomonPassBronzeRoute
   ApiSparklinesRoute: typeof ApiSparklinesRoute
   ApiSparksRoute: typeof ApiSparksRoute
   ApiStakeRoute: typeof ApiStakeRoute
@@ -1645,6 +1658,13 @@ declare module '@tanstack/react-router' {
       path: '/api/solana-coin-chart'
       fullPath: '/api/solana-coin-chart'
       preLoaderRoute: typeof ApiSolanaCoinChartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/solomon-pass-bronze': {
+      id: '/api/solomon-pass-bronze'
+      path: '/api/solomon-pass-bronze'
+      fullPath: '/api/solomon-pass-bronze'
+      preLoaderRoute: typeof ApiSolomonPassBronzeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/sparklines': {
@@ -2119,6 +2139,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiQuoteRoute: ApiQuoteRoute,
   ApiRpcRoute: ApiRpcRoute,
   ApiSolanaCoinChartRoute: ApiSolanaCoinChartRoute,
+  ApiSolomonPassBronzeRoute: ApiSolomonPassBronzeRoute,
   ApiSparklinesRoute: ApiSparklinesRoute,
   ApiSparksRoute: ApiSparksRoute,
   ApiStakeRoute: ApiStakeRoute,
