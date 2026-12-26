@@ -463,6 +463,10 @@ export function validateAllowanceRequest(req: BronzeAllowanceRequest, nowMs: num
     if (req.expiresAtMs! < nowMs - BRONZE_CLOCK_SKEW_MS) return "invalid";
     if (req.expiresAtMs! > nowMs + CLAIM_INTENT_TTL_MS + BRONZE_CLOCK_SKEW_MS) return "invalid";
     if (req.month !== current && req.month !== previousAllowanceMonth(current)) return "invalid";
+    // Hold is current-month-only like reserve: a previous-month hold
+    // broadcasting into the new month would strand settle and free a
+    // second waiver. Commit/release may still name the previous month.
+    if (req.action === "hold" && req.month !== current) return "invalid";
     if (req.action === "hold" || req.action === "commit") {
       if (req.action === "commit" && !isCanonicalSignature(req.txSignature)) return "invalid";
       if (!Number.isInteger(req.accounts) || req.accounts! < 1 || req.accounts! > MAX_ACCOUNTS_PER_FREE_RECLAIM) {

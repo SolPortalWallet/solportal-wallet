@@ -415,6 +415,13 @@ describe("Bronze Mediums: commit binding + pending settle", () => {
     const third = await store.applyAllowance(allowanceFor(w, { reservationId: "reservation-0003", expiresAtMs: later + 10 * 60_000 }), later);
     assert.equal(third.code, "used");
     assert.equal(third.waiveFee, false);
+    // Hold naming a previous month is invalid server-side.
+    const prevMonth = allowanceMonth(NOW - 40 * 24 * 60 * 60_000);
+    assert.equal(
+      validateAllowanceRequest(allowanceFor(w, { action: "hold", month: prevMonth }), NOW),
+      "invalid",
+    );
+
     // Over-cap landed close holds the month pending, never releasable.
     const store2 = new MemoryBronzeBadgeStore();
     const w2 = makeWallet();
