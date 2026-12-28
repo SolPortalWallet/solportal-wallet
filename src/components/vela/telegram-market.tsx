@@ -51,6 +51,7 @@ import { CopyAddressButton, PasteAddressButton } from "@/components/vela/address
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
+import { TelegramTwinBanner } from "@/components/vela/telegram-twin-banner";
 
 // Loaded on demand, like TON Home: Buy/Sell reads the wallet's phrase-derived
 // TON address, which lives in the keystore chunk that must stay out of the
@@ -511,12 +512,15 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
       {network === "sol" ? searchBar : null}
 
       {network === "ton" ? (
+        <>
+        <div className="px-5 pt-3"><TelegramTwinBanner title="MARKET" tagline="GRAM first. One portal." pill="GRAM · TON" /></div>
         <TonMarketCarousel slides={[
           ...(banner ? [{ id: "top-gainer", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} balance={tonMarketBalanceText(banner, proven)} /> }] : []),
           { id: "jetton-check", node: <TonMarketToolSlide testid="ton-market-slide-jetton-check" art="/more-art/jetton-check-card.svg" kicker="JETTON CHECK" title="Check before you buy" body="Traps and copycats, in plain English" onOpen={() => window.location.assign("/jetton-check")} /> },
           { id: "ton-xray", node: <TonMarketToolSlide testid="ton-market-slide-ton-xray" art="/more-art/ton-xray-card.svg" kicker="TON X-RAY" title="X-ray any TON wallet" body="Coins, spam and activity, read-only" onOpen={openTonXray} /> },
           ...(net.unlocked ? [{ id: "sol-to-gram", node: <TonMarketToolSlide testid="ton-market-slide-sol-to-gram" art="/more-art/sol-to-ton.webp" kicker="SOL → GRAM" title="Bring SOL into GRAM" body="In the app. No bridge site." onOpen={() => openXchain(destinationForTarget("ton.ton"), "market")} /> }] : []),
         ]} />
+        </>
       ) : null}
       {network === "ton" ? <TonMarketDivider /> : null}
       {/* Carousel and divider stay put while typing or loading (the Top
