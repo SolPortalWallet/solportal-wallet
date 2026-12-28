@@ -165,8 +165,14 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   const capError = tradeCapError(entry, direction, keypadAmount(amount));
   const switchTo = (next: DedustDirection) => { setDirection(next); setAmount(""); setError(null); setReview(null); };
   return (
-    <div className="pb-2" data-testid="ton-trade-form">
-      {embedded ? null : <h2 className="text-lg font-semibold">Trade GRAM ↔ {entry.symbol}</h2>}
+    <div className="rounded-[24px] border-2 border-[#ffd21f]/70 bg-black/60 p-3 pb-2 shadow-[inset_0_1px_0_rgba(255,210,31,0.25)]" data-testid="ton-trade-form">
+      <div data-testid="telegram-twin-swap" className="relative overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(90deg,rgba(10,8,5,0.97),rgba(10,8,5,0.82)_58%,rgba(10,8,5,0.3))] px-3 py-2.5">
+        <img src="/ecosystem-solomon.svg" alt="" aria-hidden draggable={false} className="pointer-events-none absolute top-0 right-0 h-full w-[92px] object-cover object-top opacity-90 [mask-image:linear-gradient(90deg,transparent,black_38%)] [-webkit-mask-image:linear-gradient(90deg,transparent,black_38%)]" />
+        <p className="relative text-[9px] font-black tracking-[0.28em] text-[#e0b86a]">◆ SOLPORTAL <span className="ml-1 rounded-full border border-[#ffd21f]/80 px-2 py-0.5 tracking-[0.08em] text-[#ffd21f]">● TELEGRAM</span></p>
+        <h2 className="relative font-serif text-2xl leading-tight font-bold text-[#f7efdd]">Swap</h2>
+        <p className="relative text-[11px] font-bold text-[#f0d49a]">GRAM first · buy hard cap {DEDUST_TRADE_CAP_TON} GRAM · {venue} · Slippage Auto 0.5% max</p>
+      </div>
+      {embedded ? null : <h2 className="sr-only">Trade GRAM ↔ {entry.symbol}</h2>}
       <div className="mt-2 grid grid-cols-2 gap-1 rounded-control border border-[#e0b86a]/40 bg-surface p-1" role="tablist" aria-label={gramWords ? "Buy or sell GRAM with USDT" : `Buy or sell ${entry.symbol}`}>
         {(gramWords
           ? ([["JETTON_TO_TON", gramUsdtCopy("JETTON_TO_TON").tab], ["TON_TO_JETTON", gramUsdtCopy("TON_TO_JETTON").tab]] as const)
@@ -190,7 +196,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           until the explicit Get quote tap quotes the pinned pool. */}
       <div className="mt-2 rounded-card border border-[#e0b86a]/40 bg-[linear-gradient(180deg,rgba(224,184,106,0.09),transparent)] px-4 py-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[11px] font-bold tracking-widest text-muted uppercase">Sell</span>
+          <span className="text-[11px] font-black tracking-widest text-[#ffd21f] uppercase">You pay</span>
           {buying && gramBalance ? (
             <span className="truncate text-xs tabular-nums text-muted" data-testid="ton-trade-balance">Balance {gramBalance} GRAM</span>
           ) : !buying && held ? (
@@ -203,13 +209,13 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         </div>
       </div>
       <div className="relative z-10 -my-1 flex justify-center">
-        <button type="button" data-testid="ton-trade-flip" aria-label={`Swap direction: sell ${buying ? entry.symbol : "GRAM"} and buy ${buying ? "GRAM" : entry.symbol}`} onClick={() => switchTo(buying ? "JETTON_TO_TON" : "TON_TO_JETTON")} className="grid size-11 place-items-center rounded-full border-2 border-[#f1d08e]/80 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-black shadow-[0_6px_18px_rgba(0,0,0,0.45),inset_0_1px_0_rgb(255_255_255/0.35)] active:scale-95">
+        <button type="button" data-testid="ton-trade-flip" aria-label={`Swap direction: sell ${buying ? entry.symbol : "GRAM"} and buy ${buying ? "GRAM" : entry.symbol}`} onClick={() => switchTo(buying ? "JETTON_TO_TON" : "TON_TO_JETTON")} className="grid size-11 place-items-center rounded-full border-2 border-[#f1d08e]/80 bg-[#ffd21f] text-black shadow-[0_6px_18px_rgba(0,0,0,0.45),inset_0_1px_0_rgb(255_255_255/0.35)] active:scale-95">
           <ArrowUpDown className="size-5" aria-hidden />
         </button>
       </div>
       <div className="rounded-card border border-line bg-surface px-4 py-2.5">
         <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[11px] font-bold tracking-widest text-muted uppercase">Buy</span>
+          <span className="text-[11px] font-black tracking-widest text-[#ffd21f] uppercase">You receive</span>
           {!buying && gramBalance ? <span className="truncate text-xs tabular-nums text-muted">Balance {gramBalance} GRAM</span>
             : buying && held ? <span className="truncate text-xs tabular-nums text-muted">You hold {held}</span> : null}
         </div>
@@ -237,6 +243,16 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           label={`Amount keypad, ${buying ? "GRAM" : entry.symbol}`}
         />
       </div>
+      <div className="mt-2 rounded-card border border-[#2f6b4f]/70 bg-[#0d2018] px-4 py-2.5" data-testid="telegram-twin-jetton-check">
+        <p className="text-sm font-black text-[#7be3b0]">Jetton Check</p>
+        <p className="text-[11px] text-muted">Signals only — not a safety verdict</p>
+      </div>
+      <dl className="mt-2 space-y-1.5 rounded-card border border-[#e0b86a]/35 bg-black/50 px-4 py-3 text-xs" data-testid="telegram-twin-swap-route">
+        <div className="flex justify-between"><dt className="text-muted">Route</dt><dd className="font-black">—</dd></div>
+        <div className="flex justify-between"><dt className="text-muted">Price impact</dt><dd className="font-black">—</dd></div>
+        <div className="flex justify-between"><dt className="text-muted">Min received</dt><dd className="font-black">Estimate, not guaranteed</dd></div>
+        <div className="flex justify-between"><dt className="text-muted">Sell cap</dt><dd className="font-black">{DEDUST_TRADE_CAP_TON} GRAM est. + unit cap</dd></div>
+      </dl>
       <p className="mt-2 text-xs text-muted">
         Buys up to {DEDUST_TRADE_CAP_TON} GRAM; sells up to {DEDUST_TRADE_CAP_TON} GRAM estimated receive and {entry.jettonCapText} {entry.symbol}, plus GRAM for gas. {venue} pinned pool — the quote is its price, not the chart&apos;s.{gramWords ? " SolPortal fee $0." : ""}
       </p>
@@ -248,7 +264,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
       <div className="sticky bottom-0 mt-2 border-t border-[#e0b86a]/25 bg-bg pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] before:pointer-events-none before:absolute before:inset-x-0 before:-top-7 before:h-7 before:bg-[linear-gradient(to_top,var(--color-bg),transparent)] before:content-['']" data-testid="ton-trade-footer">
         {capError ? <p className="mb-2 text-sm font-semibold text-danger" data-testid="ton-trade-cap">{capError}</p> : null}
         {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
-        <PrimaryButton className="bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.3)]" disabled={Boolean(busy) || Boolean(capError) || !keypadAmount(amount) || /^0(\.0*)?$/.test(keypadAmount(amount))} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>
+        <PrimaryButton className="bg-[#ffd21f] font-black text-black shadow-[0_4px_24px_rgba(255,210,31,0.3)]" disabled={Boolean(busy) || Boolean(capError) || !keypadAmount(amount) || /^0(\.0*)?$/.test(keypadAmount(amount))} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>
       </div>
     </div>
   );

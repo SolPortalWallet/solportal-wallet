@@ -51,7 +51,6 @@ import { CopyAddressButton, PasteAddressButton } from "@/components/vela/address
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
-import { TelegramTwinBanner } from "@/components/vela/telegram-twin-banner";
 
 // Loaded on demand, like TON Home: Buy/Sell reads the wallet's phrase-derived
 // TON address, which lives in the keystore chunk that must stay out of the
@@ -513,7 +512,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
 
       {network === "ton" ? (
         <>
-        <div className="px-5 pt-3"><TelegramTwinBanner title="MARKET" tagline="GRAM first. One portal." pill="GRAM · TON" /></div>
+        {/* Joe phone proof 2026-12-27: Market was crowded — one header max (old MARKET header above), no duplicate twin banner. */}
         <TonMarketCarousel slides={[
           ...(banner ? [{ id: "top-gainer", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} balance={tonMarketBalanceText(banner, proven)} /> }] : []),
           { id: "jetton-check", node: <TonMarketToolSlide testid="ton-market-slide-jetton-check" art="/more-art/jetton-check-card.svg" kicker="JETTON CHECK" title="Check before you buy" body="Traps and copycats, in plain English" onOpen={() => window.location.assign("/jetton-check")} /> },
@@ -620,7 +619,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
   const held = marketEntry && typeof units === "string" && /^\d{1,40}$/.test(units)
     ? `${formatPinnedUnits(units, marketEntry.decimals)} ${marketEntry.symbol}` : null;
   const stat = (label: string, value: string, testid: string) => (
-    <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid={testid}>
+    <div className="min-w-0 rounded-card border border-[#e0b86a]/45 bg-[linear-gradient(165deg,#241c10,#14110b_60%)] px-3 py-3" data-testid={testid}>
       <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{label}</p>
       <p className="mt-1 truncate text-base font-semibold tabular-nums">{value}</p>
     </div>
@@ -633,6 +632,11 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
         data-testid="ton-coin-screen"
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#e0b86a]/50" aria-hidden />
+        <div data-testid="telegram-twin-coin-arch" className="relative mb-3 h-[54px] overflow-hidden rounded-[18px] border border-[#e0b86a]/50 bg-black">
+          <img src="/ecosystem-solomon.svg" alt="" aria-hidden draggable={false} className="pointer-events-none absolute top-0 right-0 h-full w-[110px] object-cover object-top opacity-90 [mask-image:linear-gradient(90deg,transparent,black_38%)] [-webkit-mask-image:linear-gradient(90deg,transparent,black_38%)]" />
+          <p className="relative px-3 pt-2 text-[9px] font-black tracking-[0.3em] text-[#e0b86a]">‹ MARKET · TELEGRAM</p>
+          <p className="relative px-3 text-[11px] font-bold text-[#f0d49a]">GRAM first · price and chart load live</p>
+        </div>
         <div className="flex items-center gap-3">
           <button type="button" aria-label={direction ? "Back to coin" : "Close"} onClick={() => { if (tradeBusy) return; if (direction) setDirection(null); else onClose(); }} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
             <X className="size-5" aria-hidden />
@@ -687,8 +691,9 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
               </button>
             ) : null}
             {coin.address?.length === 48 ? (
-              <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className="mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
-                Jetton Check
+              <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className="mt-2 min-h-12 w-full rounded-xl border-2 border-[#2f6b4f] bg-[#0d2018] px-4 py-2 text-left" data-testid="telegram-twin-coin-jetton-check">
+                <span className="block text-[11px] font-black tracking-[0.2em] text-[#7be3b0] uppercase">Jetton Check</span>
+                <span className="block text-[11px] text-muted">Signals only — not a safety verdict</span>
               </button>
             ) : null}
             {tradeId ? (
@@ -744,6 +749,11 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
         data-testid="ton-gram-screen"
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#e0b86a]/50" aria-hidden />
+        <div data-testid="telegram-twin-coin-arch" className="relative mb-3 h-[54px] overflow-hidden rounded-[18px] border border-[#e0b86a]/50 bg-black">
+          <img src="/ecosystem-solomon.svg" alt="" aria-hidden draggable={false} className="pointer-events-none absolute top-0 right-0 h-full w-[110px] object-cover object-top opacity-90 [mask-image:linear-gradient(90deg,transparent,black_38%)] [-webkit-mask-image:linear-gradient(90deg,transparent,black_38%)]" />
+          <p className="relative px-3 pt-2 text-[9px] font-black tracking-[0.3em] text-[#e0b86a]">‹ MARKET · TELEGRAM</p>
+          <p className="relative px-3 text-[11px] font-bold text-[#f0d49a]">GRAM first · price and chart load live</p>
+        </div>
         <div className="flex items-center gap-3">
           <button type="button" aria-label="Close" onClick={close} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
             <X className="size-5" aria-hidden />
@@ -764,11 +774,11 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
           <TonCoinChart coinId="gram" />
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid="ton-gram-balance">
+          <div className="min-w-0 rounded-card border border-[#e0b86a]/45 bg-[linear-gradient(165deg,#241c10,#14110b_60%)] px-3 py-3" data-testid="ton-gram-balance">
             <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Balance</p>
             <p className="mt-1 truncate text-base font-semibold tabular-nums">{provenGram !== null ? `${provenGram} GRAM` : "Unknown here"}</p>
           </div>
-          <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid="ton-gram-network">
+          <div className="min-w-0 rounded-card border border-[#e0b86a]/45 bg-[linear-gradient(165deg,#241c10,#14110b_60%)] px-3 py-3" data-testid="ton-gram-network">
             <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Network</p>
             <p className="mt-1 truncate text-base font-semibold">TON</p>
           </div>
