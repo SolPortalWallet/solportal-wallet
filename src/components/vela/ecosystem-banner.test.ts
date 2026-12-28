@@ -29,7 +29,10 @@ describe("ECOSYSTEM Solomon banner (Joe-approved Option 2, 2026-12-25)", () => {
     assert.match(app, /\{ id: "market", label: "Market", icon: BarChart3 \}/, "Telegram label source unchanged");
     assert.match(app, /telegram \? <TelegramMarketView[^>]*\/> : <MarketView \/>/);
     const telegram = read("./telegram-market.tsx");
-    assert.doesNotMatch(telegram, /ECOSYSTEM|ecosystem-solomon/);
+    assert.doesNotMatch(telegram, /ECOSYSTEM/);
+    // Solomon art in Telegram only on the coin-detail arch (twin-3); no
+    // duplicate top banner on Market (Joe phone proof 2026-12-27).
+    assert.doesNotMatch(telegram, /TelegramTwinBanner/);
   });
 
   it("Solomon asset is an inert wrapper around the approved Bronze-card crop", () => {

@@ -140,7 +140,7 @@ function Frame({ title, onBack, backLabel, children, footer, backDisabled = fals
           <ArrowLeft className="size-5" aria-hidden />
         </button>
         <div className="relative min-w-0 text-center">
-          <p className="text-[9px] font-black tracking-[0.28em] text-[#e0b86a] uppercase">SolPortal · TON</p>
+          <p className="text-[9px] font-black tracking-[0.28em] text-[#e0b86a] uppercase">SolPortal · <span className="rounded-full border border-[#e0b86a]/70 px-2 py-0.5 text-[#f7efdd]">TELEGRAM</span></p>
           <h1 className="truncate text-xl leading-tight font-black tracking-wide text-white">{title}</h1>
         </div>
         <img src="/solportal-mark.jpg" alt="" aria-hidden draggable={false} className="relative size-11 shrink-0 rounded-2xl border-2 border-[#e0b86a]/70 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.55)]" />
@@ -265,15 +265,22 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
     const canContinue = amt.kind === "ok" && !busy && block === null;
     return (
       <Frame title={`Send ${asset}`} onBack={back} backLabel="Back" backDisabled={!leave} footer={
-        <button type="button" className={goldButton} disabled={!canContinue} onClick={() => void runPrepare(s, from, balances, REAL_DEPS, dispatch)} data-testid="ton-send-continue">{busy ?? "Review"}</button>
+        <div className="grid grid-cols-2 gap-3" data-testid="telegram-twin-send-actions">
+          <button type="button" className={ghostButton} disabled={!leave || Boolean(busy)} onClick={back}>Cancel</button>
+          <button type="button" className={goldButton} disabled={!canContinue} onClick={() => void runPrepare(s, from, balances, REAL_DEPS, dispatch)} data-testid="ton-send-continue">{busy ?? "Review"}</button>
+        </div>
       }>
         <div className="flex min-h-full flex-col px-4">
           <p className="mx-auto max-w-full truncate rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 py-1.5 text-center text-xs font-black tracking-wide text-[#f3e3bd]">To <span className="font-mono">{recipient.ok ? `${recipient.address.slice(0, 6)}…${recipient.address.slice(-6)}` : ""}</span></p>
-          <div className={`mt-3 flex min-h-[7.5rem] flex-1 flex-col items-center justify-center rounded-card px-4 py-3 ${gold}`} aria-live="polite">
+          <p className="mt-3 text-center text-sm font-black text-[#f0d49a]">Amount ({asset})</p>
+          <div className={`relative mt-2 flex min-h-[7.5rem] flex-1 flex-col items-center justify-center overflow-hidden rounded-card px-4 py-3 ${gold}`} aria-live="polite" data-testid="telegram-twin-send-amount">
+            <span aria-hidden className="pointer-events-none absolute h-[78%] w-[92%] rounded-[50%] border border-[#e0b86a]/35" />
+            <span aria-hidden className="pointer-events-none absolute h-[58%] w-[76%] rounded-[50%] border border-[#e0b86a]/25" />
             <p className={`max-w-full text-center leading-tight font-black tabular-nums break-all ${size} ${s.amount === "" ? "text-white/25" : goldText}`} data-testid="ton-send-amount">
               {shown}
             </p>
-            <p className="mt-1 text-lg font-black tracking-[0.2em] text-[#e0b86a]">{asset}</p>
+            <p className="relative mt-1 text-lg font-black tracking-[0.2em] text-[#e0b86a]">{asset}</p>
+            <p className="relative mt-1 text-xs font-black text-[#ffd21f]">Beta cap: {SEND_ASSET_CAP_LABEL[asset]} {asset}</p>
             {usd ? <p className="mt-1 text-sm text-muted tabular-nums" data-testid="ton-send-usd">≈ {usd}</p> : null}
           </div>
           <p className="mt-3 rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 py-2 text-center text-xs leading-relaxed font-black text-[#f3e3bd] tabular-nums" data-testid="ton-send-balance">
