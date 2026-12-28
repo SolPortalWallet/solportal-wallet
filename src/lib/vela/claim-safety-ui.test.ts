@@ -98,7 +98,9 @@ test("M2: Terms are conditional, Privacy names the records, and the version move
   assert.match(terms, /bearer instrument with no expiry and no recipient lock: anyone with the full link can claim/);
   assert.match(terms, /that topup can be swept with the link, because the cap is a creation limit and not a lock on recovery/);
   assert.match(terms, /cannot be undone/);
-  assert.match(privacy, /Version 2026-12-16 · Last updated December 16, 2026/);
+  assert.match(privacy, /Version 2026-12-27 · Last updated December 27, 2026/);
+  assert.match(privacy, /X coin hover card \(browser extension, x\.com \/ twitter\.com only\)/);
+  assert.match(privacy, /Only when you hover or focus one highlighted ticker or mint is that single ticker or mint sent/);
   assert.match(privacy, /the public claim address, the amount, an optional handle or note, and the link's status/);
   assert.match(privacy, /mainnet claim secret is sealed with the SolPortal password; a devnet claim secret may be in plain local storage/);
   assert.match(privacy, /not every claim secret is sealed/);
