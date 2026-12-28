@@ -55,6 +55,7 @@ for (const [name, entry] of [
   ["background", "src/background/index.ts"],
   ["content", "src/content/index.ts"],
   ["inpage", "src/inpage/index.ts"],
+  ["xcoin", "src/content/x-coin.ts"],
 ]) {
   await build({
     ...shared,
