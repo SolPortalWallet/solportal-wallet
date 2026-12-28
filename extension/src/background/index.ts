@@ -48,6 +48,7 @@ import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
 import { blocklistDownloader, checkDomainRisk, domainBlockMessage, domainBlocksOnMainnet, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
+import { isXCoinSender, lookupXCoin } from "../shared/x-coin-lookup.ts";
 import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, APPROVAL_TOO_MANY_MESSAGE, ApprovalClaims, approvalExpired, pendingAdmission } from "../shared/approval-lifecycle.ts";
 import {
   assertSitePriority,
@@ -742,6 +743,14 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
   // Extension pages (popup, approval window) have our chrome-extension:// URL; content
   // scripts report the web page's URL. (Approval windows are tabs too, so sender.tab is no signal.)
   const fromExtensionPage = (sender.url ?? "").startsWith(chrome.runtime.getURL(""));
+
+  if (msg?.type === "xcoin:lookup") {
+    // X coin hover card: read-only public lookup, only from x.com/twitter.com tabs.
+    if (!sender.tab || fromExtensionPage || !isXCoinSender(sender.url)) return false;
+    const m = raw as { ticker?: unknown; mint?: unknown };
+    lookupXCoin(m).then(sendResponse, () => sendResponse({ state: "unknown", label: "" }));
+    return true;
+  }
 
   if (msg?.type === "dapp:request") {
     // Only content scripts (which run in a tab) may send dApp requests.

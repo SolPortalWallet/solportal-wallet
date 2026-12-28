@@ -38,6 +38,12 @@
       "js": ["content.js"],
       "run_at": "document_start",
       "all_frames": false
+    },
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["xcoin.js"],
+      "run_at": "document_idle",
+      "all_frames": false
     }
   ]
 }
