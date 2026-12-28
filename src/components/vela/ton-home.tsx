@@ -29,6 +29,7 @@ import { TonHomeWalletSwitcherSheet } from "@/components/vela/mainnet-wallet-swi
 import { useTonContacts } from "@/components/vela/ton-contacts";
 import { tonContactFor, type TonContact } from "@/lib/vela/ton-contacts";
 import { PublicAddress } from "@/components/vela/address-actions";
+import { TelegramTwinBanner } from "@/components/vela/telegram-twin-banner";
 
 /** Telegram TON Home's gold actions: brand gold, black label and icon. */
 function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -149,7 +150,8 @@ export function TonHome() {
 
   return (
     <div className="px-5 pt-5 pb-6" data-testid="ton-home">
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <TelegramTwinBanner title="GRAM WALLET" tagline="Every coin. One portal." pill="GRAM · TON" />
+      <div className="mt-4 mb-3 flex items-center justify-between gap-2">
         <SectionLabel>TON wallet</SectionLabel>
         <span className="rounded-full border border-[#5fb4f4]/60 bg-[#5fb4f4]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fb4f4] uppercase">TON</span>
       </div>
