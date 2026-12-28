@@ -151,10 +151,13 @@ describe("telegram market banner", () => {
     // disappears or jumps; the Top gainer slide alone drops out at the
     // same height (picker above). TON tab only; Solana keeps its pill
     // under its tabs, and it is the same one input either way.
-    assert.match(ui, /network === "ton" \? \(\s*<TonMarketCarousel/);
+    // Telegram twin (Joe-approved 2026-12-27): the Solomon MARKET banner
+    // sits above the carousel on the TON tab; carousel, divider, search
+    // and list keep their order below it.
+    assert.match(ui, /network === "ton" \? \(\s*<>\s*<div className="px-5 pt-3"><TelegramTwinBanner title="MARKET"/);
     assert.equal(ui.match(/<TonMarketCarousel /g)?.length, 1);
     const view = ui.slice(ui.indexOf('data-testid={`telegram-market-${network}`}'), ui.indexOf("function JettonSheet"));
-    const order = ['data-testid="ton-market-header"', "<TonMarketCarousel", "<TonMarketDivider />", 'network === "ton" ? searchBar', 'aria-label={network === "ton" ? "TON tokens"'];
+    const order = ['data-testid="ton-market-header"', '<TelegramTwinBanner title="MARKET"', "<TonMarketCarousel", "<TonMarketDivider />", 'network === "ton" ? searchBar', 'aria-label={network === "ton" ? "TON tokens"'];
     for (let i = 1; i < order.length; i++)
       assert.ok(view.indexOf(order[i - 1]!) >= 0 && view.indexOf(order[i - 1]!) < view.indexOf(order[i]!), `${order[i - 1]} before ${order[i]}`);
     assert.doesNotMatch(view, /!query\.trim\(\)[^\n]*(TonMarketCarousel|TonMarketDivider)/);

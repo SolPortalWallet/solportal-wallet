@@ -70,7 +70,7 @@ describe("More emblems Option 1 (Joe-approved still 2026-12-26)", () => {
     for (const src of [moreView, telegramAssets]) assert.doesNotMatch(src, /art="stake"/, "no surface left on the old stake emblem");
   });
 
-  it("neighbour cards, shared twins and Telegram Solomon row are untouched", () => {
+  it("neighbour cards and shared twins untouched; Telegram Solomon row wears the emblem (twin, Joe-approved 2026-12-27)", () => {
     assert.match(moreView, /art="xray-dragon\.svg" icon=\{ScanLine\} title="Wallet X-ray"/);
     assert.match(moreView, /art="tokencheck\.webp" icon=\{ShieldCheck\} title="Token Check"/);
     assert.equal(moreView.split('art="giveaway.svg"').length - 1, 2, "Giveaway emblem unchanged, both cards");
@@ -80,8 +80,12 @@ describe("More emblems Option 1 (Joe-approved still 2026-12-26)", () => {
     assert.match(read("../../routes/solomon-pass.tsx"), /og:image", content: `\$\{SITE\}\/solomon-pass\.svg`/);
     assert.match(read("../../components/vela/claim-view.tsx"), /CLAIM_ENVELOPE_DATA_URL/);
     assert.match(read("../../components/vela/giveaway-emblem.tsx"), /src="\/more-art\/claimlinks\.webp"/);
-    // Telegram Solomon Pass row keeps its plain Crown icon (no art added).
-    assert.match(telegramAssets, /<SettingsRow icon=\{Crown\} tone="gold" title="Solomon Pass"/);
+    // Telegram Solomon Pass row now wears the same emblem as the web More
+    // card (Telegram twin, Joe-approved 2026-12-27); door unchanged.
+    assert.match(
+      telegramAssets,
+      /<SettingsRow art="solomon-pass-emblem\.svg" icon=\{Crown\} tone="gold" title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick=\{\(\) => window\.location\.assign\("\/solomon-pass"\)\} \/>/,
+    );
   });
 
   it("emblem files are inert, square, phone-sized and hash-pinned to the approved art", () => {
