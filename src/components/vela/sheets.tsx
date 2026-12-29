@@ -2,7 +2,7 @@
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useState } from "react";
 import { BackupSheet } from "@/components/vela/backup";
-import { ShieldAlert } from "lucide-react";
+import { Check, ShieldAlert } from "lucide-react";
 import { dappByHost, dappById, normalizeHost } from "@/lib/vela/dapps";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { intentBlocked, type TxIntent } from "@/lib/vela/provider";
@@ -27,6 +27,7 @@ export function Sheets() {
   // Simulated send / receive act on the Playground wallet; a mainnet-only device has none.
   if ((sheet.kind === "send" || sheet.kind === "receive") && !hasPlayground) return <PlaygroundOnlySheet />;
   if (sheet.kind === "sign") return <SignSheet intent={sheet.intent} />;
+  if (sheet.kind === "practice-swap-success") return <PracticeSwapSuccessSheet sheet={sheet} />;
   if (sheet.kind === "receive") return <ReceiveSheet />;
   if (sheet.kind === "send") return <SendSheet />;
   if (sheet.kind === "url") return <UrlSheet />;
@@ -171,6 +172,69 @@ function SignSheet({ intent }: { intent: TxIntent }) {
         )}
       </div>
     </Overlay>
+  );
+}
+
+/**
+ * Practice swap approved sheet (Joe, 2026-12-29): mirrors mainnet's gold-check
+ * Success moment so a Practice buy visibly lands instead of a 2.4s toast.
+ * Clearly Practice, exact amounts, no fake transaction ID or explorer link.
+ * Done lands Home like mainnet; the Swap amount was already cleared on approve.
+ */
+function PracticeSwapSuccessSheet({
+  sheet,
+}: {
+  sheet: { input: string; output: string; amountIn: number; amountOut: number };
+}) {
+  const finish = useVela((state) => state.finishPracticeSwapSuccess);
+  return (
+    <div
+      className="safe-header absolute inset-0 z-50 flex flex-col overflow-y-auto bg-black/85 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Practice swap complete"
+    >
+      <div className="flex flex-1 flex-col items-center justify-end px-6 pt-4 pb-6 text-center">
+        <p className="max-w-full text-[34px] leading-tight font-semibold tracking-tight break-all tabular-nums">
+          {formatAmt(sheet.amountOut, 6)} {sheet.output}
+        </p>
+        <p className="mt-2 text-sm text-fg/85">
+          Swapped {formatAmt(sheet.amountIn, 6)} {sheet.input} → {formatAmt(sheet.amountOut, 6)} {sheet.output}
+        </p>
+      </div>
+
+      <div
+        className="success-rise nav-safe rounded-t-[28px] border-t border-[#e0b86a]/40 px-5 pt-3 pb-6"
+        style={{ background: "linear-gradient(180deg, #1d1a14 0%, #121110 70%)" }}
+      >
+        <div className="flex items-center justify-center">
+          <span className="h-1 w-10 rounded-full bg-[#e0b86a]/30" aria-hidden />
+        </div>
+
+        <div className="mt-4 flex flex-col items-center">
+          <span
+            className="success-pop relative grid size-20 place-items-center rounded-[24px] border border-[#f5dca0]/60"
+            style={{
+              background: "linear-gradient(145deg, #f3d48f 0%, #e0b86a 45%, #a9822f 100%)",
+              boxShadow:
+                "0 10px 30px rgb(224 184 106 / 0.28), inset 0 1px 0 rgb(255 255 255 / 0.45), inset 0 -2px 0 rgb(0 0 0 / 0.18)",
+            }}
+          >
+            <span
+              aria-hidden
+              className="pointer-events-none absolute inset-1.5 rounded-[19px] border border-[#15130f]/15"
+            />
+            <Check className="size-10 text-[#15130f]" strokeWidth={3} aria-hidden />
+          </span>
+          <p className="mt-3 text-xl font-semibold">Practice swap complete</p>
+          <p className="mt-1 text-sm text-muted">Practice — no real money moved</p>
+        </div>
+
+        <div className="mt-5">
+          <PrimaryButton onClick={finish}>Done</PrimaryButton>
+        </div>
+      </div>
+    </div>
   );
 }
 
