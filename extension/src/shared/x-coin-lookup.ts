@@ -6,6 +6,7 @@ import { APP_ORIGIN, isMintLike, resolveMint, resolveTicker, type XCoinToken } f
 export type XCoinLookupResult =
   | { state: "verified"; token: XCoinToken; change24hPct: number | null }
   | { state: "unverified"; ticker: string }
+  | { state: "unverified-mint"; token: XCoinToken }
   | { state: "unknown"; label: string };
 
 type FetchFn = (url: string) => Promise<{ ok: boolean; json: () => Promise<unknown> }>;

@@ -11,6 +11,7 @@ import {
   capStatus,
   SIM_BLIND_MESSAGE,
   checkChain,
+  devnetSignOnlyRefusal,
   DEFAULT_NETWORK,
   DEVNET_RPC,
   explorerTx,
@@ -253,4 +254,13 @@ describe("unpriced token outflows (mainnet)", () => {
     const b = betaCheck(ok, "devnet", { outSol: 0, unpriced: ["Mint111"] });
     assert.equal(b.blocked.length, 0);
   });
+});
+
+test("devnet sign-only refused (replay High); sign-and-send and mainnet untouched", () => {
+  assert.match(devnetSignOnlyRefusal("solana:signTransaction", "devnet") ?? "", /replayed on Mainnet/);
+  assert.match(devnetSignOnlyRefusal("solana:signAllTransactions", "devnet") ?? "", /Nothing was signed/);
+  assert.equal(devnetSignOnlyRefusal("solana:signAndSendTransaction", "devnet"), null);
+  assert.equal(devnetSignOnlyRefusal("solana:signMessage", "devnet"), null);
+  assert.equal(devnetSignOnlyRefusal("solana:signTransaction", "mainnet"), null);
+  assert.equal(devnetSignOnlyRefusal("standard:connect", "devnet"), null);
 });

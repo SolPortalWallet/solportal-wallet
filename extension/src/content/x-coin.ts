@@ -36,6 +36,16 @@ function render(result: XCoinLookupResult | null, hit: XCoinHit): string {
     <span style="background:#ffd21f;color:#000;font-weight:700;border-radius:999px;padding:3px 10px;font-size:12px">${esc(label)}</span></div>
     <hr style="border:0;border-top:1px solid #3f3a1f;margin:12px 0">`;
   if (!result) return `${head}<div style="color:#e7e5e4">Checking…</div>`;
+  if (result.state === "unverified-mint") {
+    const t = result.token;
+    return `${head}<div style="font-size:22px;font-weight:800">${esc(t.name)}</div>
+      <div style="color:#a8a29e">$${esc(t.symbol.toUpperCase())} · Solana · Not verified</div>
+      <div style="word-break:break-all;color:#d6d3d1;font-size:12px;margin:10px 0">Mint: ${esc(t.mint)}</div>
+      <p style="color:#fca5a5;font-size:13px;line-height:1.45">This mint is not verified. Copycats use the same name and ticker, so there is no buy door here.</p>
+      <a href="${tokenCheckUrl(t.mint)}" target="_blank" rel="noopener noreferrer"
+        style="display:block;text-align:center;border:1px solid #a8a29e;color:#fff;font-weight:800;border-radius:14px;padding:13px;text-decoration:none">Check this mint in SolPortal →</a>
+      <div style="text-align:center;color:#a8a29e;font-size:12px;margin-top:8px">Opens SolPortal · check the full mint</div>`;
+  }
   if (result.state !== "verified") {
     const note = result.state === "unverified"
       ? "Not verified as one coin. Copycats use the same ticker, so there is no buy door here."
@@ -50,6 +60,7 @@ function render(result: XCoinLookupResult | null, hit: XCoinHit): string {
   return `${head}
     <div style="font-size:24px;font-weight:800">${esc(t.name)}</div>
     <div style="color:#a8a29e">$${esc(t.symbol.toUpperCase())} · Solana${t.verified ? " · Verified" : ""}</div>
+    <div style="word-break:break-all;color:#a8a29e;font-size:12px;margin-top:6px">Mint: ${esc(t.mint)}</div>
     <div style="display:flex;gap:10px;align-items:center;margin:12px 0">
       <span style="font-size:34px;font-weight:800">${fmtPrice(t.priceUsd)}</span>
       <span style="background:#052e16;color:#4ade80;border-radius:999px;padding:4px 10px;font-weight:700">${fmtChange(result.change24hPct)}</span></div>

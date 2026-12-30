@@ -53,7 +53,7 @@ function validEntryUrl(id: string, entryUrl: string): boolean {
   try {
     const url = new URL(entryUrl);
     const allowedHost =
-      url.hostname === "app.solportalwallet.com" || url.hostname === "giveaway.solportalwallet.com";
+      url.hostname === "giveaway.solportalwallet.com";
     return (
       url.protocol === "https:" &&
       allowedHost &&
@@ -70,9 +70,9 @@ function validEntryUrl(id: string, entryUrl: string): boolean {
 }
 const SEALED_KEY = "sp-giveaway-live-v2";
 const SEALED_KEY_V1 = "sp-giveaway-live-v1";
-/** Server entry URL if it validates, else the canonical app link for this drop. */
+/** Server entry URL if it validates, else the canonical giveaway-host link for this drop. */
 function entryUrlFor(id: string, entryUrl: string | null | undefined): string {
-  return entryUrl && validEntryUrl(id, entryUrl) ? entryUrl : `https://app.solportalwallet.com/giveaway/${id}`;
+  return entryUrl && validEntryUrl(id, entryUrl) ? entryUrl : `https://giveaway.solportalwallet.com/giveaway/${id}`;
 }
 function parseSealed(value: unknown): Sealed | null {
   if (!value || typeof value !== "object") return null;

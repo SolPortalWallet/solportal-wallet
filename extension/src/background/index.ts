@@ -56,6 +56,7 @@ import {
   betaCheck,
   type BetaCheck,
   checkChain,
+  devnetSignOnlyRefusal,
   friendlyRpcError,
   NETWORKS,
   OVER_CAP_MESSAGE,
@@ -293,6 +294,8 @@ async function handleDappRequest(
   // The chain must match the selected network: never sign for the other one.
   const chainErr = "chain" in params ? checkChain(params.chain, network) : null;
   if (chainErr) return { done: true, ok: false, error: chainErr };
+  const devnetRefusal = devnetSignOnlyRefusal(params.method, network);
+  if (devnetRefusal) return { done: true, ok: false, error: { code: ERR.UNAUTHORIZED.code, message: devnetRefusal } };
   const connected = state.connected ?? [];
 
   if (params.method === "standard:disconnect") {
@@ -510,6 +513,8 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
     if (domainBlocksOnMainnet(risk))
       throw new Error(domainBlockMessage(risk, p.params.method === "standard:connect" ? "connect" : "sign"));
   }
+  const devnetRefusal = devnetSignOnlyRefusal(p.params.method, p.network);
+  if (devnetRefusal) throw new Error(devnetRefusal);
   await enforceMainnetLimits(p, ackSimFailure, ackUnknownPrograms);
   const connection = connectionFor(p.network);
   const params = p.params;
