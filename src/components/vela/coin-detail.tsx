@@ -29,6 +29,7 @@ import {
   coinDetailStatExplain,
   coinDetailStats,
   coinDetailTxns,
+  isGramCoin,
   isSolCoin,
   txnBarSplit,
   type CoinDetailCoin,
@@ -602,8 +603,8 @@ export function CoinDetailView({
           <button
             type="button"
             data-testid="coin-detail-envelope"
-            aria-label={practice ? "Send practice SOL by DM claim link" : "Send by DM claim link"}
-            title={doors.envelope.reason ?? "Send by DM claim link"}
+            aria-label={isGramCoin(coin) ? (practice ? "Practice GRAM claim link in Telegram" : "Send GRAM by DM claim link in Telegram") : practice ? "Send practice SOL by DM claim link" : "Send by DM claim link"}
+            title={doors.envelope.reason ?? (isGramCoin(coin) ? "Send GRAM by DM claim link in Telegram" : "Send by DM claim link")}
             onClick={onEnvelope}
             disabled={!doors.envelope.enabled}
             className="relative grid size-14 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 bg-surface text-[#e0b86a] disabled:opacity-35"

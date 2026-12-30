@@ -62,8 +62,10 @@ describe("coin detail doors", () => {
     assert.deepEqual([d.envelope.enabled, d.sell.enabled, d.swap.enabled, d.buy.enabled], [false, false, true, false]);
     assert.equal(d.stake, null);
   });
-  it("GRAM envelope names Telegram only", () => {
-    assert.match(coinDetailDoors(gram, false).envelope.reason!, /Telegram only/);
+  it("GRAM envelope opens Telegram Claim GRAM door", () => {
+    assert.equal(coinDetailDoors(gram, false).envelope.enabled, true);
+    assert.equal(coinDetailDoors(gram, true).envelope.enabled, true);
+    assert.match(coinDetailSmallPrint({ coin: gram, practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5 }), /Envelope:.*Telegram.*Claim GRAM/);
   });
   it("unlisted other-chain coin: Swap gated too", () => {
     assert.equal(coinDetailDoors(unlisted, false).swap.enabled, false);

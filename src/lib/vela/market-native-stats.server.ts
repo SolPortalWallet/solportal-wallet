@@ -29,6 +29,7 @@ import {
   BIG_NATIVE_STAT_SOURCES,
   NO_BIG_NATIVE_STATS,
   parseCoinGeckoNativeQuotes,
+  parseGeckoPinnedPoolStats,
   parseGeckoTokenStats,
   type BigNativeStats,
   type CoinGeckoNativeQuote,
@@ -132,13 +133,17 @@ async function loadStats(target: string, deps: BigNativeStatsDeps, now: number):
   const running = statsInflight.get(target);
   if (running) return running;
   const job = (async (): Promise<BigNativeStats> => {
-    const url = `https://api.geckoterminal.com/api/v2/networks/${source.geckoNetwork}/tokens/multi/${encodeURIComponent(source.address)}?include=top_pools`;
+    const url = source.pinnedPoolAddress
+      ? `https://api.geckoterminal.com/api/v2/networks/${source.geckoNetwork}/pools/multi/${encodeURIComponent(source.pinnedPoolAddress)}?include=base_token,quote_token`
+      : `https://api.geckoterminal.com/api/v2/networks/${source.geckoNetwork}/tokens/multi/${encodeURIComponent(source.address)}?include=top_pools`;
     try {
       const spend = deps.spendGecko ?? ((u: string) => spendUpstream(u));
       if (!(await spend(url))) throw new Error("budget");
       const payload = await (deps.fetchJson ?? defaultFetchJson)(url, { accept: "application/json" });
-      const value = parseGeckoTokenStats(payload, source.address);
-      if (value.volume24hUsd === null && value.change24hPct === null) throw new Error("empty");
+      const value = source.pinnedPoolAddress && source.pinnedPoolBaseAddress && source.pinnedPoolQuoteAddress
+        ? parseGeckoPinnedPoolStats(payload, { poolAddress: source.pinnedPoolAddress, baseAddress: source.pinnedPoolBaseAddress, quoteAddress: source.pinnedPoolQuoteAddress })
+        : parseGeckoTokenStats(payload, source.address);
+      if (value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null) throw new Error("empty");
       statsCache.set(target, { at: now, value, failAt: 0 });
       return value;
     } catch {

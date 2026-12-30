@@ -40,6 +40,10 @@ export type BigNativeStatSource = {
   address: string;
   /** CoinGecko coin id for the true global market cap. */
   coinGeckoId: string;
+  /** Exact pool liquidity/txns/volume must come from, when pinned (GRAM). */
+  pinnedPoolAddress?: string;
+  pinnedPoolBaseAddress?: string;
+  pinnedPoolQuoteAddress?: string;
   /** Real circulating-supply range; cap/price outside it is a wrapped pose or junk. */
   supplyMin: number;
   supplyMax: number;
@@ -70,6 +74,11 @@ const GRAM: BigNativeStatSource = {
   geckoNetwork: "ton",
   address: NATIVE_PRICE_SOURCES.gram.address, // GeckoTerminal TON native placeholder
   coinGeckoId: "the-open-network",
+  // SolPortal's pinned DeDust GRAM/USDT pool (mainnet-core DEDUST_POOL;
+  // a test pins this literal to that constant so they cannot drift).
+  pinnedPoolAddress: "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r",
+  pinnedPoolBaseAddress: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", // official USDT master
+  pinnedPoolQuoteAddress: NATIVE_PRICE_SOURCES.gram.address,
   supplyMin: 1_000_000_000,
   supplyMax: 20_000_000_000,
 };
@@ -224,6 +233,61 @@ export function parseGeckoTokenStats(payload: unknown, address: string): BigNati
   return { volume1hUsd, volume24hUsd, change1hPct, change24hPct, txns24h, poolLiquidityUsd, poolName, poolAddress };
 }
 
+/**
+ * GeckoTerminal `pools/multi/{pool}?include=base_token,quote_token` for
+ * one pinned pool (GRAM's DeDust GRAM/USDT pool is not reliably in the
+ * native placeholder's top_pools). Pool, base and quote identities must
+ * all match the pins exactly; anything else dashes. Volume, reserve and
+ * transactions are that one pool's. Change dashes here — the pool's
+ * price_change_percentage is the base (USDT) side's move, not GRAM's;
+ * CoinGecko change remains the fallback.
+ */
+export function parseGeckoPinnedPoolStats(
+  payload: unknown,
+  pin: { poolAddress: string; baseAddress: string; quoteAddress: string },
+): BigNativeStats {
+  const root = asRecord(payload);
+  const tokens = new Map<string, Record<string, unknown>>();
+  for (const item of asArray(root?.included)) {
+    const rec = asRecord(item);
+    const id = asString(rec?.id);
+    const attrs = asRecord(rec?.attributes);
+    if (rec && id && attrs && !tokens.has(id)) tokens.set(id, attrs);
+  }
+  for (const item of asArray(root?.data)) {
+    const rec = asRecord(item);
+    const attrs = asRecord(rec?.attributes);
+    if (!rec || !attrs || asString(attrs.address) !== pin.poolAddress) continue;
+    const rel = asRecord(rec.relationships);
+    const side = (key: string) => {
+      const id = asString(asRecord(asRecord(rel?.[key])?.data)?.id);
+      return id ? asString(tokens.get(id)?.address) : null;
+    };
+    if (side("base_token") !== pin.baseAddress) continue;
+    if (side("quote_token") !== pin.quoteAddress) continue;
+    const tx = asRecord(asRecord(attrs.transactions)?.h24);
+    const display = geckoPoolDisplayStats({
+      reserveUsd: decimal(attrs.reserve_in_usd),
+      volume24hUsd: volume(asRecord(attrs.volume_usd)?.h24),
+      buys24h: decimal(tx?.buys),
+      sells24h: decimal(tx?.sells),
+    });
+    // eslint-disable-next-line no-control-regex -- strip control chars from upstream pool names
+    const name = asString(attrs.name)?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+    return {
+      volume1hUsd: volume(asRecord(attrs.volume_usd)?.h1),
+      volume24hUsd: volume(asRecord(attrs.volume_usd)?.h24),
+      change1hPct: null,
+      change24hPct: null,
+      txns24h: display.txns24h,
+      poolLiquidityUsd: display.poolLiquidityUsd,
+      poolName: display.poolLiquidityUsd !== null || display.txns24h !== null ? (name ? name.slice(0, 64) : null) : null,
+      poolAddress: display.poolLiquidityUsd !== null || display.txns24h !== null ? pin.poolAddress : null,
+    };
+  }
+  return NO_BIG_NATIVE_STATS;
+}
+
 /** A CoinGecko quote that passed every guard: fresh price + true global MC,
  * plus its 24h change when that field alone is well-formed (else null). */
 export type CoinGeckoNativeQuote = {
@@ -289,18 +353,23 @@ export function enrichBigNativeCoins(
     if (!coin.native || !coin.xchainTarget || !BIG_NATIVE_STAT_SOURCES[coin.xchainTarget]) return coin;
     const stats = statsByTarget[coin.xchainTarget];
     const quote = quoteByTarget[coin.xchainTarget] ?? null;
+    // Pinned-pool stats (GRAM) overwrite, never fill-only: the explain
+    // sheet names the pinned DeDust pool, so a pre-populated non-pinned
+    // number must not survive under that label.
+    const pinned = BIG_NATIVE_STAT_SOURCES[coin.xchainTarget]?.pinnedPoolAddress;
+    const pinnedStats = pinned && stats?.poolAddress === pinned ? stats : null;
     const next: MarketCoin = {
       ...coin,
       priceUsd: quote?.priceUsd ?? coin.priceUsd,
       change1hPct: coin.change1hPct ?? stats?.change1hPct ?? null,
       change24hPct: coin.change24hPct ?? stats?.change24hPct ?? quote?.change24hPct ?? null,
       volume1hUsd: coin.volume1hUsd ?? stats?.volume1hUsd ?? null,
-      volume24hUsd: coin.volume24hUsd ?? stats?.volume24hUsd ?? null,
+      volume24hUsd: pinnedStats ? pinnedStats.volume24hUsd : coin.volume24hUsd ?? stats?.volume24hUsd ?? null,
       marketCapUsd: coin.marketCapUsd ?? quote?.marketCapUsd ?? null,
-      txns24h: coin.txns24h ?? stats?.txns24h ?? null,
-      liquidityUsd: coin.liquidityUsd ?? stats?.poolLiquidityUsd ?? null,
-      poolAddress: coin.poolAddress ?? stats?.poolAddress ?? null,
-      poolName: coin.poolName ?? stats?.poolName ?? null,
+      txns24h: pinnedStats ? pinnedStats.txns24h : coin.txns24h ?? stats?.txns24h ?? null,
+      liquidityUsd: pinnedStats ? pinnedStats.poolLiquidityUsd : coin.liquidityUsd ?? stats?.poolLiquidityUsd ?? null,
+      poolAddress: pinnedStats ? pinnedStats.poolAddress : coin.poolAddress ?? stats?.poolAddress ?? null,
+      poolName: pinnedStats ? pinnedStats.poolName : coin.poolName ?? stats?.poolName ?? null,
     };
     const changed =
       next.priceUsd !== coin.priceUsd ||

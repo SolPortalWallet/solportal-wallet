@@ -24,7 +24,8 @@ import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, mark
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { isGramCoin, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { xchainDestinationForCoin, type MarketCoin } from "@/lib/vela/market-coins";
 import { practiceChartAllowed, practiceCoinSheetBalances } from "@/lib/vela/practice-pitch";
 import { tokenByMint } from "@/lib/vela/tokens";
@@ -155,7 +156,10 @@ export function MarketView() {
           coin={otherCoinDetail(otherDoor)}
           balance={{ amount: null, usd: null }}
           onClose={() => { setToast(null); setOtherDoor(null); cancelToHome(); }}
-          onEnvelope={() => {}}
+          onEnvelope={() => {
+            if (!isGramCoin(otherCoinDetail(otherDoor))) return;
+            openGramClaimEnvelope({ practice, toast: setToast });
+          }}
           onSell={() => {}}
           onBuy={() => {}}
           onStake={() => {}}

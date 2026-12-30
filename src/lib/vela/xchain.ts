@@ -240,14 +240,15 @@ export function parseRefCode(value: unknown): string | null {
 
 /**
  * Namespaces that are never partner refs: partner coin links (`coin_…`,
- * lib/telegram/coin-link.ts) and TON Connect requests (`tonconnect-…`).
+ * lib/telegram/coin-link.ts), GRAM claim intent (`claim_…`) and TON
+ * Connect requests (`tonconnect-…`).
  * The whole namespace, case-insensitively — `coin_unknown` must not
  * become a ref either, and a packed Connect request must not rely on
  * exceeding the code length to be refused.
  */
 export function isReservedRefCode(value: string): boolean {
   const v = value.toLowerCase();
-  return v.startsWith("coin_") || v.startsWith("tonconnect-");
+  return v.startsWith("coin_") || v.startsWith("claim_") || v.startsWith("tonconnect-");
 }
 
 /** Telegram start payloads may carry a "ref_" / "ref-" prefix (t.me/SolPortalWalletbot?start=ref_abc). */

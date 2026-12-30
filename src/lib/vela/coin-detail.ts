@@ -8,7 +8,8 @@
  * Honesty rules live here so they are unit-tested without a DOM:
  * - Doors are gated by exact identity, never by symbol. Claim-link
  *   envelope only for the exact SOL/USDC mints claim links support;
- *   GRAM claim is Telegram-only; BTC/ETH/BNB/GRAM have no native
+ *   GRAM envelope opens the existing Telegram Claim GRAM flow;
+ *   BTC/ETH/BNB/GRAM have no native
  *   Buy/Sell on web — Swap (SOL -> coin, Instaswap beta) is the door.
  * - Stake row is SOL-only and Jito-labelled because current staking
  *   code defaults to JitoSOL (protocol "Jito", mainnet-stake.ts) with
@@ -57,6 +58,9 @@ export function coinDetailKey(coin: CoinDetailCoin): string {
   return coin.kind === "solana" ? `sol:${coin.mint}` : `other:${coin.targetId ?? `${coin.networkName}:${coin.symbol}`}`;
 }
 
+export const isGramCoin = (coin: CoinDetailCoin): boolean =>
+  coin.kind === "other" && (coin.targetId === "ton.gram" || coin.targetId === "ton.ton");
+
 export const isSolCoin = (coin: CoinDetailCoin): boolean => coin.kind === "solana" && coin.mint === WSOL_MINT;
 
 /** Claim links place SOL or USDC only (claim-link.ts ClaimToken). Exact mint, never symbol. */
@@ -90,7 +94,7 @@ export function coinDetailDoors(coin: CoinDetailCoin, _practice: boolean): CoinD
   if (coin.kind === "other") {
     const gram = coin.targetId === "ton.gram" || coin.targetId === "ton.ton";
     return {
-      envelope: off(gram ? "GRAM claim links live in Telegram only." : `Claim links send SOL or USDC by DM — not ${coin.symbol}.`),
+      envelope: gram ? on() : off(`Claim links send SOL or USDC by DM — not ${coin.symbol}.`),
       sell: off(`No native ${coin.symbol} sell on web yet. Swap buys ${coin.symbol} with SOL.`),
       swap: coin.targetId ? on() : off(`Swap to other chains doesn't offer ${coin.symbol} yet.`),
       buy: off(`No card buy for ${coin.symbol} — use Swap (SOL → ${coin.symbol}).`),
@@ -125,7 +129,10 @@ export function coinDetailSmallPrint(input: {
     return "PRACTICE — practice funds only, nothing broadcasts. No Coinbase, no mainnet claim link, no real cross-chain swap from here.";
   }
   if (coin.kind === "other") {
-    return `Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. No fake native Buy/Sell.`;
+    const envelope = isGramCoin(coin)
+      ? "Envelope: opens Telegram Claim GRAM — seal GRAM in a link, DM it private, take it back until claimed. "
+      : "";
+    return `${envelope}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. No fake native Buy/Sell.`;
   }
   if (isSolCoin(coin)) {
     return `Envelope: send SOL by DM claim link, ${input.claimCapSol} SOL beta cap, 0.5% fee on top, private DM only. Swap beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Buy opens Coinbase checkout.`;
@@ -166,6 +173,7 @@ export function coinDetailStats(input: {
 
 export type CoinDetailStatExplain = { title: string; meaning: string; source: string; dash: string };
 
+const isGramCoinTarget = (targetId: string | null): boolean => targetId === "ton.gram" || targetId === "ton.ton";
 const BIG_NATIVE_TARGETS = new Set(["btc.btc", "eth.eth", "bsc.bnb", "ton.gram", "ton.ton"]);
 const WRAPPED_NAME: Record<string, string> = {
   "btc.btc": "WBTC on Ethereum (custodied BTC wrapper)",
@@ -205,7 +213,9 @@ export function coinDetailStatExplain(
         title: "Market cap",
         meaning: `Roughly what all ${coin.symbol} in circulation is worth at the current price. Bigger usually means a more established coin — it is not money you can take out.`,
         source: bigNative
-          ? `Source: CoinGecko's global market cap for ${coin.symbol}. The wrapped token used for the chart has its own much smaller cap — that number is never shown here.`
+          ? isGramCoinTarget(coin.targetId)
+            ? `Source: CoinGecko's global market cap for ${coin.symbol}.`
+            : `Source: CoinGecko's global market cap for ${coin.symbol}. The wrapped token used for the chart has its own much smaller cap — that number is never shown here.`
           : coin.kind === "solana"
             ? "Source: the Market feed / Token Check for this exact mint, never a same-symbol coin."
             : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
@@ -218,7 +228,9 @@ export function coinDetailStatExplain(
         source:
           coin.kind === "solana"
             ? `Source: reported for the one credited GeckoTerminal chart pool for this exact mint.${poolAddr}`
-            : `Source: GeckoTerminal reserve for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ` for the exact pinned ${coin.symbol} contract`}.${poolAddr}`,
+            : isGramCoinTarget(coin.targetId)
+              ? `Source: GeckoTerminal reserve for ${pool}, SolPortal's pinned DeDust GRAM/USDT pool.${poolAddr}`
+              : `Source: GeckoTerminal reserve for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ` for the exact pinned ${coin.symbol} contract`}.${poolAddr}`,
         dash: "A dash means that pool's liquidity could not be read or did not pass our spoof check. It never means zero.",
       };
     case "volume-24h":
@@ -226,7 +238,9 @@ export function coinDetailStatExplain(
         title: "Volume 24h",
         meaning: `How much ${coin.symbol} changed hands on decentralized exchanges in the past 24 hours. More volume usually means easier trading.`,
         source: bigNative
-          ? `Source: GeckoTerminal trading volume for ${wrapped ?? coin.symbol}. That is DEX volume, not every exchange in the world.`
+          ? isGramCoinTarget(coin.targetId)
+            ? `Source: GeckoTerminal trading volume in ${pool}, SolPortal's pinned DeDust GRAM/USDT pool. That is one pool's DEX volume, not every exchange in the world.${poolAddr}`
+            : `Source: GeckoTerminal trading volume for ${wrapped ?? coin.symbol}. That is DEX volume, not every exchange in the world.`
           : coin.kind === "solana"
             ? "Source: reported for the one credited chart pool for this exact mint."
             : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
@@ -236,7 +250,9 @@ export function coinDetailStatExplain(
       return {
         title: "Transactions 24h",
         meaning: `How many buys plus sells happened in ${pool} in the past 24 hours. It counts trades in that one pool, not every transfer on ${coin.networkName}.`,
-        source: `Source: GeckoTerminal buy and sell counts for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ""}.${poolAddr}`,
+        source: isGramCoinTarget(coin.targetId)
+          ? `Source: GeckoTerminal buy and sell counts for ${pool}, SolPortal's pinned DeDust GRAM/USDT pool.${poolAddr}`
+          : `Source: GeckoTerminal buy and sell counts for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ""}.${poolAddr}`,
         dash: "A dash means the count could not be read right now. It is never zero — we do not guess a number.",
       };
     case "holders":

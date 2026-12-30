@@ -14,11 +14,13 @@ import {
   BIG_NATIVE_STAT_SOURCES,
   enrichBigNativeCoins,
   parseCoinGeckoNativeQuotes,
+  parseGeckoPinnedPoolStats,
   parseGeckoTokenStats,
   type BigNativeStats,
 } from "./market-native-stats.ts";
 import { loadBigNativeStats, clearBigNativeStatsCache, marketMcBudgetOps } from "./market-native-stats.server.ts";
 import type { MarketCoin } from "./market-coins.ts";
+import { DEDUST_POOL } from "./mainnet-core.ts";
 
 const WETH = BIG_NATIVE_STAT_SOURCES["eth.eth"]!.address;
 const NOW = 1_800_000_000_000;
@@ -74,6 +76,24 @@ describe("gecko token stats (vol/change)", () => {
     assert.equal(s.volume1hUsd, 21_000_000);
     assert.equal(s.change1hPct, 0.42);
     assert.equal(s.change24hPct, -2.31);
+  });
+
+  it("GRAM pinned pool literal matches DEDUST_POOL", () => {
+    assert.equal(BIG_NATIVE_STAT_SOURCES["ton.gram"]!.pinnedPoolAddress, DEDUST_POOL);
+  });
+
+  it("GRAM pinned pool payload: exact pool/base/quote only", () => {
+    const src = BIG_NATIVE_STAT_SOURCES["ton.gram"]!;
+    const pin = { poolAddress: src.pinnedPoolAddress!, baseAddress: src.pinnedPoolBaseAddress!, quoteAddress: src.pinnedPoolQuoteAddress! };
+    const payload = (pool: string, base: string, quote: string) => ({
+      data: [{ id: `ton_${pool}`, attributes: { address: pool, name: "USDT / GRAM", reserve_in_usd: "1234567", volume_usd: { h1: "100", h24: "5000" }, transactions: { h24: { buys: 30, sells: 12 } } }, relationships: { base_token: { data: { id: "ton_base" } }, quote_token: { data: { id: "ton_quote" } } } }],
+      included: [{ id: "ton_base", attributes: { address: base } }, { id: "ton_quote", attributes: { address: quote } }],
+    });
+    const s = parseGeckoPinnedPoolStats(payload(pin.poolAddress, pin.baseAddress, pin.quoteAddress), pin);
+    assert.deepEqual([s.volume24hUsd, s.poolLiquidityUsd, s.txns24h, s.poolAddress], [5000, 1234567, 42, pin.poolAddress]);
+    assert.deepEqual(parseGeckoPinnedPoolStats(payload("EQwrong", pin.baseAddress, pin.quoteAddress), pin).volume24hUsd, null);
+    assert.deepEqual(parseGeckoPinnedPoolStats(payload(pin.poolAddress, "EQcopycat", pin.quoteAddress), pin).volume24hUsd, null);
+    assert.deepEqual(parseGeckoPinnedPoolStats(payload(pin.poolAddress, pin.baseAddress, "EQcopycat"), pin).volume24hUsd, null);
   });
 
   it("never reads the wrapped token's own fdv/market_cap as native MC", () => {

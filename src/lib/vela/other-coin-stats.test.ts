@@ -24,3 +24,10 @@ test("other coin stats network from target prefix", () => {
   assert.equal(otherCoinStatsNetwork("sol.sol"), null);
   assert.equal(otherCoinStatsNetwork(null), null);
 });
+
+test("GRAM stats: ton.gram reads native ton.ton feed row, copycat native=false never counts", () => {
+  const row = { xchainTarget: "ton.ton", network: "ton", native: true, symbol: "GRAM", marketCapUsd: 3700000000, volume24hUsd: 123, liquidityUsd: 456, txns24h: 78, poolName: "USDT / GRAM", poolAddress: "EQpool" };
+  assert.equal(parseOtherCoinStats({ coins: [row] }, "ton.gram").marketCapUsd, 3700000000);
+  assert.equal(parseOtherCoinStats({ coins: [{ ...row, xchainTarget: "ton.gram" }] }, "ton.ton").txns24h, 78);
+  assert.deepEqual(parseOtherCoinStats({ coins: [{ ...row, native: false }] }, "ton.gram"), NO_OTHER_COIN_STATS);
+});

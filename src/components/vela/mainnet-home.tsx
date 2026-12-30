@@ -26,7 +26,9 @@ import { AssetRow, AssetSearch, HeroFrame, HomeTokenSearchResults, matchesQuery,
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { isGramCoin, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
+import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
 import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { BackupReminder } from "@/components/vela/backup-reminder";
@@ -259,6 +261,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       </div>
       <AssetSearch value={query} onChange={setQuery} />
             {/* ONE combined list (Joe 2026-12-22): Solana coins and ETH/BNB/BTC/GRAM together, no graph column. */}
+      {heldAssetsBoxVisible({ query, heldMatches: visibleRows.length, otherMatches: otherMatches.length, isAddress: isSolanaAddress(query.trim()), loading }) ? (
       <ul className="mt-3 divide-y divide-[#e0b86a]/10 overflow-hidden rounded-[24px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,rgba(224,184,106,0.07),rgba(224,184,106,0.02)_40%),#14110c] shadow-[inset_0_1px_0_rgba(255,248,220,0.12)]">
         {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.filter((row) => !row.chain).map((row) => row.mint)} /> : null}
         {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && otherMatches.length === 0 && !isSolanaAddress(query.trim()) ? (
@@ -363,6 +366,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to open its page.</li>
         ) : null}
       </ul>
+      ) : null}
       {/* Wider search waits until holdings are known: before that, a held coin would list as "don't hold" with a $0 sheet (never fake 0). Only Solana rows are known mints — chain rows carry price mints, and Ethereum USDC/USDT must not hide the Solana coins. Wrapped ETH/BTC mints stay out explicitly, so they never duplicate the native rows. */}
       {!loading && solLamports !== null && !error ? (
         <HomeTokenSearchResults
@@ -397,7 +401,10 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           coin={detail.coin}
           balance={{ amount: detail.amount, usd: detail.usd }}
           onClose={() => setDetail(null)}
-          onEnvelope={() => { setDetail(null); setMore("claim-links"); }}
+          onEnvelope={() => {
+            if (isGramCoin(detail.coin)) { openGramClaimEnvelope({ practice: false, toast: setToast }); return; }
+            setDetail(null); setMore("claim-links");
+          }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
             if (detail.coin.kind !== "solana" || detail.coin.decimals === null) return;

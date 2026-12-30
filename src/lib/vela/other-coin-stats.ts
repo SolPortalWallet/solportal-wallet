@@ -45,15 +45,21 @@ function text(value: unknown): string | null {
   return clean ? clean.slice(0, 64) : null;
 }
 
-/** Parse a /api/market-coins body; only the exact xchainTarget row counts. */
+/** Parse a /api/market-coins body; only the exact xchainTarget row counts.
+ * Native GRAM is the one alias: Home names it ton.gram while the feed
+ * dedupes to ton.ton — same native coin, and only a native=true TON row
+ * may stand in, so a GRAM copycat jetton never supplies stats. */
 export function parseOtherCoinStats(body: unknown, targetId: string | null | undefined): OtherCoinStats {
   if (!targetId || !body || typeof body !== "object") return NO_OTHER_COIN_STATS;
   const coins = (body as { coins?: unknown }).coins;
   if (!Array.isArray(coins)) return NO_OTHER_COIN_STATS;
-  const row = coins.find(
-    (c): c is Record<string, unknown> =>
-      Boolean(c) && typeof c === "object" && (c as Record<string, unknown>).xchainTarget === targetId,
-  );
+  const gramAlias = targetId === "ton.gram" || targetId === "ton.ton";
+  const row = coins.find((c): c is Record<string, unknown> => {
+    if (!c || typeof c !== "object") return false;
+    const r = c as Record<string, unknown>;
+    if (gramAlias) return (r.xchainTarget === "ton.gram" || r.xchainTarget === "ton.ton") && r.native === true && r.network === "ton";
+    return r.xchainTarget === targetId;
+  });
   if (!row) return NO_OTHER_COIN_STATS;
   return {
     marketCapUsd: pos(row.marketCapUsd),
