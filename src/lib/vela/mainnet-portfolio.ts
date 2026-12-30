@@ -61,7 +61,7 @@ export const MAINNET_OTHER_CHAINS: Array<{
 /** Balance on another chain: a number once read, null when unknown (no phrase, locked, loading, failed). */
 /** Shown for other-chain coins when the wallet was imported from a private key (Receive screen and Home). */
 export const NO_PHRASE_NOTE =
-  "This wallet was imported from a private key, so there's no recovery phrase to make other-chain addresses from. Create or import a recovery-phrase wallet to get them.";
+  "This wallet was imported from a private key, so there's no recovery phrase to make other-chain addresses from. Add companion addresses in Security to get them.";
 
 /** Parse /api/chain-balance's decimal string ("0.0123") into a coin amount; anything else is unknown. */
 export function parseChainAmount(value: string | null): number | null {
