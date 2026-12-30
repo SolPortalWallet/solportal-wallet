@@ -292,7 +292,7 @@ export function SolToGramPanel({
           depositAddress: r.swap.depositAddress, depositAmount: r.swap.depositAmount,
           depositMemo: null, expiresAt: r.swap.expiresAt, estimatedOut: guard.expectedOut,
           createdAt: Date.now(), sig: null, state: "awaiting_deposit", to,
-          external: true, refundAddress: senderAddress, minReceived: guard.minReceived,
+          external: true, refundAddress: senderAddress, minReceived: guard.minReceived, statusToken: r.statusToken,
         };
         // Saved and read back BEFORE any deposit address is shown, so closing Telegram cannot lose it.
         saveLocalSwap(local);
@@ -344,6 +344,7 @@ export function SolToGramPanel({
         sig: null,
         state: "awaiting_deposit",
         to: target.id,
+        statusToken: r.statusToken,
       };
       saveLocalSwap(local);
       // Send exactly depositAmountExact. Re-run the Send checks on that amount (balance, rent, cap).
@@ -855,7 +856,7 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
     let timer: number | undefined;
     const tick = async () => {
       try {
-        const r = await fetchXchainStatus(swap.id);
+        const r = await fetchXchainStatus(swap.id, swap.statusToken);
         if (!live) return;
         setStatus(r.status);
         setErr(null);

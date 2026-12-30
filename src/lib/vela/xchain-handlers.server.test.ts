@@ -467,8 +467,8 @@ describe("/api/xchain handlers", () => {
   it("sub-affiliates: a mapped ref sends X-Sub-Affiliate-Id on quote, swap and status", async () => {
     const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP }, "/status-lite": { json: { state: "swapping" } } });
     await handleQuote(post("/api/xchain/quote", { amount: "0.5", ref: "GameA" }), { fetch: f, env });
-    await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "gamea" }), { fetch: f, env, now: 10 });
-    await handleStatus(get("/api/xchain/status?id=SWAP1234"), { fetch: f, env });
+    const created = await (await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "gamea" }), { fetch: f, env, now: 10 })).json();
+    await handleStatus(get("/api/xchain/status?id=SWAP1234", { "sec-fetch-site": "same-origin", "x-swap-status-token": created.statusToken }), { fetch: f, env });
     assert.equal(calls.length, 4, "swap reused the cached sub-affiliate quote; the extra call is the owner-token proof");
     for (const c of calls) assert.equal(c.headers["X-Sub-Affiliate-Id"], "SUBTOKEN_A", c.url);
     assert.equal((await ledger.get("SWAP1234"))!.subAffiliateId, "SUBTOKEN_A");
@@ -492,8 +492,8 @@ describe("/api/xchain handlers", () => {
 
   it("status: trims the reply and moves the ledger state", async () => {
     const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP }, "/status-lite": { json: { state: "completed", depositSeen: true, expected_output: 52.4, actual_output: 52.3, recipient_address: TON } } });
-    await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "kol" }), { fetch: f, env, now: 10 });
-    const res = await handleStatus(get("/api/xchain/status?id=SWAP1234"), { fetch: f, env, now: 20 });
+    const created = await (await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "kol" }), { fetch: f, env, now: 10 })).json();
+    const res = await handleStatus(get("/api/xchain/status?id=SWAP1234", { "sec-fetch-site": "same-origin", "x-swap-status-token": created.statusToken }), { fetch: f, env, now: 20 });
     assert.equal(res.status, 200);
     const statusCall = calls.find((c) => c.url.includes("/status-lite"))!;
     assert.equal(statusCall.url, "https://walletlessapi.instaswap.com/swap/SWAP1234/status-lite");
@@ -537,12 +537,12 @@ describe("/api/xchain handlers", () => {
   it("admin: 404 when unconfigured, 401 on a wrong token, then 429; per-ref totals with a 50% share", async () => {
     const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP }, "/status-lite": { json: { state: "complete" } } });
     const now = Date.UTC(2026, 11, 7);
-    await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "kol" }), { fetch: f, env, now });
-    await handleStatus(get("/api/xchain/status?id=SWAP1234"), { fetch: f, env, now });
+    const created = await (await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "kol" }), { fetch: f, env, now })).json();
+    await handleStatus(get("/api/xchain/status?id=SWAP1234", { "sec-fetch-site": "same-origin", "x-swap-status-token": created.statusToken }), { fetch: f, env, now });
 
     assert.equal((await handleAdmin(get("/api/xchain/admin", { authorization: `Bearer ${ADMIN}` }), { env: { INSTASWAP_AFFILIATE_ID: AFF }, now })).status, 404);
     const wrong = () => handleAdmin(get("/api/xchain/admin", { authorization: "Bearer nope", "x-forwarded-for": "198.51.100.1" }), { env, now });
-    for (let i = 0; i < 5; i++) assert.equal((await wrong()).status, 401);
+    for (let i = 0; i < 20; i++) assert.equal((await wrong()).status, 401);
     assert.equal((await wrong()).status, 429);
 
     const res = await handleAdmin(get("/api/xchain/admin?month=2026-12", { authorization: `Bearer ${ADMIN}` }), { env, now });

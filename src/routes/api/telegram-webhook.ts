@@ -168,12 +168,16 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
   }
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [{ key: `tgwebhook:${ip}`, limit: 300, windowMs: 60_000 }]);
-  if (!rate.ok) return Response.json({ ok: false }, { status: 429 });
+  if (!rate.ok) {
+    // L24: store down = 5xx so Telegram retries instead of dropping.
+    return Response.json({ ok: false }, { status: rate.failedKey === "redis-unavailable" ? 503 : 429 });
+  }
 
   const read = await readBoundedBody(request, 65_536);
   if (!read.ok) return Response.json({ ok: true });
   const raw = read.text;
   type Update = {
+    update_id?: unknown;
     message?: {
       chat?: { id?: number; type?: string };
       from?: { id?: number; is_bot?: boolean };
@@ -188,6 +192,22 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
     update = JSON.parse(raw);
   } catch {
     return Response.json({ ok: true });
+  }
+
+  // L24 update_id dedupe: a Telegram retry of the same update must not
+  // re-run commands/invoices/counts. Redis down = 503 (Telegram retries);
+  // a duplicate answers 200 with no processing.
+  const updateId = update.update_id;
+  if (typeof updateId !== "number" || !Number.isSafeInteger(updateId) || updateId <= 0) {
+    return Response.json({ ok: true });
+  }
+  const dedupe = await getRateStore().consume(now, [
+    { key: `tgwebhook:update:${updateId}`, limit: 1, windowMs: 7 * 24 * 60 * 60_000 },
+  ]);
+  if (!dedupe.ok) {
+    return dedupe.failedKey === "redis-unavailable"
+      ? Response.json({ ok: false }, { status: 503 })
+      : Response.json({ ok: true, duplicate: true });
   }
 
   // Stars checkout: approve only a well-formed tip whose amount matches its payload. Must answer within 10 s.

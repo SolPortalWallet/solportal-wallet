@@ -1,8 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
+import { clientIp, getRateStore } from "@/lib/rate-store";
+import { readBoundedResponseJson } from "@/lib/vela/bounded-body.server";
 import { heliusApiKey, heliusRpc, loadMarketSnapshot } from "@/lib/vela/helius.server";
 import { httpImageUrl } from "@/lib/vela/helius-parse";
 import {
   FALLBACK_LST_APY_PCT,
+  fallbackStakeMarket,
   FALLBACK_SOL_PER_TOKEN,
   STAKE_LSTS,
   STAKE_PROGRAM_ID,
@@ -46,16 +50,15 @@ type CacheEntry<T> = { at: number; value: T };
 let marketCache: CacheEntry<StakeMarketSnapshot> | null = null;
 const positionCache = new Map<string, CacheEntry<WatchedStakeWallet>>();
 
+export const STAKE_MAX_UPSTREAM_BYTES = 4 * 1024 * 1024;
 async function getJson(url: string, timeoutMs = 8_000): Promise<unknown> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } });
-    if (!res.ok) throw new Error(`http ${res.status}`);
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
+  // L20: deadline + byte bound cover the body read.
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { accept: "application/json" } });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`http ${res.status}`);
   }
+  return readBoundedResponseJson(res, STAKE_MAX_UPSTREAM_BYTES);
 }
 
 async function settled<T>(promise: Promise<T>): Promise<T | null> {
@@ -66,9 +69,19 @@ async function settled<T>(promise: Promise<T>): Promise<T | null> {
   }
 }
 
+let marketInflight: Promise<StakeMarketSnapshot> | null = null;
+
+/** M13 singleflight: a cold-cache burst shares one upstream fan-out. */
 export async function loadStakeMarket(): Promise<StakeMarketSnapshot> {
   const now = Date.now();
   if (marketCache && now - marketCache.at < MARKET_TTL_MS) return marketCache.value;
+  marketInflight ??= loadStakeMarketFresh(now).finally(() => {
+    marketInflight = null;
+  });
+  return marketInflight;
+}
+
+async function loadStakeMarketFresh(now: number): Promise<StakeMarketSnapshot> {
 
   const [
     sanctumTvl,
@@ -269,5 +282,34 @@ function marketLst(symbol: string): string | undefined {
 
 export function clearStakeCaches(): void {
   marketCache = null;
+  marketInflight = null;
   positionCache.clear();
+  getRateStore().reset("stake-market:");
+}
+
+export const STAKE_MARKET_IP_PER_MIN = 30;
+export const STAKE_MARKET_GLOBAL_PER_MIN = 600;
+
+/** GET /api/stake (M13): first-party, per-IP + global budget, cache headers. */
+export async function handleStakeMarket(request: Request, now = Date.now()): Promise<Response> {
+  if (!isFirstPartyBrowserRequest(request)) {
+    return Response.json({ error: "This endpoint is only for the SolPortal app." }, { status: 403, headers: { "cache-control": "no-store" } });
+  }
+  const rate = await getRateStore().consume(now, [
+    { key: "stake-market:global", limit: STAKE_MARKET_GLOBAL_PER_MIN, windowMs: 60_000 },
+    { key: `stake-market:${clientIp(request)}`, limit: STAKE_MARKET_IP_PER_MIN, windowMs: 60_000 },
+  ]);
+  if (!rate.ok) {
+    return Response.json(
+      { error: "Too many requests. Slow down and try again shortly." },
+      { status: 429, headers: { "cache-control": "no-store", "retry-after": String(rate.retryAfterSec) } },
+    );
+  }
+  try {
+    return Response.json(await loadStakeMarket(), {
+      headers: { "cache-control": "public, max-age=30, s-maxage=60, stale-while-revalidate=120" },
+    });
+  } catch {
+    return Response.json(fallbackStakeMarket(), { headers: { "cache-control": "public, max-age=10, s-maxage=10" } });
+  }
 }

@@ -118,7 +118,7 @@ export function dropTestCardElement(): OgElement {
 }
 
 export async function renderDropTestOg(): Promise<Response> {
-  const png = await renderCardPng(dropTestCardElement());
+  const png = await renderCardPng(dropTestCardElement(), [], "drop-test");
   return new Response(png as BodyInit, {
     status: 200,
     headers: {

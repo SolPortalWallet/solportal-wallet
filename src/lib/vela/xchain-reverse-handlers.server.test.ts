@@ -159,6 +159,7 @@ describe("reverse xchain handlers", () => {
       ["minimum", QUOTE, { amount: "10" }, 422],
       ["quote_moved", { ...QUOTE, estimatedOut: 0.6 }, {}, 409],
       ["fee_too_high", { ...QUOTE, feeBreakdown: [{ type: "instaswap", asset: "TON", amountUsd: 3 }] }, {}, 422],
+      ["fees_unpriced", { ...QUOTE, depositAmountUsd: undefined, estimatedOutUsd: undefined, feeBreakdown: [] }, {}, 422],
     ];
     for (const [reason, quote, extra, status] of cases) {
       setRateStore(new MemoryRateStore());

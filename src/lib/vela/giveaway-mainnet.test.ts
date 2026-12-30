@@ -47,12 +47,13 @@ const SENDER = Keypair.fromSeed(new Uint8Array(32).fill(3)).publicKey.toBase58()
 const WINNER_ADDR = Keypair.fromSeed(new Uint8Array(32).fill(9)).publicKey.toBase58();
 const NOW = 1_800_000_000_000;
 
-function req(path: string, body?: unknown, cookie?: string): Request {
+function req(path: string, body?: unknown, cookie?: string, ip = "203.0.113.50"): Request {
   return new Request(`https://app.solportalwallet.com${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: {
       "content-type": "application/json",
       origin: "https://app.solportalwallet.com",
+      "x-vercel-forwarded-for": ip,
       ...(cookie ? { cookie } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -357,10 +358,10 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
   it("concurrent cap 2: second intent allowed while first live, third refused", async () => {
     const d = deps();
     for (let i = 0; i < 2; i++) {
-      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, `203.0.113.${50 + i}`), d);
       assert.equal(res.status, 201);
     }
-    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, "203.0.113.52"), d);
     assert.equal(third.status, 409);
     assert.equal(((await third.json()) as { error: string }).error, "too-many-drops");
   });
@@ -395,9 +396,9 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     assert.equal(first.status, 201);
     let releaseGate!: () => void;
     store.gate = new Promise<void>((resolve) => { releaseGate = resolve; });
-    const gated = handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const gated = handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, "203.0.113.51"), d);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    const racer = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const racer = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, "203.0.113.52"), d);
     assert.equal(racer.status, 201);
     releaseGate();
     const gatedRes = await gated;
@@ -417,12 +418,12 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     const d = deps({ store });
     const ids: string[] = [];
     for (let i = 0; i < 2; i++) {
-      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, `203.0.113.${50 + i}`), d);
       assert.equal(res.status, 201);
       ids.push(String(((await res.json()) as { id: string }).id));
     }
     store.failGetFor = ids[0];
-    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, "203.0.113.52"), d);
     assert.equal(third.status, 409);
     assert.deepEqual((await store.reservedIds()).sort(), [...ids].sort());
   });
@@ -431,8 +432,8 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     class AmbiguousStore extends MemoryGiveawayStore {
       failNextReserve = true;
       deleted: string[] = [];
-      override async reserve(id: string, prizeLamports: number): Promise<string> {
-        const outcome = await super.reserve(id, prizeLamports);
+      override async reserve(id: string, prizeLamports: number, intent?: { ipHash: string; now: number; intentExpiresAt: number }): Promise<string> {
+        const outcome = await super.reserve(id, prizeLamports, intent);
         if (this.failNextReserve && outcome === "reserved") {
           this.failNextReserve = false;
           throw new Error("redis timeout after reserve landed");
@@ -453,10 +454,10 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     assert.equal(await store.get(store.deleted[0]), null);
     // Cap fully healed: two fresh intents fit, third refuses and leaves no record.
     for (let i = 0; i < 2; i++) {
-      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, `203.0.113.${50 + i}`), d);
       assert.equal(res.status, 201);
     }
-    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, "203.0.113.52"), d);
     assert.equal(third.status, 409);
     assert.equal(store.deleted.length, 2);
     assert.equal((await store.reservedIds()).length, 2);
@@ -477,18 +478,18 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     const store = new AmbiguousTransitionStore();
     const d = deps({ store });
     for (let i = 0; i < 2; i++) {
-      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+      const res = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, `203.0.113.${50 + i}`), d);
       assert.equal(res.status, 201);
     }
     // Third is refused; its cleanup transition lands but the reply is lost.
-    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const third = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, "203.0.113.52"), d);
     assert.equal(third.status, 409);
     assert.equal((await store.reservedIds()).length, 2);
     // No stranded third reserve and no leftover record squatting the cap:
     // freeing one slot lets exactly one more in.
     const [firstId] = await store.reservedIds();
     await store.release(firstId);
-    const next = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
+    const next = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }, undefined, "203.0.113.53"), d);
     assert.equal(next.status, 201);
     assert.equal((await store.reservedIds()).length, 2);
   });
@@ -592,12 +593,18 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     assert.equal(((await after.json()) as { snapshot: { state: string } }).snapshot.state, "expired-unopened");
   });
 
-  it("pending funding signature is recorded server-side; counter settle opens without the sender page", async () => {
+  it("pending funding signature is recorded only after exact confirmed verification; counter settle opens without the sender page", async () => {
     const d = deps({ rpc: fakeRpc({ getBalance: async () => 1_008_000 }) });
     const intentRes = await handleGiveawayIntent(req("/api/giveaway/intent", { sender: SENDER, prizeSol: "0.001", turnstileToken: "t" }), d);
     const intent = (await intentRes.json()) as Record<string, unknown>;
     const id = String(intent.id);
-    // First fund call: not finalized yet. Signature must be remembered.
+    // L28 poison attempt: an unverified signature is never remembered.
+    const poison = await handleGiveawayFund(req(`/api/giveaway/${id}/fund`, { signature: "7".repeat(88) }), id, d);
+    assert.equal(poison.status, 409);
+    assert.equal((await (d.store as MemoryGiveawayStore).get(id))?.pendingFundingSig, null);
+    // Exact transfer is confirmed but not finalized: now it is remembered.
+    (d.rpc as FakeRpc).getTransactionConfirmed = async () =>
+      parsedTx({ from: SENDER, to: String(intent.envelope), lamports: 1_008_000 });
     const early = await handleGiveawayFund(req(`/api/giveaway/${id}/fund`, { signature: "5".repeat(88) }), id, d);
     assert.equal(early.status, 409);
     const record = await (d.store as MemoryGiveawayStore).get(id);
@@ -656,7 +663,8 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
       store,
       rpc: fakeRpc({
         sendRawTransaction: async () => { sends++; return "payout-sig-1"; },
-        getBalance: async () => 1_008_000,
+        // L27: a third-party top-up sits in the envelope; payout stays exact prize.
+        getBalance: async () => 1_508_000,
       }),
     });
     const { id } = await sealOpen(d);
@@ -688,6 +696,7 @@ describe("giveaway mainnet handlers (fakes, no real SOL)", () => {
     assert.equal(okBody.outcome, "claimed");
     assert.match(String(okBody.payoutSig), /^[1-9A-HJ-NP-Za-km-z]{64,88}$/);
     assert.equal(sends, 1);
+    assert.equal((await store.get(id))?.payoutLamports, 1_000_000, "top-up is not swept to the winner");
     // Double claim: already claimed, no second send.
     const again = await claim(winnerCookie, claimToken, WINNER_ADDR);
     assert.equal(again.status, 200);
@@ -845,18 +854,25 @@ describe("giveaway mainnet fix round (reviewer High/Mediums)", () => {
       id, d,
     );
     assert.equal(reissue1.status, 200);
+    const cookie2 = (reissue1.headers.get("set-cookie") ?? "").split(";")[0];
+    assert.ok(cookie2.startsWith("sp_giveaway=") && cookie2 !== cookie, "reissue rotates the winner cookie (L29)");
     const token2 = String(((await reissue1.json()) as Record<string, unknown>).claimToken);
     assert.ok(token2 && token2 !== claimToken);
+    const oldCookie = await handleGiveawayEntry(
+      req(`/api/giveaway/${id}/entry`, { action: "reissue", idempotencyKey: "reissue-key-old1", turnstileToken: "t" }, cookie),
+      id, d,
+    );
+    assert.equal(oldCookie.status, 403, "old winner cookie is dead after rotation");
     // Lock into revealed with broadcast lost, then lose token2: reissue again.
     (d.rpc as FakeRpc).sendRawTransaction = async () => { throw new Error("lost"); };
     const claim1 = await handleGiveawayEntry(
-      req(`/api/giveaway/${id}/entry`, { action: "claim", idempotencyKey: "claim-key-000001", turnstileToken: "t", claimToken: token2, address: WINNER_ADDR }, cookie),
+      req(`/api/giveaway/${id}/entry`, { action: "claim", idempotencyKey: "claim-key-000001", turnstileToken: "t", claimToken: token2, address: WINNER_ADDR }, cookie2),
       id, d,
     );
     assert.equal(claim1.status, 202);
     assert.equal((await store.get(id))?.state, "revealed");
     const reissue2 = await handleGiveawayEntry(
-      req(`/api/giveaway/${id}/entry`, { action: "reissue", idempotencyKey: "reissue-key-0002", turnstileToken: "t" }, cookie),
+      req(`/api/giveaway/${id}/entry`, { action: "reissue", idempotencyKey: "reissue-key-0002", turnstileToken: "t" }, cookie2),
       id, d,
     );
     assert.equal(reissue2.status, 200, JSON.stringify(await reissue2.clone().json()));

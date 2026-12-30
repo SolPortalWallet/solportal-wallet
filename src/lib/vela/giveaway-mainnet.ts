@@ -56,7 +56,7 @@ export const GIVEAWAY_PAYOUT_FEE_LAMPORTS = 8_000n;
 export const GIVEAWAY_PAYOUT_CU_LIMIT = 60_000;
 export const GIVEAWAY_PAYOUT_CU_PRICE_MICRO = 50_000;
 /** Unpaid seal intent lifetime; reserve releases only after expiry + empty-envelope proof. */
-export const GIVEAWAY_INTENT_TTL_MS = 15 * 60_000;
+export const GIVEAWAY_INTENT_TTL_MS = 10 * 60_000;
 export const GIVEAWAY_HELD_OUTCOME = "held-pending-published-outcome";
 export const GIVEAWAY_MAINNET_OG_PATH = "/api/giveaway/og?v=4";
 /**
@@ -210,7 +210,7 @@ export type GiveawayMainnetInternal = {
   pendingFundingSig: string | null;
   payoutSig: string | null;
   payoutAddress: string | null;
-  /** Exact payout transfer lamports (prize + any envelope dust swept). */
+  /** Exact payout transfer lamports (the prize exactly, L27). */
   payoutLamports: number | null;
   payoutLastValidBlockHeight: number | null;
   winnerCookieHash: string | null;

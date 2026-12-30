@@ -137,12 +137,38 @@ local maxPrize = tonumber(ARGV[6])
 if type(dropId) ~= "string" or #dropId ~= 32 or string.match(dropId, "^[A-Za-z0-9_%-]+$") == nil then return {"invalid", 0, 0} end
 if prize == nil or prize < minPrize or prize > maxPrize then return {"invalid", 0, 0} end
 if redis.call("HEXISTS", KEYS[2], dropId) == 1 then return {"duplicate", 0, 0} end
+-- M10 per-IP intent reserve + expired sweep: KEYS[3] maps ipHash ->
+-- "dropId|intentExpiresAt". Expired mappings and mappings whose drop
+-- left awaiting-funding (funded/terminal) are swept here atomically;
+-- a live unfunded intent from this IP refuses a second reserve.
+local ipHash = ARGV[7]
+local nowMs = tonumber(ARGV[8]) or 0
+local intentExpiresAt = tonumber(ARGV[9]) or 0
+if ipHash ~= nil and ipHash ~= "" then
+  local entries = redis.call("HGETALL", KEYS[3])
+  for i = 1, #entries, 2 do
+    local mappedIp = entries[i]
+    local value = entries[i + 1]
+    local bar = string.find(value, "|", 1, true)
+    local mappedDrop = bar and string.sub(value, 1, bar - 1) or value
+    local mappedExpiry = bar and tonumber(string.sub(value, bar + 1)) or 0
+    local state = redis.call("HGET", ARGV[10] .. mappedDrop .. ":state", "state")
+    if mappedExpiry <= nowMs or state ~= "awaiting-funding" then
+      redis.call("HDEL", KEYS[3], mappedIp)
+    elseif mappedIp == ipHash and mappedDrop ~= dropId then
+      return {"intent-ip-limit", tonumber(redis.call("GET", KEYS[1]) or "0"), redis.call("HLEN", KEYS[2])}
+    end
+  end
+end
 local drops = redis.call("HLEN", KEYS[2])
 local aggregate = tonumber(redis.call("GET", KEYS[1]) or "0")
 if drops >= maxDrops then return {"too-many-drops", aggregate, drops} end
 if aggregate + prize > aggregateCap then return {"aggregate-cap", aggregate, drops} end
 redis.call("INCRBY", KEYS[1], prize)
 redis.call("HSET", KEYS[2], dropId, prize)
+if ipHash ~= nil and ipHash ~= "" then
+  redis.call("HSET", KEYS[3], ipHash, dropId .. "|" .. tostring(intentExpiresAt))
+end
 return {"reserved", aggregate + prize, drops + 1}
 `;
 
@@ -151,6 +177,12 @@ local dropId = ARGV[1]
 local prize = tonumber(redis.call("HGET", KEYS[2], dropId) or "0")
 if prize == 0 then return {"not-reserved", tonumber(redis.call("GET", KEYS[1]) or "0")} end
 redis.call("HDEL", KEYS[2], dropId)
+local entries = redis.call("HGETALL", KEYS[3])
+for i = 1, #entries, 2 do
+  local bar = string.find(entries[i + 1], "|", 1, true)
+  local mappedDrop = bar and string.sub(entries[i + 1], 1, bar - 1) or entries[i + 1]
+  if mappedDrop == dropId then redis.call("HDEL", KEYS[3], entries[i]) end
+end
 local aggregate = redis.call("DECRBY", KEYS[1], prize)
 if aggregate < 0 then redis.call("SET", KEYS[1], 0); aggregate = 0 end
 return {"released", aggregate}
@@ -158,9 +190,10 @@ return {"released", aggregate}
 
 export const GIVEAWAY_AGGREGATE_KEY = "giveaway:custody:aggregate-lamports";
 export const GIVEAWAY_DROPS_KEY = "giveaway:custody:drops";
+export const GIVEAWAY_INTENT_IPS_KEY = "giveaway:custody:intent-ips";
 
 export type GiveawayReserveResult = {
-  outcome: "reserved" | "duplicate" | "aggregate-cap" | "too-many-drops" | "invalid";
+  outcome: "reserved" | "duplicate" | "aggregate-cap" | "too-many-drops" | "intent-ip-limit" | "invalid";
   aggregateLamports: number;
   drops: number;
 };
@@ -175,6 +208,7 @@ export async function reserveGiveawayCustody(
   dropId: string,
   prizeLamports: bigint,
   maxDrops: number = GIVEAWAY_MAX_CONCURRENT_DROPS,
+  intent?: { ipHash: string; now: number; intentExpiresAt: number },
 ): Promise<GiveawayReserveResult> {
   // Validate bounds/id in TS before Redis and again in Lua (#410 M2): a
   // negative or oversize prize must never create aggregate headroom.
@@ -190,7 +224,7 @@ export async function reserveGiveawayCustody(
   }
   const raw = await evalRedis(
     GIVEAWAY_RESERVE_LUA,
-    [GIVEAWAY_AGGREGATE_KEY, GIVEAWAY_DROPS_KEY],
+    [GIVEAWAY_AGGREGATE_KEY, GIVEAWAY_DROPS_KEY, GIVEAWAY_INTENT_IPS_KEY],
     [
       dropId,
       Number(prizeLamports),
@@ -198,6 +232,10 @@ export async function reserveGiveawayCustody(
       maxDrops,
       Number(GIVEAWAY_MIN_PRIZE_LAMPORTS),
       Number(GIVEAWAY_MAX_PRIZE_LAMPORTS),
+      intent?.ipHash ?? "",
+      intent?.now ?? 0,
+      intent?.intentExpiresAt ?? 0,
+      "giveaway:mainnet:",
     ],
   );
   const row = Array.isArray(raw) ? raw : [];
@@ -219,7 +257,7 @@ export async function releaseGiveawayCustody(
   dropId: string,
 ): Promise<{ outcome: "released" | "not-reserved" | "invalid"; aggregateLamports: number }> {
   if (!isGiveawayDropId(dropId)) return { outcome: "invalid", aggregateLamports: 0 };
-  const raw = await evalRedis(GIVEAWAY_RELEASE_LUA, [GIVEAWAY_AGGREGATE_KEY, GIVEAWAY_DROPS_KEY], [dropId]);
+  const raw = await evalRedis(GIVEAWAY_RELEASE_LUA, [GIVEAWAY_AGGREGATE_KEY, GIVEAWAY_DROPS_KEY, GIVEAWAY_INTENT_IPS_KEY], [dropId]);
   const row = Array.isArray(raw) ? raw : [];
   return {
     outcome: String(row[0] ?? "not-reserved") as "released" | "not-reserved",

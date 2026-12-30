@@ -123,7 +123,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
     fake.calls.length = 0;
     await handleFrameCheck(
       new Request("https://app.solportalwallet.com/api/frame-check?url=https://example.com/", {
-        headers: { "x-forwarded-for": ip },
+        headers: { "x-forwarded-for": ip, "sec-fetch-site": "same-origin" },
       }),
       { fetch: (async () => new Response(null, { status: 204 })) as typeof fetch, resolve: async () => ["93.184.215.14"], now: () => 3_000_000 },
     );

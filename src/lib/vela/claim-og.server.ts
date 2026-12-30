@@ -20,8 +20,8 @@ export function claimLinksCardElement(): OgElement {
   );
 }
 
-async function pngResponse(element: OgElement): Promise<Response> {
-  const png = await renderCardPng(element);
+async function pngResponse(element: OgElement, key: string): Promise<Response> {
+  const png = await renderCardPng(element, [], key);
   return new Response(png as BodyInit, { status: 200, headers: {
     "content-type": "image/png", "content-length": String(png.byteLength),
     // Versioned in the OG path, identical for every link, so immutable is honest.
@@ -29,9 +29,9 @@ async function pngResponse(element: OgElement): Promise<Response> {
 }
 
 export async function renderClaimOg(): Promise<Response> {
-  return pngResponse(claimCardElement());
+  return pngResponse(claimCardElement(), "claim");
 }
 
 export async function renderClaimLinksOg(): Promise<Response> {
-  return pngResponse(claimLinksCardElement());
+  return pngResponse(claimLinksCardElement(), "claim-links");
 }

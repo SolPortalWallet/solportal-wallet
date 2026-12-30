@@ -19,6 +19,7 @@ import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { clientIp, getRateStore, rawClientIp, redisCredentials } from "@/lib/rate-store";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { INSTASWAP_API, canTransitionState, monthKey, type SwapRecord, type XchainState } from "@/lib/vela/xchain";
 
 export function affiliateId(env: NodeJS.Dict<string> = process.env): string | null {
@@ -179,11 +180,11 @@ export function endUserIp(request: Request): string | null {
 /* ---------------- webhook ---------------- */
 
 /** True when X-Instaswap-Signature is "sha256=<hex HMAC-SHA256(secret, raw body)>" (bare hex accepted). */
-export function verifyWebhookSignature(rawBody: string, header: string | null, secret: string): boolean {
+export function verifyWebhookSignature(rawBody: string | Uint8Array, header: string | null, secret: string): boolean {
   if (!header || !secret) return false;
   const given = header.trim().replace(/^sha256=/i, "").toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(given)) return false;
-  const expected = createHmac("sha256", secret).update(rawBody, "utf8").digest();
+  const expected = createHmac("sha256", secret).update(rawBody).digest();
   return timingSafeEqual(Buffer.from(given, "hex"), expected);
 }
 
@@ -199,10 +200,12 @@ export function failStatus(u: Upstream): number {
 export const XCHAIN_MAX_BODY = 4_096;
 
 export async function readJsonBody(request: Request): Promise<Record<string, unknown> | null> {
-  const len = Number(request.headers.get("content-length") ?? "0");
-  if (len > XCHAIN_MAX_BODY) return null;
-  const text = await request.text().catch(() => "");
-  if (!text || text.length > XCHAIN_MAX_BODY) return null;
+  // M6: streaming bound, so a chunked body is cancelled at the cap
+  // instead of buffered whole before the length check.
+  const read = await readBoundedBody(request, XCHAIN_MAX_BODY);
+  if (!read.ok) return null;
+  const text = read.text;
+  if (!text) return null;
   try {
     const v = JSON.parse(text);
     return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;

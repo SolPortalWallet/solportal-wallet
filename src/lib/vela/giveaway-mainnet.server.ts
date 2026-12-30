@@ -13,7 +13,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
-import { clientIp, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
+import { clientIp, getRateStore, redisCredentials, trustedClientIp, trustedIpOnly, type RateStore } from "@/lib/rate-store";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { dropTestCommitment, isDropTestIdempotencyKey } from "@/lib/vela/drop-test";
 import {
@@ -124,6 +124,8 @@ export function giveawayMainnetConfig(
 
 export type GiveawayRpc = {
   getTransaction: (signature: string) => Promise<unknown>;
+  /** Confirmed (not yet finalized) exact-tx read, used only to remember a verified pending funding sig (L28). */
+  getTransactionConfirmed?: (signature: string) => Promise<unknown>;
   getBalance: (address: string) => Promise<number>;
   getLatestBlockhash: () => Promise<{ blockhash: string; lastValidBlockHeight: number }>;
   sendRawTransaction: (rawBase64: string) => Promise<string>;
@@ -132,14 +134,16 @@ export type GiveawayRpc = {
 };
 
 function defaultRpc(): GiveawayRpc {
+  const getTx = async (signature: string, commitment: "finalized" | "confirmed") => {
+    const rpc = (await heliusRpc("getTransaction", [
+      signature,
+      { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment },
+    ])) as { result?: unknown } | null;
+    return rpc?.result ?? null;
+  };
   return {
-    getTransaction: async (signature) => {
-      const rpc = (await heliusRpc("getTransaction", [
-        signature,
-        { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "finalized" },
-      ])) as { result?: unknown } | null;
-      return rpc?.result ?? null;
-    },
+    getTransaction: (signature) => getTx(signature, "finalized"),
+    getTransactionConfirmed: (signature) => getTx(signature, "confirmed"),
     getBalance: async (address) => {
       const rpc = (await heliusRpc("getBalance", [address, { commitment: "confirmed" }])) as {
         result?: { value?: number };
@@ -250,7 +254,7 @@ export type GiveawayClaimLockResult = {
 };
 
 export interface GiveawayStore {
-  reserve(id: string, prizeLamports: number): Promise<string>;
+  reserve(id: string, prizeLamports: number, intent?: { ipHash: string; now: number; intentExpiresAt: number }): Promise<string>;
   release(id: string): Promise<void>;
   /** Drop ids currently holding a custody reserve (squat sweep). */
   reservedIds(): Promise<string[]>;
@@ -281,7 +285,7 @@ export interface GiveawayStore {
     claimTokenHash: string;
     address: string;
   }): Promise<GiveawayClaimLockResult>;
-  rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string): Promise<boolean>;
+  rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string, newCookieHash?: string): Promise<boolean>;
   /** Atomic: record payout signature only while none is recorded. */
   recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number, payoutLamports: number): Promise<boolean>;
   /** Atomic compare-and-clear: clears only if payoutSig still equals expected. */
@@ -305,16 +309,27 @@ export class MemoryGiveawayStore implements GiveawayStore {
   private ipCounts = new Map<string, Map<string, number>>();
   private ipAttempts = new Map<string, Map<string, number>>();
   private idem = new Map<string, Map<string, string>>();
-  private reserved = new Map<string, number>();
+  private reserved = new Map<string, { prize: number; ipHash?: string; intentExpiresAt?: number }>();
   private fundingSigs = new Map<string, string>();
   readonly auditLog: string[] = [];
 
-  async reserve(id: string, prizeLamports: number): Promise<string> {
+  async reserve(id: string, prizeLamports: number, intent?: { ipHash: string; now: number; intentExpiresAt: number }): Promise<string> {
     if (this.reserved.has(id)) return "duplicate";
+    if (intent) {
+      for (const [otherId, entry] of this.reserved) {
+        if (entry.ipHash !== intent.ipHash) continue;
+        const other = this.records.get(otherId);
+        if ((entry.intentExpiresAt ?? 0) <= intent.now || other?.state !== "awaiting-funding") {
+          entry.ipHash = undefined;
+        } else if (otherId !== id) {
+          return "intent-ip-limit";
+        }
+      }
+    }
     if (this.reserved.size >= GIVEAWAY_MAINNET_CONCURRENT) return "too-many-drops";
-    const aggregate = [...this.reserved.values()].reduce((a, b) => a + b, 0);
+    const aggregate = [...this.reserved.values()].reduce((a, b) => a + b.prize, 0);
     if (aggregate + prizeLamports > 500_000_000) return "aggregate-cap";
-    this.reserved.set(id, prizeLamports);
+    this.reserved.set(id, { prize: prizeLamports, ipHash: intent?.ipHash, intentExpiresAt: intent?.intentExpiresAt });
     return "reserved";
   }
   async release(id: string): Promise<void> {
@@ -444,13 +459,14 @@ export class MemoryGiveawayStore implements GiveawayStore {
     record.payoutAddress = args.address;
     return { outcome: "locked", record: { ...record } };
   }
-  async rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string): Promise<boolean> {
+  async rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string, newCookieHash?: string): Promise<boolean> {
     const record = this.records.get(id);
     if (!record || (record.state !== "opened" && record.state !== "revealed")) return false;
     if (record.state === "opened" && record.claimDeadline !== null && now >= record.claimDeadline) return false;
     if (!sameHash(record.winnerCookieHash, cookieHash)) return false;
     if (record.claimRotations >= MAX_CLAIM_ROTATIONS) return false;
     record.claimTokenHash = newHash;
+    if (newCookieHash) record.winnerCookieHash = newCookieHash;
     record.claimRotations++;
     return true;
   }
@@ -682,6 +698,7 @@ local now = tonumber(ARGV[1])
 local cookieHash = ARGV[2]
 local newHash = ARGV[3]
 local maxRotations = tonumber(ARGV[4])
+local newCookieHash = ARGV[5]
 local rotateState = redis.call("HGET", KEYS[1], "state")
 if rotateState ~= "opened" and rotateState ~= "revealed" then return 0 end
 local claimDeadline = tonumber(redis.call("HGET", KEYS[1], "claimDeadline") or "0")
@@ -689,7 +706,11 @@ if rotateState == "opened" and claimDeadline > 0 and now >= claimDeadline then r
 if (redis.call("HGET", KEYS[1], "winnerCookieHash") or "") ~= cookieHash then return 0 end
 local rotations = tonumber(redis.call("HGET", KEYS[1], "claimRotations") or "0")
 if rotations >= maxRotations then return 0 end
-redis.call("HSET", KEYS[1], "claimTokenHash", newHash, "claimRotations", rotations + 1)
+if newCookieHash ~= nil and newCookieHash ~= "" then
+  redis.call("HSET", KEYS[1], "claimTokenHash", newHash, "winnerCookieHash", newCookieHash, "claimRotations", rotations + 1)
+else
+  redis.call("HSET", KEYS[1], "claimTokenHash", newHash, "claimRotations", rotations + 1)
+end
 return 1
 `;
 
@@ -740,12 +761,13 @@ export class RedisGiveawayStore implements GiveawayStore {
   private eval(script: string, keys: string[], args: (string | number)[]): Promise<unknown> {
     return withTimeout(this.redis.eval(script, keys, args));
   }
-  async reserve(id: string, prizeLamports: number): Promise<string> {
+  async reserve(id: string, prizeLamports: number, intent?: { ipHash: string; now: number; intentExpiresAt: number }): Promise<string> {
     const result = await reserveGiveawayCustody(
       (script, keys, args) => this.eval(script, keys, args),
       id,
       BigInt(prizeLamports),
       GIVEAWAY_MAINNET_CONCURRENT,
+      intent,
     );
     return result.outcome;
   }
@@ -838,8 +860,8 @@ export class RedisGiveawayStore implements GiveawayStore {
       record: parseRecord(row.slice(1)),
     };
   }
-  async rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string): Promise<boolean> {
-    const raw = await this.eval(GIVEAWAY_ROTATE_LUA, [gkeys(id).state], [now, cookieHash, newHash, MAX_CLAIM_ROTATIONS]);
+  async rotateClaimToken(id: string, now: number, cookieHash: string, newHash: string, newCookieHash?: string): Promise<boolean> {
+    const raw = await this.eval(GIVEAWAY_ROTATE_LUA, [gkeys(id).state], [now, cookieHash, newHash, MAX_CLAIM_ROTATIONS, newCookieHash ?? ""]);
     return Number(raw) === 1;
   }
   async recordPayoutSig(id: string, signature: string, lastValidBlockHeight: number, payoutLamports: number): Promise<boolean> {
@@ -994,6 +1016,53 @@ function drawSpot(deps: GiveawayMainnetDeps, version: GiveawayRulesVersion): num
   }
 }
 
+function txSignature(result: unknown): string | null {
+  const tx = (result as { transaction?: { signatures?: unknown } } | null)?.transaction;
+  const sigs = tx?.signatures;
+  return Array.isArray(sigs) && typeof sigs[0] === "string" ? sigs[0] : null;
+}
+
+/**
+ * L28: remember a pending funding signature only after the confirmed
+ * transaction is verified exact (sender, envelope, lamports, signature,
+ * in-window block time). An unverified/publicly submitted signature is
+ * never stored, so it cannot poison recovery. A previously verified
+ * pending sig is first-write and is not replaced by another exact tx.
+ */
+async function noteVerifiedPendingFunding(
+  deps: GiveawayMainnetDeps,
+  store: GiveawayStore,
+  record: GiveawayMainnetInternal,
+  signature: string,
+): Promise<boolean> {
+  if (record.pendingFundingSig === signature) return true;
+  const rpc = deps.rpc ?? defaultRpc();
+  if (!rpc.getTransactionConfirmed) return false;
+  const totals = giveawaySenderTotals(BigInt(record.prizeLamports));
+  const exactConfirmed = async (sig: string): Promise<boolean> => {
+    let txResult: unknown;
+    try {
+      txResult = await rpc.getTransactionConfirmed!(sig);
+    } catch {
+      return false;
+    }
+    if (!txResult || txSignature(txResult) !== sig) return false;
+    if (!verifyGiveawayFundingTx(txResult, {
+      sender: record.sender,
+      envelope: record.envelope,
+      lamports: Number(totals.transferLamports),
+    })) return false;
+    const landedAt = fundingBlockTimeMs(txResult);
+    return landedAt !== null && landedAt <= record.intentExpiresAt + FUNDING_BLOCKTIME_SKEW_MS;
+  };
+  if (record.pendingFundingSig && await exactConfirmed(record.pendingFundingSig)) return false;
+  if (!(await exactConfirmed(signature))) return false;
+  const moved = await store.transition(record.id, [record.state], record.state, {
+    pendingFundingSig: signature,
+  }).catch(() => null);
+  return Boolean(moved);
+}
+
 /**
  * Funded-but-unopened rescue: the exact transfer landed inside the intent
  * window but finalized verification outran the client poll (or the page
@@ -1020,14 +1089,17 @@ async function rescueOpenFunded(
   } catch {
     return "not-finalized";
   }
-  if (!txResult) return "not-finalized";
+  if (!txResult) {
+    await noteVerifiedPendingFunding(deps, store, record, signature).catch(() => false);
+    return "not-finalized";
+  }
   const totals = giveawaySenderTotals(BigInt(record.prizeLamports));
   const verified = verifyGiveawayFundingTx(txResult, {
     sender: record.sender,
     envelope: record.envelope,
     lamports: Number(totals.transferLamports),
   });
-  if (!verified) return "refused";
+  if (!verified || txSignature(txResult) !== signature) return "refused";
   const landedAt = fundingBlockTimeMs(txResult);
   if (landedAt === null || landedAt > record.intentExpiresAt + FUNDING_BLOCKTIME_SKEW_MS) return "refused";
   if (!(await store.claimFundingSig(signature, record.id))) return "refused";
@@ -1165,6 +1237,11 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
   if (!config) return notFound();
   if (!firstParty(request)) return json({ error: "forbidden" }, 403);
   const now = deps.now ?? Date.now();
+  // M10/M11: on a deployed platform the per-IP reserve is only as real
+  // as the trusted edge header; without it, fail closed.
+  if (trustedIpOnly(deps.env ?? process.env) && !trustedClientIp(request)) {
+    return json({ error: "ip-untrusted" }, 403);
+  }
   const denied = await guardRate(deps, now, "intent", "intent", clientIp(request));
   if (denied) return denied;
   if (config.paused) return json({ error: "paused" }, 503);
@@ -1178,9 +1255,10 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
   if (prizeLamports === null) return json({ error: "invalid-prize" }, 400);
   // No seal Turnstile: the challenge script cannot load inside the wallet
   // document CSP, and widening wallet-origin CSP for a third-party script
-  // beside keys is worse. Intent alone moves no money — only the sender's
-  // exact signed transfer opens entries. Spam bound: first-party + rate
-  // limits + concurrent-cap reserve with settle-sweep on the next intent.
+  // beside keys is worse (M10 narrowed on this point). Intent alone moves
+  // no money — only the sender's exact signed transfer opens entries.
+  // Spam bound: first-party + trusted-IP fail-closed + rate limits +
+  // one live unfunded reserve per IP + 10m TTL + Lua expired sweep.
   const priceCents = await (deps.priceCents ?? defaultPriceCents)();
   if (priceCents === null) return unavailable();
   const decision = decideGiveawaySeal({
@@ -1242,7 +1320,8 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
     if (!(await store.create(record))) {
       return json({ error: "duplicate" }, 409);
     }
-    let reserved = await store.reserve(id, record.prizeLamports);
+    const intentReserve = { ipHash: hash(`giveaway-intent-ip-v1|${clientIp(request)}`), now, intentExpiresAt: record.intentExpiresAt };
+    let reserved = await store.reserve(id, record.prizeLamports, intentReserve);
     if (reserved === "too-many-drops" || reserved === "aggregate-cap") {
       // Squat sweep: settle every reserved drop (expired unpaid releases
       // only after envelope proven empty; a true orphan reserve with no
@@ -1263,7 +1342,7 @@ export async function handleGiveawayIntent(request: Request, deps: GiveawayMainn
           await settleTimeTransitions(deps, store, existing, now).catch(() => existing);
         }
       }
-      reserved = await store.reserve(id, record.prizeLamports);
+      reserved = await store.reserve(id, record.prizeLamports, intentReserve);
     }
     if (reserved !== "reserved") {
       await expireUndisclosedIntent(store, id);
@@ -1319,16 +1398,9 @@ export async function handleGiveawayFund(request: Request, id: string, deps: Giv
       return json({ ok: true, state: record.state, entryUrl: `${config.linkOrigin}/giveaway/${id}`, replay: true });
     }
     if (record.fundingSig && record.fundingSig !== signature) return json({ error: "already-funded" }, 409);
-    // Record the public signature server-side on first sight, before
-    // finalized verification, so recovery never depends on the sender
-    // page staying open. A wrong signature is harmless: rescue and open
-    // both still require exact on-chain verification.
-    if (record.state === "awaiting-funding" && record.pendingFundingSig !== signature) {
-      const noted = await store.transition(id, ["awaiting-funding"], "awaiting-funding", {
-        pendingFundingSig: signature,
-      });
-      if (noted) record = noted;
-    }
+    // L28: pendingFundingSig is written only after exact confirmed
+    // on-chain verification (noteVerifiedPendingFunding / open below).
+    // A public drop-id holder can no longer poison it with junk.
     // Past the intent deadline, or already held expired-unopened: only the
     // exact in-window transfer rescues the drop open; anything else keeps
     // the held-loud state. Never settle first — settle would reveal the
@@ -1351,14 +1423,17 @@ export async function handleGiveawayFund(request: Request, id: string, deps: Giv
     } catch {
       return unavailable();
     }
-    if (!txResult) return json({ error: "tx-not-confirmed" }, 409);
+    if (!txResult) {
+      await noteVerifiedPendingFunding(deps, store, record, signature).catch(() => false);
+      return json({ error: "tx-not-confirmed" }, 409);
+    }
     const totals = giveawaySenderTotals(BigInt(record.prizeLamports));
     const verified = verifyGiveawayFundingTx(txResult, {
       sender: record.sender,
       envelope: record.envelope,
       lamports: Number(totals.transferLamports),
     });
-    if (!verified) return json({ error: "tx-mismatch" }, 400);
+    if (!verified || txSignature(txResult) !== signature) return json({ error: "tx-mismatch" }, 400);
     if (!(await store.claimFundingSig(signature, id))) return json({ error: "signature-reused" }, 409);
     const moved = await store.transition(id, ["awaiting-funding"], "open", {
       fundingSig: signature,
@@ -1530,9 +1605,10 @@ async function runPayout(
     return { outcome: "held", payoutSig: null };
   }
   const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash();
-  // Sweep envelope dust above prize+reserve to the winner too, so the
-  // envelope drains to exactly zero instead of stranding lamports.
-  const payoutLamports = balance - Number(GIVEAWAY_PAYOUT_FEE_LAMPORTS);
+  // L27: pay the exact prize. Third-party top-ups above prize+fee
+  // reserve are never swept to the winner past the caps; they stay in
+  // the envelope. (With no top-up, prize + 8,000 fee drains to zero.)
+  const payoutLamports = current.prizeLamports;
   const tx = new Transaction({ feePayer: keypair.publicKey, blockhash, lastValidBlockHeight });
   tx.add(
     ComputeBudgetProgram.setComputeUnitLimit({ units: GIVEAWAY_PAYOUT_CU_LIMIT }),
@@ -1628,6 +1704,12 @@ export async function handleGiveawayEntry(request: Request, id: string, deps: Gi
     // browser across drops. Cookie itself stays Path=/ (page + API paths).
     const cookieHash = createHmac("sha256", earlyRecord.ipSalt).update(`giveaway-cookie-v1|${cookie}`).digest("hex");
     if (action === "enter") {
+      // M11 narrowed: entry fails closed without a trusted edge IP on a
+      // deployed platform (Sybil beyond cookie+IP(3)+Turnstile is NOT
+      // solved; caps must not rise on this).
+      if (trustedIpOnly(deps.env ?? process.env) && !trustedClientIp(request)) {
+        return json({ ok: false, outcome: "ip-untrusted" }, 403, cookieHeader);
+      }
       const replay = await store.replay(id, idempotencyKey, cookieHash);
       if (replay) {
         return json(
@@ -1669,11 +1751,15 @@ export async function handleGiveawayEntry(request: Request, id: string, deps: Gi
     if (!(await verify("giveaway-claim"))) return json({ ok: false, outcome: "turnstile-failed" }, 403);
 
     if (action === "reissue") {
+      // L29: cookie proof rotates BOTH the claim token and the winner
+      // cookie atomically; the old cookie is dead after one reissue.
       const claimToken = Buffer.from(bytes(32)).toString("base64url");
-      const rotated = await store.rotateClaimToken(id, now, cookieHash, hash(claimToken));
+      const newCookie = Buffer.from(bytes(32)).toString("base64url");
+      const newCookieHash = createHmac("sha256", earlyRecord.ipSalt).update(`giveaway-cookie-v1|${newCookie}`).digest("hex");
+      const rotated = await store.rotateClaimToken(id, now, cookieHash, hash(claimToken), newCookieHash);
       if (!rotated) return json({ ok: false, outcome: "not-winner" }, 403);
       await store.audit(id, `claim-token-rotated|${now}`).catch(() => {});
-      return json({ ok: true, outcome: "reissued", claimToken });
+      return json({ ok: true, outcome: "reissued", claimToken }, 200, { "set-cookie": setCookie(request, newCookie) });
     }
 
     const claimToken = body?.claimToken;

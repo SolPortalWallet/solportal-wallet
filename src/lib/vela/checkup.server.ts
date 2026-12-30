@@ -15,6 +15,7 @@
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
 import { clientIp, getRateStore, redisCredentials } from "@/lib/rate-store";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { truncateAddress, type XrayReport } from "@/lib/vela/xray";
@@ -315,9 +316,10 @@ export async function handleCheckupToken(request: Request, now = Date.now()): Pr
       { status: 403, headers: NO_STORE },
     );
   }
-  const raw = await request.text().catch(() => "");
-  if (raw.length > 4_096)
+  const read = await readBoundedBody(request, 4_096);
+  if (!read.ok && read.reason === "too-large")
     return Response.json({ error: "Request too large." }, { status: 413, headers: NO_STORE });
+  const raw = read.ok ? read.text : "";
   let body: Record<string, unknown> = {};
   try {
     const parsed = JSON.parse(raw) as unknown;

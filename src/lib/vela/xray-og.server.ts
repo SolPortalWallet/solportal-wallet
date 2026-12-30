@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Wallet X-ray link-preview PNG: peak-fire dragon above a solid grade panel. Signed summary only for grades. */
+import { createHash } from "node:crypto";
 import type { ReactNode } from "react";
 import type { Resvg as ResvgClass } from "@resvg/resvg-js";
 import type satoriFn from "satori";
@@ -79,14 +80,65 @@ function fonts() {
   return fontCache;
 }
 export type OgExtraFont = { name: string; weight: 400 | 500 | 600 | 700; data: string };
-export async function renderCardPng(element: El, extraFonts: readonly OgExtraFont[] = []): Promise<Uint8Array> {
-  const { satori, Resvg } = await renderer();
-  const extra = extraFonts.map((f) => {
-    const buf = Buffer.from(f.data, "base64");
-    return { name: f.name, weight: f.weight, style: "normal" as const, data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer };
+
+/**
+ * M5 render budget: identical cards render once per instance (bounded
+ * memo + in-flight dedupe, keyed by the card's real inputs — ignored
+ * query rotation can never force a fresh Satori/Resvg render), and at
+ * most OG_MAX_CONCURRENT_RENDERS run at once with a bounded queue.
+ */
+export const OG_MEMO_MAX = 64;
+export const OG_MAX_CONCURRENT_RENDERS = 2;
+export const OG_MAX_QUEUED_RENDERS = 16;
+const ogMemo = new Map<string, Promise<Uint8Array>>();
+let ogActive = 0;
+const ogWaiters: Array<() => void> = [];
+
+async function withRenderBudget<T>(work: () => Promise<T>): Promise<T> {
+  if (ogActive >= OG_MAX_CONCURRENT_RENDERS) {
+    if (ogWaiters.length >= OG_MAX_QUEUED_RENDERS) throw new Error("og render budget exhausted");
+    await new Promise<void>((resolve) => ogWaiters.push(resolve));
+  }
+  ogActive++;
+  try {
+    return await work();
+  } finally {
+    ogActive--;
+    ogWaiters.shift()?.();
+  }
+}
+
+export async function renderCardPng(element: El, extraFonts: readonly OgExtraFont[] = [], cacheKey?: string): Promise<Uint8Array> {
+  const render = () =>
+    withRenderBudget(async () => {
+      const { satori, Resvg } = await renderer();
+      const extra = extraFonts.map((f) => {
+        const buf = Buffer.from(f.data, "base64");
+        return { name: f.name, weight: f.weight, style: "normal" as const, data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer };
+      });
+      const svg = await satori(element as unknown as ReactNode, { width: OG_W, height: OG_H, fonts: [...fonts(), ...extra] });
+      return new Resvg(svg, { fitTo: { mode: "width", value: OG_W } }).render().asPng();
+    });
+  if (!cacheKey) return render();
+  const hit = ogMemo.get(cacheKey);
+  if (hit) {
+    // LRU touch.
+    ogMemo.delete(cacheKey);
+    ogMemo.set(cacheKey, hit);
+    return hit;
+  }
+  const promise = render().catch((err) => {
+    ogMemo.delete(cacheKey);
+    throw err;
   });
-  const svg = await satori(element as unknown as ReactNode, { width: OG_W, height: OG_H, fonts: [...fonts(), ...extra] });
-  return new Resvg(svg, { fitTo: { mode: "width", value: OG_W } }).render().asPng();
+  ogMemo.set(cacheKey, promise);
+  if (ogMemo.size > OG_MEMO_MAX) ogMemo.delete(ogMemo.keys().next().value as string);
+  return promise;
+}
+
+/** Test hook: drop memoized OG renders. */
+export function resetOgMemo(): void {
+  ogMemo.clear();
 }
 let rendererPromise: Promise<{ satori: typeof satoriFn; Resvg: typeof ResvgClass }> | null = null;
 function renderer() {
@@ -96,7 +148,10 @@ function renderer() {
   return rendererPromise;
 }
 export async function renderXrayOg(summary: XrayShareSummary | null): Promise<Response> {
-  const png = await renderCardPng(summary ? gradeCardElement(summary) : fallbackCardElement());
+  const key = summary
+    ? `xray:${createHash("sha256").update(JSON.stringify(summary)).digest("hex")}`
+    : "xray:fallback";
+  const png = await renderCardPng(summary ? gradeCardElement(summary) : fallbackCardElement(), [], key);
   return new Response(png as BodyInit, { status: 200, headers: {
     "content-type": "image/png", "content-length": String(png.byteLength),
     "cache-control": summary ? OG_CACHE_SIGNED : OG_CACHE_FALLBACK, "x-content-type-options": "nosniff" } });

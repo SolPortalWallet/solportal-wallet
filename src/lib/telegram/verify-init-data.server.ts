@@ -50,7 +50,9 @@ export function verifyTelegramLaunchData(
   if (!Number.isSafeInteger(authDate) || nowSec - authDate > maxAgeSec || authDate - nowSec > 60) return null;
   try {
     const user = JSON.parse(params.get("user") ?? "null") as TelegramUser | null;
-    if (!user || typeof user.id !== "number") return null;
+    // L31: ids must be positive safe integers; a float/unsafe id could
+    // collide two Telegram accounts into one identity downstream.
+    if (!user || typeof user.id !== "number" || !Number.isSafeInteger(user.id) || user.id <= 0) return null;
     return { user, startParam: params.get("start_param"), authDate };
   } catch {
     return null;
