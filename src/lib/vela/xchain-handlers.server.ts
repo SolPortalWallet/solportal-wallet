@@ -27,6 +27,7 @@ import {
   XCHAIN_FROM,
   XCHAIN_MAX_TON,
   chainForXchainId,
+  classifyOtherQuoteFailure,
   classifyTonQuoteFailure,
   classifyXchainQuoteFailure,
   formatXchainMinimum,
@@ -39,12 +40,17 @@ import {
   normalizeState,
   parseRefCode,
   parseXchainDirection,
+  isOtherToSolFromId,
+  otherQuoteSolEquivalent,
+  parseXchainOtherAmount,
   parseXchainTonAmount,
   parseXchainAmount,
   parseXchainToId,
   resolveXchainTo,
   summarizeMonth,
   trimQuote,
+  trimOtherQuote,
+  trimOtherSwap,
   trimTonQuote,
   trimTonSwap,
   trimStatus,
@@ -54,10 +60,13 @@ import {
   validateTonAddress,
   validateXchainRecipient,
   verifyForwardStatus,
+  verifyOtherToSolStatus,
   verifyTonToSolStatus,
   PARTNER_SHARE,
   type XchainDirection,
   type XchainQuote,
+  type OtherToSolFromId,
+  type XchainOtherQuote,
   type XchainTonQuote,
   type XchainStatus,
 } from "@/lib/vela/xchain";
@@ -84,7 +93,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { getRateStore } from "@/lib/rate-store";
 import { readBoundedBodyBytes } from "@/lib/vela/bounded-body.server";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
-import { XCHAIN_MAX_SERVICE_FEE, XCHAIN_OUT_TOLERANCE, checkTonToSolOrder, checkXchainOrder, serviceFeeFraction } from "@/lib/vela/xchain-guard";
+import { XCHAIN_MAX_SERVICE_FEE, XCHAIN_OUT_TOLERANCE, checkOtherToSolOrder, checkTonToSolOrder, checkXchainOrder, serviceFeeFraction } from "@/lib/vela/xchain-guard";
 import { validateRecipient } from "@/lib/vela/mainnet-core";
 import { strictRecipientCheck } from "@/lib/vela/chain-address.server";
 
@@ -131,10 +140,12 @@ export const QUOTE_BUSY_BACKOFF_MS = [1_500, 3_000] as const;
 const quoteCache = new Map<string, { at: number; quote: XchainQuote }>();
 /** Reverse quotes cache apart from forward ones, and their keys name the direction too: 1 SOL and 1 GRAM must never meet. */
 const tonQuoteCache = new Map<string, { at: number; quote: XchainTonQuote }>();
+const otherQuoteCache = new Map<string, { at: number; quote: XchainOtherQuote }>();
 
 export function clearXchainCaches(): void {
   quoteCache.clear();
   tonQuoteCache.clear();
+  otherQuoteCache.clear();
   statusCache.clear();
   clearInstaswapTokenIds();
 }
@@ -217,6 +228,9 @@ function fetchTonQuote(aff: string, amount: string, sub: string | null, deps: De
  * ton.ton -> sol.sol: a `from` or `to` naming anything else — ton.usdt above all, whose order
  * reply carries no jetton contract to deposit to — is refused, never quietly rewritten.
  */
+function fetchOtherQuote(aff:string,from:OtherToSolFromId,amount:string,sub:string|null,deps:Deps):Promise<QuoteResult<XchainOtherQuote>>{
+ return fetchQuoteCached({cache:otherQuoteCache,key:`other_to_sol|${from}|sol.sol|${amount}|${sub??""}`,aff,from,to:"sol.sol",amount,sub,deps,trim:(a,raw)=>trimOtherQuote(from,a,raw),classify:(a,st,raw)=>classifyOtherQuoteFailure(from,a,st,raw)});
+}
 function routeDirection(body: Record<string, unknown> | null): XchainDirection | null {
   const direction = parseXchainDirection(body?.direction);
   if (!direction) return null;
@@ -225,6 +239,10 @@ function routeDirection(body: Record<string, unknown> | null): XchainDirection |
   if (direction === "ton_to_sol") {
     const to = id(body?.to);
     return (from === null || from === TON_TO_SOL_FROM_ID) && (to === null || to === TON_TO_SOL_TO_ID) ? direction : null;
+  }
+  if (direction === "other_to_sol") {
+    const to = id(body?.to);
+    return isOtherToSolFromId(from) && (to === null || to === TON_TO_SOL_TO_ID) ? direction : null;
   }
   return from === null || from === XCHAIN_FROM ? direction : null;
 }
@@ -261,6 +279,20 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
     const r = await fetchTonQuote(aff, amount, subAffiliateFor(parseRefCode(body?.ref), deps.env), deps);
     if ("fail" in r) return r.fail;
     return json({ quote: r.quote, at: deps.now ?? Date.now(), direction, from: TON_TO_SOL_FROM_ID, to: TON_TO_SOL_TO_ID });
+  }
+  if (direction === "other_to_sol") {
+    const from = String(body?.from).trim().toLowerCase() as OtherToSolFromId;
+    const amount = parseXchainOtherAmount(body?.amount, from);
+    if (!amount) return json({ error: "Enter a valid amount. Beta limit is 1 SOL worth.", reason: "bad_amount" }, 400);
+    const r = await fetchOtherQuote(aff, from, amount, subAffiliateFor(parseRefCode(body?.ref), deps.env), deps);
+    if ("fail" in r) return r.fail;
+    const equiv = otherQuoteSolEquivalent(r.quote);
+    if (equiv === null) return json({ error: "The quote doesn't price this route, so SolPortal can't check the beta limit.", reason: "fees_unpriced" }, 422);
+    if (equiv > 1 + 1e-9 || r.quote.estimatedOut > 1 + 1e-9) return json({ error: "Over SolPortal's 1 SOL-equivalent beta limit. Try a smaller amount.", reason: "over_cap" }, 422);
+    const qfee = serviceFeeFraction(r.quote);
+    if (qfee === null) return json({ error: "The quote doesn't price this route's fees, so SolPortal can't check them.", reason: "fees_unpriced" }, 422);
+    if (qfee > XCHAIN_MAX_SERVICE_FEE) return json({ error: `Fees on this route are about ${(qfee * 100).toFixed(1)}%, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit.`, reason: "fee_too_high" }, 422);
+    return json({ quote: r.quote, at: deps.now ?? Date.now(), direction, from, to: TON_TO_SOL_TO_ID });
   }
   const to = resolveTo(body?.to);
   if (!to) return BAD_TARGET();
@@ -300,6 +332,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   const direction = routeDirection(body);
   if (!direction) return BAD_TARGET();
   if (direction === "ton_to_sol") return handleTonSwap(request, aff, body, deps);
+  if (direction === "other_to_sol") return handleOtherSwap(request, aff, body, deps);
   const to = resolveTo(body.to);
   if (!to) return BAD_TARGET();
   const chain = chainForXchainId(to);
@@ -548,6 +581,63 @@ async function handleTonSwap(request: Request, aff: string, body: Record<string,
     minReceived: guard.minReceived,
     statusToken: statusToken.token,
   });
+}
+
+
+async function handleOtherSwap(request: Request, aff: string, body: Record<string, unknown>, deps: Deps): Promise<Response> {
+  const from = String(body.from).trim().toLowerCase() as OtherToSolFromId;
+  const amount = parseXchainOtherAmount(body.amount, from);
+  if (!amount) return json({ error: "Enter a valid amount. Beta limit is 1 SOL worth.", reason: "bad_amount" }, 400);
+  const recipient = validateRecipient(typeof body.recipientAddress === "string" ? body.recipientAddress : "");
+  if (!recipient.ok) return json({ error: recipient.error, reason: "bad_recipient" }, 400);
+  const chain = chainForXchainId(from)!;
+  const refund = validateXchainRecipient(chain, body.refundAddress);
+  if (!refund.ok) return json({ error: refund.error, reason: "bad_refund" }, 400);
+  if (refund.needsServerCheck) {
+    const strict = await strictRecipientCheck(chain, refund.address);
+    if (!strict.ok) return json({ error: strict.error, reason: "bad_refund" }, 400);
+  }
+  const approvedOut = toNum(body.expectedOut);
+  if (approvedOut === null || !(approvedOut > 0) || approvedOut > 1 + 1e-9) return json({ error: "Bad quote. Get a fresh quote.", reason: "bad_quote" }, 400);
+  const ref = parseRefCode(body.ref);
+  const sub = subAffiliateFor(ref, deps.env);
+  const q = await fetchOtherQuote(aff, from, amount, sub, deps);
+  if ("fail" in q) return q.fail;
+  if (q.quote.minAmount !== null && Number(amount) < q.quote.minAmount) return json({ error: `Minimum for this route is about ${formatXchainMinimum(q.quote.minAmount)}.`, reason: "minimum", minAmount: q.quote.minAmount, minAmountUsd: q.quote.minAmountUsd }, 422);
+  if (q.quote.estimatedOut < approvedOut * (1 - XCHAIN_OUT_TOLERANCE)) return json({ error: "The price moved since your quote. Review the new quote. Nothing was sent.", reason: "quote_moved" }, 409);
+  const equiv = otherQuoteSolEquivalent(q.quote);
+  if (equiv === null) return json({ error: "The quote doesn't price this route, so SolPortal can't check the beta limit. Nothing was sent.", reason: "fees_unpriced" }, 422);
+  if (equiv > 1 + 1e-9 || q.quote.estimatedOut > 1 + 1e-9) return json({ error: "Over SolPortal's 1 SOL-equivalent beta limit. Nothing was sent.", reason: "over_cap" }, 422);
+  const fee = serviceFeeFraction(q.quote);
+  if (fee === null) return json({ error: "The quote doesn't price this route's fees, so SolPortal can't check them. Nothing was sent.", reason: "fees_unpriced" }, 422);
+  if (fee > XCHAIN_MAX_SERVICE_FEE) return json({ error: `Fees on this route are about ${(fee * 100).toFixed(1)}%, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit. Nothing was sent.`, reason: "fee_too_high" }, 422);
+  const now = deps.now ?? Date.now();
+  if (!(await spendInstaswap(now, deps.env))) return BUSY();
+  const ip = endUserIp(request);
+  const u = await instaswap("/swap-lite", { method: "POST", body: { affiliateId: aff, from, to: TON_TO_SOL_TO_ID, amount, recipientAddress: recipient.address, refundAddress: refund.address, ...(ip ? { endUserIp: ip } : {}) }, headers: { "X-Sub-Affiliate-Id": sub } }, deps.fetch);
+  if (!u.ok) return upstreamFail(u, "Couldn't create the swap. Nothing was sent.");
+  const t = trimOtherSwap({ from, amount, recipientAddress: recipient.address, refundAddress: refund.address }, u.json, now);
+  if (!t.ok) return json({ error: `${t.error} The unfunded order expires on its own.`, reason: "order_refused" }, 502);
+  const depCheck = validateXchainRecipient(chain, t.swap.depositAddress);
+  if (!depCheck.ok) return json({ error: "Swap provider returned an invalid deposit address. Nothing was sent. The unfunded order expires on its own.", reason: "order_refused" }, 502);
+  if (depCheck.needsServerCheck) {
+    const strictDep = await strictRecipientCheck(chain, depCheck.address);
+    if (!strictDep.ok) return json({ error: "Swap provider returned an invalid deposit address. Nothing was sent. The unfunded order expires on its own.", reason: "order_refused" }, 502);
+  }
+  const guard = checkOtherToSolOrder({ from, amount, recipientAddress: recipient.address, refundAddress: refund.address, estimatedOut: approvedOut, quote: q.quote }, { swap: t.swap, direction: "other_to_sol", from, to: TON_TO_SOL_TO_ID, recipientAddress: recipient.address, refundAddress: refund.address, quote: q.quote }, now);
+  if (!guard.ok) return json({ error: `${guard.error} The unfunded order expires on its own.`, reason: guard.reason }, 409);
+  const unverified = () => json({ error: "The swap order couldn't be verified. Nothing was sent. The unfunded order expires on its own.", reason: "order_unverified" }, 502);
+  if (!(await spendInstaswap(deps.now ?? Date.now(), deps.env))) return unverified();
+  const st = await instaswap(`/swap/${encodeURIComponent(t.swap.id)}/status-lite`, { method: "GET", headers: { "X-Swap-Token": t.ownerToken, "X-Sub-Affiliate-Id": sub } }, deps.fetch);
+  if (!st.ok) return unverified();
+  const verified = verifyOtherToSolStatus({ swap: t.swap, recipientAddress: recipient.address, refundAddress: refund.address, minReceived: guard.minReceived }, st.json, deps.now ?? Date.now());
+  if (!verified.ok) return json({ error: `${verified.error} The unfunded order expires on its own.`, reason: "order_unverified" }, 502);
+  const swap = { ...t.swap, expiresAt: verified.expiresAt, etaSeconds: t.swap.etaSeconds ?? q.quote.etaSeconds };
+  const statusToken = mintStatusToken();
+  try {
+    await getLedger().put({ id: swap.id, ref, statusTokenHash: statusToken.hash, amountSol: 0, amountDeposit: Number(swap.depositAmount), direction: "other_to_sol", from, depositUsd: q.quote.depositAmountUsd, feeUsd: q.quote.feeUsd, affiliateUsd: q.quote.affiliateUsd, subFeeUsd: sub ? q.quote.subFeeUsd : null, estimatedOut: guard.expectedOut, createdAt: now, state: "awaiting_deposit", updatedAt: now, ownerToken: t.ownerToken, subAffiliateId: sub, stateSource: "poll", to: TON_TO_SOL_TO_ID });
+  } catch { console.warn("[xchain] other reverse ledger write failed"); return unverified(); }
+  return json({ swap, quote: q.quote, ref, direction: "other_to_sol", from, to: TON_TO_SOL_TO_ID, recipientAddress: recipient.address, refundAddress: refund.address, minReceived: guard.minReceived, statusToken: statusToken.token });
 }
 
 /* ---------------- status ---------------- */

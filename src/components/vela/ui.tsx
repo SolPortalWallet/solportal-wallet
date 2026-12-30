@@ -27,11 +27,14 @@ export function TokenMark({ symbol, src, small }: { symbol: string; src?: string
   const market = useMarket();
   const image = privateImageSrc(src ?? market.tokens[symbol]?.image ?? customTokenLookup(symbol)?.image ?? null);
   const [failed, setFailed] = useState(false);
+  // A flipped swap reuses this slot for a different coin: a past image error
+  // must not stick to the next coin, and the img must remount per coin.
+  useEffect(() => setFailed(false), [image, symbol]);
   const standard = TOKEN_MAP[symbol]?.standard;
   if (image && !failed) {
     return (
       <span className={`relative grid ${box} shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2`}>
-        <img src={image} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
+        <img key={`${symbol}:${image}`} src={image} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
         {standard === "token-2022" ? <span className="sr-only">Token-2022</span> : null}
       </span>
     );

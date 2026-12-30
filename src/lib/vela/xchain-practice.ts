@@ -368,3 +368,38 @@ export function sanitizePracticeAppliedIds(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return [...new Set(value.filter((id): id is string => typeof id === "string" && /^practice-[a-z0-9-]{1,64}$/.test(id)))].slice(-100);
 }
+
+/* ---------------- Practice reverse (ETH/BNB/BTC -> SOL) ---------------- */
+export function simulatedPracticeReverseEstimate(amountCoin:string,symbol:string):PracticeEstimate|null{
+ const amount=Number(amountCoin); const rate=ILLUSTRATIVE_USD[symbol.toUpperCase()];
+ if(!(amount>0)||!Number.isFinite(amount)||!rate) return null;
+ const grossUsd=amount*rate; const feeUsd=grossUsd*0.01; const estimatedOutUsd=grossUsd-feeUsd;
+ return {estimatedOut:estimatedOutUsd/ILLUSTRATIVE_USD.SOL!,estimatedOutUsd,feeUsd,simulated:true};
+}
+export function checkPracticeReverseAmount(input:string,held:number|null):PracticeCheck{
+ if(!input.trim()) return {ok:false,reason:"Enter an amount."};
+ const amount=parsePracticeAmount(input); if(!amount) return {ok:false,reason:"Enter a valid amount."};
+ if(held===null||!Number.isFinite(held)||Number(amount)>held) return {ok:false,reason:"Not enough practice coin in this Playground wallet. Swap SOL to it first."};
+ return {ok:true,amount};
+}
+export type PracticeReverseCredit={id:string;amountCoin:string;source:{id:string;chain:XchainChainId;symbol:string;name:string};estimatedOutSol:number|null;estimatedOutUsd:number};
+export function applyPracticeReverseXchainCredit(state:{sol:number|null;chainHoldings:PracticeChainHoldings;appliedIds:readonly string[]},credit:PracticeReverseCredit):{outcome:PracticeXchainOutcome;sol:number|null;chainHoldings:PracticeChainHoldings;appliedIds:string[]}{
+ const unchanged=(outcome:PracticeXchainOutcome)=>({outcome,sol:state.sol,chainHoldings:state.chainHoldings,appliedIds:[...state.appliedIds]});
+ if(!/^practice-[a-z0-9-]{1,64}$/.test(credit.id)) return unchanged("refused");
+ if(state.appliedIds.includes(credit.id)) return unchanged("duplicate");
+ const targetId=practiceCreditTargetId(credit.source.id);
+ if(!["eth.eth","bsc.bnb","btc.btc"].includes(targetId)) return unchanged("refused");
+ if(chainForXchainId(targetId)!==credit.source.chain) return unchanged("refused");
+ if(credit.source.symbol.toUpperCase()!==({ "eth.eth":"ETH","bsc.bnb":"BNB","btc.btc":"BTC" } as Record<string,string>)[targetId]) return unchanged("refused");
+ const prev=state.chainHoldings[targetId];
+ const check=checkPracticeReverseAmount(credit.amountCoin,prev?.amount??0);
+ if(!check.ok||check.amount!==credit.amountCoin||state.sol===null||!Number.isFinite(state.sol)) return unchanged("refused");
+ const estimate=simulatedPracticeReverseEstimate(credit.amountCoin,credit.source.symbol);
+ if(!estimate||estimate.estimatedOut===null||credit.estimatedOutSol===null) return unchanged("refused");
+ if(!close(credit.estimatedOutSol,estimate.estimatedOut)||!close(credit.estimatedOutUsd,estimate.estimatedOutUsd)) return unchanged("refused");
+ const remaining=round9((prev?.amount??0)-Number(credit.amountCoin));
+ const chainHoldings={...state.chainHoldings};
+ if(remaining>0&&prev) chainHoldings[targetId]={...prev,amount:remaining,usd:Math.max(0,Math.round(((prev.usd)-estimate.estimatedOutUsd-estimate.feeUsd)*1e6)/1e6)};
+ else delete chainHoldings[targetId];
+ return {outcome:"credited",sol:round9(state.sol+estimate.estimatedOut),chainHoldings,appliedIds:[...state.appliedIds,credit.id].slice(-100)};
+}

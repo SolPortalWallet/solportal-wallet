@@ -11,7 +11,7 @@
  * API reference: https://instaswap.com/docs#api-integration (base https://walletlessapi.instaswap.com).
  */
 import { MAINNET_SEND_CAP_SOL } from "../../../extension/src/shared/networks.ts";
-import { DEFAULT_XCHAIN_TARGET, TON_TO_SOL_FROM_ID, TON_TO_SOL_TO_ID, XCHAIN_CHAINS, type XchainChainId, type XchainDirection } from "./xchain-targets.ts";
+import { DEFAULT_XCHAIN_TARGET, TON_TO_SOL_FROM_ID, TON_TO_SOL_TO_ID, XCHAIN_CHAINS, XCHAIN_TARGETS, type OtherToSolFromId, type XchainChainId, type XchainDirection } from "./xchain-targets.ts";
 import { validateBtcAddress, validateEvmAddress } from "./chain-address.ts";
 import { isSolanaAddress } from "./address.ts";
 
@@ -21,6 +21,8 @@ export {
   TELEGRAM_XCHAIN_REVERSE_FROM_IDS,
   TON_TO_SOL_FROM_ID,
   TON_TO_SOL_TO_ID,
+  OTHER_TO_SOL_FROM_IDS,
+  isOtherToSolFromId,
   XCHAIN_DIRECTIONS,
   TON_ONLY_XCHAIN_ID,
   BIG_NATIVE_BY_CHAIN,
@@ -59,6 +61,7 @@ export {
   type TelegramXchainForwardId,
   type XchainDestination,
   type XchainDirection,
+  type OtherToSolFromId,
   type XchainTarget,
   type XchainTargetId,
 } from "./xchain-targets.ts";
@@ -111,6 +114,31 @@ export function parseXchainTonAmount(input: unknown): string | null {
   const whole = nano / 1_000_000_000n;
   const frac = String(nano % 1_000_000_000n).padStart(9, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : String(whole);
+}
+
+/** Exact decimal -> scaled bigint (18 dp max), else null. */
+export function decimalToScaled18(input: unknown): bigint | null {
+  if (typeof input !== "string" && typeof input !== "number") return null;
+  const s = String(input).trim();
+  if (!/^\d{1,9}(\.\d{1,18})?$/.test(s) && !/^\.\d{1,18}$/.test(s)) return null;
+  const [whole = "", frac = ""] = s.split(".");
+  return BigInt(whole || "0") * 10n ** 18n + BigInt(frac.padEnd(18, "0") || "0");
+}
+export function scaled18ToDecimal(v: bigint): string {
+  const whole = v / 10n ** 18n;
+  const frac = String(v % 10n ** 18n).padStart(18, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
+}
+/** Reverse deposit amount for ETH/BNB (18dp) or BTC (8dp). Cap is value-based at quote time (1 SOL equiv), so parse only bounds sanity. */
+export function parseXchainOtherAmount(input: unknown, from: OtherToSolFromId): string | null {
+  const scaled = decimalToScaled18(input);
+  if (scaled === null || scaled <= 0n) return null;
+  const maxDp = from === "btc.btc" ? 8 : 18;
+  const unit = 10n ** BigInt(18 - maxDp);
+  if (scaled % unit !== 0n) return null;
+  const ceiling = from === "eth.eth" ? 4n * 10n ** 16n : from === "bsc.bnb" ? 2n * 10n ** 17n : 2n * 10n ** 15n;
+  if (scaled > ceiling) return null; // hard per-coin ceiling (0.04 ETH / 0.2 BNB / 0.002 BTC) bounds provider mispricing
+  return scaled18ToDecimal(scaled);
 }
 
 /** Number from a string or number field, else null. */
@@ -388,6 +416,49 @@ export function trimTonQuote(amountTon: string, raw: unknown): XchainTonQuote | 
     affiliateUsd: sumUsd(fees, (f) => f.type.toLowerCase() === "affiliate"),
     subFeeUsd: sumUsd(fees, (f) => isSubFeeType(f.type)),
   };
+}
+
+export type XchainOtherQuote = {
+  direction: "other_to_sol";
+  from: OtherToSolFromId;
+  to: typeof TON_TO_SOL_TO_ID;
+  amount: string;
+  estimatedOut: number;
+  estimatedOutUsd: number | null;
+  depositAmountExact: string | null;
+  depositAmountUsd: number | null;
+  etaSeconds: number | null;
+  minAmount: number | null;
+  minAmountUsd: number | null;
+  fees: FeeItem[];
+  feeUsd: number | null;
+  affiliateUsd: number | null;
+  subFeeUsd: number | null;
+};
+export function trimOtherQuote(from: OtherToSolFromId, amount: string, raw: unknown): XchainOtherQuote | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const estimatedOut = toNum(r.estimatedOut);
+  if (estimatedOut === null || estimatedOut <= 0) return null;
+  const fees = feeItems(r.feeBreakdown);
+  const minimum = depositMinimum(raw);
+  const exactRaw = r.depositAmountExact ?? r.depositAmount;
+  return {
+    direction: "other_to_sol", from, to: TON_TO_SOL_TO_ID, amount, estimatedOut,
+    estimatedOutUsd: toNum(r.estimatedOutUsd),
+    depositAmountExact: exactRaw === undefined ? null : parseXchainOtherAmount(exactRaw, from),
+    depositAmountUsd: toNum(r.depositAmountUsd), etaSeconds: toNum(r.etaSeconds),
+    minAmount: minimum?.minimum ?? null, minAmountUsd: minimum?.minAmountUsd ?? null, fees,
+    feeUsd: sumUsd(fees, () => true),
+    affiliateUsd: sumUsd(fees, (f) => f.type.toLowerCase() === "affiliate"),
+    subFeeUsd: sumUsd(fees, (f) => isSubFeeType(f.type)),
+  };
+}
+/** 1 SOL-equivalent cap from priced quote. Null = unpriced, refuse. */
+export function otherQuoteSolEquivalent(q: Pick<XchainOtherQuote,"estimatedOut"|"estimatedOutUsd"|"depositAmountUsd">): number | null {
+  if (!(q.estimatedOut > 0) || q.estimatedOutUsd === null || !(q.estimatedOutUsd > 0) || q.depositAmountUsd === null || !(q.depositAmountUsd > 0)) return null;
+  const solUsd = q.estimatedOutUsd / q.estimatedOut;
+  return q.depositAmountUsd / solUsd;
 }
 
 /** What the client gets back from /api/xchain/swap. The ownerToken stays on the server. */
@@ -716,6 +787,70 @@ export function verifyTonToSolStatus(
   return { ok: true, expiresAt, expectedOut };
 }
 
+export type XchainOtherSwap = {
+  id: string; direction: "other_to_sol"; from: OtherToSolFromId; to: typeof TON_TO_SOL_TO_ID;
+  depositAddress: string; depositAmount: string; depositMemo: null;
+  depositNetwork: string; depositToken: string; estimatedOut: number; etaSeconds: number | null; expiresAt: string;
+};
+export type OtherSwapTrim = { ok: true; swap: XchainOtherSwap; ownerToken: string } | { ok: false; error: string };
+const otherFail = (e: string): OtherSwapTrim => ({ ok: false, error: `${e} Nothing was sent.` });
+export function trimOtherSwap(approved:{from:OtherToSolFromId;amount:string;recipientAddress:string;refundAddress:string}, raw:unknown, now=Date.now()): OtherSwapTrim {
+  if (!raw || typeof raw !== "object") return otherFail("Swap provider sent an empty reply.");
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.txid === "string" ? r.txid : typeof r.id === "string" ? r.id : "";
+  if (!isSwapId(id)) return otherFail("Swap provider didn't return a swap id.");
+  if (r.depositInfo !== undefined && (!Array.isArray(r.depositInfo) || r.depositInfo.length !== 1 || !r.depositInfo[0] || typeof r.depositInfo[0] !== "object")) return otherFail("Swap provider didn't return exactly one deposit address.");
+  const info = (Array.isArray(r.depositInfo) ? r.depositInfo[0] : {}) as Record<string, unknown>;
+  const pick=(k:string)=>r[k]!==undefined?r[k]:info[k];
+  for (const k of ["depositAddress","depositNetwork","expiresAt","refundAddress"]) if (r[k]!==undefined&&info[k]!==undefined&&r[k]!==info[k]) return otherFail("Swap provider's order details don't agree.");
+  const target=XCHAIN_TARGETS[approved.from]; const chain=target.chain;
+  const depRaw=typeof pick("depositAddress")==="string"?(pick("depositAddress") as string).trim():"";
+  const dep=validateXchainRecipient(chain,depRaw);
+  if(!dep.ok) return otherFail(`Swap provider returned an invalid ${target.symbol} deposit address.`);
+  if(sameRecipientAddress(dep.address,approved.refundAddress)) return otherFail("Swap provider returned your own address as the deposit address.");
+  const [net,token]=approved.from.split(".");
+  for(const v of [r.depositNetwork,info.depositNetwork]) if(v!==undefined&&(typeof v!=="string"||v.toLowerCase()!==net)) return otherFail("Swap provider asked for a deposit on the wrong network.");
+  for(const v of [r.depositToken,info.depositToken,r.depositTokenSymbol]) if(v!==undefined&&(typeof v!=="string"||v.toLowerCase()!==token)) return otherFail("Swap provider asked for a different deposit coin.");
+  if(r.depositMemo===undefined&&info.depositMemo===undefined) return otherFail("Swap provider's order is missing details we need to check it.");
+  const memos=[r.depositMemo,r.memo,info.depositMemo,info.memo].filter(v=>v!==undefined);
+  if(memos.some(v=>v!==null&&String(v).trim()!=="")) return otherFail("Swap provider wants a deposit memo this version can't attach.");
+  const exact=parseXchainOtherAmount(pick("depositAmountExact"),approved.from);
+  if(!exact||decimalToScaled18(exact)!==decimalToScaled18(approved.amount)) return otherFail("Swap provider asked for a different deposit amount than you approved.");
+  if(info.depositAmountExact!==undefined&&parseXchainOtherAmount(info.depositAmountExact,approved.from)!==exact) return otherFail("Swap provider's deposit amounts don't agree.");
+  const refundEcho=pick("refundAddress");
+  if(refundEcho!==undefined&&(typeof refundEcho!=="string"||!sameRecipientAddress(refundEcho.trim(),approved.refundAddress))) return otherFail("Swap provider's refund address isn't yours.");
+  if(r.recipientAddress!==undefined&&r.recipientAddress!==approved.recipientAddress) return otherFail("The order would deliver to a different address than yours.");
+  if((r.from!==undefined&&String(r.from).toLowerCase()!==approved.from)||(r.to!==undefined&&String(r.to).toLowerCase()!==TON_TO_SOL_TO_ID)) return otherFail("The order is for a different route than you chose.");
+  const expiresAt=isoOrNull(pick("expiresAt"));
+  if(!expiresAt||new Date(expiresAt).getTime()<=now+XCHAIN_EXPIRY_MARGIN_MS) return otherFail("The deposit address expires too soon. Get a fresh quote.");
+  const estimatedOut=toNum(r.estimatedOut);
+  if(estimatedOut===null||estimatedOut<=0||estimatedOut>XCHAIN_MAX_SOL+1e-9) return otherFail("Swap provider's order is missing its estimated SOL or is over the beta limit.");
+  const ownerToken=typeof r.ownerToken==="string"&&r.ownerToken&&r.ownerToken.length<=512?r.ownerToken:null;
+  if(!ownerToken) return otherFail("Swap provider's order can't be verified.");
+  return {ok:true,ownerToken,swap:{id,direction:"other_to_sol",from:approved.from,to:TON_TO_SOL_TO_ID,depositAddress:dep.address,depositAmount:exact,depositMemo:null,depositNetwork:net!,depositToken:target.symbol,estimatedOut,etaSeconds:toNum(r.etaSeconds),expiresAt}};
+}
+export function verifyOtherToSolStatus(args:{swap:XchainOtherSwap;recipientAddress:string;refundAddress:string;minReceived:number},raw:unknown,now=Date.now()): TonStatusCheck {
+  const fail=(e:string):TonStatusCheck=>({ok:false,error:`${e} Nothing was sent.`});
+  if(!raw||typeof raw!=="object") return fail("The swap order couldn't be verified.");
+  const r=raw as Record<string,unknown>;
+  if(r.state!=="awaiting_deposit"||r.expired!==false||r.depositSeen===true) return fail("The swap order isn't waiting for a deposit.");
+  if(r.recipient_address!==args.recipientAddress) return fail("The order would deliver to a different address than yours.");
+  if(typeof r.deposit_address!=="string"||!sameRecipientAddress(r.deposit_address.trim(),args.swap.depositAddress)) return fail("Swap provider's deposit addresses don't agree.");
+  if(r.refund_address!==undefined&&r.refund_address!==null&&(typeof r.refund_address!=="string"||!sameRecipientAddress(r.refund_address.trim(),args.refundAddress))) return fail("Swap provider's refund address isn't yours.");
+  const [net,token]=args.swap.from.split(".");
+  const a=r.assets&&typeof r.assets==="object"?(r.assets as Record<string,unknown>):{};
+  if(a.fromToken!==token||a.fromNetwork!==net||a.toToken!=="sol"||a.toNetwork!=="sol") return fail("The order is for a different route than you chose.");
+  if(r.from_token!==undefined&&String(r.from_token).toLowerCase()!==token) return fail("The order is for a different route than you chose.");
+  if(r.to_token!==undefined&&String(r.to_token).toLowerCase()!=="sol") return fail("The order is for a different route than you chose.");
+  const expectedOut=toNum(r.expected_output);
+  if(expectedOut===null||expectedOut<=0||expectedOut<args.minReceived||expectedOut>XCHAIN_MAX_SOL+1e-9) return fail("The order would pay less SOL than the quote you approved. Get a fresh quote.");
+  if(Math.abs(expectedOut-args.swap.estimatedOut)>args.swap.estimatedOut*XCHAIN_STATUS_OUT_MATCH) return fail("Swap provider's figures for this order don't agree.");
+  const statusExpiry=isoOrNull(r.expires_at); if(!statusExpiry) return fail("The swap order couldn't be verified.");
+  const expiresAt=new Date(statusExpiry).getTime()<new Date(args.swap.expiresAt).getTime()?statusExpiry:args.swap.expiresAt;
+  if(new Date(expiresAt).getTime()<=now+XCHAIN_EXPIRY_MARGIN_MS) return fail("The deposit address expires too soon. Get a fresh quote.");
+  return {ok:true,expiresAt,expectedOut};
+}
+
 export function isSwapId(id: unknown): id is string {
   return typeof id === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(id);
 }
@@ -864,6 +999,12 @@ export function classifyTonQuoteFailure(amountTon: string, status: number, raw: 
   return f ? { error: f.error, reason: f.reason, minAmountTon: f.minimum, minAmountUsd: f.minAmountUsd } : null;
 }
 
+export type XchainOtherAmountFailure={error:string;reason:"minimum"|"no_route";minAmount:number|null;minAmountUsd:number|null};
+export function classifyOtherQuoteFailure(from:OtherToSolFromId,amount:string,status:number,raw:unknown):XchainOtherAmountFailure|null{
+ const sym=XCHAIN_TARGETS[from].symbol;
+ const f=classifyDepositQuoteFailure(amount,status,raw,{symbol:sym,cap:Number.MAX_SAFE_INTEGER,noRoute:"No route for this amount right now. Try a larger amount."});
+ return f?{error:f.error,reason:f.reason,minAmount:f.minimum,minAmountUsd:f.minAmountUsd}:null;
+}
 function classifyDepositQuoteFailure(
   amount: string,
   status: number,
@@ -925,6 +1066,7 @@ export type SwapRecord = {
    * parseRecord require — so no summary can ever count TON as SOL volume.
    */
   amountTon?: number | null;
+  amountDeposit?: number | null;
 };
 
 /** "2026-12" in UTC. */

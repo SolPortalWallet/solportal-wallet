@@ -28,8 +28,8 @@ describe("cross-chain swap Option 2 revised (Joe-approved 2026-12-26, no extra B
     assert.doesNotMatch(practice, /chipDests/, "redundant single-native chip row removed");
     // Selection + honesty preserved: chain pick, YOU RECEIVE row, cap, simulated wording.
     assert.match(practice, /onPick=\{pickChain\}/);
-    assert.match(practice, /on \{net\.name\}/, "YOU RECEIVE coin row kept");
-    assert.match(practice, /beta cap \{XCHAIN_MAX_SOL\} SOL/);
+    assert.match(practice, /on \$\{net\.name\}/, "YOU RECEIVE coin row kept");
+    assert.match(practice, /beta cap \$\{XCHAIN_MAX_SOL\} SOL/);
     assert.match(practice, /simulated estimate, not a live quote/);
     assert.match(practice, /PRACTICE_LABEL|Practice — no real coins move/);
   });
@@ -45,5 +45,37 @@ describe("cross-chain swap Option 2 revised (Joe-approved 2026-12-26, no extra B
     assert.match(mainnet, /on \{net\.name\}/, "YOU RECEIVE coin row kept");
     assert.match(mainnet, /Estimated, not guaranteed · live Instaswap quote/);
     assert.match(mainnet, /up to \$\{XCHAIN_MAX_SOL\} SOL per swap/);
+  });
+});
+
+describe("center flip medallion + coin logos by coin (Joe, 2026-12-30)", () => {
+  it("no top Flip button anywhere; the center medallion flips both twins", () => {
+    for (const f of ["./practice-xchain.tsx", "./mainnet-sol-to-gram.tsx", "./mainnet-other-to-sol.tsx", "./mainnet-ton-to-sol.tsx"]) {
+      const src = read(f);
+      assert.doesNotMatch(src, /> Flip</, `${f}: top Flip button removed`);
+      assert.match(src, /XchainFlipMedallion/, `${f}: center medallion flip`);
+    }
+    const ui = read("./xchain-panel-ui.tsx");
+    assert.match(ui, /data-testid="xchain-flip-medallion"/);
+    assert.match(ui, /ArrowUpDown/, "medallion shows the flip arrows");
+  });
+
+  it("logos follow the coin, not the panel position, in both directions", () => {
+    const format = read("./xchain-panel-format.ts");
+    assert.match(format, /export function xchainCoinIcon/);
+    assert.match(format, /case "SOL": return XCHAIN_SOL_ICON/);
+    assert.match(format, /case "ETH": return XCHAIN_CHAIN_ICON\.eth/);
+    assert.match(format, /case "BTC": return XCHAIN_CHAIN_ICON\.btc/);
+    assert.match(format, /case "GRAM":/);
+    const practice = read("./practice-xchain.tsx");
+    assert.match(practice, /src=\{xchainCoinIcon\(reverse && canReverse \? sym : "SOL"\)\}/, "Practice YOU PAY logo is the pay coin");
+    assert.match(practice, /src=\{xchainCoinIcon\(reverse && canReverse \? "SOL" : sym\)\}/, "Practice YOU RECEIVE logo is the receive coin");
+    const other = read("./mainnet-other-to-sol.tsx");
+    assert.match(other, /symbol=\{sym\} src=\{xchainCoinIcon\(sym\)\}/, "mainnet reverse YOU PAY shows the real coin logo, not a letter");
+    assert.match(other, /symbol="SOL" src=\{xchainCoinIcon\("SOL"\)\}/);
+    const ton = read("./mainnet-ton-to-sol.tsx");
+    assert.match(ton, /symbol="GRAM" src=\{xchainCoinIcon\("GRAM"\)\}/);
+    const ui = read("./ui.tsx");
+    assert.match(ui, /useEffect\(\(\) => setFailed\(false\), \[image, symbol\]\)/, "a past logo error never sticks to the flipped coin");
   });
 });

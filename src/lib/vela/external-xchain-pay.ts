@@ -7,7 +7,7 @@
  * deposit address is shown.
  */
 import { isSolanaAddress } from "./address.ts";
-import { XCHAIN_REVERSE_EXPIRY_MARGIN_MS, parseXchainAmount, telegramXchainIdAllowed, type XchainState } from "./xchain.ts";
+import { XCHAIN_REVERSE_EXPIRY_MARGIN_MS, isOtherToSolFromId, parseXchainAmount, parseXchainOtherAmount, telegramXchainIdAllowed, validateXchainRecipient, chainForXchainId, type XchainState } from "./xchain.ts";
 import { checkXchainOrder, type XchainApproved, type XchainCreated, type XchainGuardResult } from "./xchain-guard.ts";
 import type { LocalSwap } from "./xchain-client.ts";
 
@@ -64,9 +64,18 @@ export function solanaPayDepositUrl(depositAddress: string, exactSol: string, re
 /** May deposit instructions (QR and copy actions) be shown right now? */
 export function externalDepositUsable(swap: LocalSwap, state: XchainState, depositSeen: boolean, now = Date.now()): boolean {
   if (swap.external !== true || swap.depositMemo || state !== "awaiting_deposit" || depositSeen) return false;
-  if (!telegramXchainIdAllowed(swap.to, "sol_to_other")) return false;
-  if (!swap.refundAddress || !isSolanaAddress(swap.refundAddress)) return false;
-  if (!solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, "GRAM")) return false;
+  if (swap.direction === "other_to_sol") {
+    if (!isOtherToSolFromId(swap.from) || swap.to !== "sol.sol") return false;
+    const chain = chainForXchainId(swap.from)!;
+    if (!validateXchainRecipient(chain, swap.depositAddress).ok) return false;
+    if (!swap.refundAddress || !validateXchainRecipient(chain, swap.refundAddress).ok) return false;
+    if (!swap.recipientAddress || !isSolanaAddress(swap.recipientAddress)) return false;
+    if (parseXchainOtherAmount(swap.depositAmount, swap.from) !== swap.depositAmount) return false;
+  } else {
+    if (!telegramXchainIdAllowed(swap.to, "sol_to_other")) return false;
+    if (!swap.refundAddress || !isSolanaAddress(swap.refundAddress)) return false;
+    if (!solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, "GRAM")) return false;
+  }
   const expiry = swap.expiresAt ? new Date(swap.expiresAt).getTime() : NaN;
   // The same five-minute margin as creation: a QR usable to the last second invites a late send
   // while the user is switching wallets.

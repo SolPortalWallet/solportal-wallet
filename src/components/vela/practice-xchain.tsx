@@ -1,10 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, Check, RefreshCw } from "lucide-react";
+import { Check, RefreshCw } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
-import { XchainChainGrid, XchainCoinChips, XchainOption2Header } from "@/components/vela/xchain-panel-ui";
-import { XCHAIN_CHAIN_ICON as CHAIN_ICON, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
+import { XchainChainGrid, XchainCoinChips, XchainFlipMedallion, XchainOption2Header } from "@/components/vela/xchain-panel-ui";
+import { XCHAIN_CHAIN_ICON as CHAIN_ICON, xchainCoinIcon, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import {
   DEFAULT_XCHAIN_TARGET,
   XCHAIN_CHAINS,
@@ -16,7 +16,7 @@ import {
   type XchainChainId,
   type XchainDestination,
 } from "@/lib/vela/xchain";
-import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, practicePercentAmount, runPracticeSwap, simulatedPracticeEstimate, type PracticeEstimate, type PracticeResult, type PracticeXchainOutcome } from "@/lib/vela/xchain-practice";
+import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, checkPracticeReverseAmount, isPracticeAddress, practiceAddress, practicePercentAmount, runPracticeSwap, simulatedPracticeEstimate, simulatedPracticeReverseEstimate, type PracticeEstimate, type PracticeResult, type PracticeXchainOutcome } from "@/lib/vela/xchain-practice";
 import { useVela } from "@/lib/vela/store";
 
 /**
@@ -32,8 +32,14 @@ const inputCls = "h-12 w-full overflow-hidden rounded-full border border-[#ffd21
 
 type Stage = { kind: "form" } | { kind: "review"; amount: string; estimate: PracticeEstimate } | { kind: "running"; amount: string; estimate: PracticeEstimate; step: number } | { kind: "done"; result: PracticeResult; outcome: PracticeXchainOutcome };
 
-function stepLabel(i: number, sym: string): string {
+function stepLabel(i: number, sym: string, reverse = false): string {
   const s = PRACTICE_STEPS[i];
+  if (reverse) {
+    if (s === "awaiting_deposit") return `Sending practice ${sym}`;
+    if (s === "deposit_detected") return `Practice ${sym} received`;
+    if (s === "swapping") return "Swapping to SOL";
+    return "SOL delivered (practice)";
+  }
   if (s === "awaiting_deposit") return "Sending practice SOL";
   if (s === "deposit_detected") return "Practice SOL received";
   if (s === "swapping") return `Swapping to ${sym}`;
@@ -74,25 +80,32 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const [recipient, setRecipient] = useState(() => practiceAddress(chain));
   const [recipientTouched, setRecipientTouched] = useState(false);
   const [stage, setStage] = useState<Stage>({ kind: "form" });
+  const [reverse, setReverse] = useState(false);
+  const canReverse = target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc";
+  const holdings = useVela((state) => state.practiceChainHoldings);
+  const heldCoin = holdings[target.id]?.amount ?? 0;
   const runRef = useRef<AbortController | null>(null);
   const runningRef = useRef(false);
   const applyPracticeXchain = useVela((state) => state.applyPracticeXchain);
+  const applyPracticeReverseXchain = useVela((state) => state.applyPracticeReverseXchain);
   useEffect(() => {
     if (initialTarget) setPicked(initialTarget);
   }, [initialTarget]);
   useEffect(() => () => runRef.current?.abort(), []);
 
-  const check = checkPracticeAmount(amount, simulatedSol);
+  const check = reverse && canReverse ? checkPracticeReverseAmount(amount, heldCoin) : checkPracticeAmount(amount, simulatedSol);
   const amt = check.ok ? check.amount : null;
   const recipientIsPractice = isPracticeAddress(chain, recipient);
   const recipientCheck = recipientIsPractice ? null : recipient.trim() ? validateXchainRecipient(chain, recipient) : { ok: false as const, error: "Enter an address, or put the practice address back." };
   // Simulated local estimate (option A): no server call, no too-small error.
-  const estimate = amt ? simulatedPracticeEstimate(amt, sym) : null;
-  const canReview = Boolean(amt && estimate && (!recipientCheck || recipientCheck.ok) && stage.kind === "form");
+  const estimate = amt ? (reverse && canReverse ? simulatedPracticeReverseEstimate(amt, sym) : simulatedPracticeEstimate(amt, sym)) : null;
+  const canReview = Boolean(amt && estimate && (reverse && canReverse ? true : (!recipientCheck || recipientCheck.ok)) && stage.kind === "form");
 
   function pickChain(c: XchainChainId) {
     if (c === chain) return;
     setPicked(destinationForTarget(targetsOnChain(c)[0]!.id));
+    if (c === "ton") setReverse(false);
+    setAmount("");
     // Chain switch replaces only the auto practice address; a pasted
     // address is never overwritten (same rule as the mainnet panel).
     if (!recipientTouched) setRecipient(practiceAddress(c));
@@ -115,14 +128,22 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
       );
       // Only a finished run mirrors in Practice balances. Close/cancel aborts
       // above and never reaches this line, so it credits and debits nothing.
-      const outcome = applyPracticeXchain({
-        id: result.id,
-        amountSol: s.amount,
-        target: { id: dest.id, chain: dest.chain, symbol: dest.symbol, name: dest.name },
-        estimatedOut: s.estimate.estimatedOut,
-        estimatedOutUsd: s.estimate.estimatedOutUsd,
-        toPracticeAddress,
-      });
+      const outcome = reverse && canReverse
+        ? applyPracticeReverseXchain({
+            id: result.id,
+            amountCoin: s.amount,
+            source: { id: dest.id, chain: dest.chain, symbol: dest.symbol, name: dest.name },
+            estimatedOutSol: s.estimate.estimatedOut,
+            estimatedOutUsd: s.estimate.estimatedOutUsd,
+          })
+        : applyPracticeXchain({
+            id: result.id,
+            amountSol: s.amount,
+            target: { id: dest.id, chain: dest.chain, symbol: dest.symbol, name: dest.name },
+            estimatedOut: s.estimate.estimatedOut,
+            estimatedOutUsd: s.estimate.estimatedOutUsd,
+            toPracticeAddress,
+          });
       setStage({ kind: "done", result, outcome });
     } catch {
       /* closed mid-run: no credit, no debit */
@@ -134,15 +155,17 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   return (
     <div data-testid="xchain-practice">
       <div data-testid="xchain-practice-label">
-        <XchainOption2Header title="Swap to other chains" route={`Practice · Solana > ${net.name}`} banner={PRACTICE_LABEL} />
+        <XchainOption2Header title={reverse && canReverse ? `${sym} → SOL` : "Swap to other chains"} route={reverse && canReverse ? `Practice · ${net.name} > Solana` : `Practice · Solana > ${net.name}`} banner={PRACTICE_LABEL} />
       </div>
 
       {stage.kind === "form" ? (
         <>
           <XchainChainGrid chain={chain} onPick={pickChain} />
-          <XchainCoinChips chain={chain} targetId={target.id} onPick={setPicked} />
+          <XchainCoinChips chain={chain} targetId={target.id} onPick={(dest) => { setPicked(dest); setAmount(""); }} />
           <p className="mt-2.5 text-xs leading-relaxed text-muted">
-            Swap practice SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to your practice address there. Simulated on this device — nothing is sent and no order is made; when it finishes, the practice {sym} shows on Practice Home. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
+            {reverse && canReverse
+              ? `Swap practice ${sym} back to practice SOL. Simulated on this device — nothing is sent and no order is made; when it finishes, practice SOL is credited once and practice ${sym} is debited once. A real swap back sends from your own ${net.name} wallet, beta cap ${XCHAIN_MAX_SOL} SOL worth.`
+              : `Swap practice SOL for ${target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to your practice address there. Simulated on this device — nothing is sent and no order is made; when it finishes, the practice ${sym} shows on Practice Home. A real swap needs a Mainnet Wallet, beta cap ${XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.`}
           </p>
 
           <div className="relative mt-3">
@@ -155,10 +178,10 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                       key={pct}
                       type="button"
                       aria-label={`Use ${pct}% of practice balance`}
-                      disabled={practicePercentAmount(simulatedSol, pct) === null}
+                      disabled={practicePercentAmount(reverse && canReverse ? heldCoin : simulatedSol, pct) === null}
                       className={xchainOption2PercentCls}
                       onClick={() => {
-                        const next = practicePercentAmount(simulatedSol, pct);
+                        const next = practicePercentAmount(reverse && canReverse ? heldCoin : simulatedSol, pct);
                         if (next) setAmount(next);
                       }}
                     >
@@ -169,12 +192,12 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
               </div>
               <div className="mt-2 flex items-center gap-3">
                 <span className={xchainOption2CoinPillCls}>
-                  <TokenMark small symbol="SOL" />
-                  <span className="text-base font-semibold">SOL</span>
+                  <TokenMark key={reverse && canReverse ? sym : "SOL"} small symbol={reverse && canReverse ? sym : "SOL"} src={xchainCoinIcon(reverse && canReverse ? sym : "SOL")} />
+                  <span className="text-base font-semibold">{reverse && canReverse ? sym : "SOL"}</span>
                 </span>
                 <input
                   inputMode="decimal"
-                  aria-label="You pay amount (practice SOL)"
+                  aria-label={reverse && canReverse ? `You pay amount (practice ${sym})` : "You pay amount (practice SOL)"}
                   value={amount}
                   onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
                   placeholder="0"
@@ -182,25 +205,26 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                 />
               </div>
               <div className="mt-2 flex items-center justify-between gap-3 pr-14 text-xs text-muted">
-                <span className="truncate">{simulatedSol !== null ? <>Balance {formatAmt(simulatedSol)} practice SOL</> : "Balance … practice SOL"}</span>
+                <span className="truncate">{reverse && canReverse ? <>Balance {formatAmt(heldCoin)} practice {sym}</> : simulatedSol !== null ? <>Balance {formatAmt(simulatedSol)} practice SOL</> : "Balance … practice SOL"}</span>
                 <span className="shrink-0 tabular-nums">{estimate ? `≈ ${formatUsd(estimate.estimatedOutUsd + estimate.feeUsd)}` : ""}</span>
               </div>
             </div>
-            <div aria-hidden className={xchainOption2MedallionCls}>
-              <ArrowDown className="size-4" />
-            </div>
+            <XchainFlipMedallion
+              onFlip={canReverse ? () => { setReverse((r) => !r); setAmount(""); } : undefined}
+              label={reverse ? `Flip direction: swap practice SOL for ${sym} instead` : `Flip direction: swap practice ${sym} for SOL instead`}
+            />
             <div className="h-2" />
             <div className={xchainOption2CardCls}>
               <p className="text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase">You receive</p>
               <div className="mt-2 flex items-center gap-3">
                 <span className={`${xchainOption2CoinPillCls} max-w-[60%]`}>
                   <span className="relative shrink-0">
-                    <TokenMark small symbol={sym} src={CHAIN_ICON[chain]} />
-                    <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />
+                    <TokenMark key={reverse && canReverse ? "SOL" : sym} small symbol={reverse && canReverse ? "SOL" : sym} src={xchainCoinIcon(reverse && canReverse ? "SOL" : sym)} />
+                    {reverse && canReverse ? null : <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />}
                   </span>
                   <span className="min-w-0">
-                    <span className="block truncate text-base leading-tight font-semibold">{sym}</span>
-                    <span className="block truncate text-[10px] leading-tight text-muted">on {net.name}</span>
+                    <span className="block truncate text-base leading-tight font-semibold">{reverse && canReverse ? "SOL" : sym}</span>
+                    <span className="block truncate text-[10px] leading-tight text-muted">{reverse && canReverse ? "on Solana" : `on ${net.name}`}</span>
                   </span>
                 </span>
                 <output aria-label="You receive amount (simulated estimate)" className={`w-full min-w-0 truncate text-right text-2xl font-semibold tabular-nums ${estimate ? "" : "text-muted"}`}>
@@ -220,6 +244,9 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
             <span className="text-muted">{estimate ? `Simulated estimate ready · fees ≈ ${formatUsd(estimate.feeUsd)}` : "Enter an amount"}</span>
           </div>
 
+          {reverse && canReverse ? (
+            <p className="mt-3 text-xs text-emerald-300">Practice SOL goes to this Playground wallet. No real {sym} is sent.</p>
+          ) : (<>
           <Field label={`Your practice ${net.name} address`}>
             <input value={recipient} onChange={(e) => { setRecipient(e.target.value); setRecipientTouched(true); }} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
           </Field>
@@ -231,6 +258,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
               Only {net.name} network addresses work here. This is practice: no real {sym} is delivered, and editing the address means the practice {sym} is not credited on Practice Home.
             </span>
           </div>
+          </>)}
 
           <div className="mt-4 grid grid-cols-2 gap-2">
             <GhostButton plain onClick={onClose}>
@@ -246,9 +274,9 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
       {stage.kind === "review" ? (
         <>
           <dl className="mt-3 space-y-2.5 rounded-control bg-[#18181B] px-3 py-3 text-sm">
-            <Row k="You'd send" v={`${stage.amount} practice SOL`} strong />
-            <Row k="You'd get (simulated)" v={stage.estimate.estimatedOut !== null ? `${formatAmt(stage.estimate.estimatedOut)} ${sym}` : `≈ ${formatUsd(stage.estimate.estimatedOutUsd)} of ${sym}`} strong gold />
-            <Row k={`To (${net.name})`} v={recipientCheck?.ok ? shortAddr(recipientCheck.address) : `Practice ${net.name} address`} />
+            <Row k="You'd send" v={`${stage.amount} practice ${reverse && canReverse ? sym : "SOL"}`} strong />
+            <Row k="You'd get (simulated)" v={stage.estimate.estimatedOut !== null ? `${formatAmt(stage.estimate.estimatedOut)} ${reverse && canReverse ? "SOL" : sym}` : `≈ ${formatUsd(stage.estimate.estimatedOutUsd)} of ${sym}`} strong gold />
+            <Row k={reverse && canReverse ? "To (Solana)" : `To (${net.name})`} v={reverse && canReverse ? "This Playground wallet" : recipientCheck?.ok ? shortAddr(recipientCheck.address) : `Practice ${net.name} address`} />
             <Row k="Simulated fees" v={`≈ ${formatUsd(stage.estimate.feeUsd)}`} />
           </dl>
           <p className="mt-2 text-xs text-muted">This is a simulation. No real SOL leaves any wallet and no swap order is created; only Practice balances move. A real swap to other chains needs a Mainnet Wallet.</p>
@@ -270,7 +298,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
               return (
                 <li key={i} className={`flex items-center gap-2 ${done ? "text-fg" : current ? "text-[#e0b86a]" : "text-muted"}`}>
                   {done ? <Check className="size-4 text-emerald-300" aria-hidden /> : current ? <RefreshCw className="size-4 animate-spin" aria-hidden /> : <span className="size-4" />}
-                  {stepLabel(i, sym)}
+                  {stepLabel(i, sym, reverse && canReverse)}
                 </li>
               );
             })}
@@ -280,7 +308,9 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
               <p className="font-semibold text-emerald-300">{PRACTICE_DONE}</p>
               <p className="mt-1 text-xs text-muted">
                 {stage.outcome === "credited" && stage.result.estimatedOut !== null
-                  ? `Credited about ${formatAmt(stage.result.estimatedOut)} practice ${sym} on Practice Home; ${stage.result.amountSol} practice SOL left this Playground wallet. A real swap's amount moves with the market and is not guaranteed.`
+                  ? reverse && canReverse
+                    ? `Credited about ${formatAmt(stage.result.estimatedOut)} practice SOL; ${stage.result.amountSol} practice ${sym} left Practice Home. A real swap's amount moves with the market and is not guaranteed.`
+                    : `Credited about ${formatAmt(stage.result.estimatedOut)} practice ${sym} on Practice Home; ${stage.result.amountSol} practice SOL left this Playground wallet. A real swap's amount moves with the market and is not guaranteed.`
                   : stage.outcome === "debited"
                     ? `${stage.result.amountSol} practice SOL left this Playground wallet; the practice ${sym} went to the address entered, so nothing was credited on Practice Home.`
                     : stage.outcome === "duplicate"

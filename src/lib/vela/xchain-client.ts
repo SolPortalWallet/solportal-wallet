@@ -4,7 +4,7 @@
  * to /api/xchain/* and the on-device swap list. The swap list (including the recipient address) lives only in this
  * device's localStorage.
  */
-import { isRetryableQuoteError, type XchainDirection, type XchainQuote, type XchainState, type XchainStatus, type XchainSwap, type XchainTonQuote, type XchainTonSwap } from "@/lib/vela/xchain";
+import { isRetryableQuoteError, type XchainDirection, type XchainQuote, type XchainState, type XchainStatus, type XchainSwap, type XchainTonQuote, type XchainTonSwap, type OtherToSolFromId, type XchainOtherQuote, type XchainOtherSwap } from "@/lib/vela/xchain";
 
 export const XCHAIN_SWAPS_KEY = "solportal.xchain.swaps.v1";
 const MAX_LOCAL = 20;
@@ -34,6 +34,7 @@ export type LocalSwap = {
   from?: string;
   /** Reverse deposit in TON (amountSol stays "0" on a reverse record). */
   amountTon?: string;
+  amountDeposit?: string;
   /** Reverse: the Solana recipient. Forward records carry theirs in tonAddress. */
   recipientAddress?: string;
   /** Reverse: the TON refund address. External forward: the named Solana sending address. */
@@ -313,4 +314,24 @@ export function solDepositOutcome(error: unknown): "unknown" | "failed" | "expir
   if (/^Transaction failed on mainnet:/.test(msg)) return "failed";
   if (/nothing was sent\.?$/i.test(msg.trim()) || /^Over the beta send limit/.test(msg)) return null;
   return "unknown";
+}
+
+/* ---------------- external-deposit reverse (ETH/BNB/BTC -> SOL) ---------------- */
+export type OtherToSolQuoteResponse={quote:XchainOtherQuote;at:number;direction:"other_to_sol";from:OtherToSolFromId;to:"sol.sol"};
+export type OtherToSolSwapResponse={swap:XchainOtherSwap;quote:XchainOtherQuote;ref:string|null;direction:"other_to_sol";from:OtherToSolFromId;to:"sol.sol";recipientAddress:string;refundAddress:string;minReceived:number;statusToken?:string};
+export function fetchOtherToSolQuote(from:OtherToSolFromId,amount:string,ref:string|null,signal?:AbortSignal):Promise<OtherToSolQuoteResponse>{
+ return call("/api/xchain/quote",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({direction:"other_to_sol",from,to:"sol.sol",amount,ref}),signal});
+}
+export function fetchOtherToSolQuoteRetrying(from:OtherToSolFromId,amount:string,ref:string|null,opts:{signal?:AbortSignal;onRetry?:(attempt:number)=>void}={}):Promise<OtherToSolQuoteResponse>{
+ return retryBusyQuote(()=>fetchOtherToSolQuote(from,amount,ref,opts.signal),opts);
+}
+export function createOtherToSolSwap(input:{from:OtherToSolFromId;amount:string;recipientAddress:string;refundAddress:string;ref:string|null;expectedOut:number}):Promise<OtherToSolSwapResponse>{
+ return call("/api/xchain/swap",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({direction:"other_to_sol",to:"sol.sol",...input})});
+}
+export type LocalOtherToSolSwap=LocalSwap&{direction:"other_to_sol";from:OtherToSolFromId;to:"sol.sol";amountDeposit:string;recipientAddress:string;refundAddress:string;minReceived:number;external:true};
+export function isOtherToSolLocalSwap(s:LocalSwap):s is LocalOtherToSolSwap{
+ return s.direction==="other_to_sol"&&(s.from==="eth.eth"||s.from==="bsc.bnb"||s.from==="btc.btc")&&s.to==="sol.sol"&&typeof (s as LocalOtherToSolSwap).amountDeposit==="string";
+}
+export function localOtherToSolSwap(r:OtherToSolSwapResponse,createdAt=Date.now()):LocalOtherToSolSwap{
+ return {id:r.swap.id,ref:r.ref,amountSol:"0",tonAddress:r.refundAddress,depositAddress:r.swap.depositAddress,depositAmount:r.swap.depositAmount,depositMemo:null,expiresAt:r.swap.expiresAt,estimatedOut:r.swap.estimatedOut,createdAt,sig:null,state:"awaiting_deposit",direction:"other_to_sol",from:r.from,to:"sol.sol",amountDeposit:r.swap.depositAmount,recipientAddress:r.recipientAddress,refundAddress:r.refundAddress,minReceived:r.minReceived,external:true,statusToken:r.statusToken};
 }

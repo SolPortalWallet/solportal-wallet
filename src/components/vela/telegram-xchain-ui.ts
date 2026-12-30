@@ -19,7 +19,7 @@ import {
   telegramXchainIdAllowed,
   type TelegramXchainForwardId,
 } from "@/lib/vela/xchain";
-import { isTonToSolLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
+import { isOtherToSolLocalSwap, isTonToSolLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
 
 /** The dropdown, in order. The native coin carries its old name so nobody hunts for TON. */
 export const TELEGRAM_COIN_OPTIONS: ReadonlyArray<{ id: TelegramXchainForwardId; label: string }> = [
@@ -59,13 +59,16 @@ export function localSwapVisible(s: LocalSwap, tonOnly = false): boolean {
   // A record claiming the reverse direction but not shaped like one is shown nowhere:
   // rendering it forward is exactly the "0 SOL" mislabel.
   if (s.direction === "ton_to_sol") return false;
-  if (s.external === true && !tonOnly) return false; // external pay exists only in Telegram
+  if (isOtherToSolLocalSwap(s)) return !tonOnly;
+  if (s.direction === "other_to_sol") return false;
+  if (s.external === true && !tonOnly) return false; // Telegram external pay; web reverse handled above
   return forwardPanelIdAllowed(s.to, tonOnly);
 }
 
 /** Recent-row label, direction first: "50 GRAM → SOL", "0.5 SOL → USDT on TON". */
 export function localSwapLabel(s: LocalSwap, tonOnly = false): string {
   if (isTonToSolLocalSwap(s)) return `${s.amountTon} GRAM → SOL`;
+  if (isOtherToSolLocalSwap(s)) return `${s.amountDeposit} ${targetSymbol(s.from)} → SOL`;
   return `${s.amountSol} SOL → ${xchainDisplayLabel(s.to, tonOnly)}`;
 }
 
