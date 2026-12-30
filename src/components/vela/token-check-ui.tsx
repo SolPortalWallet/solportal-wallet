@@ -2,7 +2,7 @@
 /**
  * Token Check UI ("Check before you swap"),
  * Shared by the Swap screen (compact card + details sheet + high-risk confirm) and the standalone /token-check page.
- * Every surface that shows CoinGecko data renders <CoinGeckoAttribution />.
+ * Every surface renders attribution for the providers actually used (CoinGecko first, DexScreener/Jupiter backup).
  */
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useCallback, useEffect, useState } from "react";
@@ -154,6 +154,22 @@ export function CoinGeckoAttribution({ className }: { className?: string }) {
   );
 }
 
+/** Attribution for the providers in this answer; CoinGecko-only answers keep the official lockup. */
+export function SourceAttribution({ result, className }: { result: TokenCheckResponse; className?: string }) {
+  const list = result.attributions?.length ? result.attributions : [COINGECKO_ATTRIBUTION];
+  if (list.length === 1 && list[0]!.url === COINGECKO_ATTRIBUTION.url) return <CoinGeckoAttribution className={className} />;
+  return (
+    <p className={`text-[11px] text-muted ${className ?? ""}`}>
+      {list.map((a, i) => (
+        <span key={a.url}>
+          {i > 0 ? " · " : ""}
+          <a href={a.url} target="_blank" rel="noopener noreferrer" className="hover:text-accent">{a.text}</a>
+        </span>
+      ))}
+    </p>
+  );
+}
+
 export function ReasonList({ reasons, detailed }: { reasons: TokenCheckReason[]; detailed?: boolean }) {
   return (
     <ul className={detailed ? "divide-y divide-accent/10" : "space-y-2.5"}>
@@ -192,7 +208,7 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
           </span>
           <span className="min-w-0 truncate">Checking {symbol} before you swap…</span>
         </div>
-        <CoinGeckoAttribution className="mt-2 pl-10.5" />
+        <p className="mt-2 pl-10.5 text-[11px] text-muted">Market data: CoinGecko first, DexScreener/Jupiter backup.</p>
       </div>
     );
   }
@@ -232,7 +248,7 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
           <ChevronRight className="size-3.5" aria-hidden />
         </span>
       </button>
-      <CoinGeckoAttribution className="mt-2 pl-13" />
+      <SourceAttribution result={state.result} className="mt-2 pl-13" />
     </section>
   );
 }
@@ -351,7 +367,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         <section className="tc-panel flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:p-6" aria-label="Share the verdict">
           <div className="min-w-0">
             <h3 className="text-lg font-bold tracking-tight">Share the verdict</h3>
-            <CoinGeckoAttribution className="mt-1.5" />
+            <SourceAttribution result={result} className="mt-1.5" />
           </div>
           <div className="w-full shrink-0 sm:w-96">
             <ShareVerdict result={result} primary />
@@ -362,12 +378,12 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
       <TokenCheckVisuals result={result} now={now} compact={compact} includeTrapMap={false} />
 
       {compact ? (
-        <CoinGeckoAttribution />
+        <SourceAttribution result={result} />
       ) : (
         <div className="tc-panel flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5">
           <div className="min-w-0">
             <p className="tc-eyebrow">Share the verdict</p>
-            <CoinGeckoAttribution className="mt-1.5" />
+            <SourceAttribution result={result} className="mt-1.5" />
           </div>
           <div className="shrink-0 sm:w-80">
             <ShareVerdict result={result} />
@@ -488,7 +504,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
       <footer>
         <div className="tc-rule" aria-hidden="true" />
         <div className="pt-3.5">
-          <CoinGeckoAttribution />
+          <SourceAttribution result={result} />
           <p className="mt-1.5 max-w-3xl text-[11px] leading-relaxed text-pretty text-muted">
             {result.disclaimer} Checked {new Date(result.generatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · Solana mainnet.
           </p>
@@ -545,7 +561,7 @@ export function HighRiskConfirm({ result, onCancel, onConfirm }: { result: Token
           Swap anyway
         </DangerButton>
       </div>
-      <CoinGeckoAttribution className="mt-3 text-center" />
+      <SourceAttribution result={result} className="mt-3 text-center" />
     </Overlay>
   );
 }

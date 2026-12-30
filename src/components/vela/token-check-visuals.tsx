@@ -456,7 +456,7 @@ export function TokenCheckVisuals({
         </Section>
       </div> : null}
 
-      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? (pools.unverifiedItems.length ? "No credited pool depth. CoinGecko-reported unverified pools are shown separately below and never counted." : "No credited pool depth.") : `Biggest credited pool is ${pctText(pools.biggestSharePct)} of CoinGecko-reported credited depth across ${pools.creditedPoolCount} credited pool${pools.creditedPoolCount === 1 ? "" : "s"}. Reserves are CoinGecko-reported, not read on-chain by Token Check.`}>
+      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? (pools.unverifiedItems.length ? `No credited pool depth. ${result.data.marketSource === "dexscreener" ? "DexScreener" : "CoinGecko"}-reported unverified pools are shown separately below and never counted.` : "No credited pool depth.") : `Biggest credited pool is ${pctText(pools.biggestSharePct)} of ${result.data.marketSource === "dexscreener" ? "DexScreener" : "CoinGecko"}-reported credited depth across ${pools.creditedPoolCount} credited pool${pools.creditedPoolCount === 1 ? "" : "s"}. Reserves are reported, not read on-chain by Token Check.`}>
         {pools.items.length ? (
           <ul className="grid gap-x-9 lg:grid-cols-2">
             {pools.items.map(({ pool, liquidityUsd, sharePct }) => {
@@ -489,7 +489,7 @@ export function TokenCheckVisuals({
           <div className="mt-4 border-t border-accent/10 pt-3">
             <h4 className="tc-eyebrow">Unverified reported pools — not counted</h4>
             <p className="mt-1.5 text-[11px] leading-relaxed text-pretty text-muted">
-              CoinGecko reports {pools.unverifiedUsd !== null ? usdShort(pools.unverifiedUsd) : "depth"} across {pools.unverifiedPoolCount} pool{pools.unverifiedPoolCount === 1 ? "" : "s"} whose other side is not a known or listed coin. No share, no bar, and none of it is in the verdict, the headline or the exit estimate.
+              {result.data.marketSource === "dexscreener" ? "DexScreener" : "CoinGecko"} reports {pools.unverifiedUsd !== null ? usdShort(pools.unverifiedUsd) : "depth"} across {pools.unverifiedPoolCount} pool{pools.unverifiedPoolCount === 1 ? "" : "s"} whose other side is not a known or listed coin. No share, no bar, and none of it is in the verdict, the headline or the exit estimate.
             </p>
             <ul className="mt-1 grid gap-x-9 lg:grid-cols-2">
               {pools.unverifiedItems.map(({ pool, liquidityUsd }) => (
@@ -526,7 +526,7 @@ export function tokenCheckShareText(result: TokenCheckResponse, url: string): st
     result.verdict.summary,
     dims,
     `${liq === null ? "Credited pool liquidity (known or listed coin on the other side): unknown" : `Credited pool liquidity (known or listed coin on the other side): ${usdShort(liq)}`}${selection.excluded.length ? ` (${selection.excluded.length} reserve${selection.excluded.length === 1 ? "" : "s"} failed the filter)` : ""}`,
-    "Data provided by CoinGecko. Verdict labels are SolPortal's own. Not financial advice.",
+    `${(result.attributions?.length ? result.attributions : [result.attribution]).map((a) => a.text).join(" · ")}. Verdict labels are SolPortal's own. Not financial advice.`,
     url,
   ].join("\n");
 }
@@ -647,7 +647,7 @@ async function reportCard(result: TokenCheckResponse): Promise<Blob> {
     c.beginPath(); c.moveTo(px - 17, py + 16); c.lineTo(px + 17, py + 16); c.stroke();
   }
   c.fillStyle = "#8d8577"; c.font = "700 18px system-ui, sans-serif";
-  c.fillText("Data provided by CoinGecko · Verdict labels are SolPortal's own · Not financial advice", 72, 586);
+  c.fillText(`${(result.attributions?.length ? result.attributions : [result.attribution]).map((a) => a.text).join(" · ")} · Verdict labels are SolPortal's own · Not financial advice`, 72, 586);
   return new Promise((resolve, reject) => canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Card failed")), "image/png"));
 }
 

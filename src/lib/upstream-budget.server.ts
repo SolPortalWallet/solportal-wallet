@@ -7,9 +7,12 @@ import { getRateStore, type RateConsume, type RateStore } from "@/lib/rate-store
  * stay on each route; this is the ceiling the whole app can't go over. Override with
  * UPSTREAM_HELIUS_PER_MIN / UPSTREAM_JUPITER_PER_MIN.
  */
-export type Upstream = "helius" | "jupiter" | "geckoterminal";
+export type Upstream = "helius" | "jupiter" | "geckoterminal" | "dexscreener" | "birdeye";
 
-const DEFAULTS: Record<Upstream, number> = { helius: 1_500, jupiter: 600, geckoterminal: 180 };
+// DexScreener self-cap 60/min (their pairs limit is 300/min; backup only).
+// Birdeye units are compute units: one OHLCV call costs ~25 CU, so 50/min,
+// 200/hour and 800/day bound the free 30k CU/month tier with headroom.
+const DEFAULTS: Record<Upstream, number> = { helius: 1_500, jupiter: 600, geckoterminal: 180, dexscreener: 60, birdeye: 50 };
 /**
  * Sustained-burn ceilings (audit 2026-12-11 C-M4): minute limits alone let a
  * distributed caller sit at the ceiling all day. These hour/day defaults are
@@ -19,8 +22,8 @@ const DEFAULTS: Record<Upstream, number> = { helius: 1_500, jupiter: 600, geckot
  * Counters are shared only when Redis/KV is configured (rate-store.ts);
  * without it they are per-instance, which is a documented residual.
  */
-const HOUR_DEFAULTS: Record<Upstream, number> = { helius: 30_000, jupiter: 12_000, geckoterminal: 3_000 };
-const DAY_DEFAULTS: Record<Upstream, number> = { helius: 300_000, jupiter: 120_000, geckoterminal: 30_000 };
+const HOUR_DEFAULTS: Record<Upstream, number> = { helius: 30_000, jupiter: 12_000, geckoterminal: 3_000, dexscreener: 1_800, birdeye: 200 };
+const DAY_DEFAULTS: Record<Upstream, number> = { helius: 300_000, jupiter: 120_000, geckoterminal: 30_000, dexscreener: 20_000, birdeye: 800 };
 export const UPSTREAM_HOUR_MS = 60 * 60_000;
 export const UPSTREAM_DAY_MS = 24 * UPSTREAM_HOUR_MS;
 
@@ -39,6 +42,8 @@ export function upstreamOf(url: string): Upstream | null {
   if (host.endsWith("helius-rpc.com") || host.endsWith("helius.xyz") || host.endsWith("helius.dev")) return "helius";
   if (host === "jup.ag" || host.endsWith(".jup.ag")) return "jupiter";
   if (host === "api.geckoterminal.com") return "geckoterminal";
+  if (host === "api.dexscreener.com") return "dexscreener";
+  if (host === "public-api.birdeye.so") return "birdeye";
   return null;
 }
 

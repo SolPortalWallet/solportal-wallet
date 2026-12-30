@@ -36,6 +36,10 @@ export type SolanaCoinChart = {
   asOf: number | null;
   retryMs: number;
   unavailable: "no-credited-pool" | "no-candles" | null;
+  /** Candle provider when candles are present. Absent = GeckoTerminal (legacy). */
+  candleSource?: "geckoterminal" | "birdeye";
+  /** Provider that reported pool liquidity/volume. Absent = CoinGecko (legacy). */
+  poolSource?: "coingecko" | "dexscreener";
 };
 
 export type ConfirmedPool = { pool: TokenCheckPool; side: "base" | "quote"; counterpartyMint: string };
@@ -176,6 +180,7 @@ export function creditedSnapshotOf(mint: string, generatedAt: number, pools: rea
       counterpartyMint: p.counterpartyMint ?? null,
       namesCheckedMint: p.namesCheckedMint === true,
       counterpartyCoinGeckoListed: p.counterpartyCoinGeckoListed === true,
+      source: p.source === "dexscreener" ? "dexscreener" : "coingecko",
     })),
   };
 }
@@ -206,7 +211,8 @@ export function parseCreditedSnapshot(value: unknown, mint: string, now: number)
       typeof p.bothTokensCoinGeckoListed !== "boolean" ||
       !(p.counterpartyMint === null || (typeof p.counterpartyMint === "string" && p.counterpartyMint.length <= 64)) ||
       typeof p.namesCheckedMint !== "boolean" ||
-      typeof p.counterpartyCoinGeckoListed !== "boolean"
+      typeof p.counterpartyCoinGeckoListed !== "boolean" ||
+      !(p.source === undefined || p.source === "coingecko" || p.source === "dexscreener")
     ) return null;
     pools.push({
       address: p.address, name: "Pool", dex: null, createdAt: null, priceChange24hPct: null,
@@ -216,6 +222,7 @@ export function parseCreditedSnapshot(value: unknown, mint: string, now: number)
       counterpartyMint: p.counterpartyMint,
       namesCheckedMint: p.namesCheckedMint,
       counterpartyCoinGeckoListed: p.counterpartyCoinGeckoListed,
+      source: p.source === "dexscreener" ? "dexscreener" : "coingecko",
     });
   }
   return { generatedAt: root.generatedAt, pools };
