@@ -13,11 +13,82 @@
 import { useMemo, useState } from "react";
 import type { MemeCoin } from "@/lib/vela/memecoins";
 import type { TrendingCoin } from "@/lib/vela/social";
-import { astrolabeMarkers, checkedMintTicks, headlineCoins, marketHeat, staleDataLabel } from "@/lib/vela/explore-presentation";
+import { astrolabeMarkers, checkedMintTicks, headlineCoins, marketHeat, marketHeatMood, staleDataLabel } from "@/lib/vela/explore-presentation";
 import { PRACTICE_XRAY } from "@/lib/vela/practice-pitch";
 import { engravedGoldCard } from "@/components/vela/ui";
 
 const GOLD = "#e0b86a";
+
+/** Engraved flame tongues, tallest at the plaque corners so the % reads first. */
+const FLAMES: readonly { x: number; w: number; h: number; lean: number }[] = [
+  { x: 2, w: 20, h: 96, lean: 7 }, { x: 18, w: 17, h: 76, lean: -5 }, { x: 32, w: 19, h: 88, lean: 6 },
+  { x: 48, w: 15, h: 62, lean: -4 }, { x: 61, w: 17, h: 72, lean: 5 }, { x: 76, w: 14, h: 52, lean: -3 },
+  { x: 88, w: 15, h: 58, lean: 4 }, { x: 101, w: 12, h: 40, lean: -2 }, { x: 112, w: 12, h: 34, lean: 3 },
+];
+const EMBERS: readonly [number, number, number][] = [[26, 34, 1.6], [58, 22, 1.2], [92, 40, 1.4], [130, 58, 1.1], [180, 44, 1], [230, 58, 1.1], [268, 40, 1.4], [302, 22, 1.2], [334, 34, 1.6]];
+
+function flamePath(x: number, w: number, h: number, lean: number): string {
+  const base = 140;
+  return `M ${x} ${base} C ${x - 2} ${base - h * 0.45}, ${x + w * 0.18} ${base - h * 0.72}, ${x + w / 2 + lean} ${base - h} C ${x + w * 0.82} ${base - h * 0.7}, ${x + w + 2} ${base - h * 0.42}, ${x + w} ${base} Z`;
+}
+
+/** Frost fern: a stem with barbs, drawn from a plaque corner. */
+function fern(x: number, y: number, dx: number, dy: number, len: number): string[] {
+  const lines = [`M ${x} ${y} L ${x + dx * len} ${y + dy * len}`];
+  for (let i = 1; i <= 5; i++) {
+    const t = i / 6;
+    const bx = x + dx * len * t;
+    const by = y + dy * len * t;
+    const barb = len * 0.22 * (1 - t * 0.55);
+    lines.push(`M ${bx.toFixed(1)} ${by.toFixed(1)} L ${(bx - dy * barb + dx * barb * 0.5).toFixed(1)} ${(by + dx * barb + dy * barb * 0.5).toFixed(1)}`);
+    lines.push(`M ${bx.toFixed(1)} ${by.toFixed(1)} L ${(bx + dy * barb + dx * barb * 0.5).toFixed(1)} ${(by - dx * barb + dy * barb * 0.5).toFixed(1)}`);
+  }
+  return lines;
+}
+
+function HeatPlaqueArt({ mood, intensity }: { mood: "hot" | "mid" | "cold" | "unknown"; intensity: number }) {
+  if (mood === "unknown") return null;
+  const scaleY = 0.45 + intensity * 0.62;
+  const flames = (
+    <g className="heat-flames" opacity={mood === "mid" ? 0.4 : 0.55 + intensity * 0.45}>
+      {[false, true].map((mirror) => (
+        <g key={String(mirror)} transform={mirror ? "translate(360 0) scale(-1 1)" : undefined}>
+          {FLAMES.map((f, i) => (
+            <path key={i} d={flamePath(f.x, f.w, f.h * scaleY, f.lean)} fill={i % 3 === 0 ? "#c96a1e" : i % 3 === 1 ? "#e08a2e" : "#f2b04a"} fillOpacity={0.5 + (i % 3) * 0.16} stroke="#f6dc9f" strokeOpacity="0.55" strokeWidth="0.8" />
+          ))}
+          {FLAMES.slice(0, 6).map((f, i) => (
+            <path key={`core-${i}`} d={flamePath(f.x + f.w * 0.24, f.w * 0.52, f.h * scaleY * 0.58, f.lean * 0.6)} fill="#ffd98a" fillOpacity="0.75" />
+          ))}
+        </g>
+      ))}
+      {EMBERS.map(([x, y, r], i) => <circle key={i} cx={x} cy={y} r={r} fill="#f6c96a" fillOpacity="0.8" />)}
+    </g>
+  );
+  const frost = (
+    <g className="heat-frost" opacity={mood === "mid" ? 0.35 : 0.5 + intensity * 0.5} stroke="#e8e2d2" strokeWidth="1.1" strokeLinecap="round" fill="none">
+      {[false, true].map((mirror) => (
+        <g key={String(mirror)} transform={mirror ? "translate(360 0) scale(-1 1)" : undefined}>
+          {fern(4, 138, 0.62, -0.78, 86 * (0.55 + intensity * 0.55)).map((d, i) => <path key={`a-${i}`} d={d} />)}
+          {fern(2, 96, 0.85, -0.52, 58 * (0.55 + intensity * 0.55)).map((d, i) => <path key={`b-${i}`} d={d} />)}
+          {fern(6, 8, 0.7, 0.72, 44 * (0.55 + intensity * 0.55)).map((d, i) => <path key={`c-${i}`} d={d} />)}
+        </g>
+      ))}
+      {Array.from({ length: 18 }, (_, i) => {
+        const x = 8 + i * 20;
+        const h = 7 + ((i * 7) % 9) * (0.5 + intensity * 0.7);
+        return <path key={i} d={`M ${x} 140 L ${x + 5} ${140 - h} L ${x + 10} 140`} strokeOpacity="0.7" />;
+      })}
+      {[[52, 30], [308, 30], [96, 52], [264, 52]].map(([x, y], i) => (
+        <path key={`star-${i}`} d={`M ${x - 7} ${y} H ${x + 7} M ${x} ${y - 7} V ${y + 7} M ${x - 5} ${y - 5} L ${x + 5} ${y + 5} M ${x + 5} ${y - 5} L ${x - 5} ${y + 5}`} strokeOpacity="0.75" />
+      ))}
+    </g>
+  );
+  return (
+    <svg aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" viewBox="0 0 360 140" preserveAspectRatio="xMidYMax slice" fill="none">
+      {mood === "hot" ? flames : mood === "cold" ? frost : <>{flames}{frost}</>}
+    </svg>
+  );
+}
 const START = 225; // degrees clockwise from top: 0 at bottom-left, fill runs clockwise, gap at the bottom
 const SWEEP = 270;
 
@@ -51,6 +122,7 @@ export function ExploreAstrolabe({
   const ticks = useMemo(() => checkedMintTicks(feedCoins), [feedCoins]);
   const stale = staleDataLabel(trendingStale, trendingUpdatedAt);
   const pct = heat?.pct ?? null;
+  const heatMood = marketHeatMood(pct);
   const needleDeg = START + ((pct ?? 0) / 100) * SWEEP;
   const [needleX, needleY] = polar(160, 160, 118, needleDeg);
   const [hubX, hubY] = polar(160, 160, 96, needleDeg);
@@ -170,18 +242,26 @@ export function ExploreAstrolabe({
         />
       </div>
 
-      <p className="relative mt-1 text-center text-[12px] text-muted">Further from Solomon = hotter</p>
-      <div className={`${engravedGoldCard} relative mt-3 px-4 py-3.5 text-center`}>
+      <p className="relative mt-1 text-center text-[12px] text-muted">Fuller gauge = hotter market</p>
+      <div data-heat-mood={heatMood.mood} className={`${engravedGoldCard} relative mt-3 overflow-hidden px-4 py-3.5 text-center`}>
+        <HeatPlaqueArt mood={heatMood.mood} intensity={heatMood.intensity} />
+        <div className="relative">
         <p className="font-mono text-[11px] font-black tracking-[0.32em] text-[#e0b86a]">MARKET HEAT</p>
-        <p className="font-serif text-[44px] leading-none font-semibold text-[#f1d08e]">{heat ? `${heat.pct}%` : "—"}</p>
-        <p className="mt-1 text-[13px] font-semibold text-[#f3e3bd]">
+        <p className="font-serif text-[44px] leading-none font-semibold text-[#f1d08e] [text-shadow:0_2px_14px_rgba(0,0,0,0.85)]">{heat ? `${heat.pct}%` : "—"}</p>
+        <p className="mt-1 text-[13px] font-semibold text-[#f3e3bd] [text-shadow:0_1px_8px_rgba(0,0,0,0.9)]">
           {heat ? `${heat.up} of ${heat.total} hot coins up in 24h` : "Live market data is unavailable right now."}
         </p>
-        <p className="mt-0.5 text-[11.5px] text-muted">
+        {heat ? (
+          <div aria-hidden className="mx-auto mt-2 h-1 w-full max-w-[300px] overflow-hidden rounded-full bg-[#3a2d16]">
+            <div className={`h-full rounded-full ${heatMood.mood === "cold" ? "bg-[#e8e2d2]" : "bg-gradient-to-r from-[#c96a1e] via-[#e0b86a] to-[#f6dc9f]"}`} style={{ width: `${heat.pct}%` }} />
+          </div>
+        ) : null}
+        <p className="mt-1.5 text-[11.5px] text-[#d8c9a3] [text-shadow:0_1px_8px_rgba(0,0,0,0.9)]">
           {ticks.total > 0 ? `Inner ticks: ${ticks.checked} of ${ticks.total} exact mints checked` : "Inner ticks: exact-mint checks unavailable right now"}
           {stale ? ` · ${stale}` : ""}
           {practice ? " · Practice, no real money" : ""}
         </p>
+        </div>
       </div>
       <button
         type="button"
