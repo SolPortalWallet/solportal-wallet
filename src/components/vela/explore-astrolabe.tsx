@@ -5,18 +5,17 @@
  * up in 24h in the feed Explore already fetched — and whose inner segmented
  * ticks light in proportion to exact feed mints the feed actually checked.
  * No number here is decorative: an empty feed draws a dash and an unlit ring.
- * Scan progress is NOT wired: FREE SCAN opens the separate X-ray page, and no
+ * Scan progress is NOT wired: the X-ray button opens the separate X-ray page, and no
  * scan state lives in the Explore tree, so the ring never fakes progress.
  * Coin markers are the hot coins' real logos (exact-mint row only, initial
  * medallion fallback), hottest furthest out in Jupiter trending order.
  */
 import { useMemo, useState } from "react";
-import { ChevronRight } from "lucide-react";
 import type { MemeCoin } from "@/lib/vela/memecoins";
 import type { TrendingCoin } from "@/lib/vela/social";
 import { astrolabeMarkers, checkedMintTicks, headlineCoins, marketHeat, staleDataLabel } from "@/lib/vela/explore-presentation";
 import { PRACTICE_XRAY } from "@/lib/vela/practice-pitch";
-import { engravedGoldButton, engravedGoldCard } from "@/components/vela/ui";
+import { engravedGoldCard } from "@/components/vela/ui";
 
 const GOLD = "#e0b86a";
 const START = 225; // degrees clockwise from top: 0 at bottom-left, fill runs clockwise, gap at the bottom
@@ -59,7 +58,12 @@ export function ExploreAstrolabe({
   const [brokenLogos, setBrokenLogos] = useState<ReadonlySet<string>>(new Set());
 
   return (
-    <section aria-label="Market heat dial" className="px-5 pt-3">
+    <section aria-label="Market heat dial" className="relative overflow-hidden px-5 pt-3">
+      <svg aria-hidden className="astrolabe-bg-arcs pointer-events-none absolute top-0 left-1/2 w-[560px] max-w-none -translate-x-1/2 opacity-70" viewBox="0 0 560 360" fill="none">
+        {[268, 238, 208, 178].map((r) => <circle key={r} cx="280" cy="180" r={r} stroke="#e0b86a" strokeOpacity="0.16" strokeDasharray="2 5" />)}
+        {[252, 222, 192].map((r) => <circle key={r} cx="280" cy="180" r={r} stroke="#e0b86a" strokeOpacity="0.22" />)}
+        {Array.from({ length: 24 }, (_, i) => { const [x1, y1] = polar(280, 180, 258, i * 15); const [x2, y2] = polar(280, 180, 266, i * 15); return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke="#e0b86a" strokeOpacity="0.35" />; })}
+      </svg>
       <div className="relative mx-auto w-full max-w-[268px]">
         <svg viewBox="0 0 320 320" className="block w-full" role="img" aria-label={heat ? `Market heat ${heat.pct} percent, ${heat.up} of ${heat.total} hot coins up in 24 hours${markers[0] ? `. Hottest coin ${markers[0].symbol} outermost` : ""}` : "Market heat unavailable right now"}>
           <defs>
@@ -159,35 +163,39 @@ export function ExploreAstrolabe({
         </svg>
         {/* real Solomon, unaltered, as the caseback medallion */}
         <img
-          src="/ecosystem-solomon.svg"
+          src="/explore-solomon-magnifier.svg"
           alt=""
           draggable={false}
-          className="absolute top-1/2 left-1/2 aspect-square w-[50%] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#e0b86a]/70 object-cover object-[50%_22%] shadow-[0_0_36px_rgba(224,184,106,0.35)]"
+          className="absolute top-1/2 left-1/2 aspect-square w-[50%] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#e0b86a]/70 object-cover shadow-[0_0_36px_rgba(224,184,106,0.35)]"
         />
       </div>
 
-      <div className={`${engravedGoldCard} -mt-5 px-4 pt-4 pb-3.5 text-center`}>
-        <p className="text-[19px] font-black tracking-[0.08em] text-[#f1d08e]">
-          MARKET HEAT&nbsp; {heat ? `${heat.pct}%` : "—"}
-        </p>
-        <p className="mt-0.5 text-[13px] font-semibold text-[#f3e3bd]">
+      <p className="relative mt-1 text-center text-[12px] text-muted">Further from Solomon = hotter</p>
+      <div className={`${engravedGoldCard} relative mt-3 px-4 py-3.5 text-center`}>
+        <p className="font-mono text-[11px] font-black tracking-[0.32em] text-[#e0b86a]">MARKET HEAT</p>
+        <p className="font-serif text-[44px] leading-none font-semibold text-[#f1d08e]">{heat ? `${heat.pct}%` : "—"}</p>
+        <p className="mt-1 text-[13px] font-semibold text-[#f3e3bd]">
           {heat ? `${heat.up} of ${heat.total} hot coins up in 24h` : "Live market data is unavailable right now."}
         </p>
         <p className="mt-0.5 text-[11.5px] text-muted">
           {ticks.total > 0 ? `Inner ticks: ${ticks.checked} of ${ticks.total} exact mints checked` : "Inner ticks: exact-mint checks unavailable right now"}
-          {markers.length > 0 ? " · Hottest logo outermost" : ""}
           {stale ? ` · ${stale}` : ""}
           {practice ? " · Practice, no real money" : ""}
         </p>
-        <button
-          type="button"
-          onClick={() => window.location.assign(practice ? PRACTICE_XRAY : "/xray")}
-          className={`${engravedGoldButton} mt-3 inline-flex h-11 items-center gap-1 rounded-full px-5 text-[13px] tracking-[0.14em]`}
-        >
-          FREE SCAN <ChevronRight className="size-4" aria-hidden />
-        </button>
-        <p className="mt-1.5 text-[11px] text-muted">X-ray any wallet before you trust it</p>
       </div>
+      <button
+        type="button"
+        onClick={() => window.location.assign(practice ? PRACTICE_XRAY : "/xray")}
+        className="relative mt-2.5 block min-h-16 w-full overflow-hidden rounded-[20px] border border-[#e0b86a]/70 bg-black text-left shadow-[inset_0_1px_0_rgba(240,205,132,0.4),0_10px_28px_rgba(0,0,0,0.5)] transition-[filter,transform] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.99]"
+      >
+        <img src="/banners/xray-dragon.svg" alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-y-0 right-0 h-full w-[62%] object-cover object-[72%_50%] [mask-image:linear-gradient(90deg,transparent,black_42%)] [-webkit-mask-image:linear-gradient(90deg,transparent,black_42%)]" />
+        <span aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(0,0,0,0.92)_0%,rgba(0,0,0,0.72)_52%,rgba(0,0,0,0.08)_100%)]" />
+        <span className="relative block px-4 py-3">
+          <span className="block font-mono text-[10px] font-black tracking-[0.24em] text-[#e0b86a]">FREE WALLET HEALTH CHECK</span>
+          <span className="mt-0.5 block text-[19px] font-black text-white">X-ray any wallet — free</span>
+          <span className="block text-[11.5px] text-[#f3e3bd]/85">See dust, spam and locked SOL</span>
+        </span>
+      </button>
     </section>
   );
 }
