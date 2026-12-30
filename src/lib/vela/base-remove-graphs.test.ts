@@ -49,18 +49,18 @@ describe("Base removed, big four remain", () => {
     assert.equal(parseXchainToId("base.eth"), null);
     assert.equal(parseXchainToId("base.usdc"), null);
     assert.equal(parseXchainTarget("base.eth"), null);
-    const list = new Set(["base.eth", "eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "ton.usdt"]);
+    const list = new Set(["base.eth", "eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "ton.usdt", "eth.usdc", "eth.usdt"]);
     assert.equal(resolveXchainTo("base.eth", list), null, "even when Instaswap lists it");
     assert.equal(resolveXchainTo("base.eth", null), null);
-    for (const id of ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"]) assert.equal(resolveXchainTo(id, list), id);
+    for (const id of ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "eth.usdc", "eth.usdt"]) assert.equal(resolveXchainTo(id, list), id);
     assert.equal(resolveXchainTo("ton.usdt", list), "ton.usdt", "Telegram exception unchanged");
     assert.equal(resolveXchainTo("ton.usdt", null), "ton.usdt");
   });
 
   it("search, chips and stale hand-overs never offer Base", () => {
     assert.deepEqual(matchOtherChainCoins("base"), []);
-    assert.deepEqual(matchOtherChainCoins("eth").map((t) => t.id), ["eth.eth"]);
-    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth"]);
+    assert.deepEqual(matchOtherChainCoins("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
+    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
     // A stale Base hand-over canonicalises to Ethereum ETH, never a Base quote.
     assert.equal(
       bigXchainDestination({ id: "base.eth", chain: "base" as never, symbol: "ETH", name: "Ether on Base", native: true }).id,
@@ -91,7 +91,7 @@ describe("Base removed, big four remain", () => {
       "base.eth": { targetId: "base.eth", chain: "base" as never, symbol: "ETH", name: "Ether on Base", amount: 1, usd: 3000 },
       "eth.eth": { targetId: "eth.eth", chain: "eth" as const, symbol: "ETH", name: "Ethereum", amount: 1, usd: 3000 },
     };
-    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"], "Base never lists; big four always do");
+    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "eth.usdc", "eth.usdt"], "Base never lists; big four always do");
     assert.equal(practiceChainUsd(holdings), 3000);
     assert.deepEqual(Object.keys(sanitizePracticeChainHoldings(holdings)), ["eth.eth"], "persisted Base practice holding drops on load");
   });

@@ -122,22 +122,22 @@ describe("TON network section", () => {
 
 describe("Other networks section", () => {
   const ids = (q: string, side: "in" | "out" = "out") => otherChainPickerRows(side, q).map((t) => t.id);
-  it("shows only the big natives on the receive side", () => {
+  it("shows big natives plus pinned Ethereum USDC/USDT on the receive side (Batch 1)", () => {
     assert.deepEqual(ids("btc"), ["btc.btc"]);
     assert.deepEqual(ids("bitcoin"), ["btc.btc"]);
-    assert.deepEqual(ids("ethereum"), ["eth.eth"]);
-    assert.deepEqual(ids("eth"), ["eth.eth"], "no Base row");
+    assert.deepEqual(ids("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
+    assert.deepEqual(ids("eth"), ["eth.eth", "eth.usdc", "eth.usdt"], "no Base row");
     assert.deepEqual(ids("base"), []);
     assert.equal(ids("bnb")[0], "bsc.bnb");
-    assert.deepEqual(ids("usdt"), []);
-    assert.deepEqual(ids("usdc"), []);
+    assert.deepEqual(ids("usdt"), ["eth.usdt"], "pinned Ethereum USDT only, never BNB");
+    assert.deepEqual(ids("usdc"), ["eth.usdc"], "pinned Ethereum USDC only, never BNB");
     assert.deepEqual(ids("eth", "in"), [], "the pay side is always SOL");
     assert.deepEqual(ids("ton"), [], "TON coins stay in their own section");
     assert.deepEqual(ids("bonk"), []);
   });
   it("usdt shows the TON section and the other networks side by side", () => {
     assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), []);
-    assert.deepEqual(ids("usdt"), []);
+    assert.deepEqual(ids("usdt"), ["eth.usdt"]);
   });
 });
 
@@ -166,7 +166,7 @@ describe("TON-only picker", () => {
   it("leaves the web picker unchanged when TON-only is off", () => {
     assert.deepEqual(tonPickerRows("out", "gram", false).map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(tonPickerRows("out", "usdt", false).map((t) => t.id), []);
-    assert.deepEqual(otherChainPickerRows("out", "eth", false).map((t) => t.id), ["eth.eth"]);
+    assert.deepEqual(otherChainPickerRows("out", "eth", false).map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(otherChainPickerRows("out", "btc", false).map((t) => t.id), ["btc.btc"]);
   });
 });

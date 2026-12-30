@@ -1,13 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { XCHAIN_CHAINS, parseXchainOtherAmount, validateXchainRecipient, type OtherToSolFromId, type XchainDestination, type XchainOtherQuote } from "@/lib/vela/xchain";
 import { XchainError, createOtherToSolSwap, fetchOtherToSolQuoteRetrying, localOtherToSolSwap, quoteErrorText, readLocalSwaps, saveLocalSwap, type LocalOtherToSolSwap } from "@/lib/vela/xchain-client";
 import { checkOtherToSolOrder } from "@/lib/vela/xchain-guard";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
-import { xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls } from "@/components/vela/xchain-panel-format";
+import { xchainCoinIcon, xchainOption2CardCls, xchainOption2CoinPillCls } from "@/components/vela/xchain-panel-format";
+import { XchainFlipMedallion } from "@/components/vela/xchain-panel-ui";
 
 const inputCls = "h-12 w-full overflow-hidden rounded-full border border-[#ffd21f]/60 bg-black px-4 text-[16px] text-ellipsis whitespace-nowrap outline-none focus:border-[#ffd21f]";
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -15,7 +15,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Web reverse Phase 1: external deposit only. SolPortal signs nothing on ETH/BNB/BTC. */
-export function OtherToSolPanel({ address, target, ownRefund, recent, onClose, onTrack, onBusyChange }: {
+export function OtherToSolPanel({ address, target, ownRefund, recent, onClose, onTrack, onBusyChange, onFlip }: {
   address: string;
   target: XchainDestination;
   ownRefund: string | null;
@@ -23,6 +23,8 @@ export function OtherToSolPanel({ address, target, ownRefund, recent, onClose, o
   onClose: () => void;
   onTrack: (swap: LocalOtherToSolSwap) => void;
   onBusyChange?: (busy: boolean) => void;
+  /** Center-medallion flip back to SOL -> coin. Hidden once an order is under way. */
+  onFlip?: () => void;
 }) {
   const from = target.id as OtherToSolFromId;
   const sym = target.symbol;
@@ -90,17 +92,17 @@ export function OtherToSolPanel({ address, target, ownRefund, recent, onClose, o
         <div className={xchainOption2CardCls}>
           <p className="text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase">You pay</p>
           <div className="mt-2 flex items-center gap-3">
-            <span className={xchainOption2CoinPillCls}><TokenMark small symbol={sym} /><span className="text-base font-semibold">{sym}</span></span>
+            <span className={xchainOption2CoinPillCls}><TokenMark key={sym} small symbol={sym} src={xchainCoinIcon(sym)} /><span className="min-w-0"><span className="block text-base leading-tight font-semibold">{sym}</span><span className="block text-[10px] leading-tight text-muted">on {net.name}</span></span></span>
             <input inputMode="decimal" aria-label={`You pay amount (${sym})`} value={amount} onChange={(e) => { setAmount(e.target.value.replace(/[^0-9.]/g, "")); setAck(false); }} placeholder="0" className="w-full min-w-0 scroll-mb-36 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none" />
           </div>
           <p className="mt-2 text-xs text-muted">From your external {net.name} wallet{quote?.depositAmountUsd ? ` · ≈ ${formatUsd(quote.depositAmountUsd)}` : ""}</p>
         </div>
-        <div aria-hidden className={xchainOption2MedallionCls}><ArrowDown className="size-4" /></div>
+        <XchainFlipMedallion onFlip={creating || creationUnknown ? undefined : onFlip} label={`Flip direction: swap SOL for ${sym} instead`} />
         <div className="h-2" />
         <div className={xchainOption2CardCls}>
           <p className="text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase">You receive</p>
           <div className="mt-2 flex items-center gap-3">
-            <span className={xchainOption2CoinPillCls}><TokenMark small symbol="SOL" /><span className="text-base font-semibold">SOL</span></span>
+            <span className={xchainOption2CoinPillCls}><TokenMark key="SOL" small symbol="SOL" src={xchainCoinIcon("SOL")} /><span className="min-w-0"><span className="block text-base leading-tight font-semibold">SOL</span><span className="block text-[10px] leading-tight text-muted">on Solana</span></span></span>
             <output aria-label="You receive amount (estimated SOL)" className="w-full min-w-0 truncate text-right text-2xl font-semibold tabular-nums">{quote ? formatAmt(quote.estimatedOut) : "0"}</output>
           </div>
           <p className="mt-2 text-xs text-muted">To this wallet {shortAddr(address)} · estimated, not guaranteed{quote?.estimatedOutUsd ? ` · ≈ ${formatUsd(quote.estimatedOutUsd)}` : ""}</p>

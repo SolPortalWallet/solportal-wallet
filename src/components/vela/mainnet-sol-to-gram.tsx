@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, ArrowUpDown, Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
+import { AlertTriangle, Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, lamportsToInput, overCap, parseSolToLamports, percentSendLamports, remainingAfterSend } from "@/lib/vela/mainnet-core";
 import { errText, prepareTransfer, signAndSend, solscanTx, type Prepared } from "@/lib/vela/mainnet";
 import { runCritical } from "@/lib/vela/chunk-reload";
@@ -37,8 +37,8 @@ import {
   type XchainSwap,
 } from "@/lib/vela/xchain";
 import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, isOtherToSolLocalSwap, isTonToSolLocalSwap, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, solDepositOutcome, type LocalSwap } from "@/lib/vela/xchain-client";
-import { XchainChainGrid, XchainCountdown as Countdown, XchainOption2Header, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
-import { XCHAIN_CHAIN_ICON as CHAIN_ICON, XCHAIN_GOLD as GOLD, xchainEtaText as etaText, xchainExpired as expired, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
+import { XchainChainGrid, XchainCoinChips, XchainCountdown as Countdown, XchainFlipMedallion, XchainOption2Header, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
+import { XCHAIN_CHAIN_ICON as CHAIN_ICON, XCHAIN_GOLD as GOLD, xchainEtaText as etaText, xchainExpired as expired, xchainCoinIcon, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import { TELEGRAM_COIN_OPTIONS, forwardPanelIdAllowed, localSwapLabel, localSwapVisible, reverseBlockedReason, xchainDisplaySymbol, xchainStepLabel } from "@/components/vela/telegram-xchain-ui";
 import { OtherToSolPanel } from "@/components/vela/mainnet-other-to-sol";
 import { TonToSolPanel } from "@/components/vela/mainnet-ton-to-sol";
@@ -73,7 +73,7 @@ const inputCls = "h-12 w-full overflow-hidden rounded-full border border-[#ffd21
 
 /** Coin logo for the receive pill: the curated target's bundled icon, else the letter mark. */
 function destIcon(d: XchainDestination): string | null {
-  return isXchainTarget(d.id) ? XCHAIN_TARGETS[d.id].icon : null;
+  return (isXchainTarget(d.id) ? XCHAIN_TARGETS[d.id].icon : null) ?? xchainCoinIcon(d.symbol);
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -489,18 +489,6 @@ export function SolToGramPanel({
               ))}
             </select>
           </label>
-          <button
-            type="button"
-            aria-label={reverse ? `Flip direction: swap SOL for ${sym} instead` : `Flip direction: swap ${sym} for SOL instead`}
-            onClick={() => {
-              setError(null);
-              setAck(false);
-              setDirection((d) => (d === "ton_to_sol" ? "sol_to_other" : "ton_to_sol"));
-            }}
-            className="inline-flex h-12 shrink-0 items-center gap-1.5 rounded-2xl border border-[#e0b86a]/55 bg-[#e0b86a]/10 px-3.5 text-sm font-semibold text-[#e0b86a] active:bg-[#e0b86a]/20"
-          >
-            <ArrowUpDown className="size-4" aria-hidden /> Flip
-          </button>
         </div>
       ) : null}
 
@@ -528,24 +516,17 @@ export function SolToGramPanel({
             onLocalChange={() => setRecent(readLocalSwaps())}
             onControlsLocked={setReverseLocked}
             onBusyChange={setReverseBusy}
+            onFlip={() => { setError(null); setAck(false); setDirection("sol_to_other"); }}
           />
         )
       ) : null}
 
-      {!tonOnly && stage.kind === "form" && (target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc") ? (
-        <div className="mt-3 flex justify-end">
-          <button type="button" disabled={reverseLocked} aria-label={otherReverse ? `Flip direction: swap SOL for ${sym} instead` : `Flip direction: swap ${sym} for SOL instead`}
-            onClick={() => { setError(null); setAck(false); setDirection((d) => d === "other_to_sol" ? "sol_to_other" : "other_to_sol"); }}
-            className="inline-flex h-11 items-center gap-1.5 rounded-2xl border border-[#ffd21f]/55 bg-[#ffd21f]/10 px-3.5 text-sm font-semibold text-[#ffd21f]">
-            <ArrowUpDown className="size-4" aria-hidden /> Flip
-          </button>
-        </div>
-      ) : null}
       {otherReverse && stage.kind === "form" ? (
         <>
           <XchainChainGrid chain={chain} disabled={reverseLocked} onPick={pickChain} />
           <OtherToSolPanel address={address} target={target} ownRefund={own} recent={recentList} onClose={onClose}
-            onTrack={(swap) => { setStage({ kind: "track", swap }); onDone(); }} onBusyChange={(b) => { setReverseBusy(b); setReverseLocked(b); }} />
+            onTrack={(swap) => { setStage({ kind: "track", swap }); onDone(); }} onBusyChange={(b) => { setReverseBusy(b); setReverseLocked(b); }}
+            onFlip={() => { setError(null); setAck(false); setDirection("sol_to_other"); }} />
         </>
       ) : null}
       {!reverse && !otherReverse && (stage.kind === "form" || stage.kind === "creating") ? (
@@ -553,6 +534,7 @@ export function SolToGramPanel({
           {tonOnly ? null : (
             <>
           <XchainChainGrid chain={chain} disabled={stage.kind === "creating"} onPick={pickChain} />
+          <XchainCoinChips chain={chain} targetId={target.id} disabled={stage.kind === "creating"} onPick={(dest) => { setError(null); setPicked(dest); }} />
             </>
           )}
           {tonOnly ? (
@@ -604,7 +586,7 @@ export function SolToGramPanel({
               </div>
               <div className="mt-2 flex items-center gap-3">
                 <span className={tonOnly ? "inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1" : xchainOption2CoinPillCls}>
-                  <TokenMark small symbol="SOL" />
+                  <TokenMark key="SOL" small symbol="SOL" src={xchainCoinIcon("SOL")} />
                   <span className="text-base font-semibold">SOL</span>
                 </span>
                 <input
@@ -621,19 +603,29 @@ export function SolToGramPanel({
                 <span className="shrink-0 tabular-nums">{quote?.depositAmountUsd ? `≈ ${formatUsd(quote.depositAmountUsd)}` : ""}</span>
               </div>
             </div>
-            <div
-              aria-hidden
-              className={tonOnly ? "absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent" : xchainOption2MedallionCls}
-            >
-              <ArrowDown className="size-4" />
-            </div>
+            <XchainFlipMedallion
+              gold={tonOnly}
+              disabled={stage.kind === "creating" || reverseLocked}
+              onFlip={
+                stage.kind !== "form"
+                  ? undefined
+                  : tonOnly
+                    ? target.id === "ton.ton"
+                      ? () => { setError(null); setAck(false); setDirection("ton_to_sol"); }
+                      : undefined
+                    : target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc"
+                      ? () => { setError(null); setAck(false); setDirection("other_to_sol"); }
+                      : undefined
+              }
+              label={`Flip direction: swap ${sym} for SOL instead`}
+            />
             <div className="h-2" />
             <div className={tonOnly ? "rounded-[24px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_100%_0%,rgba(224,184,106,0.14),transparent_45%),linear-gradient(180deg,#211a10,#14110c)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]" : xchainOption2CardCls}>
               <p className={tonOnly ? "text-xs font-semibold tracking-wide text-muted uppercase" : "text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase"}>You receive</p>
               <div className="mt-2 flex items-center gap-3">
                 <span className={tonOnly ? "inline-flex h-11 max-w-[60%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1" : `${xchainOption2CoinPillCls} max-w-[60%]`}>
                   <span className="relative shrink-0">
-                    <TokenMark small symbol={sym} src={destIcon(target)} />
+                    <TokenMark key={target.id} small symbol={sym} src={destIcon(target)} />
                     <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />
                   </span>
                   <span className="min-w-0">

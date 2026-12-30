@@ -102,4 +102,20 @@ describe("/api/chain-balance", () => {
     assert.equal((await handleChainBalance(get(`chain=eth&address=${EVM}`, { "sec-fetch-site": "cross-site", origin: "https://evil.example" }), { fetch: f })).status, 403);
     assert.equal(calls.length, 0);
   });
+
+  it("reads pinned ERC-20 balanceOf only; arbitrary token refused without calling out", async () => {
+    const { calls, f } = fake((url, body) => {
+      const b = body as { method: string; params: [{ to: string; data: string }, string] };
+      assert.equal(b.method, "eth_call");
+      assert.equal(b.params[0].to, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48");
+      assert.match(b.params[0].data, /^0x70a08231[0-9a-f]{64}$/);
+      return { json: { jsonrpc: "2.0", id: 1, result: "0xBEBC20" } }; // 12,500,000 = 12.5 USDC (6dp)
+    });
+    const r = await (await handleChainBalance(get(`chain=eth&address=${EVM}&token=eth.usdc`), { fetch: f, env: {} })).json();
+    assert.deepEqual([r.symbol, r.balance], ["USDC", "12.5"]);
+    for (const q of [`chain=eth&address=${EVM}&token=eth.pepe`, `chain=bsc&address=${EVM}&token=eth.usdc`, `chain=eth&address=${EVM}&token=${"0x"}A0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`]) {
+      assert.equal((await handleChainBalance(get(q), { fetch: f, env: {} })).status, 400, q);
+    }
+    assert.equal(calls.length, 1, "refused tokens never reach upstream");
+  });
 });

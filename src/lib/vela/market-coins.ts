@@ -6,6 +6,7 @@
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
+import { OTHER_ECOSYSTEM_COINS, isOtherEcosystemCoinId, isPinnedOtherEcosystemRow } from "@/lib/vela/other-ecosystem-registry";
 import type { WatchItem } from "@/lib/vela/store";
 
 export type MarketTab = "trending" | "top" | "surge";
@@ -187,7 +188,9 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     const hit = matchInstaswapCoin({ network: coin.network, contract: coin.address, symbol: coin.symbol }, index);
     if (!hit) continue;
     const decorated = decorate(coin, hit);
-    if (!decorated.xchainTarget || !isBigXchainId(decorated.xchainTarget)) continue;
+    if (!decorated.xchainTarget) continue;
+    // Big natives pass; registry coins pass ONLY on exact pinned contract (copycat symbol refused).
+    if (!isBigXchainId(decorated.xchainTarget) && !(isOtherEcosystemCoinId(decorated.xchainTarget) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
     out.push(decorated);
   }
   return out;
@@ -233,10 +236,51 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
   return rows;
 }
 
+/**
+ * Pinned registry coins (Batch 1: USDC/USDT on Ethereum) the pool feed did not
+ * already include. A row is injected ONLY when Instaswap's index carries the
+ * exact pinned contract, so the buy door is real; symbol alone never injects.
+ */
+export function pinnedOtherEcosystemCoins(index: InstaswapIndex, network: string): MarketCoin[] {
+  const rows: MarketCoin[] = [];
+  let rank = 600;
+  for (const pin of OTHER_ECOSYSTEM_COINS) {
+    if (pin.chain !== network) continue;
+    const hit = index.byContract.get(`${network}:${pin.contract.toLowerCase()}`);
+    if (!hit || hit.id !== pin.id) continue;
+    rows.push({
+      id: `${network}:${pin.contract.toLowerCase()}`,
+      network,
+      address: pin.contract,
+      symbol: pin.symbol,
+      name: pin.name,
+      image: pin.icon,
+      decimals: pin.decimals,
+      verified: true,
+      priceUsd: hit.usdPrice,
+      change1hPct: null,
+      change24hPct: null,
+      volume1hUsd: null,
+      volume24hUsd: null,
+      marketCapUsd: null,
+      txns1h: null,
+      txns24h: null,
+      xchainTarget: pin.id,
+      native: false,
+      rank,
+    });
+    rank += 1;
+  }
+  return rows;
+}
+
 export function withNatives(coins: MarketCoin[], index: InstaswapIndex, network: string): MarketCoin[] {
   const present = new Set(coins.filter((coin) => coin.native).map((coin) => coin.symbol));
   const extra = nativeCoins(index, network).filter((coin) => !present.has(coin.symbol));
-  return extra.length ? [...coins, ...extra] : coins;
+  const presentAddresses = new Set(coins.map((coin) => coin.address?.toLowerCase()).filter(Boolean));
+  const pinned = pinnedOtherEcosystemCoins(index, network).filter((coin) => !presentAddresses.has(coin.address?.toLowerCase()));
+  const all = [...extra, ...pinned];
+  return all.length ? [...coins, ...all] : coins;
 }
 
 function metric(coin: MarketCoin, sort: MarketSortKey, window: MarketWindow): number | null {
@@ -323,5 +367,5 @@ export function coinFromWatchItem(item: WatchItem, live?: { priceUsd: number | n
  */
 export function isBigWatchItem(item: WatchItem): boolean {
   if (!item.network || item.network === "sol") return true;
-  return Boolean(item.xchain && isBigXchainId(item.xchain.id));
+  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isOtherEcosystemCoinId(item.xchain.id)));
 }

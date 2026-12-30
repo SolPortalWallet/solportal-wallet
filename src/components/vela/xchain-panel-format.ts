@@ -42,3 +42,24 @@ export const XCHAIN_CHAIN_ICON: Record<XchainChainId, string> = {
   bsc: "/tokens/bnb.svg",
   btc: "/tokens/btc.webp",
 };
+
+/** Bundled SOL mark, so a flipped panel never borrows the other coin's logo. */
+export const XCHAIN_SOL_ICON = "/networks/sol.svg";
+
+/**
+ * Coin logo by coin, never by panel position: flipping direction swaps the
+ * symbols, and each symbol must carry its own mark with it. Unknown coins
+ * return null and fall back to the letter mark.
+ */
+export function xchainCoinIcon(symbol: string): string | null {
+  switch (symbol.toUpperCase()) {
+    case "SOL": return XCHAIN_SOL_ICON;
+    case "ETH": return XCHAIN_CHAIN_ICON.eth;
+    case "BNB": return XCHAIN_CHAIN_ICON.bsc;
+    case "BTC": return XCHAIN_CHAIN_ICON.btc;
+    case "GRAM":
+    case "TON": return XCHAIN_CHAIN_ICON.ton;
+    case "USDT": return "/tokens/usdt.webp";
+    default: return null;
+  }
+}

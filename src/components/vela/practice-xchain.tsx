@@ -1,10 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUpDown, Check, RefreshCw } from "lucide-react";
+import { Check, RefreshCw } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
-import { XchainChainGrid, XchainOption2Header } from "@/components/vela/xchain-panel-ui";
-import { XCHAIN_CHAIN_ICON as CHAIN_ICON, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
+import { XchainChainGrid, XchainCoinChips, XchainFlipMedallion, XchainOption2Header } from "@/components/vela/xchain-panel-ui";
+import { XCHAIN_CHAIN_ICON as CHAIN_ICON, xchainCoinIcon, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import {
   DEFAULT_XCHAIN_TARGET,
   XCHAIN_CHAINS,
@@ -161,15 +161,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
       {stage.kind === "form" ? (
         <>
           <XchainChainGrid chain={chain} onPick={pickChain} />
-          {canReverse ? (
-            <div className="mt-3 flex justify-end">
-              <button type="button" aria-label={reverse ? `Flip direction: swap practice SOL for ${sym} instead` : `Flip direction: swap practice ${sym} for SOL instead`}
-                onClick={() => { setReverse((r) => !r); setAmount(""); }}
-                className="inline-flex h-11 items-center gap-1.5 rounded-2xl border border-[#ffd21f]/55 bg-[#ffd21f]/10 px-3.5 text-sm font-semibold text-[#ffd21f]">
-                <ArrowUpDown className="size-4" aria-hidden /> Flip
-              </button>
-            </div>
-          ) : null}
+          <XchainCoinChips chain={chain} targetId={target.id} onPick={(dest) => { setPicked(dest); setAmount(""); }} />
           <p className="mt-2.5 text-xs leading-relaxed text-muted">
             {reverse && canReverse
               ? `Swap practice ${sym} back to practice SOL. Simulated on this device — nothing is sent and no order is made; when it finishes, practice SOL is credited once and practice ${sym} is debited once. A real swap back sends from your own ${net.name} wallet, beta cap ${XCHAIN_MAX_SOL} SOL worth.`
@@ -200,7 +192,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
               </div>
               <div className="mt-2 flex items-center gap-3">
                 <span className={xchainOption2CoinPillCls}>
-                  <TokenMark small symbol={reverse && canReverse ? sym : "SOL"} src={reverse && canReverse ? CHAIN_ICON[chain] : undefined} />
+                  <TokenMark key={reverse && canReverse ? sym : "SOL"} small symbol={reverse && canReverse ? sym : "SOL"} src={xchainCoinIcon(reverse && canReverse ? sym : "SOL")} />
                   <span className="text-base font-semibold">{reverse && canReverse ? sym : "SOL"}</span>
                 </span>
                 <input
@@ -217,16 +209,17 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
                 <span className="shrink-0 tabular-nums">{estimate ? `≈ ${formatUsd(estimate.estimatedOutUsd + estimate.feeUsd)}` : ""}</span>
               </div>
             </div>
-            <div aria-hidden className={xchainOption2MedallionCls}>
-              <ArrowDown className="size-4" />
-            </div>
+            <XchainFlipMedallion
+              onFlip={canReverse ? () => { setReverse((r) => !r); setAmount(""); } : undefined}
+              label={reverse ? `Flip direction: swap practice SOL for ${sym} instead` : `Flip direction: swap practice ${sym} for SOL instead`}
+            />
             <div className="h-2" />
             <div className={xchainOption2CardCls}>
               <p className="text-xs font-bold tracking-[0.18em] text-[#ffd21f] uppercase">You receive</p>
               <div className="mt-2 flex items-center gap-3">
                 <span className={`${xchainOption2CoinPillCls} max-w-[60%]`}>
                   <span className="relative shrink-0">
-                    <TokenMark small symbol={reverse && canReverse ? "SOL" : sym} src={reverse && canReverse ? undefined : CHAIN_ICON[chain]} />
+                    <TokenMark key={reverse && canReverse ? "SOL" : sym} small symbol={reverse && canReverse ? "SOL" : sym} src={xchainCoinIcon(reverse && canReverse ? "SOL" : sym)} />
                     {reverse && canReverse ? null : <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />}
                   </span>
                   <span className="min-w-0">

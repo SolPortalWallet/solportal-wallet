@@ -238,9 +238,9 @@ describe("/api/xchain handlers", () => {
     assert.ok(!calls.some((c) => c.url.endsWith("/quote-lite") || c.url.endsWith("/swap-lite")), "no quote or swap was created");
   });
 
-  it("quote and swap: big coins only — random tokens and web stablecoins refuse before any upstream order", async () => {
+  it("quote and swap: big coins plus pinned Ethereum stables only — random tokens and BNB stables refuse before any upstream order", async () => {
     const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
-    for (const to of ["eth.pepe", "eth.dai", "base.usdc", "bsc.cap", "eth.usdt", "bsc.usdc"]) {
+    for (const to of ["eth.pepe", "eth.dai", "base.usdc", "bsc.cap", "bsc.usdt", "bsc.usdc"]) {
       const q = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to }), { fetch: f, env, now: 1 });
       assert.equal(q.status, 400, to);
     }
@@ -250,6 +250,8 @@ describe("/api/xchain handlers", () => {
     assert.ok(!calls.some((c) => c.url.endsWith("/quote-lite") || c.url.endsWith("/swap-lite")), "no quote or swap was created");
     const ok = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "bsc.bnb" }), { fetch: f, env, now: 3 });
     assert.equal(ok.status, 200, "big native still quotes");
+    const okStable = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "eth.usdc" }), { fetch: f, env, now: 4 });
+    assert.equal(okStable.status, 200, "pinned Ethereum USDC quotes (Batch 1)");
   });
 
   it("swap: creates a USDT-on-TON order with the same ref, refund and sub-affiliate handling, and logs the target", async () => {
