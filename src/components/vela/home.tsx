@@ -28,7 +28,7 @@ import { practiceChainHomeRows, practiceChainUsd } from "@/lib/vela/xchain-pract
 import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
-import { filterHomeSearchResults, shouldSearchHomeTokens } from "@/lib/vela/home-token-search";
+import { mergeHomeSearchResults, parseHomeTop30Coins, shouldSearchHomeTokens, shouldShowHomeSearch, type HomeSearchCoin } from "@/lib/vela/home-token-search";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { CoinDetail } from "@/components/vela/coin-detail";
 import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
@@ -332,7 +332,32 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to open its Practice page. Other-chain balances are practice-only, from Practice cross-chain swaps.</li>
         ) : null}
       </ul>
-      <HomeTokenSearchResults query={query} knownMints={[...walletTokens().map((token) => token.mint), PORTAL_ETH_MINT, PORTAL_BTC_MINT]} />
+      {/* Held Practice rows above stay first; a catalog coin at 0 (JUP, PYUSD) is not held, so search must still find it. Wrapped ETH/BTC mints stay out — their chain rows above own them. */}
+      <HomeTokenSearchResults
+        query={query}
+        knownMints={[...heldRows.map((token) => token.mint), PORTAL_ETH_MINT, PORTAL_BTC_MINT]}
+        onOpenCoin={(coin) => {
+          const heldToken = walletTokens().find((token) => token.mint === coin.mint);
+          const amount = heldToken ? (holdings[heldToken.symbol] ?? 0) : 0;
+          setDetail({
+            amount,
+            usd: amount === 0 ? 0 : coin.priceUsd !== null ? amount * coin.priceUsd : null,
+            coin: {
+              kind: "solana",
+              mint: coin.mint,
+              symbol: coin.symbol,
+              name: coin.name,
+              decimals: coin.decimals,
+              icon: coin.icon,
+              priceUsd: coin.priceUsd,
+              change24hPct: coin.change24hPct,
+              marketCapUsd: coin.marketCapUsd,
+              volume24hUsd: coin.volume24hUsd,
+              txns24h: coin.txns24h,
+            },
+          });
+        }}
+      />
 
       {detail ? (
         <CoinDetail
@@ -634,22 +659,86 @@ export function TokenAddressResult({ query, knownMints }: { query: string; known
 }
 
 /**
- * Wider verified Solana search under the held assets (mainnet + Practice):
- * coins the wallet doesn't hold, from the same budgeted Jupiter search as
- * Market. Verified-only, mint shown on every row, no balance implied.
- * A pasted mint never runs this — TokenAddressResult owns that path.
+ * The ECOSYSTEM top-30 feed for Home search: the same board=top30 read
+ * the ECOSYSTEM board makes (live + Practice twins share it), cached for
+ * a minute so typing never refetches. A failed read keeps the last good
+ * coins and only errors when there are none — the wider verified search
+ * below still runs either way.
  */
-export function HomeTokenSearchResults({ query, knownMints }: { query: string; knownMints: string[] }) {
+let top30Cache: { at: number; coins: HomeSearchCoin[] } | null = null;
+let top30Inflight: Promise<HomeSearchCoin[]> | null = null;
+
+function fetchEcosystemTop30(): Promise<HomeSearchCoin[]> {
+  if (top30Cache && Date.now() - top30Cache.at < 60_000) return Promise.resolve(top30Cache.coins);
+  if (!top30Inflight) {
+    top30Inflight = fetch("/api/market-coins?network=sol&tab=top&board=top30")
+      .then(async (res) => {
+        const coins = res.ok ? parseHomeTop30Coins(await res.json().catch(() => null)) : [];
+        if (!coins.length) throw new Error("top30 unavailable");
+        top30Cache = { at: Date.now(), coins };
+        return coins;
+      })
+      .finally(() => {
+        top30Inflight = null;
+      });
+  }
+  return top30Inflight;
+}
+
+function useEcosystemTop30(active: boolean): { coins: HomeSearchCoin[]; loading: boolean; error: boolean } {
+  const [state, setState] = useState<{ coins: HomeSearchCoin[]; loading: boolean; error: boolean }>({
+    coins: top30Cache?.coins ?? [],
+    loading: false,
+    error: false,
+  });
+  useEffect(() => {
+    if (!active) return;
+    let live = true;
+    setState((prev) => ({ coins: prev.coins.length ? prev.coins : (top30Cache?.coins ?? []), loading: true, error: false }));
+    void fetchEcosystemTop30()
+      .then((coins) => {
+        if (live) setState({ coins, loading: false, error: false });
+      })
+      .catch(() => {
+        if (live) setState((prev) => ({ coins: prev.coins, loading: false, error: prev.coins.length === 0 }));
+      });
+    return () => {
+      live = false;
+    };
+  }, [active]);
+  return state;
+}
+
+/**
+ * Wider verified Solana search under the held assets (mainnet + Practice):
+ * coins the wallet doesn't hold — the ECOSYSTEM top 30 by exact mint,
+ * guaranteed a slot, plus the same budgeted Jupiter search as Market.
+ * Verified-only, mint shown on every row, no balance implied; the tap
+ * opens the coin detail page (the asset sheet only when no door is
+ * wired). A pasted mint never runs this — TokenAddressResult owns that.
+ */
+export function HomeTokenSearchResults({
+  query,
+  knownMints,
+  onOpenCoin,
+}: {
+  query: string;
+  knownMints: string[];
+  onOpenCoin?: (coin: HomeSearchCoin) => void;
+}) {
   const setSheet = useVela((state) => state.setSheet);
-  const active = shouldSearchHomeTokens(query);
-  const { results, searching, error } = useTokenSearch(active ? query : "");
+  const active = shouldShowHomeSearch(query);
+  const { results, searching: tokenSearching, error: tokenError } = useTokenSearch(shouldSearchHomeTokens(query) ? query : "");
+  const top30 = useEcosystemTop30(active);
   if (!active) return null;
-  const rows = filterHomeSearchResults(results, knownMints, query);
+  const rows = mergeHomeSearchResults({ top30: top30.coins, results, knownMints, query });
+  const searching = tokenSearching || top30.loading;
+  const error = tokenError || top30.error;
   const q = query.trim();
   return (
     <div className="mt-5">
       <SectionLabel>More on Solana · verified</SectionLabel>
-      <p className="mt-1 text-xs text-muted">Coins you don&apos;t hold. Tap to view — check the mint before buying.</p>
+      <p className="mt-1 text-xs text-muted">Coins you don&apos;t hold, including the ECOSYSTEM top 30. Tap to open its coin page — check the mint before buying.</p>
       {searching && rows.length === 0 ? (
         <p className="mt-3 rounded-card border border-line bg-surface px-4 py-4 text-sm text-muted" aria-live="polite">Searching verified tokens…</p>
       ) : error && rows.length === 0 ? (
@@ -662,13 +751,16 @@ export function HomeTokenSearchResults({ query, knownMints }: { query: string; k
             <li key={token.mint}>
               <button
                 type="button"
+                data-testid={`home-search-${token.mint}`}
                 className="flex min-h-14 w-full items-center gap-3 px-3 py-3 text-left active:bg-white/5"
                 onClick={() =>
-                  setSheet({
-                    kind: "asset",
-                    amount: 0,
-                    token: { symbol: token.symbol, name: token.name, mint: token.mint, decimals: token.decimals, priceUsd: token.priceUsd, image: token.icon },
-                  })
+                  onOpenCoin
+                    ? onOpenCoin(token)
+                    : setSheet({
+                        kind: "asset",
+                        amount: 0,
+                        token: { symbol: token.symbol, name: token.name, mint: token.mint, decimals: token.decimals, priceUsd: token.priceUsd, image: token.icon },
+                      })
                 }
               >
                 <TokenMark symbol={token.symbol} src={token.icon} />
@@ -678,7 +770,7 @@ export function HomeTokenSearchResults({ query, knownMints }: { query: string; k
                     <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" />
                   </span>
                   <span className="block truncate text-xs text-muted">
-                    {token.name} · {shortAddr(token.mint)}
+                    {token.ecosystemTop30 ? `ECOSYSTEM · ${token.name}` : token.name} · {shortAddr(token.mint)}
                   </span>
                 </span>
                 <span className="shrink-0 text-sm tabular-nums">{formatTokenPrice(token.priceUsd)}</span>
