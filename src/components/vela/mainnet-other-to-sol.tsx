@@ -8,6 +8,7 @@ import { checkOtherToSolOrder } from "@/lib/vela/xchain-guard";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
 import { xchainCoinIcon, xchainOption2CardCls, xchainOption2CoinPillCls } from "@/components/vela/xchain-panel-format";
 import { XchainFlipMedallion } from "@/components/vela/xchain-panel-ui";
+import { CompanionPrompt } from "@/components/vela/companion-prompt";
 
 const inputCls = "h-12 w-full overflow-hidden rounded-full border border-[#ffd21f]/60 bg-black px-4 text-[16px] text-ellipsis whitespace-nowrap outline-none focus:border-[#ffd21f]";
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -15,16 +16,20 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Web reverse Phase 1: external deposit only. SolPortal signs nothing on ETH/BNB/BTC. */
-export function OtherToSolPanel({ address, target, ownRefund, recent, onClose, onTrack, onBusyChange, onFlip }: {
+export function OtherToSolPanel({ address, target, ownRefund, walletKind, recent, onClose, onTrack, onBusyChange, onFlip, onAddCompanion }: {
   address: string;
   target: XchainDestination;
   ownRefund: string | null;
+  /** Multichain kind: "no-phrase" = imported private key with no companion addresses yet. */
+  walletKind: "ok" | "no-phrase" | "locked" | null;
   recent: ReactNode;
   onClose: () => void;
   onTrack: (swap: LocalOtherToSolSwap) => void;
   onBusyChange?: (busy: boolean) => void;
   /** Center-medallion flip back to SOL -> coin. Hidden once an order is under way. */
   onFlip?: () => void;
+  /** Leaves the panel for Security, where the companion backup gate lives. */
+  onAddCompanion?: () => void;
 }) {
   const from = target.id as OtherToSolFromId;
   const sym = target.symbol;
@@ -113,6 +118,7 @@ export function OtherToSolPanel({ address, target, ownRefund, recent, onClose, o
         <span className={`size-2 shrink-0 rounded-full ${quote ? "bg-emerald-400" : "bg-muted"}`} />
         <span className="text-muted">{quoteErr ?? (quoting ? "Getting a quote…" : quote ? `Live quote ready${quote.minAmount ? ` · route minimum about ${quote.minAmount} ${sym}` : ""}` : "Enter an amount")}</span>
       </div>
+      {walletKind === "no-phrase" && !ownRefund ? <CompanionPrompt network={net.name} onAddCompanion={onAddCompanion} /> : null}
       <Field label={`Your ${net.name} refund address`}>
         <input value={refund} onChange={(e) => { refundTouched.current = true; setRefund(e.target.value); setAck(false); }} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
       </Field>
