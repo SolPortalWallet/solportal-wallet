@@ -59,3 +59,44 @@ export function exploreDisplayName(coin: { mint: string; name: string }, mode: "
   if (!issuer) return coin.name;
   return mode === "full" ? `${issuer} · Anthropic` : issuer;
 }
+
+/**
+ * Astrolabe Market Heat: share of the hot (Jupiter trending, headline-filtered
+ * by the caller) coins whose real 24h change is up. Exact mints only, deduped,
+ * finite changes only. Null when the feed has nothing real to count — the dial
+ * shows a dash, never an invented percentage.
+ */
+export function marketHeat(coins: readonly { mint: string; change24hPct: number | null }[]): { pct: number; up: number; total: number } | null {
+  const seen = new Set<string>();
+  let up = 0;
+  let total = 0;
+  for (const coin of coins) {
+    const mint = validSolanaMint(coin.mint);
+    if (!mint || seen.has(mint)) continue;
+    if (typeof coin.change24hPct !== "number" || !Number.isFinite(coin.change24hPct)) continue;
+    seen.add(mint);
+    total += 1;
+    if (coin.change24hPct > 0) up += 1;
+  }
+  if (total === 0) return null;
+  return { pct: Math.round((up / total) * 100), up, total };
+}
+
+/**
+ * Astrolabe inner ticks: 30 segments lit in proportion to exact feed mints
+ * whose mint account the feed actually read this cycle (safetyState
+ * "checked"). Counts are the real deduped numbers; the label says exactly
+ * that, nothing more.
+ */
+export function checkedMintTicks(coins: readonly { mint: string; safetyState: "checked" | "not-checked" }[]): { checked: number; total: number; litTicks: number; ticks: number } {
+  const ticks = 30;
+  const seen = new Map<string, boolean>();
+  for (const coin of coins) {
+    const mint = validSolanaMint(coin.mint);
+    if (!mint) continue;
+    seen.set(mint, (seen.get(mint) ?? false) || coin.safetyState === "checked");
+  }
+  const total = seen.size;
+  const checked = [...seen.values()].filter(Boolean).length;
+  return { checked, total, litTicks: total === 0 ? 0 : Math.round((checked / total) * ticks), ticks };
+}

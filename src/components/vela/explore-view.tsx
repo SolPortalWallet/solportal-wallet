@@ -11,6 +11,7 @@ import { useMemeFeed } from "@/lib/vela/use-live";
 import { useNews } from "@/lib/vela/use-news";
 import { Mark, TokenMark } from "@/components/vela/ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
+import { ExploreAstrolabe } from "@/components/vela/explore-astrolabe";
 import { ExploreBanners } from "@/components/vela/explore-banners";
 import { ExploreMarkets, HotMarkets } from "@/components/vela/explore-markets";
 import { AppRow, Discover, Recents } from "@/components/vela/explore-discover";
@@ -39,7 +40,21 @@ export function ExploreView() {
 
   return (
     <div className="pb-8">
-      <header className="px-5 pt-5 pb-1"><p className={engravedKicker}>Solana discovery</p><h1 className="text-2xl font-black tracking-tight">EXPLORE</h1><p className="text-sm text-muted">Apps, coins and safety tools.</p></header>
+      <header className="px-5 pt-6 pb-2">
+        <div className="flex items-end justify-between gap-3">
+          <p className={engravedKicker}>Solana discovery</p>
+          <p className="font-mono text-[10px] font-bold tracking-[0.22em] text-muted uppercase">No. 05 · Astrolabe</p>
+        </div>
+        <h1 className="mt-1 font-serif text-[42px] leading-none font-semibold tracking-tight text-[#f3e3bd]">Explore</h1>
+        <div className="mt-2.5 flex items-center gap-3">
+          <span aria-hidden className="h-[2px] w-14 shrink-0 rounded bg-[#e0b86a]" />
+          <span aria-hidden className="h-px min-w-0 flex-1 bg-[#e0b86a]/30" />
+        </div>
+        <p className="mt-2 text-sm text-muted">Apps, coins and safety tools.</p>
+      </header>
+      {searching ? null : (
+        <ExploreAstrolabe trending={news?.trending ?? []} feedCoins={feed?.coins ?? []} trendingStale={news?.trendingStale} trendingUpdatedAt={news?.trendingUpdatedAt} practice={practice} />
+      )}
       <TopBar query={query} onQuery={setQuery} />
       {searching ? (
         <SearchResults query={query} feedCoins={feed?.coins ?? []} trending={news?.trending ?? []} onDone={() => setQuery("")} balanceFor={balanceFor} />
@@ -84,7 +99,7 @@ function TopBar({ query, onQuery }: { query: string; onQuery: (value: string) =>
         <button type="button" onClick={() => setSheet({ kind: "wallets" })} aria-label="My wallets" className="shrink-0 rounded-full">
           {activeAccount ? <AccountAvatar name={activeAccount.name} active size="sm" /> : <Mark className="size-9" />}
         </button>
-        <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface px-4 focus-within:border-accent/60">
+        <label className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-[#e0b86a]/40 bg-black/45 px-4 shadow-[inset_0_2px_10px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(240,205,132,0.1)] focus-within:border-[#e0b86a]/80">
           {isUrl ? <Globe className="size-4 shrink-0 text-accent" aria-hidden /> : <Search className="size-4 shrink-0 text-muted" aria-hidden />}
           <input
             ref={input}

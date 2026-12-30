@@ -1171,3 +1171,23 @@
     animation: none !important;
   }
 }
+
+/* Explore astrolabe gauge glow (Joe 2026-12-30): the lit Market Heat arc
+   breathes. Opacity only, compositor-friendly, no layout work. Off under
+   Reduce Motion, leaving a steady soft halo. */
+@keyframes astrolabe-glow {
+  0%, 100% { opacity: 0.28; }
+  50% { opacity: 0.62; }
+}
+.astrolabe-glow {
+  filter: blur(5px);
+  opacity: 0.4;
+  animation: astrolabe-glow 3.2s ease-in-out infinite;
+  will-change: opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+  .astrolabe-glow {
+    animation: none;
+    opacity: 0.4;
+  }
+}

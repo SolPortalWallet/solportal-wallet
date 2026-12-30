@@ -1,0 +1,160 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Explore astrolabe hero (Design 5, Joe 2026-12-30): a luxury chronometer
+ * dial whose outer glowing ring is real Market Heat — the share of hot coins
+ * up in 24h in the feed Explore already fetched — and whose inner segmented
+ * ticks light in proportion to exact feed mints the feed actually checked.
+ * No number here is decorative: an empty feed draws a dash and an unlit ring.
+ * Scan progress is NOT wired: FREE SCAN opens the separate X-ray page, and no
+ * scan state lives in the Explore tree, so the ring never fakes progress.
+ */
+import { useMemo } from "react";
+import { ChevronRight } from "lucide-react";
+import type { MemeCoin } from "@/lib/vela/memecoins";
+import type { TrendingCoin } from "@/lib/vela/social";
+import { checkedMintTicks, headlineCoins, marketHeat, staleDataLabel } from "@/lib/vela/explore-presentation";
+import { PRACTICE_XRAY } from "@/lib/vela/practice-pitch";
+import { engravedGoldButton, engravedGoldCard } from "@/components/vela/ui";
+
+const GOLD = "#e0b86a";
+const START = 225; // degrees clockwise from top: 0 at bottom-left, fill runs clockwise, gap at the bottom
+const SWEEP = 270;
+
+function polar(cx: number, cy: number, r: number, deg: number): [number, number] {
+  const rad = ((deg - 90) * Math.PI) / 180;
+  return [cx + r * Math.cos(rad), cy + r * Math.sin(rad)];
+}
+
+function arc(cx: number, cy: number, r: number, fromDeg: number, toDeg: number): string {
+  const [x1, y1] = polar(cx, cy, r, fromDeg);
+  const [x2, y2] = polar(cx, cy, r, toDeg);
+  const large = toDeg - fromDeg > 180 ? 1 : 0;
+  return `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${large} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+}
+
+export function ExploreAstrolabe({
+  trending,
+  feedCoins,
+  trendingStale,
+  trendingUpdatedAt,
+  practice = false,
+}: {
+  trending: readonly TrendingCoin[];
+  feedCoins: readonly MemeCoin[];
+  trendingStale?: boolean;
+  trendingUpdatedAt?: number | null;
+  practice?: boolean;
+}) {
+  const hot = useMemo(() => headlineCoins(trending), [trending]);
+  const heat = useMemo(() => marketHeat(hot), [hot]);
+  const ticks = useMemo(() => checkedMintTicks(feedCoins), [feedCoins]);
+  const stale = staleDataLabel(trendingStale, trendingUpdatedAt);
+  const pct = heat?.pct ?? null;
+  const needleDeg = START + ((pct ?? 0) / 100) * SWEEP;
+  const [needleX, needleY] = polar(160, 160, 118, needleDeg);
+  const [hubX, hubY] = polar(160, 160, 96, needleDeg);
+  const markers = hot.slice(0, 12);
+
+  return (
+    <section aria-label="Market heat dial" className="px-5 pt-1">
+      <div className="relative mx-auto w-full max-w-[330px]">
+        <svg viewBox="0 0 320 320" className="block w-full" role="img" aria-label={heat ? `Market heat ${heat.pct} percent, ${heat.up} of ${heat.total} hot coins up in 24 hours` : "Market heat unavailable right now"}>
+          <defs>
+            <radialGradient id="astrolabe-face" cx="50%" cy="42%" r="65%">
+              <stop offset="0%" stopColor="#2a2010" />
+              <stop offset="70%" stopColor="#171208" />
+              <stop offset="100%" stopColor="#0d0a05" />
+            </radialGradient>
+            <linearGradient id="astrolabe-gold" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#f6dc9f" />
+              <stop offset="55%" stopColor="#e0b86a" />
+              <stop offset="100%" stopColor="#b98736" />
+            </linearGradient>
+          </defs>
+          <circle cx="160" cy="160" r="156" fill="url(#astrolabe-face)" stroke={GOLD} strokeOpacity="0.55" />
+          {/* guilloché rings */}
+          {[150, 144, 104, 98].map((r) => (
+            <circle key={r} cx="160" cy="160" r={r} fill="none" stroke={GOLD} strokeOpacity="0.28" strokeDasharray="1.5 3" />
+          ))}
+          <circle cx="160" cy="160" r="138" fill="none" stroke={GOLD} strokeOpacity="0.35" />
+          {/* minute track */}
+          {Array.from({ length: 60 }, (_, i) => {
+            const deg = START + (i / 59) * SWEEP;
+            const [x1, y1] = polar(160, 160, 132, deg);
+            const [x2, y2] = polar(160, 160, i % 5 === 0 ? 124 : 128, deg);
+            return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke={GOLD} strokeOpacity={i % 5 === 0 ? 0.75 : 0.35} strokeWidth={i % 5 === 0 ? 1.6 : 1} />;
+          })}
+          {/* gauge track + real fill */}
+          <path d={arc(160, 160, 114, START, START + SWEEP)} fill="none" stroke="#3a2d16" strokeWidth="15" strokeLinecap="round" />
+          {pct !== null && pct > 0 ? (
+            <>
+              <path className="astrolabe-glow" d={arc(160, 160, 114, START, needleDeg)} fill="none" stroke="#f1d08e" strokeWidth="21" strokeLinecap="round" />
+              <path d={arc(160, 160, 114, START, needleDeg)} fill="none" stroke="url(#astrolabe-gold)" strokeWidth="15" strokeLinecap="round" />
+            </>
+          ) : null}
+          {/* inner checked-mint ticks */}
+          {Array.from({ length: ticks.ticks }, (_, i) => {
+            const deg = START + ((i + 0.5) / ticks.ticks) * SWEEP;
+            const [x1, y1] = polar(160, 160, 88, deg);
+            const [x2, y2] = polar(160, 160, 96, deg);
+            const lit = i < ticks.litTicks;
+            return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke={lit ? "#f1d08e" : "#4a3a1e"} strokeWidth="4" strokeLinecap="round" />;
+          })}
+          {/* coin markers as hour indices */}
+          {markers.map((coin, i) => {
+            const deg = START + (markers.length === 1 ? SWEEP / 2 : (i / (markers.length - 1)) * SWEEP);
+            const [x, y] = polar(160, 160, 145, deg);
+            return (
+              <g key={coin.mint}>
+                <circle cx={x} cy={y} r="9" fill="#171208" stroke={GOLD} strokeOpacity="0.8" />
+                <text x={x} y={y + 3.5} textAnchor="middle" fontSize="9" fontWeight="800" fill="#f3e3bd">{coin.symbol.slice(0, 1).toUpperCase()}</text>
+              </g>
+            );
+          })}
+          {/* scale numbers */}
+          {[0, 25, 50, 75, 100].map((n) => {
+            const [x, y] = polar(160, 160, 114, START + (n / 100) * SWEEP);
+            return <text key={n} x={x} y={y + 3} textAnchor="middle" fontSize="9" fontWeight="700" fill={pct !== null && n <= pct ? "#1a1408" : "#cbb27f"}>{n}</text>;
+          })}
+          {/* needle matches the fill exactly */}
+          {pct !== null ? (
+            <g>
+              <line x1={hubX} y1={hubY} x2={needleX} y2={needleY} stroke="#f6dc9f" strokeWidth="3" strokeLinecap="round" />
+              <circle cx={needleX} cy={needleY} r="6" fill="#f6dc9f" stroke="#5a3f16" strokeWidth="2" />
+            </g>
+          ) : null}
+          <circle cx="160" cy="160" r="82" fill="none" stroke={GOLD} strokeOpacity="0.6" strokeWidth="2" />
+        </svg>
+        {/* real Solomon, unaltered, as the caseback medallion */}
+        <img
+          src="/ecosystem-solomon.svg"
+          alt=""
+          draggable={false}
+          className="absolute top-1/2 left-1/2 aspect-square w-[50%] -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#e0b86a]/70 object-cover object-[50%_22%] shadow-[0_0_36px_rgba(224,184,106,0.35)]"
+        />
+      </div>
+
+      <div className={`${engravedGoldCard} -mt-7 px-4 pt-4 pb-3 text-center`}>
+        <p className="text-[19px] font-black tracking-[0.08em] text-[#f1d08e]">
+          MARKET HEAT&nbsp; {heat ? `${heat.pct}%` : "—"}
+        </p>
+        <p className="mt-0.5 text-[13px] font-semibold text-[#f3e3bd]">
+          {heat ? `${heat.up} of ${heat.total} hot coins up in 24h` : "Live market data is unavailable right now."}
+        </p>
+        <p className="mt-0.5 text-[11.5px] text-muted">
+          {ticks.total > 0 ? `Inner ticks: ${ticks.checked} of ${ticks.total} exact mints checked` : "Inner ticks: exact-mint checks unavailable right now"}
+          {stale ? ` · ${stale}` : ""}
+          {practice ? " · Practice, no real money" : ""}
+        </p>
+        <button
+          type="button"
+          onClick={() => window.location.assign(practice ? PRACTICE_XRAY : "/xray")}
+          className={`${engravedGoldButton} mt-3 inline-flex h-11 items-center gap-1 rounded-full px-5 text-[13px] tracking-[0.14em]`}
+        >
+          FREE SCAN <ChevronRight className="size-4" aria-hidden />
+        </button>
+        <p className="mt-1.5 text-[11px] text-muted">X-ray any wallet before you trust it</p>
+      </div>
+    </section>
+  );
+}
