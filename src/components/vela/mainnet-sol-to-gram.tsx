@@ -143,9 +143,12 @@ export function SolToGramPanel({
   const [direction, setDirection] = useState<XchainDirection>(() =>
     !tonOnly && initialDirection === "other_to_sol" && (picked.id === "eth.eth" || picked.id === "bsc.bnb" || picked.id === "btc.btc")
       ? "other_to_sol"
-      : xchainInitialDirection({ tonOnly, targetId: picked.id, requested: initialDirection }),
+      : !tonOnly && initialDirection === "ton_to_sol" && (picked.id === "ton.gram" || picked.id === "ton.ton")
+        ? "ton_to_sol"
+        : xchainInitialDirection({ tonOnly, targetId: picked.id, requested: initialDirection }),
   );
-  const reverse = tonOnly && direction === "ton_to_sol";
+  // GRAM reverse runs on web too (Joe 2026-12-30): same TonToSolPanel, same 75 GRAM signer cap.
+  const reverse = direction === "ton_to_sol" && (target.id === "ton.gram" || target.id === "ton.ton");
   const otherReverse = !tonOnly && direction === "other_to_sol" && (target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc");
   /** The reverse panel has an order or a send under way: flip and the dropdown stay hidden. */
   const [reverseLocked, setReverseLocked] = useState(false);
@@ -274,6 +277,7 @@ export function SolToGramPanel({
     if (tonOnly || c === chain) return;
     setPicked(destinationForTarget(targetsOnChain(c)[0]!.id));
     if (c === "ton") setDirection("sol_to_other");
+    else if (direction === "ton_to_sol") setDirection("other_to_sol");
     setAck(false);
   }
 
@@ -425,7 +429,10 @@ export function SolToGramPanel({
 
   /** Opening a saved swap also points the panel its way, so Back lands on the same route. */
   function openSwap(s: LocalSwap) {
-    if (!tonOnly && isOtherToSolLocalSwap(s)) {
+    if (!tonOnly && isTonToSolLocalSwap(s)) {
+      setDirection("ton_to_sol");
+      setPicked(destinationForTarget("ton.gram"));
+    } else if (!tonOnly && isOtherToSolLocalSwap(s)) {
       setDirection("other_to_sol");
       setPicked(destinationForTarget(s.from));
     } else if (!tonOnly) setDirection("sol_to_other");
@@ -447,7 +454,7 @@ export function SolToGramPanel({
   const trackOtherReverse = stage.kind === "track" && isOtherToSolLocalSwap(stage.swap);
   const blocked = reverse ? reverseBlockedReason(target.id) : null;
   const heading = !tonOnly
-    ? otherReverse || trackOtherReverse ? `${sym} → SOL` : "Swap to other chains"
+    ? reverse || trackReverse ? "GRAM → SOL" : otherReverse || trackOtherReverse ? `${sym} → SOL` : "Swap to other chains"
     : trackReverse || reverse
       ? `${trackReverse ? "GRAM" : sym} → SOL`
       : `SOL → ${stage.kind === "track" ? xchainDisplaySymbol(stage.swap.to, true) : sym}`;
@@ -467,7 +474,7 @@ export function SolToGramPanel({
           </div>
         </div>
       ) : (
-        <XchainOption2Header title={heading} route={otherReverse || trackOtherReverse ? `${net.name} > Solana` : `Solana > ${net.name}`} banner="Live quote — estimate not guaranteed" />
+        <XchainOption2Header title={heading} route={reverse || trackReverse || otherReverse || trackOtherReverse ? `${net.name} > Solana` : `Solana > ${net.name}`} banner="Live quote — estimate not guaranteed" />
       )}
 
       {tonOnly && stage.kind === "form" && !reverseLocked ? (
@@ -495,8 +502,9 @@ export function SolToGramPanel({
         </div>
       ) : null}
 
-      {reverse && stage.kind === "form" ? (
-        blocked ? (
+      {reverse && stage.kind === "form" ? (<>
+          {!tonOnly ? <XchainChainGrid chain={chain} disabled={reverseLocked} onPick={pickChain} /> : null}
+        {blocked ? (
           <div>
             <p className="mt-3 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200" data-testid="ton-to-sol-blocked">
               {blocked}
@@ -521,7 +529,7 @@ export function SolToGramPanel({
             onBusyChange={setReverseBusy}
             onFlip={() => { setError(null); setAck(false); setDirection("sol_to_other"); }}
           />
-        )
+        )}</>
       ) : null}
 
       {otherReverse && stage.kind === "form" ? (
@@ -617,9 +625,11 @@ export function SolToGramPanel({
                     ? target.id === "ton.ton"
                       ? () => { setError(null); setAck(false); setDirection("ton_to_sol"); }
                       : undefined
-                    : target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc"
-                      ? () => { setError(null); setAck(false); setDirection("other_to_sol"); }
-                      : undefined
+                    : target.id === "ton.gram" || target.id === "ton.ton"
+                      ? () => { setError(null); setAck(false); setDirection("ton_to_sol"); }
+                      : target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc"
+                        ? () => { setError(null); setAck(false); setDirection("other_to_sol"); }
+                        : undefined
               }
               label={`Flip direction: swap ${sym} for SOL instead`}
             />

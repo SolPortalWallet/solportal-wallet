@@ -13,7 +13,8 @@ import { useCallback, useEffect, useState } from "react";
 import { TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
-import { GiveawayEntryTrack, GiveawayFlameMedallion, GiveawayOddsTable } from "@/components/vela/giveaway-emblem";
+import { GiveawayEntryTrack, GiveawayOddsTable } from "@/components/vela/giveaway-emblem";
+import { GiveawayDesign5Hero, GiveawayDesign5PrizeCard, GiveawayDesign5Rules, GiveawayDesign5SealButton, GiveawayDesign5Title } from "@/components/vela/giveaway-design5";
 import {
   GIVEAWAY_FG as FG,
   GIVEAWAY_GOLD as GOLD,
@@ -421,6 +422,7 @@ export default function GiveawayMainnetSenderPage() {
           }}
           aria-label="Mainnet giveaway sender"
         >
+          {showingSealed ? (
           <div style={{ display: "flex", justifyContent: "center", marginBottom: 14 }}>
             {showingSealed ? (
               <img
@@ -440,18 +442,14 @@ export default function GiveawayMainnetSenderPage() {
                   display: "block",
                 }}
               />
-            ) : (
-              <GiveawayFlameMedallion size={104} />
-            )}
+            ) : null}
           </div>
-          {showingSealed ? null : (
-            <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
-              SENDER · CREATE
-            </p>
-          )}
+          ) : <GiveawayDesign5Hero />}
+          {showingSealed ? (
           <h2 style={{ ...GIVEAWAY_SERIF, fontSize: 34, lineHeight: 1.05, margin: "0 0 8px", textAlign: "center", fontWeight: 600 }}>
-            {live ? "Your giveaway is live" : showingSealed ? "Your giveaway" : "Seal a giveaway"}
+            {live ? "Your giveaway is live" : "Your giveaway"}
           </h2>
+          ) : <GiveawayDesign5Title sub="Set the prize, seal the link, share it for free entry." />}
           {showingSealed && sealedList.length > 1 ? (
             <div style={{ display: "flex", gap: 8, justifyContent: "center", marginBottom: 14, flexWrap: "wrap" }} aria-label="Your giveaways">
               {sealedList.map((drop) => (
@@ -685,11 +683,8 @@ export default function GiveawayMainnetSenderPage() {
                   ← Back to your giveaway
                 </button>
               ) : null}
-              <p style={{ color: FG, lineHeight: 1.5, margin: "0 0 2px", textAlign: "center", fontWeight: 700 }}>
-                Real SOL, mainnet beta. Fee 0.
-              </p>
-              <p style={{ color: MUTED, lineHeight: 1.5, margin: "0 0 18px", textAlign: "center" }}>
-                The prize sits in a sealed envelope until one secret spot opens it. {GIVEAWAY_WEIGHTED_HEADLINE}
+              <p style={{ color: MUTED, lineHeight: 1.5, margin: "0 0 14px", textAlign: "center", fontSize: 13 }}>
+                Real SOL, mainnet beta. {GIVEAWAY_WEIGHTED_HEADLINE}
               </p>
               {pending ? (
                 <p role="alert" style={{ color: "#ffcf87", textAlign: "center", lineHeight: 1.5 }}>
@@ -751,31 +746,7 @@ export default function GiveawayMainnetSenderPage() {
                 <MainnetUnlock purpose="seal a giveaway" />
               ) : (
                 <>
-                  <label htmlFor="giveaway-mainnet-prize" style={{ display: "block", fontWeight: 800, marginBottom: 8, color: GOLD, letterSpacing: 2, fontSize: 12 }}>
-                    PRIZE AMOUNT (SOL)
-                  </label>
-                  <div style={{ position: "relative", marginBottom: 8 }}>
-                    <input
-                      id="giveaway-mainnet-prize"
-                      value={prizeText}
-                      onChange={(event) => {
-                        setPrizeText(event.target.value);
-                        setReviewed(false);
-                      }}
-                      inputMode="decimal"
-                      autoComplete="off"
-                      placeholder="0.001"
-                      style={{
-                        width: "100%", minHeight: 60, borderRadius: 14,
-                        border: "1px solid rgba(224,184,106,0.65)", background: "rgba(0,0,0,0.55)",
-                        color: FG, padding: "0 64px 0 16px", fontSize: 26, fontWeight: 800, boxSizing: "border-box",
-                      }}
-                    />
-                    <span aria-hidden="true" style={{ position: "absolute", right: 16, top: "50%", transform: "translateY(-50%)", color: GOLD, fontWeight: 800 }}>
-                      SOL
-                    </span>
-                  </div>
-                  <p style={{ color: MUTED, textAlign: "center", margin: "0 0 16px", fontSize: 14 }}>0.001 – 0.1 SOL · max $25</p>
+                  <GiveawayDesign5PrizeCard id="giveaway-mainnet-prize" value={prizeText} onChange={(v) => { setPrizeText(v); setReviewed(false); }} />
                   {totals === null ? (
                     <p role="alert" style={{ color: "#ff9d8a", textAlign: "center", lineHeight: 1.45 }}>
                       Enter 0.001 to 0.1 SOL.
@@ -809,6 +780,7 @@ export default function GiveawayMainnetSenderPage() {
                       ))}
                     </div>
                   )}
+                  <GiveawayDesign5Rules />
                   <div style={{ marginBottom: 18 }}>
                     <GiveawayEntryTrack />
                     <div style={{ marginTop: 16 }}>
@@ -819,24 +791,10 @@ export default function GiveawayMainnetSenderPage() {
                     </p>
                   </div>
                   {!reviewed ? (
-                    <button
-                      type="button"
-                      disabled={totals === null}
-                      onClick={() => setReviewed(true)}
-                      style={giveawayStampedButtonStyle(totals === null)}
-                    >
-                      Review seal
-                    </button>
+                    <GiveawayDesign5SealButton disabled={totals === null} onClick={() => setReviewed(true)} />
                   ) : (
                     <>
-                      <button
-                        type="button"
-                        disabled={busy || totals === null}
-                        onClick={() => void seal()}
-                        style={giveawayStampedButtonStyle(busy || totals === null)}
-                      >
-                        {busy ? "Sealing…" : `Seal ${totals ? formatGiveawaySol(totals.transferLamports) : ""} SOL`}
-                      </button>
+                      <GiveawayDesign5SealButton disabled={busy || totals === null} busy={busy} onClick={() => void seal()} label={`Seal ${totals ? formatGiveawaySol(totals.transferLamports) : ""} SOL`} />
                       <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.5, textAlign: "center" }}>
                         Sign within 10 minutes or the seal expires and nothing is taken.
                       </p>

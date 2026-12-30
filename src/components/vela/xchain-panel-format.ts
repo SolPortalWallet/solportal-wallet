@@ -37,7 +37,7 @@ export const xchainOption2MedallionCls =
 
 /** Bundled chain marks. No remote images. */
 export const XCHAIN_CHAIN_ICON: Record<XchainChainId, string> = {
-  ton: "/tokens/ton.svg",
+  ton: "/tokens/gram-v2.svg",
   eth: "/tokens/eth.webp",
   bsc: "/tokens/bnb-v2.svg",
   btc: "/tokens/btc.webp",

@@ -11,6 +11,16 @@
  * come from the same Jupiter row, keyed by that mint; a missing or broken
  * number dashes, it is never filled from another coin or a sample.
  *
+ * Bad-row guard (Joe, 2026-12-30): Jupiter itself returned HPEx at
+ * $413,148 with a $105B market cap, no liquidity and no 24h stats — an
+ * illiquid-pool price, not a scaling bug here (no clean decimal factor;
+ * legit xStocks like NVDAx price normally on the same feed). A board row
+ * must therefore prove it is tradable and traded: liquidity at or above
+ * the floor below, both 24h volume legs present, and a claimed market
+ * cap no more than 10,000x that liquidity (tSAT claimed $10B on $38K of
+ * liquidity the same day). Rows that fail are out and the next verified
+ * coin backfills; no price is ever rescaled.
+ *
  * This is display only. It changes no signer, cap, fee, swap or claim
  * path, and the coin-detail door still opens by exact mint.
  */
@@ -27,6 +37,12 @@ export const ECOSYSTEM_TOP30_LIMIT = 30;
  * for the verified top-30 universe.
  */
 export const ECOSYSTEM_TOP30_BOARD = "top30";
+
+/** Minimum proven pool liquidity (USD) for a board row. See bad-row guard. */
+export const ECOSYSTEM_TOP30_MIN_LIQUIDITY_USD = 10_000;
+
+/** Claimed market cap may not exceed this multiple of proven liquidity. */
+export const ECOSYSTEM_TOP30_MAX_MCAP_TO_LIQUIDITY = 10_000;
 
 function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -70,9 +86,13 @@ export function parseJupiterVerifiedTop30(body: unknown, limit = ECOSYSTEM_TOP30
     const symbol = typeof row.symbol === "string" ? row.symbol.trim() : "";
     const marketCapUsd = finite(row.mcap);
     if (!mint || decimals === null || !symbol || marketCapUsd === null || marketCapUsd <= 0) continue;
-    const price = finite(row.usdPrice);
+    const liquidityUsd = finite(row.liquidity);
     const stats1h = statsOf(row, "stats1h");
     const stats24h = statsOf(row, "stats24h");
+    const volume24hUsd = volumeOf(stats24h);
+    if (liquidityUsd === null || liquidityUsd < ECOSYSTEM_TOP30_MIN_LIQUIDITY_USD || volume24hUsd === null) continue;
+    if (marketCapUsd > ECOSYSTEM_TOP30_MAX_MCAP_TO_LIQUIDITY * liquidityUsd) continue;
+    const price = finite(row.usdPrice);
     const coin: MarketCoin = {
       id: `sol:${mint.toLowerCase()}`,
       network: "sol",
@@ -86,7 +106,7 @@ export function parseJupiterVerifiedTop30(body: unknown, limit = ECOSYSTEM_TOP30
       change1hPct: finite(stats1h.priceChange),
       change24hPct: finite(stats24h.priceChange),
       volume1hUsd: volumeOf(stats1h),
-      volume24hUsd: volumeOf(stats24h),
+      volume24hUsd,
       marketCapUsd,
       txns1h: txnsOf(stats1h),
       txns24h: txnsOf(stats24h),

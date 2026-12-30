@@ -196,11 +196,11 @@ export const PRACTICE_CHAIN_ROWS: Array<{ targetId: string; chain: XchainChainId
   { targetId: "eth.eth", chain: "eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
   { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb-v2.svg" },
   { targetId: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp" },
-  { targetId: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram on TON", icon: "/tokens/ton.svg" },
+  { targetId: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram on TON", icon: "/tokens/gram-v2.svg" },
 ];
 
 const CHAIN_ICON: Record<XchainChainId, string> = {
-  ton: "/tokens/ton.svg",
+  ton: "/tokens/gram-v2.svg",
   eth: "/tokens/eth.webp",
   bsc: "/tokens/bnb-v2.svg",
   btc: "/tokens/btc.webp",
@@ -236,7 +236,7 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
     };
   });
   // Registry coins (USDC/USDT Ethereum) always list too, zero included — Home detection first.
-  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.map((coin) => {
+  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.filter((coin) => coin.id !== "eth.usdc").map((coin) => { // Joe 2026-12-30: Home row removed, Market/swap keep it
     const held = holdings[coin.id];
     const amount = held && Number.isFinite(held.amount) && held.amount > 0 ? held.amount : 0;
     return { targetId: coin.id, chain: coin.chain, symbol: coin.symbol, name: coin.name, amount, usd: amount > 0 && Number.isFinite(held?.usd) && held!.usd >= 0 ? held!.usd : 0, icon: coin.icon ?? CHAIN_ICON[coin.chain], native: false };
@@ -259,6 +259,7 @@ export function practiceChainUsd(
   livePrices?: Record<string, number | null | undefined>,
 ): number {
   return Object.values(holdings).reduce((sum, held) => {
+    if (held.targetId === "eth.usdc") return sum; // Home row removed (Joe 2026-12-30): invisible value never totals
     if (!isBigXchainId(held.targetId) && !isOtherEcosystemCoinId(held.targetId)) return sum;
     if (!Number.isFinite(held.amount) || held.amount <= 0) return sum; // malformed credit counts nothing, like its zero row
     const price = livePrices?.[practiceCreditTargetId(held.targetId)];

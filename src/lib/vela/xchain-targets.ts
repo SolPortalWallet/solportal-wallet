@@ -69,7 +69,7 @@ export type XchainChain = {
 
 /** Small network badge shown on a coin's logo. */
 export const XCHAIN_CHAIN_ICONS: Record<XchainChainId, string> = {
-  ton: "/tokens/ton.svg",
+  ton: "/tokens/gram-v2.svg",
   eth: "/tokens/eth.webp",
   bsc: "/tokens/bnb-v2.svg",
   btc: "/tokens/btc.webp",
@@ -98,9 +98,9 @@ export type XchainTarget = {
 const USDT_ICON = "/tokens/usdt.webp";
 
 export const XCHAIN_TARGETS: Record<XchainTargetId, XchainTarget> = {
-  "ton.gram": { id: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram", icon: "/tokens/ton.svg", aliases: ["gram", "ton", "toncoin"], native: true },
+  "ton.gram": { id: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram", icon: "/tokens/gram-v2.svg", aliases: ["gram", "ton", "toncoin"], native: true },
   // Same native coin as ton.gram (Toncoin renamed Gram/GRAM 2026-06-15; blockchain stays TON). Internal Instaswap id unchanged, display GRAM, and display lists below hide this duplicate.
-  "ton.ton": { id: "ton.ton", chain: "ton", symbol: "GRAM", name: "Gram", icon: "/tokens/ton.svg", aliases: ["gram", "ton", "toncoin"], native: true },
+  "ton.ton": { id: "ton.ton", chain: "ton", symbol: "GRAM", name: "Gram", icon: "/tokens/gram-v2.svg", aliases: ["gram", "ton", "toncoin"], native: true },
   "ton.usdt": { id: "ton.usdt", chain: "ton", symbol: "USDT", name: "Tether USD on TON", icon: USDT_ICON, aliases: ["usdt", "tether", "usdt on ton", "usdt ton"], native: false },
   "eth.eth": { id: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether", icon: "/tokens/eth.webp", aliases: ["eth", "ether", "ethereum"], native: true },
   "eth.usdc": { id: "eth.usdc", chain: "eth", symbol: "USDC", name: "USD Coin on Ethereum", icon: null, aliases: ["usdc", "usd coin", "ethereum", "usdc on ethereum", "usdc eth"], native: false },

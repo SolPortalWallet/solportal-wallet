@@ -83,6 +83,21 @@ const GRAM: BigNativeStatSource = {
   supplyMax: 20_000_000_000,
 };
 
+const USDT_ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+  coinGeckoId: "tether",
+  supplyMin: 10_000_000_000,
+  supplyMax: 500_000_000_000,
+};
+const USDC_ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+  coinGeckoId: "usd-coin",
+  supplyMin: 5_000_000_000,
+  supplyMax: 300_000_000_000,
+};
+
 /** Keyed by Instaswap target id; ton.ton is the same native coin as ton.gram. */
 export const BIG_NATIVE_STAT_SOURCES: Record<string, BigNativeStatSource> = {
   "eth.eth": ETH,
@@ -90,6 +105,8 @@ export const BIG_NATIVE_STAT_SOURCES: Record<string, BigNativeStatSource> = {
   "btc.btc": BTC,
   "ton.gram": GRAM,
   "ton.ton": GRAM,
+  "eth.usdt": USDT_ETH,
+  "eth.usdc": USDC_ETH,
 };
 
 export type BigNativeStats = {
@@ -350,13 +367,16 @@ export function enrichBigNativeCoins(
   quoteByTarget: Record<string, CoinGeckoNativeQuote | null | undefined>,
 ): MarketCoin[] {
   return coins.map((coin) => {
-    if (!coin.native || !coin.xchainTarget || !BIG_NATIVE_STAT_SOURCES[coin.xchainTarget]) return coin;
-    const stats = statsByTarget[coin.xchainTarget];
-    const quote = quoteByTarget[coin.xchainTarget] ?? null;
+    const target = coin.xchainTarget;
+    const src = target ? BIG_NATIVE_STAT_SOURCES[target] : undefined;
+    const exactRegistry = Boolean(src && !coin.native && coin.address && coin.address.toLowerCase() === src.address.toLowerCase());
+    if (!target || !src || (!coin.native && !exactRegistry)) return coin;
+    const stats = statsByTarget[target];
+    const quote = quoteByTarget[target] ?? null;
     // Pinned-pool stats (GRAM) overwrite, never fill-only: the explain
     // sheet names the pinned DeDust pool, so a pre-populated non-pinned
     // number must not survive under that label.
-    const pinned = BIG_NATIVE_STAT_SOURCES[coin.xchainTarget]?.pinnedPoolAddress;
+    const pinned = src.pinnedPoolAddress;
     const pinnedStats = pinned && stats?.poolAddress === pinned ? stats : null;
     const next: MarketCoin = {
       ...coin,

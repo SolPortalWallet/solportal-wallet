@@ -55,7 +55,7 @@ export function forwardPanelIdAllowed(id: unknown, tonOnly = false): boolean {
  * old ton.gram or Ethereum swap saved on the same device stays out.
  */
 export function localSwapVisible(s: LocalSwap, tonOnly = false): boolean {
-  if (isTonToSolLocalSwap(s)) return tonOnly && telegramXchainIdAllowed(s.from, "ton_to_sol");
+  if (isTonToSolLocalSwap(s)) return telegramXchainIdAllowed(s.from, "ton_to_sol"); // web GRAM reverse too (Joe 2026-12-30)
   // A record claiming the reverse direction but not shaped like one is shown nowhere:
   // rendering it forward is exactly the "0 SOL" mislabel.
   if (s.direction === "ton_to_sol") return false;

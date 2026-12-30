@@ -22,6 +22,7 @@ function row(partial: Record<string, unknown>): Record<string, unknown> {
     isVerified: true,
     usdPrice: 2,
     mcap: 1_000_000,
+    liquidity: 500_000,
     icon: "https://example.com/a.png",
     stats1h: { priceChange: 1, buyVolume: 30, sellVolume: 10, numBuys: 3, numSells: 1 },
     stats24h: { priceChange: -2, buyVolume: 300, sellVolume: 100, numBuys: 30, numSells: 10 },
@@ -48,7 +49,7 @@ describe("ECOSYSTEM top 30 verified Solana board (Joe, 2026-12-26)", () => {
 
   it("excludes duplicate-symbol impostors and unverified/sus rows (Joe screenshot shape)", () => {
     const coins = parseJupiterVerifiedTop30([
-      row({ id: SOL, symbol: "SOL", name: "Solana", decimals: 9, mcap: 90_000_000_000 }),
+      row({ id: SOL, symbol: "SOL", name: "Solana", decimals: 9, mcap: 90_000_000_000, liquidity: 600_000_000 }),
       // Canonical FCR vs a copycat mint wearing FCR with an absurd move:
       // only the highest-mcap FCR may list, and only once.
       row({ id: A(10), symbol: "FCR", mcap: 5_000_000 }),
@@ -78,22 +79,39 @@ describe("ECOSYSTEM top 30 verified Solana board (Joe, 2026-12-26)", () => {
     assert.equal(coin?.txns24h, 40);
     assert.equal(coin?.change24hPct, -2);
     const [broken] = parseJupiterVerifiedTop30([
-      row({ usdPrice: null, icon: "javascript:alert(1)", stats1h: null, stats24h: { priceChange: "x", buyVolume: 5 } }),
+      row({ usdPrice: null, icon: "javascript:alert(1)", stats1h: null, stats24h: { priceChange: "x", buyVolume: 300, sellVolume: 100 } }),
     ]);
     assert.equal(broken?.priceUsd, null);
     assert.equal(broken?.image, null);
     assert.equal(broken?.change1hPct, null);
     assert.equal(broken?.change24hPct, null);
-    assert.equal(broken?.volume24hUsd, null, "one volume leg missing dashes the pair");
     assert.equal(broken?.txns24h, null);
     assert.deepEqual(parseJupiterVerifiedTop30(null), []);
     assert.deepEqual(parseJupiterVerifiedTop30({}), []);
   });
 
+  it("bad xStock rows never list: absurd illiquid price out, legit xStock in unscaled (Joe 2026-12-30)", () => {
+    const coins = parseJupiterVerifiedTop30([
+      // Exact HPEx shape Jupiter returned 2026-12-30: $413,148, $105B mcap,
+      // no liquidity, no 24h stats. Exact mint, verified, xstocks-tagged.
+      row({ id: "Xszp97B7zgeyNUFkymHdxXp3Y5KTZ1rzd2bAL9TW34t", symbol: "HPEx", name: "Hewlett Packard Enterprise xStock", decimals: 8, usdPrice: 413148.64, mcap: 105_671_912_875, liquidity: null, stats1h: null, stats24h: null }),
+      row({ id: "XsGHwSbPaUJu6r5dtJLHXkXenPgCQf4Sx2hb4e2sbCZ", symbol: "AAOIx", name: "Applied Optoelectronics xStock", decimals: 8, usdPrice: 334058.39, mcap: 103_387_933_091, liquidity: 5.32, stats24h: null }),
+      row({ id: A(21), symbol: "THIN", mcap: 90_000_000_000, liquidity: 9_999 }),
+      row({ id: A(22), symbol: "NOVOL", mcap: 80_000_000_000, stats24h: { priceChange: 1, buyVolume: 5 } }),
+      row({ id: A(23), symbol: "FAKECAP", mcap: 70_000_000_000, liquidity: 38_440 }),
+      // Legit xStock on the same feed: real liquidity + volume, price verbatim.
+      row({ id: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", symbol: "NVDAx", name: "NVIDIA xStock", decimals: 8, usdPrice: 140.89, mcap: 110_435_008, liquidity: 2_740_662 }),
+      row({ id: SOL, symbol: "SOL", name: "Solana", decimals: 9, mcap: 35_943_260_387, liquidity: 674_754_318 }),
+    ]);
+    assert.deepEqual(coins.map((c) => c.symbol), ["SOL", "NVDAx"], "bad rows out, next verified backfills");
+    assert.equal(coins[1]?.priceUsd, 140.89, "no price rescaling");
+    assert.ok(coins.every((c) => c.volume24hUsd !== null), "no volume-dash board rows");
+  });
+
   it("board search only filters loaded top-30 rows; a pasted impostor mint matches nothing", () => {
     const coins = parseJupiterVerifiedTop30([
-      row({ id: SOL, symbol: "SOL", name: "Solana", decimals: 9, mcap: 90_000_000_000 }),
-      row({ id: USDC, symbol: "USDC", name: "USD Coin", mcap: 50_000_000_000 }),
+      row({ id: SOL, symbol: "SOL", name: "Solana", decimals: 9, mcap: 90_000_000_000, liquidity: 600_000_000 }),
+      row({ id: USDC, symbol: "USDC", name: "USD Coin", mcap: 50_000_000_000, liquidity: 300_000_000 }),
     ]);
     assert.deepEqual(filterMarketCoins(coins, "sol", "sol").map((c) => c.symbol), ["SOL"]);
     assert.deepEqual(filterMarketCoins(coins, A(99), "sol"), [], "impostor mint is not on the board to match");

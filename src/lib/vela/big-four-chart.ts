@@ -11,7 +11,7 @@
  */
 import { cleanCoinCandles, type CoinCandle, type CoinTimeframe } from "@/lib/telegram/coin-chart";
 
-export type BigFourChartId = "btc" | "eth" | "bnb" | "gram";
+export type BigFourChartId = "btc" | "eth" | "bnb" | "gram" | "usdt-eth" | "usdc-eth";
 
 const TARGET_IDS: Record<string, BigFourChartId> = {
   "btc.btc": "btc",
@@ -19,6 +19,8 @@ const TARGET_IDS: Record<string, BigFourChartId> = {
   "bsc.bnb": "bnb",
   "ton.gram": "gram",
   "ton.ton": "gram",
+  "eth.usdt": "usdt-eth",
+  "eth.usdc": "usdc-eth",
 };
 
 /** Exact target id -> chart coin, or null (no chart door for that coin). */
@@ -27,7 +29,7 @@ export function bigFourChartId(targetId: string | null | undefined): BigFourChar
 }
 
 export function isBigFourChartId(value: unknown): value is BigFourChartId {
-  return value === "btc" || value === "eth" || value === "bnb" || value === "gram";
+  return value === "btc" || value === "eth" || value === "bnb" || value === "gram" || value === "usdt-eth" || value === "usdc-eth";
 }
 
 /** Honest source line under the chart: what actually traded to draw it. */
@@ -36,6 +38,8 @@ export const BIG_FOUR_CHART_SOURCE: Record<BigFourChartId, string> = {
   eth: "Chart: real GeckoTerminal candles for WETH on Ethereum (wrapped native ETH). Swap shows a live quote before anything moves.",
   bnb: "Chart: real GeckoTerminal candles for WBNB on BNB Chain (wrapped native BNB). Swap shows a live quote before anything moves.",
   gram: "Chart: real GeckoTerminal candles for GRAM's pinned DeDust pool on TON. Swap shows a live quote before anything moves.",
+  "usdt-eth": "Chart: real GeckoTerminal candles for the pinned USDT contract on Ethereum. Swap shows a live quote before anything moves.",
+  "usdc-eth": "Chart: real GeckoTerminal candles for the pinned USDC contract on Ethereum. Swap shows a live quote before anything moves.",
 };
 
 export type BigFourChartAnswer = {

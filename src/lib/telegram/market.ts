@@ -735,7 +735,7 @@ export function solHomeQuote(body: unknown, now = Date.now()): SolHomeQuote {
 }
 
 /** Existing in-repo logos. Local files only, never a hotlink or a symbol lookup. */
-export const TON_NATIVE_LOGO = "/tokens/ton.svg";
+export const TON_NATIVE_LOGO = "/tokens/gram-v2.svg";
 export const SOL_HOME_LOGO = "/networks/sol.svg";
 /** The in-repo Tether logo, earned only by the pinned USDT master. */
 export const TON_USDT_LOGO = "/tokens/usdt.webp";

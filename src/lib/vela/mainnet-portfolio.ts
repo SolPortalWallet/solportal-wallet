@@ -55,7 +55,7 @@ export const MAINNET_OTHER_CHAINS: Array<{
   { chain: "eth", symbol: "ETH", name: "Ethereum", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "eth.eth", decimals: 18 },
   { chain: "bsc", symbol: "BNB", name: "BNB Chain", priceMint: null, nativePrice: "bnb", icon: "/tokens/bnb-v2.svg", xchain: "bsc.bnb", decimals: 18 },
   { chain: "btc", symbol: "BTC", name: "Bitcoin", priceMint: PORTAL_BTC_MINT, icon: "/tokens/btc.webp", xchain: "btc.btc", decimals: 8 },
-  { chain: "ton", symbol: "GRAM", name: "TON", priceMint: null, nativePrice: "gram", icon: "/tokens/ton.svg", xchain: "ton.gram", decimals: 9 },
+  { chain: "ton", symbol: "GRAM", name: "TON", priceMint: null, nativePrice: "gram", icon: "/tokens/gram-v2.svg", xchain: "ton.gram", decimals: 9 },
 ];
 
 /** Balance on another chain: a number once read, null when unknown (no phrase, locked, loading, failed). */
@@ -220,7 +220,7 @@ export function mainnetPortfolio(input: {
   }
 
   if (input.solLamports !== null && input.otherTokens) {
-    for (const coin of OTHER_ECOSYSTEM_COINS) {
+    for (const coin of OTHER_ECOSYSTEM_COINS.filter((coin) => coin.id !== "eth.usdc")) { // Joe 2026-12-30: no USDC-on-Ethereum Home row; Solana USDC + USDT-on-Ethereum stay
       const got = input.otherTokens.find((c) => c.id === coin.id);
       const amount = got && typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
       const price = priced(got?.quote?.priceUsd);

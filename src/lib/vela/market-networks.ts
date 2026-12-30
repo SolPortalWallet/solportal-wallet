@@ -42,7 +42,7 @@ export const PINNED_NETWORKS: MarketNetworkInfo[] = [
   { id: "eth", name: "Ethereum", icon: "/tokens/eth.webp", gecko: "eth", dex: "ethereum" },
   { id: "bsc", name: "BNB Chain", icon: "/tokens/bnb-v2.svg", gecko: "bsc", dex: "bsc" },
   { id: "btc", name: "Bitcoin", icon: "/tokens/btc.webp", gecko: null, dex: null },
-  { id: "ton", name: "TON", icon: "/tokens/ton.svg", gecko: "ton", dex: "ton" },
+  { id: "ton", name: "TON", icon: "/tokens/gram-v2.svg", gecko: "ton", dex: "ton" },
 ];
 
 /** Other Instaswap networks we know how to ask GeckoTerminal / DexScreener about. */

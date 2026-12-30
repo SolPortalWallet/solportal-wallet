@@ -13,7 +13,7 @@ const button = `mt-3 flex min-h-11 w-full items-center justify-center gap-2 roun
 
 function Gram({ value }: { value: string | null }) {
   return <span className="inline-flex items-center gap-1 font-black tabular-nums">
-    <img src="/tokens/ton.svg" alt="GRAM" className="size-4 shrink-0" />{value ?? "—"}
+    <img src="/tokens/gram-v2.svg" alt="GRAM" className="size-4 shrink-0" />{value ?? "—"}
   </span>;
 }
 function Art({ image, flagged, className }: { image: string | null; flagged?: boolean; className: string }) {

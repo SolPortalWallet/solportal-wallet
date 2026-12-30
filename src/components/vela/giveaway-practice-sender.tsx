@@ -12,14 +12,13 @@
  */
 import { useState } from "react";
 import { formatGiveawaySol, giveawaySenderSummary, parseGiveawayPrizeSol } from "@/lib/vela/giveaway-practice";
-import { GiveawayEntryTrack, GiveawayFlameMedallion, GiveawayOddsTable } from "@/components/vela/giveaway-emblem";
+import { GiveawayEntryTrack, GiveawayOddsTable } from "@/components/vela/giveaway-emblem";
+import { GiveawayDesign5Hero, GiveawayDesign5PrizeCard, GiveawayDesign5Rules, GiveawayDesign5SealButton, GiveawayDesign5Title } from "@/components/vela/giveaway-design5";
 import {
   GIVEAWAY_FG as FG,
   GIVEAWAY_GOLD as GOLD,
   GIVEAWAY_MUTED as MUTED,
-  GIVEAWAY_SERIF,
   giveawayPlaqueStyle,
-  giveawayStampedButtonStyle,
 } from "@/components/vela/giveaway-emblem-style";
 
 export function GiveawayPracticeSender() {
@@ -28,60 +27,10 @@ export function GiveawayPracticeSender() {
   const prizeLamports = parseGiveawayPrizeSol(prizeText);
   return (
     <section style={{ ...giveawayPlaqueStyle, color: FG }} aria-label="Practice sender">
-      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", marginBottom: 14 }}>
-        <GiveawayFlameMedallion size={104} />
-      </div>
-      <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "0 0 6px", fontSize: 12, textAlign: "center" }}>
-        SENDER · CREATE
-      </p>
-      <h2 style={{ ...GIVEAWAY_SERIF, fontSize: 34, lineHeight: 1.05, margin: "0 0 8px", textAlign: "center", fontWeight: 600 }}>
-        Seal a giveaway
-      </h2>
-      <p style={{ color: FG, lineHeight: 1.5, margin: "0 0 2px", textAlign: "center", fontWeight: 700 }}>
-        Practice only — no real money, no real prize.
-      </p>
-      <p style={{ color: MUTED, lineHeight: 1.5, margin: "0 0 18px", textAlign: "center" }}>
-        Nothing here is signed or sent. Entry is free and the SolPortal fee is 0.
-      </p>
+      <GiveawayDesign5Hero />
+      <GiveawayDesign5Title sub="Practice only — no real money, no real prize. Nothing here is signed or sent." />
 
-      <label
-        htmlFor="giveaway-practice-prize"
-        style={{ display: "block", fontWeight: 800, marginBottom: 8, color: GOLD, letterSpacing: 2, fontSize: 12 }}
-      >
-        PRIZE AMOUNT (SOL)
-      </label>
-      <div style={{ position: "relative", marginBottom: 8 }}>
-        <input
-          id="giveaway-practice-prize"
-          value={prizeText}
-          onChange={(event) => {
-            setPrizeText(event.target.value);
-            setReviewed(false);
-          }}
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="0.010"
-          style={{
-            width: "100%",
-            minHeight: 60,
-            borderRadius: 14,
-            border: "1px solid rgba(224,184,106,0.65)",
-            background: "rgba(0,0,0,0.55)",
-            color: FG,
-            padding: "0 64px 0 16px",
-            fontSize: 26,
-            fontWeight: 800,
-            boxSizing: "border-box",
-          }}
-        />
-        <span
-          aria-hidden="true"
-          style={{ position: "absolute", right: 16, top: "50%", transform: "translateY(-50%)", color: GOLD, fontWeight: 800 }}
-        >
-          SOL
-        </span>
-      </div>
-      <p style={{ color: MUTED, textAlign: "center", margin: "0 0 16px", fontSize: 14 }}>0.001 – 0.1 SOL · max $25</p>
+      <GiveawayDesign5PrizeCard id="giveaway-practice-prize" value={prizeText} onChange={(v) => { setPrizeText(v); setReviewed(false); }} />
 
       {prizeLamports === null ? (
         <p role="alert" style={{ color: "#ff9d8a", lineHeight: 1.45, margin: "0 0 14px", textAlign: "center" }}>
@@ -122,6 +71,7 @@ export function GiveawayPracticeSender() {
         </div>
       )}
 
+      <GiveawayDesign5Rules />
       <div style={{ marginBottom: 18 }}>
         <GiveawayEntryTrack />
         <div style={{ marginTop: 16 }}>
@@ -133,14 +83,7 @@ export function GiveawayPracticeSender() {
         </p>
       </div>
 
-      <button
-        type="button"
-        disabled={prizeLamports === null}
-        onClick={() => setReviewed(true)}
-        style={giveawayStampedButtonStyle(prizeLamports === null)}
-      >
-        {reviewed ? "Practice review only — nothing sealed" : "Review practice seal"}
-      </button>
+      <GiveawayDesign5SealButton disabled={prizeLamports === null} onClick={() => setReviewed(true)} label={reviewed ? "Practice review only — nothing sealed" : "Seal giveaway link"} />
       {reviewed ? (
         <p role="status" aria-live="polite" style={{ color: GOLD, fontWeight: 800, lineHeight: 1.45, textAlign: "center" }}>
           Practice only. No prize was sealed, signed, or sent.
