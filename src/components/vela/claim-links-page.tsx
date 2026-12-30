@@ -436,6 +436,7 @@ function ClaimLinksSender() {
   const [backupPass, setBackupPass] = useState("");
   const [backupPass2, setBackupPass2] = useState("");
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [showAdvancedBackup, setShowAdvancedBackup] = useState(false);
   const [restoreCode, setRestoreCode] = useState("");
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
   const [detailCode, setDetailCode] = useState<string | null>(null);
@@ -1444,7 +1445,7 @@ function ClaimLinksSender() {
         {tab === "send" ? (<section className="mt-6">
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Restore take-back</h2>
           <div className={`${engravedGoldCard} p-5`}>
-            <p className="text-sm text-pretty text-muted">Cleared browser data or switched devices? Paste a link&apos;s take-back code to restore take-back for that one claim here. Keep this code private. Anyone with it can take back or claim this link. If you lose it and clear browser data, take-back is gone.</p>
+            <p className="text-sm text-pretty text-muted">Switched devices or cleared browser data? Paste that link&apos;s take-back code to get take-back back here. Keep it private — anyone with it can take back or claim the link. Lose it and clear data, and take-back is gone.</p>
             <label className="mt-3 block text-xs text-muted" htmlFor="claim-restore-code">Take-back code</label>
             <textarea id="claim-restore-code" value={restoreCode} onChange={(e) => setRestoreCode(e.target.value)} placeholder="SPB1-XXXX-XXXX-…" autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} rows={3} className={`${engravedInsetTray} mt-1 w-full px-3 py-2 font-mono text-sm break-all`} />
             <button type="button" disabled={!restoreCode.trim() || storeCorrupt} onClick={() => void restoreBackupCode()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Restore take-back</button>
@@ -1453,9 +1454,12 @@ function ClaimLinksSender() {
         </section>) : null}
 
         {tab === "send" ? (<section className="mt-6">
-          <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Recall backup (advanced)</h2>
-          <div className={`${engravedGoldCard} p-5`}>
-            <p className="text-sm text-pretty text-muted">Take-back lives in this browser. Clearing data, Safari storage cleanup, or switching devices can destroy it. Advanced: export an encrypted backup file for all your links and import it on a new device to restore take-back. Anyone with the file and passphrase can claim these links — keep both private.</p>
+          <button type="button" aria-expanded={showAdvancedBackup} onClick={() => setShowAdvancedBackup((v) => !v)} className="flex min-h-11 w-full items-center justify-between px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">
+            <span>Advanced: backup all links</span>
+            <span aria-hidden>{showAdvancedBackup ? "−" : "+"}</span>
+          </button>
+          {showAdvancedBackup ? (<div className={`${engravedGoldCard} p-5`}>
+            <p className="text-sm text-pretty text-muted">One encrypted file for all your links, for moving take-back to a new device. Anyone with the file and passphrase can claim these links — keep both private.</p>
             <PasswordField name="backup-passphrase" value={backupPass} onChange={(e) => setBackupPass(e.target.value)} placeholder="Backup passphrase (16+ characters to export)" aria-label="Backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
             <PasswordField name="backup-passphrase-confirm" value={backupPass2} onChange={(e) => setBackupPass2(e.target.value)} placeholder="Confirm passphrase to export" aria-label="Confirm backup passphrase" autoComplete="new-password" className="mt-3 h-12 w-full rounded-control border border-line bg-transparent px-3 text-base" />
             <button type="button" disabled={!links.length || backupPass.length < 16 || backupPass !== backupPass2} onClick={() => void exportRecallBackup()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Export encrypted recall backup</button>
@@ -1464,7 +1468,7 @@ function ClaimLinksSender() {
               <input type="file" accept="application/json,.json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void importRecallBackup(f); e.target.value = ""; }} />
             </label>
             {backupMsg ? <p className="mt-3 text-sm text-pretty text-muted" aria-live="polite">{backupMsg}</p> : null}
-          </div>
+          </div>) : null}
         </section>) : null}
         {referralsOn ? <InviteCard address={referralAddress} /> : null}
       </div>
