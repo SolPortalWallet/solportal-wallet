@@ -299,6 +299,7 @@ describe("server: new seals weighted, legacy envelopes untouched", () => {
         headers: {
           "content-type": "application/json",
           origin: "https://app.solportalwallet.com",
+          "x-vercel-forwarded-for": "203.0.113.60",
           ...(cookie ? { cookie } : {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),

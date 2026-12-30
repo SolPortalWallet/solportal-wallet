@@ -473,8 +473,9 @@ describe("POST /api/checkup/token", () => {
 
 describe("Telegram /start chk_, /checkup, /stop", () => {
   const TOKEN = "123456:TEST-token";
+  let nextUpdateId = 1;
   const update = (text: string) => ({
-    update_id: 1,
+    update_id: nextUpdateId++,
     message: { message_id: 1, chat: { id: 42, type: "private" }, text },
   });
   const req = (body: unknown) =>
