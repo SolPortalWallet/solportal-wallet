@@ -2,8 +2,8 @@
 /**
  * Coins on other chains SolPortal can deliver through the Instaswap SOL -> X route ("Swap to other chains").
  *
- * Big coins only (Joe, 2026-12-22): web/Practice lists and buy paths carry only the big
- * natives below (BIG_XCHAIN_IDS) — ETH, BNB, BTC, GRAM. Base was removed the same day
+ * Big coins only (Joe, 2026-12-22; Batch 1 2026-12-30 adds pinned USDC/USDT on Ethereum):
+ * web/Practice lists and buy paths carry the big natives below (BIG_XCHAIN_IDS) — ETH, BNB, BTC, GRAM — plus registry coins. Base was removed the same day
  * ("Just get rid of base"): its native coin is ETH, so it only duplicated the ETH row.
  * A held Base balance is hidden, not moved — EVM derivation/keys are untouched and the
  * same address still holds it for recovery-phrase import in another wallet. A random other-chain token (CAP on BNB Chain) bought in
@@ -13,6 +13,8 @@
  * Telegram-native feature the server gate and Telegram chips keep. Ids are unique per
  * network + symbol in Instaswap's list, so "eth.pepe" names exactly one token — and is refused.
  */
+
+import { isOtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
 
 export const XCHAIN_TARGET_IDS = [
   "ton.gram",
@@ -278,7 +280,9 @@ export function parseXchainToId(v: unknown): string | null {
  * with the list, membership is still required (a delisted native refuses rather than guessing).
  */
 export function resolveXchainTo(raw: string, allowedIds: Set<string> | null): string | null {
-  if (!isBigXchainId(raw) && raw !== "ton.usdt") return null;
+  // Big natives + Telegram ton.usdt + pinned registry coins (eth.usdc/eth.usdt, Batch 1:
+  // Home reads their exact contracts, so a bought coin is never invisible).
+  if (!isBigXchainId(raw) && raw !== "ton.usdt" && !isOtherEcosystemCoinId(raw)) return null;
   if (allowedIds !== null) return allowedIds.has(raw) ? raw : null;
   return raw;
 }
@@ -316,7 +320,7 @@ export function targetLabel(id: unknown): string {
  */
 export function targetsOnChain(chain: XchainChainId, telegram = false): XchainTarget[] {
   return XCHAIN_TARGET_IDS.filter(
-    (id) => id !== "ton.ton" && XCHAIN_TARGETS[id].chain === chain && (telegram || isBigXchainId(id)),
+    (id) => id !== "ton.ton" && XCHAIN_TARGETS[id].chain === chain && (telegram || isBigXchainId(id) || isOtherEcosystemCoinId(id)),
   ).map((id) => XCHAIN_TARGETS[id]); // one native GRAM row, never GRAM+TON
 }
 
@@ -328,7 +332,7 @@ export function targetsOnChain(chain: XchainChainId, telegram = false): XchainTa
 export function bigXchainDestination(picked: XchainDestination): XchainDestination {
   // A stale hand-over from a removed chain (Base) has no native here: land on
   // Ethereum ETH, the same coin, never a quote for the removed chain.
-  return destinationForTarget(isBigXchainId(picked.id) ? picked.id : (BIG_NATIVE_BY_CHAIN[picked.chain] ?? "eth.eth"));
+  return destinationForTarget(isBigXchainId(picked.id) || isOtherEcosystemCoinId(picked.id) ? picked.id : (BIG_NATIVE_BY_CHAIN[picked.chain] ?? "eth.eth"));
 }
 
 function matchCoins(query: string, pick: (t: XchainTarget) => boolean): XchainTarget[] {
@@ -362,5 +366,5 @@ export function matchTonCoins(query: string): XchainTarget[] {
  * ETH, "bnb" -> BNB, "btc" / "bitcoin" -> BTC. Stablecoins and Base match nothing.
  */
 export function matchOtherChainCoins(query: string): XchainTarget[] {
-  return matchCoins(query, (t) => t.chain !== "ton" && isBigXchainId(t.id));
+  return matchCoins(query, (t) => t.chain !== "ton" && (isBigXchainId(t.id) || isOtherEcosystemCoinId(t.id)));
 }

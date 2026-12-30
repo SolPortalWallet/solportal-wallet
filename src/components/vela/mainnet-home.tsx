@@ -31,6 +31,7 @@ import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-do
 import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { BackupReminder } from "@/components/vela/backup-reminder";
 import { BackupNowFlow } from "@/components/vela/mainnet-reveal";
+import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 
 
 /**
@@ -117,10 +118,14 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         pinned: MAINNET_PINNED,
         pinnedQuotes: pinnedQuotes(market),
         otherChains: otherInput,
+        otherTokens: OTHER_ECOSYSTEM_COINS.map((coin) => {
+          const q = mintQuotes[coin.priceMint];
+          return { id: coin.id, amount: otherChains.tokenAmounts[coin.id], quote: q ? { priceUsd: q.priceUsd, change24hPct: q.change24hPct, icon: null, delayed: "delayed" in q && q.delayed === true } : null };
+        }),
       }),
     // held/meta are rebuilt every render; key on their content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput)],
+    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput), JSON.stringify(otherChains.tokenAmounts), JSON.stringify(mintQuotes)],
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
@@ -415,7 +420,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   );
 }
 
-const OTHER_PRICE_MINTS = [...new Set(MAINNET_OTHER_CHAINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : [])))];
+const OTHER_PRICE_MINTS = [...new Set([...MAINNET_OTHER_CHAINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : [])), ...OTHER_ECOSYSTEM_COINS.map((coin) => coin.priceMint)])];
 
 /** Live market quotes for the pinned coins, keyed by mint. Fallback (placeholder) prices are skipped. */
 function pinnedQuotes(market: ReturnType<typeof useMarket>): Record<string, { priceUsd: number | null; icon: string | null; change24hPct: number | null }> {

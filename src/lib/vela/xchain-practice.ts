@@ -14,6 +14,7 @@
 import { XCHAIN_STEPS } from "@/lib/vela/xchain";
 import { chainForXchainId, isBigXchainId, type XchainChainId } from "@/lib/vela/xchain-targets";
 import { otherChainRowVisible } from "@/lib/vela/other-chain-visibility";
+import { isOtherEcosystemCoinId, OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 
 /** Plain label shown on every practice screen. */
 export const PRACTICE_LABEL = "Practice — no real coins move";
@@ -234,11 +235,17 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
       native: true,
     };
   });
+  // Registry coins (USDC/USDT Ethereum) always list too, zero included — Home detection first.
+  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.map((coin) => {
+    const held = holdings[coin.id];
+    const amount = held && Number.isFinite(held.amount) && held.amount > 0 ? held.amount : 0;
+    return { targetId: coin.id, chain: coin.chain, symbol: coin.symbol, name: coin.name, amount, usd: amount > 0 && Number.isFinite(held?.usd) && held!.usd >= 0 ? held!.usd : 0, icon: coin.icon ?? CHAIN_ICON[coin.chain], native: false };
+  });
   const extra = Object.values(holdings)
-    .filter((held) => !nativeIds.has(held.targetId) && isBigXchainId(held.targetId) && otherChainRowVisible(held.amount, false)) // big coins only: an old credited CAP row no longer lists
+    .filter((held) => !nativeIds.has(held.targetId) && !isOtherEcosystemCoinId(held.targetId) && isBigXchainId(held.targetId) && otherChainRowVisible(held.amount, false)) // big coins only: an old credited CAP row no longer lists
     .sort((a, b) => b.usd - a.usd)
     .map((held) => ({ ...held, icon: CHAIN_ICON[held.chain], native: false }));
-  return [...rows, ...extra];
+  return [...rows, ...registryRows, ...extra];
 }
 
 /**
@@ -252,7 +259,7 @@ export function practiceChainUsd(
   livePrices?: Record<string, number | null | undefined>,
 ): number {
   return Object.values(holdings).reduce((sum, held) => {
-    if (!isBigXchainId(held.targetId)) return sum;
+    if (!isBigXchainId(held.targetId) && !isOtherEcosystemCoinId(held.targetId)) return sum;
     if (!Number.isFinite(held.amount) || held.amount <= 0) return sum; // malformed credit counts nothing, like its zero row
     const price = livePrices?.[practiceCreditTargetId(held.targetId)];
     const simulated = Number.isFinite(held.usd) && held.usd >= 0 ? held.usd : 0;
@@ -305,7 +312,7 @@ export function applyPracticeXchainCredit(
   const check = checkPracticeAmount(credit.amountSol, state.sol);
   if (!check.ok || check.amount !== credit.amountSol) return unchanged("refused");
   const targetId = practiceCreditTargetId(credit.target.id);
-  if (!isBigXchainId(targetId)) return unchanged("refused"); // big coins only, gated here not just in the panel
+  if (!isBigXchainId(targetId) && !isOtherEcosystemCoinId(targetId)) return unchanged("refused"); // big + registry coins only, gated here not just in the panel
   if (chainForXchainId(targetId) !== credit.target.chain) return unchanged("refused");
   if (!/^[A-Za-z0-9]{1,16}$/.test(credit.target.symbol)) return unchanged("refused");
   if (!credit.target.name || credit.target.name.length > 64 || hasControlChar(credit.target.name)) return unchanged("refused");

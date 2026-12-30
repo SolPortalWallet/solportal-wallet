@@ -19,6 +19,7 @@ import { validateBtcAddress, validateEvmAddress } from "@/lib/vela/chain-address
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { parseToncenterBalance } from "@/lib/vela/ton-parse";
+import { otherEcosystemCoin, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 export const BALANCE_CHAINS = ["eth", "bsc", "btc", "ton"] as const;
 export type BalanceChain = (typeof BALANCE_CHAINS)[number];
@@ -99,6 +100,23 @@ function checkAddress(chain: BalanceChain, address: string | null): string | nul
   return r.ok ? r.address : null;
 }
 
+/** ERC-20 balanceOf for a PINNED registry contract only — never a caller-supplied contract. */
+export async function fetchTokenUnits(coin: OtherEcosystemCoin, address: string, deps: Deps = {}): Promise<bigint | null> {
+  const f = deps.fetch ?? fetch;
+  const env = deps.env ?? process.env;
+  try {
+    const data = `0x70a08231${address.slice(2).toLowerCase().padStart(64, "0")}`;
+    const j = (await getJson(f, rpcUrl("eth", env), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: coin.contract, data }, "latest"] }),
+    })) as { result?: unknown };
+    return typeof j?.result === "string" && /^0x[0-9a-fA-F]{1,64}$/.test(j.result) ? BigInt(j.result) : null;
+  } catch {
+    return null;
+  }
+}
+
 const cache = new Map<string, { at: number; balance: string | null }>();
 export function clearBalanceCache(): void {
   cache.clear();
@@ -114,10 +132,13 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   if (!chain || !(BALANCE_CHAINS as readonly string[]).includes(chain)) return json({ error: "Unsupported chain." }, 400);
   const address = checkAddress(chain, url.searchParams.get("address"));
   if (!address) return json({ error: "Bad address." }, 400);
+  const tokenParam = url.searchParams.get("token");
+  const token = tokenParam ? otherEcosystemCoin(tokenParam) : null;
+  if (tokenParam && (!token || token.chain !== chain)) return json({ error: "Unsupported token." }, 400);
   const now = deps.now ?? Date.now();
-  const key = `${chain}|${address}`;
+  const key = `${chain}|${token?.id ?? "native"}|${address}`;
   const hit = cache.get(key);
-  if (hit && now - hit.at < CACHE_MS) return json({ chain, symbol: SYMBOL[chain], balance: hit.balance, at: hit.at } satisfies BalanceReply);
+  if (hit && now - hit.at < CACHE_MS) return json({ chain, symbol: token?.symbol ?? SYMBOL[chain], balance: hit.balance, at: hit.at } satisfies BalanceReply);
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: `chainbal:global`, limit: 600, windowMs: 60_000 },
@@ -126,7 +147,7 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   ]);
   if (!rate.ok) {
     if (chain === "ton") noteToncenterFailure("chain-balance", toncenterBudgetFailure(rate.failedKey), now);
-    return json({ chain, symbol: SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
+    return json({ chain, symbol: token?.symbol ?? SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
   }
   // TON Home fires balance + history + USDT + jettons at once against
   // Toncenter's ~1 rps anonymous tier, and this was the one read with no
@@ -137,12 +158,12 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   // inside this route's 10 s function default (vite.config.ts).
   const seen = chain === "ton" ? observeToncenterFetch(deps.fetch ?? fetch) : null;
   const live = seen ? { ...deps, fetch: pacedToncenterFetch({ ...deps, fetch: seen.fetch }, Date.now() + 8_000, { retries: 2 }) } : deps;
-  const units = await fetchNativeUnits(chain, address, live);
+  const units = token ? await fetchTokenUnits(token, address, deps) : await fetchNativeUnits(chain, address, live);
   if (seen && units === null) noteToncenterFailure("chain-balance", seen.failure(), now);
-  const balance = units === null ? null : formatUnits(units, DECIMALS[chain]);
+  const balance = units === null ? null : formatUnits(units, token?.decimals ?? DECIMALS[chain]);
   // Failures are not cached: a cached "—" made refresh a no-op for ten
   // seconds. The bounded retry plus per-IP/global limits protect upstream.
   if (units !== null) cache.set(key, { at: now, balance });
   if (cache.size > 2_000) cache.delete(cache.keys().next().value!);
-  return json({ chain, symbol: SYMBOL[chain], balance, at: now } satisfies BalanceReply);
+  return json({ chain, symbol: token?.symbol ?? SYMBOL[chain], balance, at: now } satisfies BalanceReply);
 }

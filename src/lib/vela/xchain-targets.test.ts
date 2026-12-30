@@ -51,16 +51,16 @@ describe("xchain targets whitelist", () => {
     const list = new Set(["eth.pepe", "eth.dai", "ton.gram", "eth.eth", "ton.usdt"]);
     assert.equal(resolveXchainTo("eth.pepe", list), null, "big coins only: listed random coins refuse");
     assert.equal(resolveXchainTo("eth.eth", list), "eth.eth");
-    assert.equal(resolveXchainTo("eth.usdt", list), null, "stablecoins refuse on web even when listed");
+    assert.equal(resolveXchainTo("eth.usdt", list), null, "registry stable refuses when Instaswap list does not carry it");
     assert.equal(resolveXchainTo("ton.usdt", list), "ton.usdt", "Telegram SOL -> USDT on TON stays");
-    assert.equal(resolveXchainTo("eth.usdt", null), null, "no list: curated stables no longer pass");
+    assert.equal(resolveXchainTo("eth.usdt", null), "eth.usdt", "no list: pinned registry stable passes (Batch 1)");
     assert.equal(resolveXchainTo("eth.eth", null), "eth.eth", "no list: big natives still pass");
     assert.equal(resolveXchainTo("eth.pepe", null), null);
     assert.deepEqual(destinationForTarget("eth.usdt"), { id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether USD on Ethereum", native: false });
   });
 
   it("groups targets by network", () => {
-    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth"]);
+    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"]);
     assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"], "Telegram chips unchanged");
@@ -101,14 +101,14 @@ describe("matchTonCoins", () => {
 
 describe("matchOtherChainCoins", () => {
   const other = (q: string) => matchOtherChainCoins(q).map((t) => t.id);
-  it("finds only the big natives, labelled by network", () => {
-    assert.deepEqual(other("eth"), ["eth.eth"]);
-    assert.deepEqual(other("ethereum"), ["eth.eth"]);
+  it("finds big natives plus pinned registry stables, labelled by network", () => {
+    assert.deepEqual(other("eth"), ["eth.eth", "eth.usdc", "eth.usdt"]);
+    assert.deepEqual(other("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(other("bnb"), ["bsc.bnb"]);
     assert.deepEqual(other("btc"), ["btc.btc"]);
     assert.deepEqual(other("Bitcoin"), ["btc.btc"]);
-    assert.deepEqual(other("usdt"), [], "stablecoins are not offered");
-    assert.deepEqual(other("usdc"), []);
+    assert.deepEqual(other("usdt"), ["eth.usdt"], "only pinned Ethereum USDT offered");
+    assert.deepEqual(other("usdc"), ["eth.usdc"]);
     assert.deepEqual(other("base"), [], "Base removed: no search row");
   });
   it("never returns TON coins and ignores short or unrelated queries", () => {

@@ -13,14 +13,14 @@
  * so it gets an honest gate instead of a form.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { rateLine } from "@/lib/vela/swap-quote";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { xchainQuoteStatusText } from "@/components/vela/mainnet-sol-to-gram-text";
-import { XchainCountdown, XchainRow } from "@/components/vela/xchain-panel-ui";
-import { xchainEtaText, xchainExpired } from "@/components/vela/xchain-panel-format";
+import { XchainCountdown, XchainFlipMedallion, XchainRow } from "@/components/vela/xchain-panel-ui";
+import { xchainCoinIcon, xchainEtaText, xchainExpired } from "@/components/vela/xchain-panel-format";
 import { percentTonInput, tonAmountError } from "@/components/vela/telegram-xchain-ui";
 import { XCHAIN_MAX_TON, decimalToNano, formatXchainMinimum, parseXchainTonAmount, type XchainTonQuote } from "@/lib/vela/xchain";
 import {
@@ -59,6 +59,7 @@ export function TonToSolPanel({
   onLocalChange,
   onControlsLocked,
   onBusyChange,
+  onFlip,
 }: {
   /** This wallet's Solana address: the fixed SOL recipient. */
   address: string;
@@ -75,6 +76,8 @@ export function TonToSolPanel({
   onControlsLocked: (locked: boolean) => void;
   /** True while an order is being created or a send is signing/submitting: the sheet must not close. */
   onBusyChange?: (busy: boolean) => void;
+  /** Center-medallion flip back to SOL -> GRAM. Only in the form stage. */
+  onFlip?: () => void;
 }) {
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<XchainTonQuote | null>(null);
@@ -367,7 +370,7 @@ export function TonToSolPanel({
           </div>
           <div className="mt-2 flex items-center gap-3">
             <span className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
-              <TokenMark small symbol="GRAM" src="/tokens/ton.svg" />
+              <TokenMark key="GRAM" small symbol="GRAM" src={xchainCoinIcon("GRAM")} />
               <span className="min-w-0">
                 <span className="block text-base leading-tight font-semibold">GRAM</span>
                 <span className="block text-[10px] leading-tight text-muted">prev. TON</span>
@@ -387,15 +390,13 @@ export function TonToSolPanel({
             <span className="shrink-0 tabular-nums">{quote?.depositAmountUsd ? `≈ ${formatUsd(quote.depositAmountUsd)}` : ""}</span>
           </div>
         </div>
-        <div aria-hidden className="absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent">
-          <ArrowDown className="size-4" />
-        </div>
+        <XchainFlipMedallion gold onFlip={stage.kind === "form" ? onFlip : undefined} label="Flip direction: swap SOL for GRAM instead" />
         <div className="h-2" />
         <div className="rounded-card border border-line bg-surface p-4">
           <p className="text-xs text-muted">You receive</p>
           <div className="mt-2 flex items-center gap-3">
             <span className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
-              <TokenMark small symbol="SOL" />
+              <TokenMark key="SOL" small symbol="SOL" src={xchainCoinIcon("SOL")} />
               <span className="min-w-0">
                 <span className="block text-base leading-tight font-semibold">SOL</span>
                 <span className="block text-[10px] leading-tight text-muted">on Solana</span>

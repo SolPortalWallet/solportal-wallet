@@ -13,6 +13,7 @@ import {
   type OtherChainAmounts,
   type OtherChainId,
 } from "@/lib/vela/mainnet-portfolio";
+import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
 
 export type OtherChainBalances = {
   /** Where the addresses stand: null while deriving, "no-phrase" for private-key wallets. */
@@ -25,6 +26,8 @@ export type OtherChainBalances = {
    * Cleared on wallet switch and on lock (no derived addresses, no evidence).
    */
   evidenced: EvidencedHolds;
+  /** Pinned registry token balances (USDC/USDT Ethereum); null = unknown, never fake 0 in state. */
+  tokenAmounts: Record<OtherEcosystemCoinId, number | null>;
   /** True while the current wallet's balances are still being read. */
   loading: boolean;
 };
@@ -47,7 +50,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
   const addresses = multi?.kind === "ok" ? multi.addresses : null;
   const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.ton}` : "";
   const key = `${addrKey}|${refreshKey}`;
-  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; evidenced: EvidencedHolds; settled: boolean } | null>(null);
+  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; tokenAmounts: Record<OtherEcosystemCoinId, number | null>; evidenced: EvidencedHolds; settled: boolean } | null>(null);
 
   // Lock / no-phrase / wallet switch DROPS the stored amounts+evidence, not just masks them:
   // unlocking or switching back must re-earn evidence from a fresh known >0 read, never
@@ -67,18 +70,24 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
       });
       return out;
     };
-    const publish = (amounts: OtherChainAmounts, settled: boolean) =>
+    const readTokens = async () => {
+      const values = await Promise.all(OTHER_ECOSYSTEM_COINS.map((coin) => fetchChainBalance(coin.chain, addresses.evm, ctrl.signal, coin.id)));
+      const out = {} as Record<OtherEcosystemCoinId, number | null>;
+      OTHER_ECOSYSTEM_COINS.forEach((coin, i) => { out[coin.id] = parseChainAmount(values[i] ?? null); });
+      return out;
+    };
+    const publish = (amounts: OtherChainAmounts, tokenAmounts: Record<OtherEcosystemCoinId, number | null>, settled: boolean) =>
       setState((prev) => {
         const sameAddresses = Boolean(prev && addrKey && prev.key.startsWith(`${addrKey}|`));
-        return { key, amounts, settled, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, amounts) };
+        return { key, amounts, tokenAmounts, settled, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, amounts) };
       });
     void (async () => {
-      const fresh = await read(MAINNET_OTHER_CHAINS);
+      const [fresh, freshTokens] = await Promise.all([read(MAINNET_OTHER_CHAINS), readTokens()]);
       if (ctrl.signal.aborted) return;
       // Publish known rows immediately: the bounded retry for unknown chains must not delay
       // a coin already read as held (or already known 0) behind the retry delay + re-read.
       const unknown = MAINNET_OTHER_CHAINS.filter((coin) => fresh[coin.chain] === null);
-      publish(fresh, unknown.length === 0);
+      publish(fresh, freshTokens, unknown.length === 0);
       if (unknown.length > 0) {
         await new Promise<void>((resolve) => {
           const t = setTimeout(resolve, RETRY_DELAY_MS);
@@ -89,7 +98,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
         if (ctrl.signal.aborted) return;
         const merged = { ...fresh };
         for (const coin of unknown) merged[coin.chain] = retry[coin.chain];
-        publish(merged, true);
+        publish(merged, freshTokens, true);
       }
     })();
     return () => ctrl.abort();
@@ -101,6 +110,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
   return {
     status: multi?.kind ?? null,
     amounts: current ? current.amounts : NO_OTHER_CHAIN_AMOUNTS,
+    tokenAmounts: current ? current.tokenAmounts : { "eth.usdc": null, "eth.usdt": null },
     evidenced: current ? current.evidenced : NO_EVIDENCED_HOLDS,
     loading: multi?.kind === "ok" && (!current || current.key !== key || !current.settled),
   };

@@ -5,6 +5,7 @@
  * feed / Jupiter metadata. A token with no price counts as unpriced (no USD), never as a guess.
  */
 import type { NativePriceId } from "@/lib/vela/native-prices";
+import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const LAMPORTS_PER_SOL = 1_000_000_000;
@@ -96,7 +97,7 @@ export type MainnetAssetRow = {
   /** Native coin on another chain; `mint` is then its Solana wrapped price mint, or "" when priced natively. */
   chain?: OtherChainId;
   /** Instaswap target opened when an other-chain row is tapped. */
-  xchain?: (typeof MAINNET_OTHER_CHAINS)[number]["xchain"];
+  xchain?: (typeof MAINNET_OTHER_CHAINS)[number]["xchain"] | OtherEcosystemCoinId;
   key: string;
   mint: string;
   symbol: string;
@@ -149,6 +150,8 @@ export function mainnetPortfolio(input: {
   pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
   /** Native coins on other chains, always listed. Priced held amounts count in the total and chart; zero/unknown never do. */
   otherChains?: OtherChainInput[];
+  /** Pinned registry token balances (USDC/USDT Ethereum), read-only; unknown stays null/out of total. */
+  otherTokens?: Array<{ id: OtherEcosystemCoinId; amount: number | null; quote: MainnetPinnedQuote | null | undefined }>;
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
   if (input.solLamports !== null) {
@@ -210,6 +213,29 @@ export function mainnetPortfolio(input: {
         // placeholder only). A known 0 is $0
         // even while its price leg is down; a held amount with no price — or only a
         // bounded-delayed price — stays amount-only, never totalled as live.
+        usd: amount === null ? null : amount === 0 ? 0 : price === null || got?.quote?.delayed ? null : amount * price,
+        change24hPct: price === null ? null : (got?.quote?.change24hPct ?? null),
+      });
+    }
+  }
+
+  if (input.solLamports !== null && input.otherTokens) {
+    for (const coin of OTHER_ECOSYSTEM_COINS) {
+      const got = input.otherTokens.find((c) => c.id === coin.id);
+      const amount = got && typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
+      const price = priced(got?.quote?.priceUsd);
+      rows.push({
+        key: `token:${coin.id}`,
+        chain: coin.chain,
+        xchain: coin.id,
+        mint: coin.priceMint,
+        symbol: coin.symbol,
+        name: coin.name,
+        icon: coin.icon,
+        amount,
+        decimals: coin.decimals,
+        priceUsd: price,
+        priceDelayed: price !== null && got?.quote?.delayed === true,
         usd: amount === null ? null : amount === 0 ? 0 : price === null || got?.quote?.delayed ? null : amount * price,
         change24hPct: price === null ? null : (got?.quote?.change24hPct ?? null),
       });
