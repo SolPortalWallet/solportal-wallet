@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import { astrolabeMarkers, checkedMintTicks, exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoinAllowed, headlineCoins, marketHeat, shortMint, staleDataLabel } from "./explore-presentation.ts";
 import { mergeNewsSnapshot, parseJupiterTrending } from "./social.ts";
@@ -94,8 +95,8 @@ describe("Explore presentation", () => {
     assert.match(view, /Search apps or type URL/);
     assert.match(view, /ExploreAstrolabe/);
     assert.match(dial, /MARKET HEAT/);
-    assert.match(dial, /ecosystem-solomon\.svg/);
-    assert.match(dial, /FREE SCAN/);
+    assert.match(dial, /explore-solomon-magnifier\.svg/);
+    assert.match(dial, /X-ray any wallet — free/);
     assert.doesNotMatch(dial, /Sparkline|★|☆/);
     assert.match(markets, /Jupiter verified · not a safety verdict/);
     assert.match(markets, /Exact mint · check first/);
@@ -172,7 +173,7 @@ describe("Explore presentation", () => {
     assert.doesNotMatch(dial, /max-w-\[330px\]/);
     assert.match(dial, /astrolabe-glow-halo/);
     assert.match(dial, /astrolabe-glint/);
-    assert.match(dial, /Hottest logo outermost/);
+    assert.match(dial, /Further from Solomon = hotter/);
     assert.match(css, /@keyframes astrolabe-glow/);
     assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.astrolabe-glow[\s\S]*?animation: none/);
     assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.astrolabe-glint[\s\S]*?animation: none/);
@@ -182,5 +183,24 @@ describe("Explore presentation", () => {
     assert.ok(view.indexOf("<TopBar") < view.indexOf("<ExploreAstrolabe"), "search sits compact under the header, above the dial");
     assert.match(view, /Search apps or type URL/);
     assert.match(view, /h-11/, "search tap target stays 44px even though compact");
+  });
+
+  it("Designer 3 final: centered header, no banners/Hot Markets, disconnected plaque, dragon X-ray button", () => {
+    const view = read("../../components/vela/explore-view.tsx");
+    const dial = read("../../components/vela/explore-astrolabe.tsx");
+    assert.match(view, /text-center[\s\S]*?Solana discovery[\s\S]*?>Explore</, "centered Explore header");
+    assert.doesNotMatch(view, /No\. 05|Chronometer|ExploreBanners|HotMarkets/, "no chronometer text, banners or Hot Markets on Explore");
+    assert.match(view, /<ExploreMarkets/, "Explore Markets rows kept");
+    assert.match(dial, /explore-solomon-magnifier\.svg/, "Solomon magnifying-glass center");
+    assert.match(dial, /Further from Solomon = hotter/);
+    assert.doesNotMatch(dial, /-mt-5|FREE SCAN/, "plaque disconnected, FREE SCAN gone");
+    assert.match(dial, /FREE WALLET HEALTH CHECK/);
+    assert.match(dial, /X-ray any wallet — free/);
+    assert.match(dial, /\/banners\/xray-dragon\.svg/, "skeleton-dragon art integrated in button");
+    assert.match(dial, /astrolabe-bg-arcs/, "engraved background arcs around dial");
+    const svg = read("../../../public/explore-solomon-magnifier.svg");
+    const b64 = svg.match(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/)?.[1] ?? "";
+    assert.equal(createHash("sha256").update(Buffer.from(b64, "base64")).digest("hex"), "9a0fa2aecbe5c6a19f3dea1cb2add17e6204b298c8652c368e70b445927cea99", "center art bytes pinned");
+    assert.doesNotMatch(svg, /<script|href="http/, "wrapper inert");
   });
 });

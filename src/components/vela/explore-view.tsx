@@ -12,8 +12,7 @@ import { useNews } from "@/lib/vela/use-news";
 import { Mark, TokenMark } from "@/components/vela/ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
 import { ExploreAstrolabe } from "@/components/vela/explore-astrolabe";
-import { ExploreBanners } from "@/components/vela/explore-banners";
-import { ExploreMarkets, HotMarkets } from "@/components/vela/explore-markets";
+import { ExploreMarkets } from "@/components/vela/explore-markets";
 import { AppRow, Discover, Recents } from "@/components/vela/explore-discover";
 import { NewsSection } from "@/components/vela/news-section";
 import { LearnCard } from "@/components/vela/explore-learn";
@@ -40,17 +39,14 @@ export function ExploreView() {
 
   return (
     <div className="pb-8">
-      <header className="px-5 pt-5 pb-1">
-        <div className="flex items-end justify-between gap-3">
-          <p className={engravedKicker}>Solana discovery</p>
-          <p className="font-mono text-[10px] font-bold tracking-[0.22em] text-muted uppercase">No. 05 · Astrolabe</p>
+      <header className="px-5 pt-5 pb-1 text-center">
+        <p className={engravedKicker}>Solana discovery</p>
+        <h1 className="mt-1 font-serif text-[46px] leading-none font-semibold tracking-tight text-[#f3e3bd]">Explore</h1>
+        <div aria-hidden className="mt-3 flex items-center gap-3">
+          <span className="h-px min-w-0 flex-1 bg-[#e0b86a]/35" />
+          <span className="size-1.5 rotate-45 bg-[#e0b86a]" />
+          <span className="h-px min-w-0 flex-1 bg-[#e0b86a]/35" />
         </div>
-        <h1 className="mt-1 font-serif text-[42px] leading-none font-semibold tracking-tight text-[#f3e3bd]">Explore</h1>
-        <div className="mt-2.5 flex items-center gap-3">
-          <span aria-hidden className="h-[2px] w-14 shrink-0 rounded bg-[#e0b86a]" />
-          <span aria-hidden className="h-px min-w-0 flex-1 bg-[#e0b86a]/30" />
-        </div>
-        <p className="mt-2 text-sm text-muted">Apps, coins and safety tools.</p>
       </header>
       <TopBar query={query} onQuery={setQuery} />
       {searching ? null : (
@@ -60,8 +56,6 @@ export function ExploreView() {
         <SearchResults query={query} feedCoins={feed?.coins ?? []} trending={news?.trending ?? []} onDone={() => setQuery("")} balanceFor={balanceFor} />
       ) : (
         <>
-          <ExploreBanners />
-          <HotMarkets news={news} balanceFor={balanceFor} />
           <ExploreMarkets feed={feed} news={news} balanceFor={balanceFor} practice={practice} />
           <Discover />
           <Recents />
