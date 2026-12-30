@@ -6,8 +6,8 @@ import { formatSol } from "@/lib/vela/mainnet-core";
 import { betaCapLine, feeLine, readableSwapError } from "@/lib/vela/mainnet-swap";
 import type { PreparedSwap } from "@/lib/vela/mainnet-swap-client";
 import { rawToUi, slippageLabel } from "@/lib/vela/swap-quote";
-import { GhostButton, PrimaryButton } from "@/components/vela/ui";
-import { MainnetBanner, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { OutLink } from "@/components/vela/out-link";
 import { isBlockhashExpired } from "@/lib/vela/tx-landing";
@@ -141,24 +141,58 @@ export function MainnetSwapConfirm({
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col justify-end overscroll-contain bg-black/60" role="dialog" aria-modal="true" aria-label={`${labels.title} (mainnet)`}>
-      <div className="max-h-[92%] overflow-y-auto overscroll-contain rounded-t-[28px] border-t border-[#e0b86a]/30 bg-bg px-5 pt-4 pb-8">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">{labels.title}</h2>
+      {/* Option 2 Yellow/Black twin (Joe 2026-12-29): same look as Practice Approve.
+          Visual only — swipe, sending, success, caps, fees and signer untouched.
+          Stake reuses this confirm, so it gets the same skin with its own labels. */}
+      <div className="max-h-[92%] overflow-y-auto overscroll-contain rounded-t-[28px] border-t-[3px] border-[#ffd21f] bg-black px-5 pt-4 pb-8">
+        <div className="flex items-center justify-between gap-3">
+          <p className="inline-flex items-center gap-1.5 rounded-full bg-[#ffd21f] px-3 py-1.5 font-mono text-[10px] font-black tracking-[0.14em] text-black uppercase">
+            <span className="size-1.5 rounded-full bg-black" aria-hidden />
+            MAINNET · REAL SOL
+          </p>
           {stage.kind === "confirm" || stage.kind === "error" ? (
-            <button type="button" aria-label="Close" onClick={onClose} className="grid size-10 place-items-center text-muted">
+            <button type="button" aria-label="Close" onClick={onClose} className="grid size-10 shrink-0 place-items-center text-muted">
               <X className="size-5" />
             </button>
           ) : null}
         </div>
-        <div className="mt-2">
-          <MainnetBanner />
-        </div>
+        <p className="mt-3 font-mono text-xs font-bold tracking-[0.24em] text-[#ffd21f] uppercase">Verified</p>
+        <h2 className="mt-1 text-[28px] leading-[1.05] font-black tracking-tight uppercase">
+          {labels === SWAP_LABELS ? `Swap ${input.symbol} for ${output.symbol}` : labels.title}
+        </h2>
+        <p className="mt-1 text-xs text-muted">Real SOL · final once sent</p>
 
         {stage.kind === "confirm" || stage.kind === "error" ? (
           <>
-            <dl className="mt-3 space-y-2.5 rounded-control bg-surface px-3 py-3 text-sm">
-              <Row k="You pay" v={`${formatAmt(inUi, 6)} ${input.symbol}`} strong />
-              <Row k="You receive (est.)" v={`${formatAmt(outUi, 6)} ${output.symbol}`} strong />
+            <div className="relative mt-4">
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#111113] px-3 py-3">
+                <span className="flex min-w-0 items-center gap-2.5 font-bold">
+                  <TokenMark symbol={input.symbol} />
+                  <span className="truncate">{input.symbol}</span>
+                </span>
+                <span className="shrink-0 text-right font-bold text-[#ff7a59] tabular-nums">
+                  −{formatAmt(inUi, 6)}
+                  <span className="mt-0.5 block text-xs font-normal text-muted">You pay</span>
+                </span>
+              </div>
+              <span
+                aria-hidden
+                className="absolute top-1/2 left-1/2 z-10 grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-[#ffd21f]/70 bg-black text-sm font-black text-[#ffd21f]"
+              >
+                ↓
+              </span>
+              <div className="mt-2.5 flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#111113] px-3 py-3">
+                <span className="flex min-w-0 items-center gap-2.5 font-bold">
+                  <TokenMark symbol={output.symbol} />
+                  <span className="truncate">{output.symbol}</span>
+                </span>
+                <span className="shrink-0 text-right font-bold text-[#ffd21f] tabular-nums">
+                  +{formatAmt(outUi, 6)}
+                  <span className="mt-0.5 block text-xs font-normal text-muted">You receive (est.)</span>
+                </span>
+              </div>
+            </div>
+            <dl className="mt-3 space-y-2.5 rounded-2xl border border-white/10 bg-[#111113] px-3 py-3 text-sm">
               <Row k="Minimum received" v={`${formatAmt(minUi, 6)} ${output.symbol}`} />
               <Row k="Price impact" v={`${impact < 0.01 ? "<0.01" : impact.toFixed(2)}%`} tone={impact > 5 ? "text-danger" : impact > 1 ? "text-amber-300" : undefined} />
               <Row k="Slippage" v={slippageLabel(q.slippageBps)} />
@@ -172,19 +206,19 @@ export function MainnetSwapConfirm({
               />
               {prepared.setupRentLamports > 0 ? <Row k="One-time fee account setup" v={`${formatSol(prepared.setupRentLamports)} SOL`} /> : null}
               <Row k="Route" v={q.route} />
-              <Row k="Simulation" v={sim.ok ? "Will succeed" : "Would fail"} tone={sim.ok ? "text-emerald-300" : "text-danger"} />
+              <Row k="Simulation" v={sim.ok ? "Will succeed" : "Would fail"} tone={sim.ok ? "text-[#ffd21f]" : "text-danger"} />
             </dl>
             {prepared.setupRentLamports > 0 ? (
               <p className="mt-2 text-[11px] text-pretty text-muted">First swap of this fee token ever: it opens SolPortal's fee account (rent, paid once).</p>
             ) : null}
             {!sim.ok ? <p className="mt-2 text-xs text-pretty break-words text-danger">{readableSwapError(sim.error, sim.logs)}</p> : null}
             {changes.length ? (
-              <div className="mt-3 rounded-control border border-line px-3 py-2.5 text-sm">
+              <div className="mt-3 rounded-2xl border border-white/10 bg-[#111113] px-3 py-2.5 text-sm">
                 <p className="text-xs text-muted">Balance changes (simulated, incl. fees)</p>
                 {changes.map((c) => (
                   <p key={c.label} className="mt-1 flex justify-between tabular-nums">
                     <span>{c.label}</span>
-                    <span className={c.value < 0 ? "text-danger" : "text-emerald-300"}>
+                    <span className={c.value < 0 ? "text-[#ff7a59]" : "text-[#ffd21f]"}>
                       {c.value > 0 ? "+" : ""}
                       {formatAmt(c.value, 6)}
                     </span>
@@ -201,7 +235,7 @@ export function MainnetSwapConfirm({
               <div className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">
                 {stage.message}
                 {stage.sig ? (
-                  <OutLink href={`https://solscan.io/tx/${stage.sig}`} copyText={stage.sig} className="mt-1 flex items-center gap-1 text-xs text-[#e0b86a]">
+                  <OutLink href={`https://solscan.io/tx/${stage.sig}`} copyText={stage.sig} className="mt-1 flex items-center gap-1 text-xs text-[#ffd21f]">
                     Check on Solscan <ExternalLink className="size-3" />
                   </OutLink>
                 ) : null}
@@ -209,7 +243,7 @@ export function MainnetSwapConfirm({
             ) : null}
             {stale && stage.kind === "confirm" ? (
               <div className="mt-3">
-                <PrimaryButton onClick={onRefresh}>
+                <PrimaryButton onClick={onRefresh} className="h-14 rounded-xl font-black" style={{ background: "#ffd21f", color: "#000" }}>
                   <RefreshCw className="mr-2 size-4" /> Quote expired · refresh
                 </PrimaryButton>
                 {expiredDuringDrag ? (
@@ -241,16 +275,16 @@ export function MainnetSwapConfirm({
               </div>
             ) : stage.kind === "error" && stage.expired ? (
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <GhostButton onClick={onClose}>Close</GhostButton>
-                <PrimaryButton onClick={() => void swap()}>
+                <GhostButton onClick={onClose} className="h-14 rounded-xl border-[#ffd21f]/40 bg-black font-bold">Close</GhostButton>
+                <PrimaryButton onClick={() => void swap()} className="h-14 rounded-xl font-black" style={{ background: "#ffd21f", color: "#000" }}>
                   <RefreshCw className="mr-2 size-4" /> Try again
                 </PrimaryButton>
                 <p className="col-span-2 text-center text-[11px] text-muted">Try again gets a fresh quote and sends it only if it still matches this review.</p>
               </div>
             ) : (
               <div className="mt-3 grid grid-cols-2 gap-2">
-                <GhostButton onClick={onClose}>Close</GhostButton>
-                <PrimaryButton onClick={onRefresh}>New quote</PrimaryButton>
+                <GhostButton onClick={onClose} className="h-14 rounded-xl border-[#ffd21f]/40 bg-black font-bold">Close</GhostButton>
+                <PrimaryButton onClick={onRefresh} className="h-14 rounded-xl font-black" style={{ background: "#ffd21f", color: "#000" }}>New quote</PrimaryButton>
               </div>
             )}
           </>
@@ -259,10 +293,10 @@ export function MainnetSwapConfirm({
         {stage.kind === "sending" ? (
           <div className="mt-4 text-sm">
             <p className="flex items-center gap-2">
-              <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Fresh quote, signing and sending…"}
+              <RefreshCw className="size-4 animate-spin text-[#ffd21f]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Fresh quote, signing and sending…"}
             </p>
             {stage.sig ? (
-              <OutLink href={`https://solscan.io/tx/${stage.sig}`} copyText={stage.sig} className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
+              <OutLink href={`https://solscan.io/tx/${stage.sig}`} copyText={stage.sig} className="mt-2 inline-flex items-center gap-1 text-xs text-[#ffd21f]">
                 View on Solscan <ExternalLink className="size-3" aria-hidden />
               </OutLink>
             ) : null}

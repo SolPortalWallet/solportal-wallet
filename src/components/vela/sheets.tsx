@@ -49,21 +49,27 @@ function SignSheet({ intent }: { intent: TxIntent }) {
   const blocked = intentBlocked(intent, holdings);
   const critical = intent.warnings.some((item) => item.level === "critical") || intent.authorities.some((item) => item.level === "critical") || intent.kind === "drain";
 
+  const swap = intent.kind === "swap";
   return (
     <Overlay label="Review transaction" onClose={reject}>
-      <p className="mb-3 rounded-control border border-[#5fd4c4]/40 bg-[#0b2420] px-3 py-2 text-center font-mono text-[10px] font-bold tracking-[0.14em] text-[#5fd4c4] uppercase">
-        {PRACTICE_STRIP} · simulated approval
+      {/* Option 2 Yellow/Black (Joe 2026-12-29): yellow Practice pill replaces the teal banner. */}
+      <p className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#ffd21f] px-3 py-1.5 font-mono text-[10px] font-black tracking-[0.14em] text-black uppercase">
+        <span className="size-1.5 rounded-full bg-black" aria-hidden />
+        {swap ? "PRACTICE · NO REAL MONEY" : `${PRACTICE_STRIP} · simulated approval`}
       </p>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className="font-mono text-xs tracking-widest text-muted uppercase">
+          <p className={`font-mono text-xs tracking-[0.24em] uppercase ${swap ? "font-bold text-[#ffd21f]" : "text-muted"}`}>
             {intent.verified ? "Verified" : "Unverified"}
           </p>
-          <h2 className="text-xl font-semibold">{intent.title}</h2>
+          <h2 className={swap ? "mt-1 text-[28px] leading-[1.05] font-black tracking-tight uppercase" : "text-xl font-semibold"}>{intent.title}</h2>
         </div>
         {critical ? <ShieldAlert className="size-6 text-danger" /> : null}
       </div>
-      <p className="mt-1 font-mono text-xs text-muted">{intent.origin}</p>
+      <p className="mt-1 font-mono text-xs text-muted">
+        {intent.origin}
+        {swap ? " · Simulated approval" : ""}
+      </p>
 
       {critical ? (
         <div className="mt-4 rounded-control border border-danger bg-bg px-3 py-3 text-sm text-danger">
@@ -104,7 +110,7 @@ function SignSheet({ intent }: { intent: TxIntent }) {
         <p className="mt-2 rounded-control bg-bg px-3 py-2 font-mono text-xs break-all text-muted">To {intent.to}</p>
       ) : null}
 
-      <div className="mt-4 space-y-2">
+      <div className={swap ? "mt-4 space-y-2.5" : "mt-4 space-y-2"}>
         {intent.kind === "send-nft" ? null : intent.kind === "incinerate" ? (
           <div className="rounded-control border border-line px-3 py-3 text-sm">
             <p>Rent {formatAmt(intent.rentSol, 6)} SOL</p>
@@ -115,14 +121,35 @@ function SignSheet({ intent }: { intent: TxIntent }) {
         ) : intent.effects.length === 0 ? (
           <p className="rounded-control border border-line px-3 py-3 text-sm text-muted">No token movement.</p>
         ) : (
-          intent.effects.map((effect) => (
-            <div key={`${effect.symbol}-${effect.delta}`} className="flex items-center justify-between rounded-control border border-line px-3 py-3">
-              <span className="font-medium">{effect.symbol}</span>
-              <span className={`text-right tabular-nums ${effect.delta < 0 ? "text-danger" : "text-accent"}`}>
-                {effect.delta > 0 ? "+" : ""}
-                {formatAmt(effect.delta, 4)}
-                <span className="mt-0.5 block text-xs text-muted">{formatUsd(effect.usd)}</span>
-              </span>
+          intent.effects.map((effect, index) => (
+            <div key={`${effect.symbol}-${effect.delta}`} className="relative">
+              <div
+                className={`flex items-center justify-between gap-3 px-3 py-3 ${
+                  swap ? "rounded-2xl border border-white/10 bg-[#111113]" : "rounded-control border border-line"
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5 font-bold">
+                  {swap ? <TokenMark symbol={effect.symbol} /> : null}
+                  <span className="truncate">{effect.symbol}</span>
+                </span>
+                <span
+                  className={`shrink-0 text-right font-bold tabular-nums ${
+                    effect.delta < 0 ? "text-[#ff7a59]" : swap ? "text-[#ffd21f]" : "text-accent"
+                  }`}
+                >
+                  {effect.delta > 0 ? "+" : ""}
+                  {formatAmt(effect.delta, 4)}
+                  <span className="mt-0.5 block text-xs font-normal text-muted">{formatUsd(effect.usd)}</span>
+                </span>
+              </div>
+              {swap && index === 0 && intent.effects.length > 1 ? (
+                <span
+                  aria-hidden
+                  className="absolute -bottom-3.5 left-1/2 z-10 grid size-7 -translate-x-1/2 place-items-center rounded-full border border-[#ffd21f]/70 bg-black text-sm font-black text-[#ffd21f]"
+                >
+                  ↓
+                </span>
+              ) : null}
             </div>
           ))
         )}
@@ -146,7 +173,7 @@ function SignSheet({ intent }: { intent: TxIntent }) {
       {intent.warnings.length > 0 ? (
         <ul className="mt-3 space-y-2">
           {intent.warnings.map((item) => (
-            <li key={item.title} className="text-sm">
+            <li key={item.title} className={swap ? "text-sm leading-relaxed font-semibold" : "text-sm"}>
               <span className={item.level === "info" ? "text-fg" : "text-danger"}>{item.title}. </span>
               <span className="text-muted">{item.detail}</span>
             </li>
@@ -159,14 +186,28 @@ function SignSheet({ intent }: { intent: TxIntent }) {
         {blocked ? ` · ${blocked}` : ""}
       </p>
 
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <GhostButton onClick={reject}>Reject</GhostButton>
+      <div className={`mt-4 grid gap-2 ${swap ? "grid-cols-[1fr_1.35fr]" : "grid-cols-2"}`}>
+        <GhostButton
+          onClick={reject}
+          className={swap ? "h-14 rounded-xl border-[#ffd21f]/40 bg-black font-bold" : undefined}
+        >
+          Reject
+        </GhostButton>
         {critical ? (
-          <DangerButton disabled={Boolean(blocked) && intent.kind !== "drain"} onClick={() => approve(intent)}>
+          <DangerButton
+            disabled={Boolean(blocked) && intent.kind !== "drain"}
+            onClick={() => approve(intent)}
+            className={swap ? "h-14 rounded-xl" : undefined}
+          >
             Approve anyway
           </DangerButton>
         ) : (
-          <PrimaryButton disabled={Boolean(blocked)} onClick={() => approve(intent)}>
+          <PrimaryButton
+            disabled={Boolean(blocked)}
+            onClick={() => approve(intent)}
+            className={swap ? "h-14 rounded-xl font-black" : undefined}
+            style={swap ? { background: "#ffd21f", color: "#000" } : undefined}
+          >
             Approve
           </PrimaryButton>
         )}
