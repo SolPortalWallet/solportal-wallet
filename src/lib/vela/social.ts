@@ -155,3 +155,32 @@ export function rssItemImage(item: string): string | null {
   const img = item.match(/<img[^>]+src=["']([^"']+)["']/i) ?? item.match(/&lt;img[^&]+src=(?:&quot;|")([^"&]+)/i);
   return httpsImage(img?.[1]);
 }
+
+/**
+ * Merge a fresh /api/news answer over the last-good snapshot without letting
+ * an empty leg wipe real rows: when the incoming trending (or headlines) leg
+ * is empty but the previous leg is still inside its hard expiry, the previous
+ * rows stay, marked stale with their original timestamp — the age is never
+ * reset, and past expiry the empty leg wins so the dash stays honest. A real
+ * fresh leg always wins. (Joe's phone 2026-12-30: one transient empty
+ * trending leg, cached server-side, blanked Market Heat and Hot Markets.)
+ */
+export function mergeNewsSnapshot(incoming: NewsSnapshot, previous: NewsSnapshot | null, now = Date.now()): NewsSnapshot {
+  if (!previous) return incoming;
+  const merged: NewsSnapshot = { ...incoming };
+  if (incoming.trending.length === 0 && previous.trending.length > 0
+    && typeof previous.trendingUpdatedAt === "number" && now - previous.trendingUpdatedAt <= TRENDING_MAX_STALE_MS) {
+    merged.trending = previous.trending;
+    merged.trendingUpdatedAt = previous.trendingUpdatedAt;
+    merged.trendingStale = true;
+  }
+  if (incoming.headlines.length === 0 && previous.headlines.length > 0
+    && typeof previous.headlinesUpdatedAt === "number" && now - previous.headlinesUpdatedAt <= HEADLINES_MAX_STALE_MS) {
+    merged.headlines = previous.headlines;
+    merged.headlinesUpdatedAt = previous.headlinesUpdatedAt;
+    merged.headlinesStale = true;
+  }
+  const stamps = [merged.headlinesUpdatedAt, merged.trendingUpdatedAt].filter((at): at is number => typeof at === "number");
+  if (stamps.length) merged.updatedAt = Math.min(...stamps);
+  return merged;
+}

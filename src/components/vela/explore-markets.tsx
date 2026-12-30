@@ -65,7 +65,7 @@ export function HotMarkets({ news, balanceFor }: { news: NewsSnapshot | null; ba
   const prices = useLivePrices(mints, 30_000);
   const stale = staleDataLabel(news?.trendingStale, news?.trendingUpdatedAt);
   return (
-    <section className="mt-6">
+    <section className="mt-7">
       <div className="px-5">
         <p className={engravedKicker}>Jupiter verified · not a safety verdict</p>
         <SectionHeader title="Hot Markets" onMore={() => useVela.getState().setTab("market")} right={stale ? <span className="text-[11px] text-muted">{stale}</span> : undefined} />

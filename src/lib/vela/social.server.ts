@@ -1,9 +1,14 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { spendUpstream } from "@/lib/upstream-budget.server";
+import { with429Retry } from "@/lib/retry-429.server";
 import { jupHeaders, JUP_BASE } from "@/lib/vela/jupiter-api.server";
 import { combineNewsSnapshot, parseJupiterTrending, publisherLink, rssItemImage, type Headline, type NewsSnapshot, type TokenLinks, type TrendingCoin } from "@/lib/vela/social";
 
 const NEWS_TTL_MS = 5 * 60_000;
+/** An empty trending leg is a transient failure, not data: cache it only briefly so
+ *  Market Heat / Hot Markets recover on the next poll instead of sitting blank for
+ *  the full news TTL (Joe's phone 2026-12-30). */
+const NEWS_EMPTY_TRENDING_TTL_MS = 60_000;
 const LINKS_TTL_MS = 6 * 60 * 60_000;
 
 /** Free RSS feeds. `all` feeds are Solana-only; the rest are filtered by keyword. */
@@ -17,7 +22,7 @@ const FEEDS: Array<{ url: string; source: string; hosts: string[]; all?: boolean
 const SOLANA_WORDS =
   /\b(solana|sol|jupiter|phantom|bonk|pump\.fun|raydium|helius|firedancer|jito|marinade|backpack|meteora|orca|drift|kamino|wif|pyth|saga|seeker)\b/i;
 
-let newsCache: { at: number; value: NewsSnapshot } | null = null;
+let newsCache: { at: number; ttlMs: number; value: NewsSnapshot } | null = null;
 /** The one news rebuild running on this instance, shared by every caller that arrives during it. */
 let newsInFlight: Promise<NewsSnapshot> | null = null;
 
@@ -102,8 +107,14 @@ async function loadTrending(): Promise<TrendingCoin[]> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {
-    const res = await fetch(url, { signal: controller.signal, headers: jupHeaders() });
-    if (!res.ok) return [];
+    // Same bounded 429 retry as the Jupiter price leg: one rate-limited answer
+    // must not blank Market Heat / Hot Markets for a whole cache cycle.
+    const res = await with429Retry(() => fetch(url, { signal: controller.signal, headers: jupHeaders() }));
+    if (!res.ok) {
+      // Operator signal only: status code, never a key, IP or address.
+      console.warn(`[solportal] jupiter trending answered ${res.status}; hot coins unavailable this cycle`);
+      return [];
+    }
     return parseJupiterTrending(await res.json());
   } finally {
     clearTimeout(timer);
@@ -112,7 +123,7 @@ async function loadTrending(): Promise<TrendingCoin[]> {
 
 export async function loadNews(): Promise<NewsSnapshot> {
   const now = Date.now();
-  if (newsCache && now - newsCache.at < NEWS_TTL_MS) return newsCache.value;
+  if (newsCache && now - newsCache.at < newsCache.ttlMs) return newsCache.value;
   // Per-instance in-flight dedupe: a cold instance hit by a burst runs ONE set of RSS +
   // Jupiter calls, not one set per caller. The slot is taken synchronously (no await above
   // it), so parallel callers cannot slip between the check and the assignment, and it is
@@ -143,7 +154,7 @@ async function rebuildNews(now: number): Promise<NewsSnapshot> {
     .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
     .slice(0, 25);
   const value = combineNewsSnapshot({ now, headlines, trending, previous: newsCache?.value ?? null });
-  newsCache = { at: now, value };
+  newsCache = { at: now, ttlMs: value.trending.length > 0 ? NEWS_TTL_MS : NEWS_EMPTY_TRENDING_TTL_MS, value };
   return value;
 }
 
