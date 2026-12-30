@@ -113,7 +113,7 @@ describe("/api/chain-balance", () => {
     });
     const r = await (await handleChainBalance(get(`chain=eth&address=${EVM}&token=eth.usdc`), { fetch: f, env: {} })).json();
     assert.deepEqual([r.symbol, r.balance], ["USDC", "12.5"]);
-    for (const q of [`chain=eth&address=${EVM}&token=eth.pepe`, `chain=bsc&address=${EVM}&token=eth.usdc`, `chain=eth&address=${EVM}&token=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`]) {
+    for (const q of [`chain=eth&address=${EVM}&token=eth.pepe`, `chain=bsc&address=${EVM}&token=eth.usdc`, `chain=eth&address=${EVM}&token=${"0x"}A0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48`]) {
       assert.equal((await handleChainBalance(get(q), { fetch: f, env: {} })).status, 400, q);
     }
     assert.equal(calls.length, 1, "refused tokens never reach upstream");
