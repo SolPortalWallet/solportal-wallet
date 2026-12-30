@@ -41,6 +41,8 @@ export type TokenCheckPool = {
   /** The exact counterparty mint (never its symbol) had a CoinGecko coin id in
    *  a matching included token row. Exact known mints are derived separately. */
   counterpartyCoinGeckoListed?: boolean;
+  /** Provider that reported this pool row. Absent = CoinGecko (legacy). */
+  source?: "coingecko" | "dexscreener";
 };
 
 export type TokenCheckHolder = { address: string; label: string | null; pct: number };
@@ -101,6 +103,8 @@ export type TokenCheckData = {
   topHolders: TokenCheckHolder[] | null;
   pools: TokenCheckPool[];
   trades: TokenCheckTrades | null;
+  /** Which provider supplied pools/price: CoinGecko first, DexScreener backup. Absent = CoinGecko (legacy). */
+  marketSource?: "coingecko" | "dexscreener";
 };
 
 export type TokenCheckReason = { key: string; severity: ReasonSeverity; title: string; detail: string };
@@ -120,6 +124,9 @@ export type TokenCheckSources = {
   trades: boolean;
   /** Solana RPC mint account (program + Token-2022 extensions). */
   mintAccount: boolean;
+  /** Backup providers that actually answered (absent on CoinGecko-only checks). */
+  dexscreener?: boolean;
+  jupiter?: boolean;
 };
 
 export type TokenCheckResponse = {
@@ -133,6 +140,8 @@ export type TokenCheckResponse = {
   /** Plain notes about data that couldn't be read (shown in the details sheet). */
   notes: string[];
   attribution: typeof COINGECKO_ATTRIBUTION;
+  /** Attribution for every provider whose data is in this answer, in use order. */
+  attributions?: { text: string; url: string }[];
   disclaimer: string;
 };
 
@@ -492,13 +501,14 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   const exactKnown = TOKEN_CHECK_KNOWN_MINTS.has(d.address);
   const officialUsdc = isOfficialUsdc(d);
   const name = d.symbol ?? "this token";
+  const src = d.marketSource === "dexscreener" ? "DexScreener" : "CoinGecko";
 
   const hasAnything = d.pools.length > 0 || d.mintAuthority !== null || d.holderCount !== null || d.top10Pct !== null || d.gtScore !== null;
   if (!hasAnything) {
     return {
       level: "unknown",
       label: LEVEL_LABEL.unknown,
-      summary: "CoinGecko has no market data for this address yet. If it's a brand-new token, that alone is a reason to wait.",
+      summary: `${src} has no market data for this address yet. If it's a brand-new token, that alone is a reason to wait.`,
       reasons: [],
     };
   }
@@ -510,7 +520,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   const honeypotGap = officialUsdcHoneypotGap(d);
   const poolGap = officialUsdcPoolGap(d);
   if (honeypotGap) {
-    add("official-usdc", "info", "Official Circle USDC mint", "This is Circle's exact Solana USDC mint, and its mint account read as an ordinary SPL mint. CoinGecko did not answer its honeypot check, so that missing field alone is not treated as a warning here. That is identity, not a safety guarantee.");
+    add("official-usdc", "info", "Official Circle USDC mint", `This is Circle's exact Solana USDC mint, and its mint account read as an ordinary SPL mint. ${src} did not answer its honeypot check, so that missing field alone is not treated as a warning here. That is identity, not a safety guarantee.`);
   }
 
   // Token-2022 extensions read from the mint account itself (audit M-A1): a
@@ -533,14 +543,14 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   const biggest = biggestPool(pools);
   const excludedText = excludedPools.length ? ` Excluded ${excludedPools.length} pool reserve${excludedPools.length === 1 ? "" : "s"} that failed the identity or reserve filter (missing or wrong mint, invalid pool address, missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve).` : "";
   if (d.pools.length === 0) {
-    if (poolGap) add("liquidity", "info", "Official Circle USDC mint", "CoinGecko credited no pool depth for this check. That is missing CoinGecko pool data for Circle's exact mint, not a pool-depth warning. Identity is not a safety guarantee.");
-    else add("liquidity", "danger", "No trading pool found", `CoinGecko lists no pool for ${name}. You may not be able to sell it later.`);
+    if (poolGap) add("liquidity", "info", "Official Circle USDC mint", `${src} credited no pool depth for this check. That is missing ${src} pool data for Circle's exact mint, not a pool-depth warning. Identity is not a safety guarantee.`);
+    else add("liquidity", "danger", "No trading pool found", `${src} lists no pool for ${name}. You may not be able to sell it later.`);
   } else if (liq !== null && biggest?.liquidityUsd) {
     const simple = biggestSimplePool(pools);
     const move = simple?.liquidityUsd ? estimatedPriceMovePct(simple.liquidityUsd) : null;
     const moveText = move === null ? null : move >= 1000 ? "more than 10×" : `about ${pctText(move)}`;
     // Reserves are CoinGecko-reported figures, not balances Token Check read on-chain.
-    const poolText = `CoinGecko reports ${usdShort(biggest.liquidityUsd)} in the biggest credited pool (known or listed coin on the other side); pool reserves are not read on-chain by Token Check`;
+    const poolText = `${src} reports ${usdShort(biggest.liquidityUsd)} in the biggest credited pool (known or listed coin on the other side); pool reserves are not read on-chain by Token Check`;
     const exitText = simple?.liquidityUsd
       ? `Exit Check below uses the biggest simple pool (${usdShort(simple.liquidityUsd)}), not every pool added together.`
       : "No known simple pool was retained, and a concentrated or unknown venue's total reserve does not prove in-range depth, so the exit is unknown.";
@@ -567,11 +577,11 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
       }
     }
   } else if (unverifiedUsd !== null) {
-    if (poolGap) add("liquidity", "info", "Official Circle USDC mint", `CoinGecko credited no pool depth for this check (${usdShort(unverifiedUsd)} reported but not credited). That is missing CoinGecko pool data for Circle's exact mint, not a pool-depth warning. Identity is not a safety guarantee.${excludedText}`);
-    else add("liquidity", "warn", "Liquidity is reported, but not credited", `CoinGecko reports liquidity (${usdShort(unverifiedUsd)}), but the other side of the main pool is not a known or listed coin, so we do not count it as credited depth. Pool reserves are CoinGecko-reported, not read on-chain by Token Check.${excludedText} Token Check will not use it for an exit estimate or an unqualified verdict.`);
+    if (poolGap) add("liquidity", "info", "Official Circle USDC mint", `${src} credited no pool depth for this check (${usdShort(unverifiedUsd)} reported but not credited). That is missing ${src} pool data for Circle's exact mint, not a pool-depth warning. Identity is not a safety guarantee.${excludedText}`);
+    else add("liquidity", "warn", "Liquidity is reported, but not credited", `${src} reports liquidity (${usdShort(unverifiedUsd)}), but the other side of the main pool is not a known or listed coin, so we do not count it as credited depth. Pool reserves are ${src}-reported, not read on-chain by Token Check.${excludedText} Token Check will not use it for an exit estimate or an unqualified verdict.`);
   } else if (excludedPools.length) {
-    if (poolGap) add("liquidity", "info", "Official Circle USDC mint", `CoinGecko credited no pool depth for this check. That is missing CoinGecko pool data for Circle's exact mint, not a pool-depth warning. Identity is not a safety guarantee.${excludedText}`);
-    else add("liquidity", "warn", "No credited pool depth", `CoinGecko returned pools, but none passed the identity and reserve filters.${excludedText} Token Check will not use them for an exit estimate.`);
+    if (poolGap) add("liquidity", "info", "Official Circle USDC mint", `${src} credited no pool depth for this check. That is missing ${src} pool data for Circle's exact mint, not a pool-depth warning. Identity is not a safety guarantee.${excludedText}`);
+    else add("liquidity", "warn", "No credited pool depth", `${src} returned pools, but none passed the identity and reserve filters.${excludedText} Token Check will not use them for an exit estimate.`);
   }
 
   // Mint / freeze authority, read from the Solana mint account by RPC (never
@@ -618,7 +628,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
         "age",
         "info",
         "Busiest pools are recent",
-        `The oldest of CoinGecko's top pools is ${ageText(age)} old, but that list is ranked by trading activity, not age. New pools open for listed, deeply traded tokens all the time, so this doesn't mean the token itself is new.`,
+        `The oldest of ${src}'s top pools is ${ageText(age)} old, but that list is ranked by trading activity, not age. New pools open for listed, deeply traded tokens all the time, so this doesn't mean the token itself is new.`,
       );
     else if (age < AGE_DANGER_MS) add("age", "danger", `Pool is ${ageText(age)} old`, "Brand-new tokens are where most rug pulls happen. Waiting a few days costs little.");
     else add("age", "warn", `Pool is ${ageText(age)} old`, "This token is still new. Prices of young tokens swing hard.");
@@ -674,7 +684,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
       "coverage",
       "warn",
       `Missing core data: ${missing.join(", ")}`,
-      "Not every core check could be read (CoinGecko market data and the Solana mint account), so Token Check will not give this an unqualified Looks OK.",
+      `Not every core check could be read (${src} market data and the Solana mint account), so Token Check will not give this an unqualified Looks OK.`,
     );
   }
 

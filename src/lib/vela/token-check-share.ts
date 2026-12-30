@@ -30,7 +30,7 @@ export function tokenCheckXText(result: TokenCheckResponse): string {
     `${name} on SolPortal Token Check: ${result.verdict.label}`,
     numbers,
     ...(key ? [`${warning ? "Biggest warning" : "Key check"}: ${clip(key.title, 90)}`] : []),
-    "Data provided by CoinGecko. Not financial advice.",
+    `${(result.attributions?.length ? result.attributions : [result.attribution]).map((a) => a.text).join(" · ")}. Not financial advice.`,
     "Check it 👇",
   ];
   let text = lines.join("\n");

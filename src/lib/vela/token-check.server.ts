@@ -37,6 +37,8 @@ import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { isSolanaAddress } from "@/lib/vela/address";
 import type { ChartKv } from "@/lib/vela/chart-store.server";
 import { writeCreditedSnapshot } from "@/lib/vela/token-check-snapshot.server";
+import { DEXSCREENER_ATTRIBUTION, JUPITER_ATTRIBUTION } from "@/lib/vela/token-check-fallback";
+import { loadTokenCheckFallback, type TokenCheckFallback } from "@/lib/vela/token-check-fallback.server";
 import {
   COINGECKO_ATTRIBUTION,
   TOKEN_CHECK_DISCLAIMER,
@@ -232,6 +234,7 @@ export function parsePools(body: unknown, mint: string) {
       counterpartyMint: counterparty?.mint ?? null,
       namesCheckedMint,
       counterpartyCoinGeckoListed: counterparty?.coinGeckoListed ?? false,
+      source: "coingecko",
     };
     pools.push(pool);
     const positive = (v: number | null) => (v !== null && v > 0 ? v : null);
@@ -458,6 +461,8 @@ export type TokenCheckDeps = {
   mintRpc?: (mint: string) => Promise<unknown>;
   /** Credited-snapshot store (see token-check-snapshot.server.ts); omitted = the shared Redis, null = none. */
   snapshotKv?: ChartKv | null;
+  /** CoinGecko backup loader; omitted = DexScreener+Jupiter, null = disabled. Tests inject. */
+  fallback?: ((mint: string) => Promise<TokenCheckFallback>) | null;
 };
 
 const cache = new Map<string, { at: number; value: TokenCheckResponse }>();
@@ -477,8 +482,34 @@ export function resetTokenCheckCache(): void {
 export async function loadTokenCheckPoolsPage2(mint: string, deps: TokenCheckDeps = {}): Promise<TokenCheckPool[]> {
   const cfg = deps.config ?? coingeckoConfig();
   const get = deps.fetchJson ?? defaultFetchJson;
-  const body = await get(`${cfg.baseUrl}/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=2&include=dex,base_token,quote_token`, cfg.headers);
-  return parsePools(body, mint).pools;
+  const fallbackPools = async (): Promise<TokenCheckPool[]> => {
+    // An injected CoinGecko fetch (tests/mocks) never triggers live backup
+    // calls unless the backup loader is injected too.
+    if (deps.fallback === null || (deps.fetchJson && !deps.fallback)) return [];
+    const fb = await (deps.fallback ?? loadTokenCheckFallback)(mint).catch(() => null);
+    return fb?.dexscreener ? fb.pools : [];
+  };
+  let page2: TokenCheckPool[];
+  try {
+    const body = await get(`${cfg.baseUrl}/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=2&include=dex,base_token,quote_token`, cfg.headers);
+    page2 = parsePools(body, mint).pools;
+  } catch (e) {
+    // CoinGecko page 2 failed: DexScreener exact-mint pairs are the backup
+    // discovery set (credited filter still runs in the chart). No backup
+    // answer rethrows, so the chart stays busy/transient, never no-pool.
+    const fb = await fallbackPools();
+    if (fb.length) return fb;
+    throw e;
+  }
+  if (creditedPools(page2).length) return page2;
+  // Spoof-crowded page 2 with zero credited: one DexScreener look, merged
+  // deduped by pool address. Chart-only; Token Check verdict untouched.
+  const fb = await fallbackPools();
+  if (!fb.length) return page2;
+  const seen = new Set(page2.map((pool) => pool.address.trim()));
+  const merged = [...page2, ...fb.filter((pool) => !seen.has(pool.address.trim()))];
+  const credited = new Set(creditedPools(merged));
+  return merged.sort((a, b) => Number(credited.has(b)) - Number(credited.has(a))).slice(0, 20);
 }
 
 export async function loadTokenCheck(mint: string, deps: TokenCheckDeps = {}): Promise<TokenCheckResponse> {
@@ -492,7 +523,7 @@ export async function loadTokenCheck(mint: string, deps: TokenCheckDeps = {}): P
     cache.set(mint, { at: now(), value });
     // Only a real pools answer is snapshotted: a failed pools read must
     // never be remembered as "no credited pool" by the coin chart.
-    if (value.sources.pools) await writeCreditedSnapshot(mint, value.generatedAt, value.data.pools, deps.snapshotKv);
+    if (value.sources.pools || value.sources.dexscreener) await writeCreditedSnapshot(mint, value.generatedAt, value.data.pools, deps.snapshotKv);
     return value;
   });
   inflight.set(mint, job);
@@ -522,7 +553,15 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
     settle(mintRpc(mint)),
   ]);
 
-  if (isOutage(info) && isOutage(pools)) {
+  // CoinGecko first: the backup spends nothing while info+pools both
+  // answer. Any failure (outage, plan gate, 404 no-data) asks DexScreener
+  // + Jupiter once; their fields fill only what CoinGecko did not supply.
+  let fallback: TokenCheckFallback | null = null;
+  if ((!info.ok || !pools.ok) && deps.fallback !== null && !(deps.fetchJson && !deps.fallback)) {
+    fallback = await (deps.fallback ?? loadTokenCheckFallback)(mint).catch(() => null);
+  }
+  const fallbackUsable = Boolean(fallback && (fallback.dexscreener || fallback.jupiter));
+  if (isOutage(info) && isOutage(pools) && !fallbackUsable) {
     const status = (!info.ok && info.status) || (!pools.ok && pools.status);
     throw new TokenCheckUnavailableError(status === 429);
   }
@@ -530,8 +569,14 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
   const notes: string[] = [];
   const parsedInfo = info.ok ? parseInfo(info.value) : null;
   if (!info.ok) notes.push(gatedNote("Token security info", info.status, cfg.plan));
-  const parsedPools = pools.ok ? parsePools(pools.value, mint) : { pools: [], priceUsd: null, fdvUsd: null, marketCapUsd: null };
+  const cgPools = pools.ok ? parsePools(pools.value, mint) : null;
+  const useFallbackPools = !cgPools && Boolean(fallback?.dexscreener);
+  const parsedPools = cgPools ?? (useFallbackPools
+    ? { pools: fallback!.pools, priceUsd: fallback!.priceUsd, fdvUsd: fallback!.fdvUsd, marketCapUsd: fallback!.marketCapUsd }
+    : { pools: [], priceUsd: fallback?.priceUsd ?? null, fdvUsd: null, marketCapUsd: null });
   if (!pools.ok && pools.status !== 404) notes.push(gatedNote("Pools", pools.status, cfg.plan));
+  if (useFallbackPools) notes.push("CoinGecko pool data unavailable, so pools are DexScreener-reported backup data. Honeypot, holder and trust-score checks stay unknown.");
+  else if (!info.ok && fallbackUsable) notes.push("CoinGecko token info unavailable; name and price may come from DexScreener/Jupiter backup data. Honeypot, holder and trust-score checks stay unknown.");
   const parsedMint = mintAccount.ok ? parseMintCheck(mintAccount.value) : null;
   const mintCheck: TokenCheckMintCheck | null = parsedMint ? { program: parsedMint.program, extensions: parsedMint.extensions, risks: parsedMint.risks, unchecked: parsedMint.unchecked } : null;
   if (!mintCheck) notes.push("Mint account unavailable right now, so mint and freeze controls, the token program and Token-2022 extensions are unchecked.");
@@ -542,7 +587,7 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
   else if (paid) notes.push(gatedNote("Top holders list", holders.status, cfg.plan));
 
   let trades: TokenCheckTrades | null = null;
-  const topPool = biggestPool(creditedPools(parsedPools.pools));
+  const topPool = cgPools ? biggestPool(creditedPools(parsedPools.pools)) : null;
   if (topPool?.address) {
     // Every plan, paid included: latest trades in the exact biggest credited
     // pool, never the token-wide feed (see the header), never an excluded or
@@ -555,11 +600,11 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
   const holderTop10 = topHolders?.length ? topHolders.reduce((s, h) => s + h.pct, 0) : null;
   const data: TokenCheckData = {
     address: mint,
-    name: parsedInfo?.name ?? null,
-    symbol: parsedInfo?.symbol ?? null,
-    imageUrl: parsedInfo?.imageUrl ?? null,
+    name: parsedInfo?.name ?? fallback?.name ?? null,
+    symbol: parsedInfo?.symbol ?? fallback?.symbol ?? null,
+    imageUrl: parsedInfo?.imageUrl ?? fallback?.imageUrl ?? null,
     coingeckoCoinId: parsedInfo?.coingeckoCoinId ?? null,
-    priceUsd: parsedPools.priceUsd,
+    priceUsd: parsedPools.priceUsd ?? fallback?.priceUsd ?? null,
     fdvUsd: parsedPools.fdvUsd,
     marketCapUsd: parsedPools.marketCapUsd,
     gtScore: parsedInfo?.gtScore ?? null,
@@ -574,8 +619,18 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
     topHolders,
     pools: parsedPools.pools,
     trades,
+    marketSource: useFallbackPools ? "dexscreener" : "coingecko",
   };
-  const sources: TokenCheckSources = { info: info.ok, pools: pools.ok, topHolders: holders.ok, trades: trades !== null, mintAccount: mintCheck !== null };
+  const sources: TokenCheckSources = {
+    info: info.ok, pools: pools.ok, topHolders: holders.ok, trades: trades !== null, mintAccount: mintCheck !== null,
+    ...(fallback?.dexscreener && (useFallbackPools || !info.ok) ? { dexscreener: true } : {}),
+    ...(fallback?.jupiter && fallback.priceSource === "jupiter" && (!cgPools || cgPools.priceUsd === null) ? { jupiter: true } : {}),
+  };
+  const attributions = [
+    ...(info.ok || pools.ok ? [COINGECKO_ATTRIBUTION] : []),
+    ...(sources.dexscreener ? [DEXSCREENER_ATTRIBUTION] : []),
+    ...(sources.jupiter ? [JUPITER_ATTRIBUTION] : []),
+  ];
   return {
     address: mint,
     network: "solana",
@@ -586,6 +641,7 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
     sources,
     notes,
     attribution: COINGECKO_ATTRIBUTION,
+    attributions: attributions.length ? attributions : [COINGECKO_ATTRIBUTION],
     disclaimer: TOKEN_CHECK_DISCLAIMER,
   };
 }

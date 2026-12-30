@@ -38,6 +38,8 @@ export type SolanaCoinChartAnswer = {
   asOf: number | null;
   retryMs: number;
   unavailable: "no-credited-pool" | "no-candles" | null;
+  candleSource?: "geckoterminal" | "birdeye";
+  poolSource?: "coingecko" | "dexscreener";
 };
 
 type Rec = Record<string, unknown>;
@@ -88,6 +90,7 @@ export function parseSolanaCoinChart(body: unknown, mint: string, tf: CoinTimefr
     asOf: stale && candles.length > 0 ? asOf : null,
     retryMs: retry !== null && retry >= 0 ? retry : 5_000,
     unavailable: root.unavailable === "no-credited-pool" || root.unavailable === "no-candles" ? root.unavailable : null,
+    ...(candles.length ? { candleSource: root.candleSource === "birdeye" ? "birdeye" as const : "geckoterminal" as const, poolSource: root.poolSource === "dexscreener" ? "dexscreener" as const : "coingecko" as const } : {}),
   };
 }
 

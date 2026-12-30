@@ -8,8 +8,10 @@
  * call that already supplied MC, with extra fields requested, so price
  * freshness adds zero upstream spends. NOTE: CoinGecko Analyst credits end
  * 2026-12-31; if keyless simple/price then fails, price falls back to the
- * catalog and MC dashes until the saved CoinGecko backup lands —
- * volume/change survive. Failures serve bounded stale (stats 30m, quote
+ * catalog and MC dashes — deliberately: DexScreener/Jupiter/GeckoTerminal
+ * cannot supply a true global MC for ETH/BNB/BTC/GRAM, and a wrapped
+ * token's cap must never pose as the native coin's (2026-12-29 backup
+ * covers Token Check/charts instead). Volume/change survive. Failures serve bounded stale (stats 30m, quote
  * 60m total age at serve time), then catalog/dash. No new key, env or
  * paid API.
  *

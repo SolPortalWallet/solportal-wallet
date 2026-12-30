@@ -344,7 +344,7 @@ export function SolanaCoinSheetView({
         </div>
         {answer?.pool ? (
           <p className="mt-2 text-[11px] text-pretty text-muted" data-testid="solana-coin-source">
-            Chart: one credited GeckoTerminal pool for this exact mint. Liquidity and volume are CoinGecko-reported for that pool
+            Chart: {answer.candleSource === "birdeye" ? "Birdeye candles for this exact mint (GeckoTerminal pool chart unavailable)" : "one credited GeckoTerminal pool for this exact mint"}. Liquidity and volume are {answer.poolSource === "dexscreener" ? "DexScreener" : "CoinGecko"}-reported for that pool
             {answer.generatedAt
               ? `, as of ${new Date(answer.generatedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`
               : ""}

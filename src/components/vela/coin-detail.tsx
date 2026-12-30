@@ -390,7 +390,7 @@ export function CoinDetailView({
         </div>
         {coin.kind === "solana" && answer?.pool ? (
           <p className="mt-2 text-[11px] text-pretty text-muted" data-testid="coin-detail-source">
-            Chart: one credited GeckoTerminal pool for this exact mint. Liquidity and volume are CoinGecko-reported for that pool. Jupiter may route
+            Chart: {answer.candleSource === "birdeye" ? "Birdeye candles for this exact mint (GeckoTerminal pool chart unavailable)" : "one credited GeckoTerminal pool for this exact mint"}. Liquidity and volume are {answer.poolSource === "dexscreener" ? "DexScreener" : "CoinGecko"}-reported for that pool. Jupiter may route
             elsewhere, so your quote can differ. A dash means unread, never 0.
           </p>
         ) : bigFour && answer?.candles.length ? (

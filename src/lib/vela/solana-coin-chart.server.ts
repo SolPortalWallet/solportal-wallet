@@ -50,6 +50,7 @@ import {
   type StoredSelection,
 } from "@/lib/vela/solana-coin-chart";
 import { SOLANA_GECKO_BASE, getSolanaGeckoJson, type SolanaGeckoDeps } from "@/lib/vela/sparklines.server";
+import { loadBirdeyeCandles } from "@/lib/vela/token-check-fallback.server";
 import { creditedPools, type TokenCheckPool, type TokenCheckResponse } from "@/lib/vela/token-check";
 import { guardTokenCheckBudget } from "@/lib/vela/token-check-api.server";
 import { readCreditedSnapshot } from "@/lib/vela/token-check-snapshot.server";
@@ -75,6 +76,8 @@ export type SolanaCoinChartDeps = {
   isWarm?: (mint: string, now: number) => boolean;
   loadCheck?: (mint: string) => Promise<TokenCheckResponse>;
   loadPoolPage2?: (mint: string) => Promise<TokenCheckPool[]>;
+  /** Birdeye candle backup; omitted = env-key loader, null = disabled. Tests inject. */
+  birdeye?: ((mint: string, tf: CoinTimeframe, limit: number) => Promise<CoinCandle[] | null>) | null;
 };
 
 const GECKO_BUDGET_MS = 9_000;
@@ -128,6 +131,8 @@ const ofPool = (c: ConfirmedPool) => ({
   side: c.side,
   liquidityUsd: c.pool.liquidityUsd,
   volume24hUsd: c.pool.volume24hUsd,
+  poolSource: c.pool.source === "dexscreener" ? "dexscreener" as const : "coingecko" as const,
+  candleSource: "geckoterminal" as const,
 });
 
 /** Credited, exact and never the checked mint on both sides, whichever path supplied the pools. */
@@ -317,6 +322,16 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
   }
 
   const q = COIN_TIMEFRAME_QUERY[tf];
+  // Birdeye backup: only beside a GeckoTerminal-confirmed credited pool,
+  // only when GT OHLCV failed/empty and no bounded stale exists. Candles
+  // are mint-level Birdeye data (disclosed via candleSource), retryMs
+  // keeps the client asking for the credited-pool GT series.
+  const birdeyeChart = async (candidate: ConfirmedPool, retryMs: number): Promise<SolanaCoinChart | null> => {
+    if (deps.birdeye === null || (deps.gecko && !deps.birdeye)) return null; // injected Gecko = hermetic tests
+    const candles = await (deps.birdeye ?? loadBirdeyeCandles)(mint, tf, q.limit).catch(() => null);
+    if (!candles?.length) return null;
+    return blank(mint, tf, { ...ofPool(candidate), candleSource: "birdeye", generatedAt, candles, retryMs: Math.max(retryMs, 60_000) });
+  };
   let staleFallback: { c: ConfirmedPool; at: number; candles: CoinCandle[] } | null = null;
   const stale = (f: { c: ConfirmedPool; at: number; candles: CoinCandle[] }, retryMs: number) =>
     blank(mint, tf, { ...ofPool(f.c), generatedAt, candles: f.candles, stale: true, asOf: f.at, retryMs });
@@ -351,13 +366,15 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
       if (entry) return stale({ c: candidate, ...entry }, retryMs);
       if (staleFallback) return stale(staleFallback, retryMs);
       const persisted = await persistedStaleChart(mint, tf, deps, kv, retryMs, confirmed.map((c) => c.pool));
-      return persisted ? { ...persisted, generatedAt } : blank(mint, tf, { ...ofPool(candidate), generatedAt, retryMs });
+      if (persisted) return { ...persisted, generatedAt };
+      return (await birdeyeChart(candidate, retryMs)) ?? blank(mint, tf, { ...ofPool(candidate), generatedAt, retryMs });
     }
     if (!res.ok) {
       // A definitive upstream refusal is not a genuine empty 200: no cascade.
       setBounded(refusalCache, refusalKey, now());
       if (entry) return stale({ c: candidate, ...entry }, 0);
-      return staleFallback ? stale(staleFallback, 0) : blank(mint, tf, { ...ofPool(candidate), generatedAt, unavailable: "no-candles" });
+      if (staleFallback) return stale(staleFallback, 0);
+      return (await birdeyeChart(candidate, 0)) ?? blank(mint, tf, { ...ofPool(candidate), generatedAt, unavailable: "no-candles" });
     }
     const candles = parseSolanaCoinCandles(res.body, q.limit, now());
     if (!candles) {
@@ -381,7 +398,7 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     return blank(mint, tf, { ...ofPool(candidate), generatedAt, candles });
   }
   if (staleFallback) return stale(staleFallback, 0);
-  return blank(mint, tf, { ...ofPool(confirmed[0]!), generatedAt, unavailable: "no-candles" });
+  return (await birdeyeChart(confirmed[0]!, 0)) ?? blank(mint, tf, { ...ofPool(confirmed[0]!), generatedAt, unavailable: "no-candles" });
 }
 
 /** One exact mint + one proven timeframe. Concurrent same-key asks join one job and stay free. */

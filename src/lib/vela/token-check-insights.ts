@@ -71,10 +71,11 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   const liq = totalLiquidity(pools);
   const biggest = biggestPool(pools);
   const deepListed = listed && liq !== null && liq >= DEEP_LISTED_USD;
+  const src = d.marketSource === "dexscreener" ? "DexScreener" : "CoinGecko";
 
   let liquidity: TrapDimension;
-  if (d.pools.length === 0) liquidity = dim("liquidity", "Liquidity", "danger", "No pool found", "CoinGecko returned no trading pool.");
-  else if (liq === null || !biggest?.liquidityUsd) liquidity = dim("liquidity", "Liquidity", "unknown", unverifiedUsd !== null ? "No credited depth" : "Depth unknown", unverifiedUsd !== null ? `CoinGecko reports ${usdShort(unverifiedUsd)}, but the other side is not a known or listed coin, so it is not counted as credited depth.` : "Pools returned without usable liquidity.");
+  if (d.pools.length === 0) liquidity = dim("liquidity", "Liquidity", "danger", "No pool found", `${src} returned no trading pool.`);
+  else if (liq === null || !biggest?.liquidityUsd) liquidity = dim("liquidity", "Liquidity", "unknown", unverifiedUsd !== null ? "No credited depth" : "Depth unknown", unverifiedUsd !== null ? `${src} reports ${usdShort(unverifiedUsd)}, but the other side is not a known or listed coin, so it is not counted as credited depth.` : "Pools returned without usable liquidity.");
   else {
     const share = (biggest.liquidityUsd / liq) * 100;
     const ratio = !listed && d.fdvUsd && liq < DEEP_LISTED_USD ? d.fdvUsd / liq : null;
@@ -84,7 +85,7 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
         : liq < LIQUIDITY_WARN_USD || (share >= ONE_POOL_WARN_PCT && liq < 500_000) || (ratio !== null && ratio >= FDV_LIQUIDITY_WARN_RATIO)
           ? "caution"
           : "good";
-    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest credited pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of CoinGecko-reported credited depth`);
+    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest credited pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of ${src}-reported credited depth`);
   }
 
   let holders: TrapDimension;
@@ -115,12 +116,12 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
     const sells = sample && Number.isSafeInteger(sample.count) && Number.isSafeInteger(sample.buys) && Number.isSafeInteger(sample.sells) && sample.count > 0 && sample.buys >= 0 && sample.sells >= 0 && sample.buys + sample.sells === sample.count
       ? ` CoinGecko reports ${sample.sells} sells in the latest ${sample.count} trades in the top credited pool. Past sells don't guarantee yours.`
       : "";
-    controls = dim("controls", "Controls", "unknown", "Honeypot unknown", `${facts} on Solana. CoinGecko did not answer the honeypot check.${sells}`);
+    controls = dim("controls", "Controls", "unknown", "Honeypot unknown", `${facts} on Solana. ${src} did not answer the honeypot check.${sells}`);
   }
   else if (!d.mintCheck || d.mintCheck.unchecked.length)
     controls = dim("controls", "Controls", "unknown", "Extensions unchecked", d.mintCheck ? `Token-2022 extension not read: ${d.mintCheck.unchecked.join(", ")}.` : "The mint account could not be read, so Token-2022 extensions are unchecked.");
   else if (extensionWarn) controls = dim("controls", "Controls", "caution", extensionWarn.title, extensionWarn.detail);
-  else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", isOfficialUsdc(d) ? `Official Circle USDC mint; ${d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Circle can mint and freeze" : d.freezeAuthority === "yes" ? "Circle can freeze" : "Circle can mint"}.${officialUsdcHoneypotGap(d) ? " CoinGecko's honeypot field is missing, not answered." : ""}` : "Exact known mint; mint or freeze authority remains on.");
+  else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", isOfficialUsdc(d) ? `Official Circle USDC mint; ${d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Circle can mint and freeze" : d.freezeAuthority === "yes" ? "Circle can freeze" : "Circle can mint"}.${officialUsdcHoneypotGap(d) ? ` ${src}'s honeypot field is missing, not answered.` : ""}` : "Exact known mint; mint or freeze authority remains on.");
   else
     controls = dim(
       "controls",
