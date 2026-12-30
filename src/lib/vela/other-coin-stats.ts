@@ -3,8 +3,10 @@
  * Market stats for other-ecosystem coin detail (BNB/ETH/BTC/GRAM and
  * pinned Ethereum USDC/USDT): exact target-id match in the Market feed
  * only, never symbol. Feed carries true MC + volume for big natives
- * (market-native-stats) and pool liquidity when reported; holders are
- * not in the feed, so they stay null and render an honest dash.
+ * (market-native-stats), one proven GeckoTerminal pool's liquidity and
+ * 24h transactions, and that pool's name/address for the explain
+ * sheet. Holders are not in the feed and no longer render here — the
+ * fourth box is Transactions 24h. Zero/missing = null = honest dash.
  */
 export type OtherCoinStats = {
   marketCapUsd: number | null;
@@ -12,6 +14,8 @@ export type OtherCoinStats = {
   liquidityUsd: number | null;
   holderCount: number | null;
   txns24h: number | null;
+  poolName: string | null;
+  poolAddress: string | null;
 };
 
 export const NO_OTHER_COIN_STATS: OtherCoinStats = {
@@ -20,6 +24,8 @@ export const NO_OTHER_COIN_STATS: OtherCoinStats = {
   liquidityUsd: null,
   holderCount: null,
   txns24h: null,
+  poolName: null,
+  poolAddress: null,
 };
 
 /** Market feed network slug for an Instaswap target id, or null. */
@@ -30,6 +36,13 @@ export function otherCoinStatsNetwork(targetId: string | null | undefined): stri
 
 function pos(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function text(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  // eslint-disable-next-line no-control-regex -- strip control chars from upstream pool names
+  const clean = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  return clean ? clean.slice(0, 64) : null;
 }
 
 /** Parse a /api/market-coins body; only the exact xchainTarget row counts. */
@@ -48,5 +61,7 @@ export function parseOtherCoinStats(body: unknown, targetId: string | null | und
     liquidityUsd: pos(row.liquidityUsd),
     holderCount: pos(row.holderCount),
     txns24h: pos(row.txns24h),
+    poolName: text(row.poolName),
+    poolAddress: text(row.poolAddress),
   };
 }

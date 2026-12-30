@@ -99,12 +99,12 @@ describe("coin detail small print", () => {
 
 describe("coin detail stats and transactions (real fields only)", () => {
   it("missing, zero, negative and NaN stats dash, never sample numbers", () => {
-    const stats = coinDetailStats({ marketCapUsd: null, poolLiquidityUsd: 0, volume24hUsd: -5, holderCount: Number.NaN });
+    const stats = coinDetailStats({ kind: "solana", marketCapUsd: null, poolLiquidityUsd: 0, volume24hUsd: -5, holderCount: Number.NaN });
     assert.deepEqual(stats.map((s) => s.value), [null, null, null, null]);
     assert.deepEqual(stats.map((s) => s.label), ["Market cap", "Pool liquidity", "Volume 24h", "Holders"]);
   });
   it("real stats pass through", () => {
-    const stats = coinDetailStats({ marketCapUsd: 10, poolLiquidityUsd: 20, volume24hUsd: 30, holderCount: 40 });
+    const stats = coinDetailStats({ kind: "solana", marketCapUsd: 10, poolLiquidityUsd: 20, volume24hUsd: 30, holderCount: 40 });
     assert.deepEqual(stats.map((s) => s.value), [10, 20, 30, 40]);
   });
   it("sample trades win and stay labelled sample", () => {

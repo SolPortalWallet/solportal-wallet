@@ -318,6 +318,7 @@ async function build(network: string, tab: MarketTab, board: string | null): Pro
         if (
           c.volume1hUsd !== before.volume1hUsd || c.volume24hUsd !== before.volume24hUsd ||
           c.change1hPct !== before.change1hPct ||
+          c.txns24h !== before.txns24h || c.liquidityUsd !== (before.liquidityUsd ?? null) ||
           (c.change24hPct !== before.change24hPct && gtChange24h !== null)
         ) sources.add("geckoterminal");
       });

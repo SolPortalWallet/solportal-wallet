@@ -98,16 +98,16 @@ describe("gecko token stats (vol/change)", () => {
 
   it("wrong identity, malformed, negative and absurd values dash per-field", () => {
     assert.deepEqual(parseGeckoTokenStats(geckoPayload(), "0x0000000000000000000000000000000000000001"),
-      { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null });
+      { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null });
     const s = parseGeckoTokenStats(geckoPayload({ volume_usd: { h24: "-5" } }, { volume_usd: { h1: "junk", h24: "1e30" }, price_change_percentage: { h1: "99999", h24: null } }), WETH);
     assert.equal(s.volume24hUsd, null);
     assert.equal(s.volume1hUsd, null);
     assert.equal(s.change1hPct, null);
     assert.equal(s.change24hPct, null);
     assert.deepEqual(parseGeckoTokenStats(null, WETH),
-      { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null });
+      { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null });
     assert.deepEqual(parseGeckoTokenStats({ data: "junk" }, WETH),
-      { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null });
+      { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null });
   });
 });
 
@@ -154,7 +154,7 @@ describe("coingecko quotes (fresh price + true global MC only)", () => {
         geckoPayload({ volume_usd: { h24: bad } }, { volume_usd: { h1: bad }, price_change_percentage: { h1: bad, h24: bad } }),
         WETH,
       );
-      assert.deepEqual(s, { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null });
+      assert.deepEqual(s, { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null });
     }
   });
 
@@ -168,7 +168,7 @@ describe("coingecko quotes (fresh price + true global MC only)", () => {
 });
 
 describe("enrichment scope", () => {
-  const stats = { "eth.eth": { volume1hUsd: 1, volume24hUsd: 2, change1hPct: 0.1, change24hPct: -0.2 } };
+  const stats = { "eth.eth": { volume1hUsd: 1, volume24hUsd: 2, change1hPct: 0.1, change24hPct: -0.2, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null } };
   const quotes = { "eth.eth": { priceUsd: 1471.25, marketCapUsd: 177_000_000_000, change24hPct: -2.3 } };
 
   it("fresh quote price replaces catalog price, fills nulls; Solana and pool rows untouched", () => {
@@ -198,7 +198,7 @@ describe("price freshness (catalog lag vs proven CoinGecko quote)", () => {
       ethereum: { usd: 1469.56, usd_market_cap: 178_000_000_000, usd_24h_change: -2.3, last_updated_at: NOW / 1000 - 60 },
     };
     const quotes = parseCoinGeckoNativeQuotes(payload, { "eth.eth": eth.priceUsd }, NOW);
-    const gtDashed = { "eth.eth": { volume1hUsd: null, volume24hUsd: 496_000_000, change1hPct: null, change24hPct: null } };
+    const gtDashed = { "eth.eth": { volume1hUsd: null, volume24hUsd: 496_000_000, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null } };
     const [out] = enrichBigNativeCoins([eth], gtDashed, quotes);
     assert.equal(out!.priceUsd, 1469.56);
     assert.equal(out!.change24hPct, -2.3);
@@ -225,10 +225,10 @@ describe("price freshness (catalog lag vs proven CoinGecko quote)", () => {
 
   it("change fallback only when GeckoTerminal dashes; the row's own change wins over both", () => {
     const quotes = { "eth.eth": { priceUsd: 1471.25, marketCapUsd: 177_000_000_000, change24hPct: -2.3 } };
-    const gt = { "eth.eth": { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: -2.31 } };
+    const gt = { "eth.eth": { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: -2.31, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null } };
     assert.equal(enrichBigNativeCoins([coin({})], gt, quotes)[0]!.change24hPct, -2.31);
     assert.equal(enrichBigNativeCoins([coin({ change24hPct: 5 })], gt, quotes)[0]!.change24hPct, 5);
-    const gtDashed = { "eth.eth": { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null } };
+    const gtDashed = { "eth.eth": { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null } };
     assert.equal(enrichBigNativeCoins([coin({})], gtDashed, quotes)[0]!.change24hPct, -2.3);
   });
 

@@ -29,6 +29,7 @@
  * fields come from different sources by design; neither poses as the other.
  */
 import { asArray, asRecord, asString } from "@/lib/vela/helius-parse";
+import { geckoPoolDisplayStats } from "@/lib/vela/token-check";
 import { NATIVE_PRICE_SOURCES } from "@/lib/vela/native-prices";
 import type { MarketCoin } from "@/lib/vela/market-coins";
 
@@ -87,6 +88,13 @@ export type BigNativeStats = {
   volume24hUsd: number | null;
   change1hPct: number | null;
   change24hPct: number | null;
+  /** Buys+sells past 24h in the one proven top pool; null = dash. */
+  txns24h: number | null;
+  /** That one pool's reserve in USD, spoof-guarded; null = dash. Never a total. */
+  poolLiquidityUsd: number | null;
+  /** The exact pool those two numbers came from, for the explain sheet. */
+  poolName: string | null;
+  poolAddress: string | null;
 };
 
 export const NO_BIG_NATIVE_STATS: BigNativeStats = {
@@ -94,6 +102,10 @@ export const NO_BIG_NATIVE_STATS: BigNativeStats = {
   volume24hUsd: null,
   change1hPct: null,
   change24hPct: null,
+  txns24h: null,
+  poolLiquidityUsd: null,
+  poolName: null,
+  poolAddress: null,
 };
 
 /** Sanity bounds: past these the upstream answer is broken data, not a big coin. */
@@ -162,23 +174,54 @@ export function parseGeckoTokenStats(payload: unknown, address: string): BigNati
   let volume1hUsd: number | null = null;
   let change1hPct: number | null = null;
   let change24hPct: number | null = null;
+  let txns24h: number | null = null;
+  let poolLiquidityUsd: number | null = null;
+  let poolName: string | null = null;
+  let poolAddress: string | null = null;
+  let changeDone = false;
+  let poolDone = false;
   const topPools = asArray(asRecord(asRecord(token.relationships)?.top_pools)?.data).slice(0, 10);
   for (const entry of topPools) {
+    if (changeDone && poolDone) break;
     const poolId = asString(asRecord(entry)?.id);
     const pool = poolId ? included.get(poolId) : undefined;
     if (!pool) continue;
     const isBase = sameAddress(sideAddress(pool, "base_token"), address);
     const isQuote = sameAddress(sideAddress(pool, "quote_token"), address);
-    if (!isBase || isQuote) continue; // quote-side change is the other coin's; both/neither is unproven
+    if (isBase === isQuote) continue; // neither side, or impossibly both: unproven pool
     const poolAttrs = asRecord(pool.attributes);
-    volume1hUsd = volume(asRecord(poolAttrs?.volume_usd)?.h1);
-    const pct = asRecord(poolAttrs?.price_change_percentage);
-    change1hPct = change(pct?.h1);
-    change24hPct = change(pct?.h24);
-    break;
+    if (!poolDone) {
+      // First proven-side top pool = the chart pool class for this pinned
+      // identity. Reserve/txns are that one pool's, either side; the
+      // spoof guard dashes a claimed reserve real trading cannot support.
+      poolDone = true;
+      const tx = asRecord(asRecord(poolAttrs?.transactions)?.h24);
+      const display = geckoPoolDisplayStats({
+        reserveUsd: decimal(poolAttrs?.reserve_in_usd),
+        volume24hUsd: volume(asRecord(poolAttrs?.volume_usd)?.h24),
+        buys24h: decimal(tx?.buys),
+        sells24h: decimal(tx?.sells),
+      });
+      poolLiquidityUsd = display.poolLiquidityUsd;
+      txns24h = display.txns24h;
+      if (poolLiquidityUsd !== null || txns24h !== null) {
+        poolAddress = asString(poolAttrs?.address);
+        // eslint-disable-next-line no-control-regex -- strip control chars from upstream pool names
+        const name = asString(poolAttrs?.name)?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+        poolName = name ? name.slice(0, 64) : null;
+      }
+    }
+    if (!changeDone && isBase) {
+      // Quote-side change is the other coin's move; base side only.
+      changeDone = true;
+      volume1hUsd = volume(asRecord(poolAttrs?.volume_usd)?.h1);
+      const pct = asRecord(poolAttrs?.price_change_percentage);
+      change1hPct = change(pct?.h1);
+      change24hPct = change(pct?.h24);
+    }
   }
   if (volume1hUsd !== null && volume24hUsd !== null && volume1hUsd > volume24hUsd) volume1hUsd = null;
-  return { volume1hUsd, volume24hUsd, change1hPct, change24hPct };
+  return { volume1hUsd, volume24hUsd, change1hPct, change24hPct, txns24h, poolLiquidityUsd, poolName, poolAddress };
 }
 
 /** A CoinGecko quote that passed every guard: fresh price + true global MC,
@@ -254,12 +297,18 @@ export function enrichBigNativeCoins(
       volume1hUsd: coin.volume1hUsd ?? stats?.volume1hUsd ?? null,
       volume24hUsd: coin.volume24hUsd ?? stats?.volume24hUsd ?? null,
       marketCapUsd: coin.marketCapUsd ?? quote?.marketCapUsd ?? null,
+      txns24h: coin.txns24h ?? stats?.txns24h ?? null,
+      liquidityUsd: coin.liquidityUsd ?? stats?.poolLiquidityUsd ?? null,
+      poolAddress: coin.poolAddress ?? stats?.poolAddress ?? null,
+      poolName: coin.poolName ?? stats?.poolName ?? null,
     };
     const changed =
       next.priceUsd !== coin.priceUsd ||
       next.change1hPct !== coin.change1hPct || next.change24hPct !== coin.change24hPct ||
       next.volume1hUsd !== coin.volume1hUsd || next.volume24hUsd !== coin.volume24hUsd ||
-      next.marketCapUsd !== coin.marketCapUsd;
+      next.marketCapUsd !== coin.marketCapUsd || next.txns24h !== coin.txns24h ||
+      next.liquidityUsd !== (coin.liquidityUsd ?? null) ||
+      next.poolAddress !== (coin.poolAddress ?? null) || next.poolName !== (coin.poolName ?? null);
     return changed ? next : coin;
   });
 }

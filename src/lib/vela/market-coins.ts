@@ -7,6 +7,7 @@ import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
 import { OTHER_ECOSYSTEM_COINS, isOtherEcosystemCoinId, isPinnedOtherEcosystemRow } from "@/lib/vela/other-ecosystem-registry";
+import { geckoPoolDisplayStats } from "@/lib/vela/token-check";
 import type { WatchItem } from "@/lib/vela/store";
 
 export type MarketTab = "trending" | "top" | "surge";
@@ -34,9 +35,11 @@ export type MarketCoin = {
   xchainTarget: string | null;
   native: boolean;
   rank: number;
-  /** Telegram TON only: exact GeckoTerminal pool this row was priced from, for its real OHLCV chart. */
+  /** Exact GeckoTerminal pool this row's liquidity/txns came from (Telegram chart pool, big-native top pool, or feed pool row). */
   poolAddress?: string | null;
-  /** Telegram pinned TON only: validated pinned-pool reserve in USD. */
+  /** That pool's GeckoTerminal name, for the coin-detail explain sheet. */
+  poolName?: string | null;
+  /** That one pool's reserve in USD, spoof-guarded; null/absent = dash, never a total. */
   liquidityUsd?: number | null;
 };
 
@@ -83,6 +86,17 @@ export function parseGeckoPools(payload: unknown, network: string): MarketCoin[]
     const change = asRecord(attrs.price_change_percentage);
     const tx = asRecord(attrs.transactions);
     const id = `${network}:${address.toLowerCase()}`;
+    // This row IS one GeckoTerminal pool with the token proven as its
+    // base side: its reserve is that pool's liquidity, spoof-guarded.
+    const tx24 = asRecord(tx?.h24);
+    const display = geckoPoolDisplayStats({
+      reserveUsd: num(attrs.reserve_in_usd),
+      volume24hUsd: num(vol?.h24),
+      buys24h: num(tx24?.buys),
+      sells24h: num(tx24?.sells),
+    });
+    // eslint-disable-next-line no-control-regex -- strip control chars from upstream pool names
+    const poolNameRaw = asString(attrs.name)?.replace(/[\u0000-\u001f\u007f]/g, "").trim();
     const coin: MarketCoin = {
       id,
       network,
@@ -103,6 +117,9 @@ export function parseGeckoPools(payload: unknown, network: string): MarketCoin[]
       xchainTarget: null,
       native: false,
       rank,
+      liquidityUsd: display.poolLiquidityUsd,
+      poolAddress: display.poolLiquidityUsd !== null ? asString(attrs.address) : null,
+      poolName: display.poolLiquidityUsd !== null && poolNameRaw ? poolNameRaw.slice(0, 64) : null,
     };
     rank += 1;
     const prev = best.get(id);
@@ -148,6 +165,8 @@ export function parseDexPairs(payload: unknown, network: string): MarketCoin[] {
       xchainTarget: null,
       native: false,
       rank,
+      // No liquidityUsd here: pool liquidity is GeckoTerminal-only, so a
+      // DexScreener-sourced row dashes it rather than mixing sources.
     };
     rank += 1;
     const prev = best.get(id);
