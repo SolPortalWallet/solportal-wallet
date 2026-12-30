@@ -36,6 +36,7 @@ export function findCoinHits(text: string): Array<{ hit: XCoinHit; index: number
 export type XCoinResolution =
   | { state: "verified"; token: XCoinToken }
   | { state: "unverified"; ticker: string }
+  | { state: "unverified-mint"; token: XCoinToken }
   | { state: "unknown"; label: string };
 
 /** Ticker: exactly one verified exact-symbol token, else unverified (no buy door). */
@@ -46,10 +47,15 @@ export function resolveTicker(ticker: string, tokens: XCoinToken[]): XCoinResolu
   return { state: "unverified", ticker: ticker.toUpperCase() };
 }
 
-/** Mint: exact mint row only, verified or not (identity is the mint itself). */
+/**
+ * Mint: exact mint row only. An unverified exact mint is still unverified:
+ * copycats can share a name/symbol, so it gets no green check and no Buy
+ * door, and the card must show the full mint (security batch 1).
+ */
 export function resolveMint(mint: string, tokens: XCoinToken[]): XCoinResolution {
   const token = tokens.find((t) => t.mint === mint);
-  return token ? { state: "verified", token } : { state: "unknown", label: mint };
+  if (!token) return { state: "unknown", label: mint };
+  return token.verified ? { state: "verified", token } : { state: "unverified-mint", token };
 }
 
 export const APP_ORIGIN = "https://app.solportalwallet.com";

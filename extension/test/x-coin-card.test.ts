@@ -22,9 +22,19 @@ test("ticker resolves only with exactly one verified exact symbol", () => {
   assert.equal(resolveTicker("BONK", []).state, "unverified");
 });
 
-test("mint resolves exact mint only", () => {
-  assert.equal(resolveMint(BONK, [tok(BONK, false)]).state, "verified");
+test("mint resolves exact mint only; unverified mint gets no verified state", () => {
+  assert.equal(resolveMint(BONK, [tok(BONK, true)]).state, "verified");
+  const copycat = resolveMint(BONK, [tok(BONK, false)]);
+  assert.equal(copycat.state, "unverified-mint");
+  if (copycat.state === "unverified-mint") assert.equal(copycat.token.mint, BONK);
   assert.equal(resolveMint(BONK, [tok(FAKE, true)]).state, "unknown");
+});
+
+test("lookup unverified mint stays check-only and carries full mint", async () => {
+  const fetchFn = async () => ({ ok: true, json: async () => ({ tokens: [{ mint: BONK, symbol: "BONK", name: "Bonk", verified: false, priceUsd: 1, icon: null }] }) });
+  const r = await lookupXCoin({ mint: BONK }, fetchFn);
+  assert.equal(r.state, "unverified-mint");
+  if (r.state === "unverified-mint") assert.equal(r.token.mint, BONK);
 });
 
 test("lookup fails closed and sender gate is x.com only", async () => {

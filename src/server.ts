@@ -15,7 +15,7 @@ import {
 import { createServerEntry } from "@tanstack/react-start/server-entry";
 import { documentContentSecurityPolicy, isValidCspNonce } from "../scripts/security-headers.mjs";
 import { isPartnerLinkPath } from "@/lib/vela/partner-link";
-import { dropTestMode } from "@/lib/vela/drop-test-host";
+import { dropTestMode, GIVEAWAY_HOST } from "@/lib/vela/drop-test-host";
 import { giveawayMainnetEnabled } from "@/lib/vela/giveaway-mainnet";
 
 const handler = defineHandlerCallback((ctx) => {
@@ -34,6 +34,9 @@ const handler = defineHandlerCallback((ctx) => {
       (/^\/drop-test\/[A-Za-z0-9_-]{22,64}$/.test(url.pathname) &&
         dropTestMode(process.env, url.hostname) !== null) ||
       (/^\/giveaway\/[A-Za-z0-9_-]{32}$/.test(url.pathname) &&
+        // Security batch 1: Turnstile never loads on the wallet origin.
+        // Production entry lives on the giveaway host; local dev only otherwise.
+        (url.hostname === GIVEAWAY_HOST || url.hostname === "localhost" || url.hostname === "127.0.0.1") &&
         giveawayMainnetEnabled(process.env as Record<string, string | undefined>) &&
         Boolean(process.env.DROP_TEST_TURNSTILE_SITE_KEY?.trim()) &&
         Boolean(process.env.DROP_TEST_TURNSTILE_SECRET_KEY?.trim()));

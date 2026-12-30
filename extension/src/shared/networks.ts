@@ -83,6 +83,22 @@ export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_DAPP_CAP_SOL} SO
 /** Plain Send over MAINNET_SEND_CAP_SOL. */
 export const OVER_SEND_CAP_MESSAGE = `Over the beta send limit (${MAINNET_SEND_CAP_SOL} SOL)`;
 
+export const DEVNET_SIGN_ONLY_REFUSAL =
+  "SolPortal will not sign-only on Devnet, because that signature could be replayed on Mainnet. Use sign-and-send on Devnet, or switch to Mainnet. Nothing was signed.";
+/**
+ * Security batch 1 (Devnet replay High): a Solana signature carries no
+ * cluster binding, so signed bytes handed back on Devnet can land on
+ * Mainnet while caps/blocks were skipped as Devnet. Refuse sign-only
+ * methods on Devnet; sign-and-send stays (bytes go to Devnet RPC only,
+ * never returned), mainnet sign-only keeps full cap/block enforcement.
+ */
+export function devnetSignOnlyRefusal(method: string, network: Network): string | null {
+  return network === "devnet" &&
+    (method === "solana:signTransaction" || method === "solana:signAllTransactions")
+    ? DEVNET_SIGN_ONLY_REFUSAL
+    : null;
+}
+
 export function parseNetwork(value: unknown): Network {
   return value === "mainnet" ? "mainnet" : DEFAULT_NETWORK;
 }

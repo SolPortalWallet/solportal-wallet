@@ -126,4 +126,6 @@ test("document CSP: Turnstile allowance only when explicitly requested for the f
   assert.match(server, /drop-test/);
   assert.match(server, /dropTestMode\(process\.env, url\.hostname\)/);
   assert.doesNotMatch(server, /VERCEL_ENV === "preview"/, "CSP uses shared dropTestMode predicate, not a partial env copy");
+  assert.match(server, /url\.hostname === GIVEAWAY_HOST/, "giveaway Turnstile leg is host-checked");
+  assert.doesNotMatch(server, /hostname === "app\.solportalwallet\.com"/, "Turnstile never arms on wallet origin");
 });
