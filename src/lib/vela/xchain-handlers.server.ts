@@ -80,7 +80,9 @@ import {
   verifyWebhookSignature,
   type Upstream,
 } from "@/lib/vela/xchain.server";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { getRateStore } from "@/lib/rate-store";
+import { readBoundedBodyBytes } from "@/lib/vela/bounded-body.server";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { XCHAIN_MAX_SERVICE_FEE, XCHAIN_OUT_TOLERANCE, checkTonToSolOrder, checkXchainOrder, serviceFeeFraction } from "@/lib/vela/xchain-guard";
 import { validateRecipient } from "@/lib/vela/mainnet-core";
@@ -106,6 +108,20 @@ function upstreamFail(u: Upstream, fallback: string): Response {
 }
 
 const BUSY = () => json({ error: "Swaps are busy right now. Try again in a minute.", reason: "rate_limited" }, 429, { "retry-after": "20" });
+
+/** L35: status is no longer readable by swap id alone for new swaps. */
+function mintStatusToken(): { token: string; hash: string } {
+  const token = randomBytes(32).toString("base64url");
+  return { token, hash: createHash("sha256").update(token).digest("hex") };
+}
+function statusTokenOk(request: Request, hash: string | null | undefined): boolean {
+  if (!hash) return true; // legacy record created before status tokens
+  const given = request.headers.get("x-swap-status-token") ?? "";
+  if (!given || given.length > 128) return false;
+  const a = createHash("sha256").update(given).digest();
+  const b = Buffer.from(hash, "hex");
+  return b.length === a.length && timingSafeEqual(a, b);
+}
 
 /* ---------------- quote ---------------- */
 
@@ -366,10 +382,12 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   if (!verified.ok) return json({ error: `${verified.error} The unfunded order expires on its own.`, reason: "order_unverified" }, 502);
   const swap = { ...t.swap, expiresAt: verified.expiresAt };
 
+  const statusToken = mintStatusToken();
   try {
     await getLedger().put({
       id: swap.id,
       ref,
+      statusTokenHash: statusToken.hash,
       amountSol: Number(swap.depositAmount),
       depositUsd: q.quote.depositAmountUsd,
       feeUsd: q.quote.feeUsd,
@@ -401,6 +419,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     // refund is the address sent (and checked against any provider echo), for the external screen.
     refundAddress: refund.address,
     minReceived: guard.minReceived,
+    statusToken: statusToken.token,
   });
 }
 
@@ -441,7 +460,11 @@ async function handleTonSwap(request: Request, aff: string, body: Record<string,
     return json({ error: "The price moved since your quote. Review the new quote. Nothing was sent.", reason: "quote_moved" }, 409);
   }
   const fee = serviceFeeFraction(q.quote);
-  if (fee !== null && fee > XCHAIN_MAX_SERVICE_FEE) {
+  if (fee === null) {
+    // M12: unpriced fees refuse like the forward route; no order/deposit.
+    return json({ error: "The quote doesn't price this route's fees, so SolPortal can't check them. Get a fresh quote. Nothing was sent.", reason: "fees_unpriced" }, 422);
+  }
+  if (fee > XCHAIN_MAX_SERVICE_FEE) {
     return json({ error: `Fees on this route are about ${(fee * 100).toFixed(1)}% of your GRAM, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit. Nothing was sent.`, reason: "fee_too_high" }, 422);
   }
 
@@ -484,10 +507,12 @@ async function handleTonSwap(request: Request, aff: string, body: Record<string,
   if (!verified.ok) return json({ error: `${verified.error} The unfunded order expires on its own.`, reason: "order_unverified" }, 502);
   const swap = { ...t.swap, expiresAt: verified.expiresAt, etaSeconds: t.swap.etaSeconds ?? q.quote.etaSeconds };
 
+  const statusToken = mintStatusToken();
   try {
     await getLedger().put({
       id: swap.id,
       ref,
+      statusTokenHash: statusToken.hash,
       amountSol: 0,
       amountTon: Number(swap.depositAmount),
       direction: "ton_to_sol",
@@ -521,6 +546,7 @@ async function handleTonSwap(request: Request, aff: string, body: Record<string,
     recipientAddress: recipient.address,
     refundAddress: refund.address,
     minReceived: guard.minReceived,
+    statusToken: statusToken.token,
   });
 }
 
@@ -538,18 +564,20 @@ export async function handleStatus(request: Request, deps: Deps = {}): Promise<R
   const id = new URL(request.url).searchParams.get("id");
   if (!isSwapId(id)) return json({ error: "Bad swap id." }, 400);
   const now = deps.now ?? Date.now();
+  if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
+  const rec = await getLedger()
+    .get(id)
+    .catch(() => null);
+  // L35: unknown id, or a new swap without its client-held status token,
+  // reads nothing — the server no longer supplies the owner token to
+  // whoever presents an id. Legacy records (no hash) keep polling.
+  if (!rec || !statusTokenOk(request, rec.statusTokenHash)) return json({ error: "Swap not found." }, 404);
   const hit = statusCache.get(id);
   if (hit && now - hit.at < (isFinalState(hit.status.state) ? 300_000 : STATUS_TTL_MS)) {
-    // Cache hits still need the first-party check; only the rate consume is skipped,
-    // so a bare swap id cannot read cached state/amounts from outside the app.
-    if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
     return json({ status: hit.status });
   }
   const denied = await guardXchain(request, "status", deps.now);
   if (denied) return denied;
-  const rec = await getLedger()
-    .get(id)
-    .catch(() => null);
   if (!(await spendInstaswap(now, deps.env))) {
     // Over the shared budget: answer from the log (kept current by the webhook) rather than calling out.
     if (rec) return json({ status: { id, state: rec.state, depositSeen: rec.state !== "awaiting_deposit", expectedOut: rec.estimatedOut, actualOut: null, expiresAt: null, depositTxUrl: null, payoutTxUrl: null } });
@@ -588,9 +616,13 @@ export async function handleWebhook(request: Request, deps: Deps = {}): Promise<
   const now = deps.now ?? Date.now();
   const rate = await getRateStore().consume(now, [{ key: `xchain:webhook:${clientIp(request)}`, limit: 600, windowMs: 60_000 }]);
   if (!rate.ok) return json({ error: "slow down" }, 429);
-  const raw = await request.text().catch(() => "");
-  if (!raw || raw.length > WEBHOOK_MAX_BODY) return json({ error: "Bad request" }, 400);
-  if (!verifyWebhookSignature(raw, request.headers.get("x-instaswap-signature"), secret)) return json({ error: "Bad signature" }, 401);
+  // M6: bound before HMAC, verify over the exact raw bytes.
+  const read = await readBoundedBodyBytes(request, WEBHOOK_MAX_BODY);
+  if (!read.ok) return json({ error: "Bad request" }, read.reason === "too-large" ? 413 : 400);
+  const rawBytes = read.bytes;
+  if (rawBytes.length === 0) return json({ error: "Bad request" }, 400);
+  if (!verifyWebhookSignature(rawBytes, request.headers.get("x-instaswap-signature"), secret)) return json({ error: "Bad signature" }, 401);
+  const raw = Buffer.from(rawBytes).toString("utf8");
   let payload: Record<string, unknown>;
   try {
     const v = JSON.parse(raw);
@@ -617,17 +649,20 @@ export async function handleWebhook(request: Request, deps: Deps = {}): Promise<
 /**
  * GET /api/xchain/admin?month=YYYY-MM  (Authorization: Bearer $XCHAIN_ADMIN_TOKEN)
  * Per-ref monthly totals and the 50% partner share of SolPortal's affiliate fee on completed swaps.
- * 404 when XCHAIN_ADMIN_TOKEN is unset. 5 wrong tokens per IP per 10 minutes, then 429. Never returns tokens.
+ * 404 when XCHAIN_ADMIN_TOKEN is unset. 20 attempts per IP per 10 minutes (reserved before the token check), then 429. Never returns tokens.
  */
 export async function handleAdmin(request: Request, deps: Deps = {}): Promise<Response> {
   const env = deps.env ?? process.env;
   if (!adminConfigured(env)) return json({ error: "Not found" }, 404);
   const now = deps.now ?? Date.now();
   const ip = clientIp(request);
-  const gate = await getRateStore().peek(now, [{ key: `xchain:admin:fail:${ip}`, limit: 5, windowMs: 600_000 }]);
+  // L17: reserve the attempt atomically BEFORE checking the token.
+  // Peek-then-consume let a parallel burst all peek under the limit and
+  // each get a guess. Attempts (success included) cap at 20/10min/IP;
+  // wrong guesses can never exceed that in a burst.
+  const gate = await getRateStore().consume(now, [{ key: `xchain:admin:attempt:${ip}`, limit: 20, windowMs: 600_000 }]);
   if (!gate.ok) return json({ error: "Too many attempts." }, 429, { "retry-after": String(gate.retryAfterSec) });
   if (!adminAuthorized(request, env)) {
-    await getRateStore().consume(now, [{ key: `xchain:admin:fail:${ip}`, limit: 5, windowMs: 600_000 }]);
     return json({ error: "Unauthorized" }, 401);
   }
   const m = new URL(request.url).searchParams.get("month") ?? monthKey(now);

@@ -379,7 +379,7 @@ describe("rpc-proxy.server", () => {
       const r = await handleRpcProxy(req(call("getSignaturesForAddress", i, ["11111111111111111111111111111111", { limit: 10 }])), { fetch: m.fn, now });
       assert.equal(r.status, 200);
     }
-    assert.equal((await handleRpcProxy(req(call("getTokenAccountsByOwner")), { fetch: m.fn, now })).status, 429);
+    assert.equal((await handleRpcProxy(req(call("getTokenAccountsByOwner", 99, ["11111111111111111111111111111111", { programId: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { encoding: "jsonParsed" }])), { fetch: m.fn, now })).status, 429);
     // cheap reads still work for that IP
     assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
   });

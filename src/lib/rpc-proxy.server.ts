@@ -10,7 +10,7 @@
 import { MemoryRateStore, clientIp, getRateStore } from "@/lib/rate-store";
 import { sleepMs, with429Retry } from "@/lib/retry-429.server";
 import { spendUpstreamVerdict } from "@/lib/upstream-budget.server";
-import { readBoundedBody } from "@/lib/vela/bounded-body.server";
+import { readBoundedBody, readBoundedResponseText } from "@/lib/vela/bounded-body.server";
 
 /**
  * RPC methods the extension and the web app actually call through this proxy (reviewed in the
@@ -62,6 +62,18 @@ export const RPC_GLOBAL_LIMIT = 900;
 /** Global sub-budgets: spoofed-Origin scripts cannot spend the whole ceiling on heavy reads or sends. */
 export const RPC_GLOBAL_EXPENSIVE_LIMIT = 300;
 export const RPC_GLOBAL_SEND_LIMIT = 300;
+/**
+ * M8 anon bucket: callers whose Origin is not an exact app/listed origin
+ * (generic moz-extension://<uuid>, same-origin preview shapes) share a
+ * smaller sub-budget, so they cannot spend the whole global ceiling.
+ * Reserved/authenticated capacity is deferred; an app-Origin spoofer is
+ * still bounded by the global + per-IP budgets.
+ */
+export const RPC_ANON_LIMIT = 300;
+export const RPC_ANON_EXPENSIVE_LIMIT = 100;
+export const RPC_ANON_SEND_LIMIT = 100;
+/** Bounded upstream body (M8): largest legit replies (token accounts, tx) fit; a flood cancels. */
+export const RPC_MAX_UPSTREAM_BYTES = 8 * 1024 * 1024;
 export const RPC_RATE_WINDOW_MS = 60_000;
 /**
  * Redis budget for this route's rate consumes. The shared store denies as
@@ -210,7 +222,12 @@ export type RateVerdict =
   | { ok: true }
   | { ok: false; message: string; status: 429 | 503; reason: RpcDenialReason };
 
-export async function takeRateBudget(ip: string, calls: number, heavy: number, now: number, sends = 0): Promise<RateVerdict> {
+/** Exact app/listed origin = known; anything else allowed is anon-bucketed. */
+export function isAnonRpcOrigin(origin: string): boolean {
+  return !(APP_ORIGINS as readonly string[]).includes(origin) && !extraAllowedOrigins().includes(origin);
+}
+
+export async function takeRateBudget(ip: string, calls: number, heavy: number, now: number, sends = 0, anon = false): Promise<RateVerdict> {
   const ops = [
     { key: "rpc:global", limit: RPC_GLOBAL_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
     { key: `rpc:${ip}`, limit: RPC_RATE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
@@ -218,6 +235,13 @@ export async function takeRateBudget(ip: string, calls: number, heavy: number, n
     { key: `rpc:${ip}:sends`, limit: RPC_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
     { key: "rpc:global:heavy", limit: RPC_GLOBAL_EXPENSIVE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: heavy },
     { key: "rpc:global:sends", limit: RPC_GLOBAL_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
+    ...(anon
+      ? [
+          { key: "rpc:anon", limit: RPC_ANON_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
+          { key: "rpc:anon:heavy", limit: RPC_ANON_EXPENSIVE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: heavy },
+          { key: "rpc:anon:sends", limit: RPC_ANON_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
+        ]
+      : []),
   ];
   let result = await getRateStore(RPC_RATE_STORE_TIMEOUT_MS).consume(now, ops);
   if (!result.ok && result.failedKey === "redis-unavailable" && sends === 0) {
@@ -229,7 +253,7 @@ export async function takeRateBudget(ip: string, calls: number, heavy: number, n
     noteRpcDenial("rpc-rate-store", now);
     return { ok: false, message: "RPC unavailable, try again shortly", status: 503, reason: "rpc-rate-store" };
   }
-  if (result.failedKey === "rpc:global") {
+  if (result.failedKey === "rpc:global" || result.failedKey === "rpc:anon") {
     noteRpcDenial("rpc-rate-global", now);
     return { ok: false, message: "RPC is busy, try again in a minute", status: 429, reason: "rpc-rate-global" };
   }
@@ -255,53 +279,153 @@ function idOf(item: unknown): Id {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** Per-method parameter caps. Returns a reason when the call asks for more than the app ever does. */
+/** Per-method parameter caps + config allowlists (M8). Only shapes the app/extension send. */
+const BASE58_ADDR = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const BASE58_SIG = /^[1-9A-HJ-NP-Za-km-z]{64,96}$/;
+const COMMITMENTS = new Set(["processed", "confirmed", "finalized"]);
+
+function configProblem(cfg: unknown, allowed: Record<string, (v: unknown) => boolean>): string | null {
+  if (cfg === undefined) return null;
+  if (!isObj(cfg)) return "config must be an object";
+  for (const [key, value] of Object.entries(cfg)) {
+    if (!Object.hasOwn(allowed, key)) return `config key not allowed: ${key.slice(0, 32)}`;
+    const check = allowed[key]!;
+    if (!check(value)) return `config value not allowed: ${key}`;
+  }
+  return null;
+}
+const isCommitment = (v: unknown) => typeof v === "string" && COMMITMENTS.has(v);
+const isMinSlot = (v: unknown) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const isBool = (v: unknown) => typeof v === "boolean";
+function accountConfigProblem(cfg: unknown, encodings: string[]): string | null {
+  return configProblem(cfg, {
+    commitment: isCommitment,
+    minContextSlot: isMinSlot,
+    encoding: (v) => typeof v === "string" && encodings.includes(v),
+  });
+}
+
 export function paramProblem(method: string, params: unknown): string | null {
   const list = Array.isArray(params) ? params : params === undefined ? [] : null;
   if (!list) return "params must be an array";
-  const [first, second] = list;
+  const [first, second, third] = list;
+  const addr = (v: unknown) => typeof v === "string" && BASE58_ADDR.test(v);
   switch (method) {
+    case "getAccountInfo": {
+      if (list.length > 2 || !addr(first)) return "address must be base58";
+      return accountConfigProblem(second, ["base58", "base64", "base64+zstd", "jsonParsed"]);
+    }
+    case "getBalance": {
+      if (list.length > 2 || !addr(first)) return "address must be base58";
+      return configProblem(second, { commitment: isCommitment, minContextSlot: isMinSlot });
+    }
+    case "getBlockHeight":
+    case "getLatestBlockhash":
+    case "getSlot": {
+      if (list.length > 1) return "too many params";
+      return configProblem(first, { commitment: isCommitment, minContextSlot: isMinSlot });
+    }
+    case "getVersion":
+      return list.length === 0 ? null : "too many params";
+    case "getFeeForMessage": {
+      if (list.length > 2 || typeof first !== "string" || first.length === 0 || first.length > RPC_MAX_TX_CHARS)
+        return "message too large";
+      return configProblem(second, { commitment: isCommitment, minContextSlot: isMinSlot });
+    }
+    case "getMinimumBalanceForRentExemption": {
+      if (list.length > 2 || typeof first !== "number" || !Number.isSafeInteger(first) || first < 0 || first > 10 * 1024 * 1024)
+        return "data size out of range";
+      return configProblem(second, { commitment: isCommitment });
+    }
+    case "getMultipleAccounts": {
+      if (list.length > 2 || !Array.isArray(first) || first.length === 0 || first.length > RPC_MAX_ACCOUNT_KEYS || !first.every(addr))
+        return `at most ${RPC_MAX_ACCOUNT_KEYS} accounts`;
+      return accountConfigProblem(second, ["base58", "base64", "base64+zstd", "jsonParsed"]);
+    }
+    case "getRecentPrioritizationFees": {
+      if (list.length > 1) return "too many params";
+      if (first === undefined) return null;
+      return Array.isArray(first) && first.length <= RPC_MAX_FEE_ACCOUNTS && first.every(addr)
+        ? null
+        : `at most ${RPC_MAX_FEE_ACCOUNTS} accounts`;
+    }
+    case "getSignatureStatuses": {
+      if (
+        list.length > 2 ||
+        !Array.isArray(first) ||
+        first.length === 0 ||
+        first.length > RPC_MAX_STATUS_SIGNATURES ||
+        !first.every((v) => typeof v === "string" && BASE58_SIG.test(v))
+      )
+        return `at most ${RPC_MAX_STATUS_SIGNATURES} signatures`;
+      return configProblem(second, { searchTransactionHistory: isBool });
+    }
     case "getSignaturesForAddress": {
+      if (list.length > 2 || !addr(first)) return "address must be base58";
       const limit = isObj(second) ? second.limit : undefined;
       if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > RPC_MAX_SIGNATURES_PAGE) {
         return `limit must be 1-${RPC_MAX_SIGNATURES_PAGE}`;
       }
-      return null;
+      return configProblem(second, {
+        limit: () => true,
+        commitment: isCommitment,
+        minContextSlot: isMinSlot,
+        before: (v) => typeof v === "string" && BASE58_SIG.test(v),
+        until: (v) => typeof v === "string" && BASE58_SIG.test(v),
+      });
     }
-    case "getMultipleAccounts":
-      return Array.isArray(first) && first.length <= RPC_MAX_ACCOUNT_KEYS ? null : `at most ${RPC_MAX_ACCOUNT_KEYS} accounts`;
-    case "getSignatureStatuses":
-      return Array.isArray(first) && first.length <= RPC_MAX_STATUS_SIGNATURES ? null : `at most ${RPC_MAX_STATUS_SIGNATURES} signatures`;
-    case "getRecentPrioritizationFees":
-      return first === undefined || (Array.isArray(first) && first.length <= RPC_MAX_FEE_ACCOUNTS) ? null : `at most ${RPC_MAX_FEE_ACCOUNTS} accounts`;
-    case "sendTransaction":
+    case "getTokenAccountsByOwner":
+    case "getParsedTokenAccountsByOwner": {
+      if (list.length > 3 || !addr(first) || !isObj(second)) return "owner and filter required";
+      const keys = Object.keys(second);
+      if (keys.length !== 1 || (keys[0] !== "programId" && keys[0] !== "mint") || !addr(second[keys[0]!]))
+        return "filter must be one programId or mint";
+      return accountConfigProblem(third, ["jsonParsed", "base64"]);
+    }
+    case "requestAirdrop": {
+      if (list.length > 3 || !addr(first)) return "address must be base58";
+      if (typeof second !== "number" || !Number.isSafeInteger(second) || second < 1 || second > 5_000_000_000)
+        return "airdrop amount out of range";
+      return configProblem(third, { commitment: isCommitment });
+    }
+    case "sendTransaction": {
+      if (list.length > 2 || typeof first !== "string" || first.length === 0 || first.length > RPC_MAX_TX_CHARS)
+        return "transaction too large";
+      return configProblem(second, {
+        skipPreflight: isBool,
+        preflightCommitment: isCommitment,
+        commitment: isCommitment,
+        encoding: (v) => v === "base64" || v === "base58",
+        maxRetries: (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 10,
+        minContextSlot: isMinSlot,
+      });
+    }
     case "simulateTransaction": {
-      if (typeof first !== "string" || first.length === 0 || first.length > RPC_MAX_TX_CHARS) return "transaction too large";
-      const addrs = isObj(second) && isObj(second.accounts) ? second.accounts.addresses : undefined;
-      if (addrs !== undefined && (!Array.isArray(addrs) || addrs.length > RPC_MAX_SIM_ACCOUNTS)) return `at most ${RPC_MAX_SIM_ACCOUNTS} accounts`;
-      return null;
+      if (list.length > 2 || typeof first !== "string" || first.length === 0 || first.length > RPC_MAX_TX_CHARS)
+        return "transaction too large";
+      return configProblem(second, {
+        sigVerify: isBool,
+        replaceRecentBlockhash: isBool,
+        commitment: isCommitment,
+        encoding: (v) => v === "base64" || v === "base58",
+        minContextSlot: isMinSlot,
+        accounts: (v) => {
+          if (!isObj(v)) return false;
+          const keys = Object.keys(v);
+          if (!keys.every((k) => k === "encoding" || k === "addresses")) return false;
+          if (v.encoding !== undefined && v.encoding !== "base64" && v.encoding !== "base58" && v.encoding !== "jsonParsed") return false;
+          return Array.isArray(v.addresses) && v.addresses.length <= RPC_MAX_SIM_ACCOUNTS && v.addresses.every(addr);
+        },
+      });
     }
-    case "getFeeForMessage":
-      return typeof first === "string" && first.length <= RPC_MAX_TX_CHARS ? null : "message too large";
     case "getTransaction": {
-      // One public transaction by signature. Only the exact shapes the app sends:
-      // a base58 signature and a small config object. Nothing else rides to Helius.
       if (list.length > 2) return "too many params";
-      if (typeof first !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{64,96}$/.test(first)) return "signature must be base58";
-      if (second === undefined) return null;
-      if (!isObj(second)) return "config must be an object";
-      for (const [key, value] of Object.entries(second)) {
-        if (key === "commitment") {
-          if (value !== "processed" && value !== "confirmed" && value !== "finalized") return "commitment not allowed";
-        } else if (key === "maxSupportedTransactionVersion") {
-          if (value !== 0) return "maxSupportedTransactionVersion must be 0";
-        } else if (key === "encoding") {
-          if (value !== "json" && value !== "jsonParsed") return "encoding not allowed";
-        } else {
-          return `config key not allowed: ${key.slice(0, 32)}`;
-        }
-      }
-      return null;
+      if (typeof first !== "string" || !BASE58_SIG.test(first)) return "signature must be base58";
+      return configProblem(second, {
+        commitment: isCommitment,
+        maxSupportedTransactionVersion: (v) => v === 0,
+        encoding: (v) => v === "json" || v === "jsonParsed",
+      });
     }
     default:
       return null;
@@ -378,7 +502,7 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
 
   const heavy = calls.filter((c) => RPC_EXPENSIVE_METHODS.has(c.method)).length;
   const sends = calls.filter((c) => c.method === "sendTransaction").length;
-  const budget = await takeRateBudget(clientIp(request), calls.length, heavy, now, sends);
+  const budget = await takeRateBudget(clientIp(request), calls.length, heavy, now, sends, isAnonRpcOrigin(origin));
   if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), budget.status);
   let upstreamBudget = await spendUpstreamVerdict(
     upstream,
@@ -432,7 +556,9 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
       noteRpcDenial("rpc-upstream-429", now);
       return json(request, rpcError(null, -32005, "Upstream RPC rate limit, slow down"), 429);
     }
-    text = await res.text();
+    const bounded = await readBoundedResponseText(res, RPC_MAX_UPSTREAM_BYTES);
+    if (bounded === null) return json(request, rpcError(null, -32603, "Upstream RPC response too large"), 502);
+    text = bounded;
   } catch {
     // Never surface the upstream error: it may contain the URL with the key.
     return json(request, rpcError(null, -32603, "Upstream RPC unavailable"), 502);

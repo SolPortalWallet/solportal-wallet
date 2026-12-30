@@ -908,6 +908,8 @@ export type SwapRecord = {
   updatedAt: number;
   /** Instaswap ownerToken (server-only; needed for status reads). Never sent to the browser. */
   ownerToken?: string | null;
+  /** SHA-256 of the client-held status token (L35); the token itself is returned once at creation. Legacy records have none. */
+  statusTokenHash?: string | null;
   /** Instaswap sub-affiliate token the swap was created under (server-only). */
   subAffiliateId?: string | null;
   /** Where the latest state came from. */

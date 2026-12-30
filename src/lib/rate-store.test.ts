@@ -322,7 +322,7 @@ describe("routes use the shared store", () => {
 
     fake.calls.length = 0;
     const frameReq = new Request("https://app.solportalwallet.com/api/frame-check?url=https://example.com/", {
-      headers: { "x-forwarded-for": "4.4.4.4" },
+      headers: { "x-forwarded-for": "4.4.4.4", "sec-fetch-site": "same-origin" },
     });
     await handleFrameCheck(frameReq, {
       fetch: (async () => new Response(null, { status: 204 })) as typeof fetch,

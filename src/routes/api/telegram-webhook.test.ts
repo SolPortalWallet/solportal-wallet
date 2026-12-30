@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { handleTelegramWebhook, webhookSecret, replyFor, miniAppUrlFor, parseTip, tipPayload, WEBHOOK_URL, MINI_APP_URL, CHANNEL_URL } from "./telegram-webhook.ts";
 
 const TOKEN = "123456:TEST-token";
-const update = (text: string, type = "private") => ({ update_id: 1, message: { message_id: 1, chat: { id: 42, type }, text } });
+let nextUpdateId = 1;
+const update = (text: string, type = "private") => ({ update_id: nextUpdateId++, message: { message_id: 1, chat: { id: 42, type }, text } });
 const req = (body: unknown, secret?: string, qs = "", admin?: string) =>
   new Request(`${WEBHOOK_URL}${qs}`, {
     method: "POST",
@@ -111,7 +112,7 @@ describe("/api/telegram-webhook", () => {
   it("tip button sends an XTR invoice with empty provider token", async () => {
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const { calls, f } = recorder();
-    const body = { update_id: 2, callback_query: { id: "cb1", data: "tip:100", message: { chat: { id: 42, type: "private" } } } };
+    const body = { update_id: nextUpdateId++, callback_query: { id: "cb1", data: "tip:100", message: { chat: { id: 42, type: "private" } } } };
     await handleTelegramWebhook(req(body, webhookSecret(TOKEN)), { fetch: f });
     const inv = calls.find((c) => c.url.endsWith("/sendInvoice"))!;
     assert.equal(inv.body.currency, "XTR");
@@ -123,7 +124,7 @@ describe("/api/telegram-webhook", () => {
   it("ignores forged tip amounts", async () => {
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const { calls, f } = recorder();
-    const body = { update_id: 3, callback_query: { id: "cb2", data: "tip:1", message: { chat: { id: 42, type: "private" } } } };
+    const body = { update_id: nextUpdateId++, callback_query: { id: "cb2", data: "tip:1", message: { chat: { id: 42, type: "private" } } } };
     await handleTelegramWebhook(req(body, webhookSecret(TOKEN)), { fetch: f });
     assert.ok(!calls.some((c) => c.url.endsWith("/sendInvoice")));
   });
@@ -131,7 +132,7 @@ describe("/api/telegram-webhook", () => {
   it("pre-checkout approves only matching XTR tips", async () => {
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const { calls, f } = recorder();
-    const pcq = (amount: number, payload: string, currency = "XTR") => ({ update_id: 4, pre_checkout_query: { id: "q", currency, total_amount: amount, invoice_payload: payload } });
+    const pcq = (amount: number, payload: string, currency = "XTR") => ({ update_id: nextUpdateId++, pre_checkout_query: { id: "q", currency, total_amount: amount, invoice_payload: payload } });
     await handleTelegramWebhook(req(pcq(50, "tip:50"), webhookSecret(TOKEN)), { fetch: f });
     await handleTelegramWebhook(req(pcq(1, "tip:50"), webhookSecret(TOKEN)), { fetch: f });
     await handleTelegramWebhook(req(pcq(50, "tip:50", "USD"), webhookSecret(TOKEN)), { fetch: f });
@@ -141,7 +142,7 @@ describe("/api/telegram-webhook", () => {
   it("thanks the user after a successful payment", async () => {
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const { calls, f } = recorder();
-    const body = { update_id: 5, message: { message_id: 2, chat: { id: 42, type: "private" }, successful_payment: { currency: "XTR", total_amount: 50, invoice_payload: "tip:50" } } };
+    const body = { update_id: nextUpdateId++, message: { message_id: 2, chat: { id: 42, type: "private" }, successful_payment: { currency: "XTR", total_amount: 50, invoice_payload: "tip:50" } } };
     await handleTelegramWebhook(req(body, webhookSecret(TOKEN)), { fetch: f });
     assert.match(calls[0].body.text, /Thank you/);
   });
@@ -167,7 +168,7 @@ describe("/api/telegram-webhook anonymous daily count", () => {
     setRateStore(new MemoryRateStore());
     try {
       const now = Date.UTC(2026, 11, 9, 9);
-      const u = (text: string, from: number) => ({ update_id: 1, message: { message_id: 1, chat: { id: from, type: "private" }, from: { id: from }, text } });
+      const u = (text: string, from: number) => ({ update_id: nextUpdateId++, message: { message_id: 1, chat: { id: from, type: "private" }, from: { id: from }, text } });
       const { calls, f } = recorder();
       await handleTelegramWebhook(req(u("/start", 5550001), webhookSecret(TOKEN)), { fetch: f, now });
       await handleTelegramWebhook(req(u("/help", 5550001), webhookSecret(TOKEN)), { fetch: f, now });

@@ -147,7 +147,7 @@ async function pollFundUntilOpen(args: {
   intentExpiresAt?: number;
   isCancelled?: () => boolean;
 }): Promise<{ ok: true; entryUrl: string | null } | { ok: false; error: string }> {
-  const deadline = (args.intentExpiresAt ?? Date.now() + 15 * 60_000) + 10 * 60_000;
+  const deadline = (args.intentExpiresAt ?? Date.now() + 10 * 60_000) + 10 * 60_000;
   let delayMs = 3_000;
   let lastError = "tx-not-confirmed";
   for (;;) {
@@ -695,7 +695,7 @@ export default function GiveawayMainnetSenderPage() {
                 <p role="alert" style={{ color: "#ffcf87", textAlign: "center", lineHeight: 1.5 }}>
                   {pending.signature
                     ? "A seal transfer already landed. Finishing opening entries — do not seal again."
-                    : "A seal was started on this device. Do not seal again until it expires (15 minutes) or entries open."}
+                    : "A seal was started on this device. Do not seal again until it expires (10 minutes) or entries open."}
                 </p>
               ) : null}
               {pending ? (
@@ -838,7 +838,7 @@ export default function GiveawayMainnetSenderPage() {
                         {busy ? "Sealing…" : `Seal ${totals ? formatGiveawaySol(totals.transferLamports) : ""} SOL`}
                       </button>
                       <p style={{ color: MUTED, fontSize: 13, lineHeight: 1.5, textAlign: "center" }}>
-                        Sign within 15 minutes or the seal expires and nothing is taken.
+                        Sign within 10 minutes or the seal expires and nothing is taken.
                       </p>
                     </>
                   )}

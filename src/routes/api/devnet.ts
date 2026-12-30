@@ -2,7 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isAllowedOrigin, paramProblem } from "@/lib/rpc-proxy.server";
-import { readBoundedBody } from "@/lib/vela/bounded-body.server";
+import { readBoundedBody, readBoundedResponseText } from "@/lib/vela/bounded-body.server";
 
 /**
  * Devnet JSON-RPC proxy for the web app's devnet features. Forwards only to the public
@@ -37,19 +37,18 @@ export const DEVNET_RATE_LIMIT = 60;
 export const DEVNET_GLOBAL_LIMIT = 600;
 const WINDOW_MS = 60_000;
 
-async function forward(url: string, body: string, doFetch: typeof fetch): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12_000);
-  try {
-    return await doFetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-      signal: controller.signal,
-    });
-  } finally {
-    clearTimeout(timer);
-  }
+export const DEVNET_MAX_UPSTREAM_BYTES = 4 * 1024 * 1024;
+async function forward(url: string, body: string, doFetch: typeof fetch): Promise<{ status: number; text: string }> {
+  // L20: deadline + byte bound cover the body read, not just headers.
+  const res = await doFetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    signal: AbortSignal.timeout(12_000),
+  });
+  const text = await readBoundedResponseText(res, DEVNET_MAX_UPSTREAM_BYTES);
+  if (text === null) throw new Error("devnet upstream too large");
+  return { status: res.status, text };
 }
 
 export async function handleDevnetProxy(request: Request, deps: { fetch?: typeof fetch; now?: () => number } = {}): Promise<Response> {
@@ -79,7 +78,7 @@ export async function handleDevnetProxy(request: Request, deps: { fetch?: typeof
   if (!verdict.ok) return Response.json({ error: "Too many requests, slow down" }, { status: 429 });
   try {
     const res = await forward(PUBLIC_DEVNET, body, deps.fetch ?? fetch);
-    return new Response(await res.text(), {
+    return new Response(res.text, {
       status: res.status,
       headers: { "content-type": "application/json", "cache-control": "no-store" },
     });

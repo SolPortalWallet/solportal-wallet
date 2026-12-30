@@ -37,7 +37,7 @@ export function tonClaimCardElement(): OgElement {
 }
 
 export async function renderTonClaimOg(): Promise<Response> {
-  const png = await renderCardPng(tonClaimCardElement());
+  const png = await renderCardPng(tonClaimCardElement(), [], "ton-claim");
   return new Response(png as BodyInit, { status: 200, headers: {
     "content-type": "image/png", "content-length": String(png.byteLength),
     // Versioned in TON_CLAIM_OG_PATH, identical for every link, so immutable is honest.

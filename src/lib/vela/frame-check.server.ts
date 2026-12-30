@@ -10,6 +10,7 @@
  * the two; TLS bounds that to a host holding a valid certificate for the name.
  */
 import { lookup } from "node:dns/promises";
+import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isIP } from "node:net";
 import { frameAllowed, isPublicHost } from "@/lib/vela/frame-policy";
@@ -21,8 +22,23 @@ export const FRAME_CACHE_TTL_MS = 60 * 60_000;
 export const FRAME_CACHE_MAX = 2_000;
 export const FRAME_RATE_LIMIT = 30;
 export const FRAME_RATE_WINDOW_MS = 60_000;
+/** M9 global budget: distributed callers cannot turn this into an open fetcher. */
+export const FRAME_GLOBAL_RATE_LIMIT = 300;
 
 const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148";
+
+function expandIpv6(host: string): number[] | null {
+  const sides = host.split("::");
+  if (sides.length > 2) return null;
+  const parse = (side: string) =>
+    side === "" ? [] : side.split(":").map((part) => (/^[0-9a-f]{1,4}$/.test(part) ? Number.parseInt(part, 16) : NaN));
+  const left = parse(sides[0]!);
+  const right = sides.length === 2 ? parse(sides[1]!) : [];
+  if ([...left, ...right].some((g) => Number.isNaN(g))) return null;
+  if (sides.length === 1) return left.length === 8 ? left : null;
+  const missing = 8 - left.length - right.length;
+  return missing >= 1 ? [...left, ...Array<number>(missing).fill(0), ...right] : null;
+}
 
 /** True for any address that isn't ordinary public unicast (v4 and v6, incl. v4-mapped v6). */
 export function isPrivateAddress(address: string): boolean {
@@ -41,11 +57,39 @@ export function isPrivateAddress(address: string): boolean {
     );
   }
   if (kind === 6) {
-    const v6 = address.toLowerCase();
-    const mapped = v6.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+    // L32: classify on expanded groups, not string prefixes — expanded
+    // forms (2001:0db8:..., 0:0:...:1, hex-mapped ::ffff:7f00:1) must
+    // not slip past a regex written for compressed spellings.
+    let host: string;
+    try {
+      host = new URL(`http://[${address}]/`).hostname.slice(1, -1).toLowerCase();
+    } catch {
+      return true;
+    }
+    const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped) return isPrivateAddress(mapped[1]!);
-    if (v6 === "::" || v6 === "::1") return true;
-    return /^(fc|fd|fe[89ab]|ff|2001:db8|64:ff9b|2002:)/.test(v6) || v6.startsWith("::");
+    const groups = expandIpv6(host);
+    if (!groups) return true;
+    const [a, b] = groups as [number, number, ...number[]];
+    if (groups.every((g) => g === 0)) return true; // ::
+    if (groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1) return true; // ::1
+    if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+      // Hex IPv4-mapped form.
+      return isPrivateAddress(`${groups[6]! >> 8}.${groups[6]! & 0xff}.${groups[7]! >> 8}.${groups[7]! & 0xff}`);
+    }
+    if (a === 0x0064 && (b === 0xff9b)) return true; // 64:ff9b::/96 + 64:ff9b:1::/48 NAT64
+    if (a === 0x0100 && b === 0 && groups[2] === 0 && groups[3] === 0) return true; // 100::/64 discard
+    if (a === 0x2001 && (b & 0xfe00) === 0) return true; // 2001::/23 special (Teredo/benchmark/AMT/AS112/ORCHID/doc)
+    if (a === 0x2001 && b === 0x0db8) return true; // documentation (also in /23, kept explicit)
+    if (a === 0x2002) return true; // 6to4
+    if (a === 0x3fff && (b & 0xf000) === 0) return true; // 3fff::/20 documentation
+    if (a === 0x5f00) return true; // SRv6 SIDs
+    if ((a & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((a & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+    if ((a & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
+    if ((a & 0xff00) === 0xff00) return true; // multicast
+    if (a === 0) return true; // ::/8 reserved/compatible forms
+    return false;
   }
   return true;
 }
@@ -82,6 +126,7 @@ export function resetFrameCheck(): void {
 
 async function rateOk(ip: string, now: number): Promise<boolean> {
   const result = await getRateStore().consume(now, [
+    { key: "frame:global", limit: FRAME_GLOBAL_RATE_LIMIT, windowMs: FRAME_RATE_WINDOW_MS, n: 1 },
     { key: `frame:${ip}`, limit: FRAME_RATE_LIMIT, windowMs: FRAME_RATE_WINDOW_MS, n: 1 },
   ]);
   return result.ok;
@@ -93,13 +138,18 @@ export async function handleFrameCheck(request: Request, deps: FrameCheckDeps = 
   const doFetch = deps.fetch ?? globalThis.fetch;
   const resolve = deps.resolve ?? dnsResolve;
   const now = (deps.now ?? Date.now)();
+  // M9: first-party only, like the other paid/outbound routes.
+  if (!isFirstPartyBrowserRequest(request)) {
+    return Response.json({ embeddable: true, uncertain: true, error: "This endpoint is only for the SolPortal app." }, { status: 403 });
+  }
   const self = new URL(request.url);
   const target = frameCheckUrl(self.searchParams.get("url") ?? "");
   if (!target) return Response.json({ embeddable: false, error: "invalid url" }, { status: 400 });
   let url = new URL(target);
   if (!isPublicHost(url.hostname)) return Response.json({ embeddable: false, error: "host not allowed" }, { status: 400 });
 
-  const key = url.origin + url.pathname;
+  // Query-aware cache (M9): ?a and ?b can frame differently.
+  const key = url.origin + url.pathname + url.search;
   const hit = cache.get(key);
   if (hit && now - hit.at < FRAME_CACHE_TTL_MS) return Response.json({ embeddable: hit.embeddable });
 

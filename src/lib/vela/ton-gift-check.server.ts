@@ -4,6 +4,7 @@
  * Toncenter only, sequential, no retries, no metadata URL fetches, no logs.
  * Pasted item arrives in a POST body, is never cached, stored, or logged.
  */
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
@@ -190,8 +191,9 @@ export async function handleTonGiftCheck(request: Request, deps: GiftDeps = {}):
   const json = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "no-store" } });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  if (request.method !== "POST" || Number(request.headers.get("content-length") ?? 0) > 512) return json({ error: "Paste a full TON item address." }, 400);
-  const parsed = await request.text().then((raw) => raw.length <= 512 ? JSON.parse(raw) as { check?: unknown; address?: unknown } : null).catch(() => null);
+  if (request.method !== "POST") return json({ error: "Paste a full TON item address." }, 400);
+  const read = await readBoundedBody(request, 512);
+  const parsed = read.ok ? (() => { try { return JSON.parse(read.text) as { check?: unknown; address?: unknown }; } catch { return null; } })() : null;
   if (parsed?.check !== "item" || typeof parsed.address !== "string") return json({ error: "Paste a full TON item address." }, 400);
   const check = validateTonAddress(parsed.address);
   if (!check.ok || check.address.length !== 48) return json({ error: "Paste a full TON item address." }, 400);

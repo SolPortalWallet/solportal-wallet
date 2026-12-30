@@ -13,7 +13,7 @@ export function tokenCheckCardElement(): OgElement {
 }
 
 export async function renderTokenCheckOg(): Promise<Response> {
-  const png = await renderCardPng(tokenCheckCardElement());
+  const png = await renderCardPng(tokenCheckCardElement(), [], "token-check");
   return new Response(png as BodyInit, { status: 200, headers: {
     "content-type": "image/png", "content-length": String(png.byteLength),
     // Versioned in the OG path, identical for every link, so immutable is honest.

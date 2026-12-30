@@ -12,6 +12,7 @@
  * Residual, same as frame-check: DNS is checked, then fetch resolves again, so a hostile
  * resolver could rebind between the two; https certificate checks bound what that buys.
  */
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { hostIsSafe, type Resolver } from "@/lib/vela/frame-check.server";
@@ -95,8 +96,9 @@ export async function fetchTonConnectManifest(rawUrl: unknown, deps: ManifestDep
 export async function handleTonConnectManifest(request: Request, deps: ManifestDeps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  const text = await request.text().catch(() => "");
-  if (text.length > 4096) return json({ error: "Too large." }, 413);
+  const read = await readBoundedBody(request, 4096);
+  if (!read.ok) return json({ error: read.reason === "too-large" ? "Too large." : "Bad request." }, read.reason === "too-large" ? 413 : 400);
+  const text = read.text;
   let b: Record<string, unknown>;
   try { b = JSON.parse(text) as Record<string, unknown>; } catch { return json({ error: "Bad request." }, 400); }
   const rate = await getRateStore().consume(deps.now ?? Date.now(), [

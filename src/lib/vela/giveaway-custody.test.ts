@@ -116,8 +116,8 @@ describe("giveaway custody core", () => {
       1_000_000n,
     );
     assert.equal(result.outcome, "reserved");
-    assert.deepEqual(seen[1], ["giveaway:custody:aggregate-lamports", "giveaway:custody:drops"]);
-    assert.deepEqual(seen[2], ["drop-1-abcdefghijklmnopqrstuvwxy", 1_000_000, 500_000_000, 5, 1_000_000, 100_000_000]);
+    assert.deepEqual(seen[1], ["giveaway:custody:aggregate-lamports", "giveaway:custody:drops", "giveaway:custody:intent-ips"]);
+    assert.deepEqual(seen[2], ["drop-1-abcdefghijklmnopqrstuvwxy", 1_000_000, 500_000_000, 5, 1_000_000, 100_000_000, "", 0, 0, "giveaway:mainnet:"]);
     assert.match(GIVEAWAY_RESERVE_LUA, /minPrize/);
     assert.match(GIVEAWAY_RESERVE_LUA, /invalid/);
   });

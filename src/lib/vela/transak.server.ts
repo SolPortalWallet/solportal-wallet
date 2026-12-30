@@ -12,10 +12,11 @@
  *
  * Production stays off on purpose until KYB is approved and Joe says go.
  */
+import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
-import { clientIp, getRateStore, rawClientIp } from "@/lib/rate-store";
-import { readBoundedBody } from "@/lib/vela/bounded-body.server";
+import { clientIp, getRateStore } from "@/lib/rate-store";
+import { readBoundedBody, readBoundedResponseJson } from "@/lib/vela/bounded-body.server";
 
 export const TRANSAK_STAGING = {
   tokenUrl: "https://api-stg.transak.com/partners/api/v2/refresh-token",
@@ -28,6 +29,10 @@ export const TRANSAK_MIN_USD = 1;
 export const TRANSAK_MAX_USD = 30_000;
 export const TRANSAK_RATE_LIMIT = 10;
 export const TRANSAK_RATE_WINDOW_MS = 60_000;
+/** M7 narrowed limits (signature challenge deferred): global + per-address + per-IP hour. */
+export const TRANSAK_GLOBAL_PER_HOUR = 60;
+export const TRANSAK_ADDRESS_PER_HOUR = 10;
+export const TRANSAK_IP_PER_HOUR = 30;
 /** The client sends one address and a USD amount: under 100 bytes of JSON. */
 export const TRANSAK_MAX_BODY_BYTES = 1024;
 /** Refresh the partner token this long before Transak says it expires. */
@@ -38,6 +43,10 @@ export type TransakConfig = { apiKey: string; apiSecret: string; referrerDomain:
 
 export function transakConfig(env: NodeJS.Dict<string> = process.env): TransakConfig | null {
   if (env.TRANSAK_ENV?.trim().toLowerCase() !== "staging") return null;
+  // M7: staging keys must never mint sessions from a production deploy,
+  // even if TRANSAK_ENV=staging is set there by mistake. Preview/dev only.
+  if (env.VERCEL_ENV === "production") return null;
+  if (!env.VERCEL_ENV && env.NODE_ENV === "production") return null;
   const apiKey = env.TRANSAK_API_KEY?.trim();
   const apiSecret = env.TRANSAK_API_SECRET?.trim();
   if (!apiKey || !apiSecret) return null;
@@ -61,7 +70,7 @@ async function partnerToken(cfg: TransakConfig, doFetch: typeof fetch, now: numb
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`token ${res.status}`);
-  const body = (await res.json()) as { data?: { accessToken?: string; expiresAt?: number } };
+  const body = (await readBoundedResponseJson(res, 65_536)) as { data?: { accessToken?: string; expiresAt?: number } };
   const value = body.data?.accessToken;
   if (!value) throw new Error("token missing");
   const expiresAt = typeof body.data?.expiresAt === "number" ? body.data.expiresAt * 1000 : now + 6 * 24 * 3600_000;
@@ -102,10 +111,16 @@ export async function handleTransakSession(request: Request, deps: TransakDeps =
   }
   if (!Number.isFinite(usd) || usd < TRANSAK_MIN_USD || usd > TRANSAK_MAX_USD) return json({ error: "bad-amount" }, 400);
 
-  const rawIp = rawClientIp(request);
+  // Only the trusted edge header is forwarded as x-user-ip (M7/L15);
+  // caller-spoofable fallback headers never reach Transak.
+  const rawIp = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() ?? "";
   const ip = clientIp(request);
+  const addressHash = createHash("sha256").update(address).digest("hex").slice(0, 32);
   const limited = await getRateStore().consume(now, [
     { key: `transak:${ip}`, limit: TRANSAK_RATE_LIMIT, windowMs: TRANSAK_RATE_WINDOW_MS, n: 1 },
+    { key: `transak:hour:${ip}`, limit: TRANSAK_IP_PER_HOUR, windowMs: 3_600_000, n: 1 },
+    { key: `transak:addr:${addressHash}`, limit: TRANSAK_ADDRESS_PER_HOUR, windowMs: 3_600_000, n: 1 },
+    { key: "transak:global", limit: TRANSAK_GLOBAL_PER_HOUR, windowMs: 3_600_000, n: 1 },
   ]);
   if (!limited.ok) return json({ error: "slow-down" }, 429);
 
@@ -138,7 +153,7 @@ export async function handleTransakSession(request: Request, deps: TransakDeps =
     });
     if (res.status === 401) token = null;
     if (!res.ok) return json({ error: "transak-error" }, 502);
-    const body = (await res.json()) as { data?: { widgetUrl?: string } };
+    const body = (await readBoundedResponseJson(res, 65_536)) as { data?: { widgetUrl?: string } };
     const widgetUrl = body.data?.widgetUrl ?? "";
     // Only ever hand the browser a Transak staging URL.
     if (!widgetUrl.startsWith(`${TRANSAK_STAGING.widgetOrigin}/`) && !widgetUrl.startsWith(`${TRANSAK_STAGING.widgetOrigin}?`)) {

@@ -51,6 +51,8 @@ export type LocalSwap = {
    * status polling overwrites with the provider's view.
    */
   depositOutcome?: "unknown" | "failed" | "expired";
+  /** Client-held status token (L35); older saved swaps have none. */
+  statusToken?: string;
 };
 
 export class XchainError extends Error {
@@ -153,7 +155,7 @@ export function createXchainSwap(input: {
   ref: string | null;
   to?: string;
   expectedOut: number;
-}): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null; to?: string; recipientAddress?: string; refundAddress?: string; minReceived?: number }> {
+}): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null; to?: string; recipientAddress?: string; refundAddress?: string; minReceived?: number; statusToken?: string }> {
   return call("/api/xchain/swap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
 }
 
@@ -177,6 +179,7 @@ export type TonToSolSwapResponse = {
   refundAddress: string;
   /** SOL floor: the approved quote less 1%. */
   minReceived: number;
+  statusToken?: string;
 };
 
 /** Reverse quote: amount in TON, quote.estimatedOut in SOL, quote.minAmountTon the route minimum. */
@@ -258,11 +261,14 @@ export function localTonToSolSwap(r: TonToSolSwapResponse, createdAt = Date.now(
     recipientAddress: r.recipientAddress,
     refundAddress: r.refundAddress,
     minReceived: r.minReceived,
+    statusToken: r.statusToken,
   };
 }
 
-export function fetchXchainStatus(id: string): Promise<{ status: XchainStatus }> {
-  return call(`/api/xchain/status?id=${encodeURIComponent(id)}`);
+export function fetchXchainStatus(id: string, statusToken?: string): Promise<{ status: XchainStatus }> {
+  return call(`/api/xchain/status?id=${encodeURIComponent(id)}`, {
+    headers: statusToken ? { "x-swap-status-token": statusToken } : undefined,
+  });
 }
 
 /* ---------------- local list ---------------- */

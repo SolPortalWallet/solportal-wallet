@@ -15,6 +15,7 @@
  * by default; RATE_STORE_FAIL_OPEN=1 allows the memory fallback only outside
  * production (see RedisRateStore).
  */
+import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 
@@ -205,6 +206,7 @@ export class UnavailableRateStore implements RateStore {
 const LUA = `
 local now = tonumber(ARGV[1])
 local mode = ARGV[2]
+local nonce = ARGV[#ARGV]
 local nops = #KEYS
 local firstFailed = ""
 local firstRetry = 0
@@ -264,7 +266,7 @@ if mode == "consume" then
     if s.algo == "sliding" then
       redis.call("ZREMRANGEBYSCORE", s.key, "-inf", now - s.window)
       for j = 1, s.inc do
-        redis.call("ZADD", s.key, now, now .. "-" .. i .. "-" .. j)
+        redis.call("ZADD", s.key, now, now .. "-" .. nonce .. "-" .. i .. "-" .. j)
       end
       redis.call("PEXPIRE", s.key, s.window)
     else
@@ -294,6 +296,9 @@ async function luaExecute(redis: RedisEvalClient, prefix: string, now: number, o
   for (const op of ops) {
     args.push(op.limit, op.windowMs, incOf(op), op.algorithm ?? "fixed", op.key);
   }
+  // Unique per consume (L14): same-millisecond sliding members used to
+  // collide on now-i-j and ZADD overwrote instead of counting.
+  args.push(randomUUID());
   return parseLua(await redis.eval(LUA, keys, args));
 }
 
@@ -532,16 +537,34 @@ export function rateLimitIp(raw: string): string {
 }
 
 /**
- * The one client-IP reader (Manus audit 2026-12-11 L-01). Vercel's trusted
- * x-vercel-forwarded-for wins over the caller-influencable x-forwarded-for,
- * then x-real-ip. First list entry, trimmed; "" when no header carries one.
+ * The one client-IP reader (L15). On a deployed platform (Vercel env or
+ * NODE_ENV=production) only Vercel's trusted x-vercel-forwarded-for counts:
+ * x-forwarded-for / x-real-ip are caller-spoofable and must never reset a
+ * per-IP budget or Sybil bound. The fallback headers remain only for local
+ * development/tests, where there is no trusted edge. First list entry,
+ * trimmed; "" when no trusted header carries one.
  */
-export function rawClientIp(request: Request): string {
-  for (const header of ["x-vercel-forwarded-for", "x-forwarded-for", "x-real-ip"]) {
+export function trustedIpOnly(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.VERCEL || env.VERCEL_ENV) || env.NODE_ENV === "production";
+}
+
+export function rawClientIp(request: Request, env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): string {
+  const headers = trustedIpOnly(env)
+    ? ["x-vercel-forwarded-for"]
+    : ["x-vercel-forwarded-for", "x-forwarded-for", "x-real-ip"];
+  for (const header of headers) {
     const first = request.headers.get(header)?.split(",")[0]?.trim();
     if (first) return first;
   }
   return "";
+}
+
+/** Normalized trusted-edge IP, or null when absent/invalid (fail-closed callers). */
+export function trustedClientIp(request: Request): string | null {
+  const first = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  if (!first) return null;
+  const ip = rateLimitIp(first);
+  return ip === RATE_LIMIT_UNKNOWN_IP ? null : ip;
 }
 
 /** Rate-limit identity for a request: rawClientIp through the existing rateLimitIp normalization (/64, unknown). */

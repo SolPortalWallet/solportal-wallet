@@ -58,7 +58,7 @@ test("creates a staging widget URL; secret goes only to the token call", async (
   assert.equal(session.url, TRANSAK_STAGING.sessionUrl);
   const headers = session.init.headers as Record<string, string>;
   assert.equal(headers["access-token"], "tok");
-  assert.equal(headers["x-user-ip"], "203.0.113.9");
+  assert.equal(headers["x-user-ip"], undefined, "spoofable x-forwarded-for is never forwarded (M7)");
   assert.ok(!JSON.stringify(session.init).includes("secret-1"));
   const params = JSON.parse(String(session.init.body)).widgetParams;
   assert.equal(params.walletAddress, address);

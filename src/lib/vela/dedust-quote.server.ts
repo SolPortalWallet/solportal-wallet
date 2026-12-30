@@ -50,6 +50,7 @@
  * understated by a lying RPC, but the signer pins destination/recipient and
  * the reviewed minimum is enforced on-chain by the pool.
  */
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
@@ -264,8 +265,9 @@ export function dedustQuoteCost(deps: Deps, nowMs: number, jettonId: string): nu
 export async function handleDedustQuote(request: Request, deps: Deps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  const text = await request.text().catch(() => "");
-  if (text.length > 2_048) return json({ error: "Too large." }, 413);
+  const read = await readBoundedBody(request, 2_048);
+  if (!read.ok) return json({ error: read.reason === "too-large" ? "Too large." : "Bad request." }, read.reason === "too-large" ? 413 : 400);
+  const text = read.text;
   let body: unknown;
   try { body = JSON.parse(text); } catch { return json({ error: "Bad request." }, 400); }
   const parsed = parseDedustQuoteRequest(body);

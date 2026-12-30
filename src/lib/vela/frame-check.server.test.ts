@@ -9,7 +9,7 @@ const resolveMap = (m: Record<string, string[]>) => async (h: string) => {
   return m[h]!;
 };
 const req = (target: string, ip = "1.2.3.4") =>
-  new Request(`https://app.solportalwallet.com/api/frame-check?url=${encodeURIComponent(target)}`, { headers: { "x-forwarded-for": ip } });
+  new Request(`https://app.solportalwallet.com/api/frame-check?url=${encodeURIComponent(target)}`, { headers: { "x-forwarded-for": ip, "sec-fetch-site": "same-origin" } });
 
 function fetchSeq(replies: Record<string, () => Response>) {
   const seen: string[] = [];
