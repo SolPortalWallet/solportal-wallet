@@ -39,9 +39,13 @@ import {
 } from "@/lib/vela/ton-send";
 import { fetchPinnedJettonWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import {
-  TON_NOT_SENT_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi,
+  TON_NOT_SENT_MESSAGE, TON_REJECTED_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi,
   type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState,
 } from "@/lib/vela/ton-send-client";
+import {
+  TON_LOCK_EXPIRY_RECHECK_MS, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced,
+  tonSendLocks, type SendLocks, type UnknownSendLock,
+} from "@/lib/vela/ton-send-lock";
 
 export type TradeQuote = (DedustQuote & { pool: string; vault: string; factory: string }) | (StonfiQuote & { pool: string; router: string });
 export type QuoteApi = (body: Record<string, unknown>) => Promise<unknown>;
@@ -257,7 +261,12 @@ export type TradeDeps = {
   queryId?: () => bigint;
   /** Injectable for tests; the app always uses the server-verified launch. */
   launch?: () => Promise<TelegramLaunchResult>;
+  /** Persistent send lock (audit M14); defaults to the shared tonSendLocks book. */
+  locks?: SendLocks;
 };
+
+export const TRADE_LOCKED_MESSAGE =
+  "An earlier TON message is still unconfirmed. Refresh TON activity first. Nothing was sent.";
 
 /** Telegram only: a verified launch or nothing happens — web, spoofed hash, latched reload and outage all refuse. */
 async function assertVerifiedTelegram(deps: TradeDeps): Promise<void> {
@@ -299,6 +308,7 @@ async function fresh(api: TonSendApi, input: TradeInput, entry: TradableJetton) 
 /** Fresh quote + wallet state for the review screen. Signs nothing. The quote is fetched even when the balance is short (quote-only review); only frozen/unreadable wallets refuse before it. */
 export async function prepareDedustTrade(input: TradeInput, deps: TradeDeps = {}): Promise<PreparedTrade> {
   await assertVerifiedTelegram(deps);
+  if ((deps.locks ?? tonSendLocks).read(input.from).locked) throw new Error(TRADE_LOCKED_MESSAGE);
   const entry = checkedInput(input);
   const { state, jetton, balanceError } = await fresh(deps.api ?? tonSendApi, input, entry);
   const quote = await fetchTradeQuote(input, deps);
@@ -317,11 +327,14 @@ export async function executeDedustTrade(
   deps: TradeDeps = {},
 ): Promise<TradeResult> {
   if (!beginTonSend()) throw new Error("A TON send is already in progress. Nothing was sent.");
+  const locks = deps.locks ?? tonSendLocks;
+  let armed: UnknownSendLock | null = null;
   const api = deps.api ?? tonSendApi;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   try {
     await assertVerifiedTelegram(deps);
+    if (locks.read(input.from).locked) throw new Error(TRADE_LOCKED_MESSAGE);
     const entry = checkedInput(input);
     // The reviewed quote must be the one for this exact trade, pins included.
     checkedTradeQuote(input.quote, input, null); // age is settled by the fresh re-quote below
@@ -361,12 +374,24 @@ export async function executeDedustTrade(
       throw new Error("Trade mismatch. Nothing was sent.");
     if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
+    // Audit M14: persistent lock BEFORE the one broadcast, same book/rules as GRAM
+    // sends and staking (same wallet seqno). A reload after an ambiguous broadcast
+    // finds the lock and cannot duplicate the trade; a refused write aborts.
+    if (locks.read(input.from).locked) throw new Error(TRADE_LOCKED_MESSAGE);
+    const record: UnknownSendLock = { v: 2, from: input.from, asset: "GRAM", seqno: state.seqno, validUntil };
+    if (!locks.set({ from: input.from, asset: "GRAM", seqno: state.seqno, validUntil })) {
+      locks.clearIfSame(input.from, record);
+      throw new Error("Couldn't save the safety lock on this device. Nothing was sent.");
+    }
+    armed = record;
     input.onPhase?.("sending");
     const outcome = await broadcastTonBoc(api, signed.boc);
     // Provably not sent (server budget denied it before Toncenter): a clean
     // refusal, never the ambiguous unknown a lost/upstream answer gets.
-    if (outcome === "not_sent") throw new Error(TON_NOT_SENT_MESSAGE);
-    if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
+    if (outcome === "not_sent" || outcome === "rejected") {
+      locks.clearIfSame(input.from, armed); armed = null;
+      throw new Error(outcome === "not_sent" ? TON_NOT_SENT_MESSAGE : TON_REJECTED_MESSAGE);
+    }
     input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
     // Pool settlement is asynchronous and the deadline runs past outer expiry:
     // allow 3 minutes beyond it before unknown. 8 s polls keep one trade inside
@@ -388,11 +413,43 @@ export async function executeDedustTrade(
             : dedustTonPayout(c.txs, matched.lt, queryId, BigInt(input.quote.minimumOut))) !== null,
         deadlineSeconds: pollUntil, nowSeconds: nowSeconds(),
       });
-      if (status === "confirmed") return { status, hash: matched!.hash };
+      if (status === "confirmed") {
+        locks.clearIfSame(input.from, armed); armed = null;
+        return { status, hash: matched!.hash };
+      }
+      if (status === "failed") {
+        locks.clearIfSame(input.from, armed); armed = null;
+        return { status };
+      }
+      // "expired" (device clock) and "unknown" keep the lock: only chain proof clears it.
       if (status !== "pending") return { status };
       await sleep(8_000);
     }
   } finally {
+    void armed; // a kept lock is intentional on unknown/expired/throw-after-arm
     endTonSend();
   }
+}
+
+/** Chain-proof Refresh for a kept trade lock, same two-read expiry rule as Send/staking. */
+export async function refreshTradeLock(from: string, deps: TradeDeps = {}): Promise<"cleared" | "locked" | "corrupt"> {
+  const api = deps.api ?? tonSendApi;
+  const locks = deps.locks ?? tonSendLocks;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const held = locks.read(from);
+  if (!held.locked) return "cleared";
+  if (!held.lock) return "corrupt";
+  const readState = async () => {
+    const st = (await api({ action: "state", address: from }).catch(() => null)) as TonWalletState | null;
+    return st && Number.isSafeInteger(st.seqno) ? { seqno: st.seqno, syncUtime: st.syncUtime } : null;
+  };
+  const first = await readState();
+  if (!first) return "locked";
+  if (!sendLockSeqnoAdvanced(held.lock, first)) {
+    if (!sendLockExpiryCandidate(held.lock, first)) return "locked";
+    await sleep(TON_LOCK_EXPIRY_RECHECK_MS);
+    const second = await readState();
+    if (!sendLockResolved(held.lock, first, second)) return "locked";
+  }
+  return locks.clearIfSame(from, held.lock) === "cleared" ? "cleared" : "locked";
 }

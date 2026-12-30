@@ -7,7 +7,7 @@ import { assertSitePriority, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE } from "../.
 import { approvalExpired, APPROVAL_EXPIRED_MESSAGE, APPROVAL_TTL_MS, assertFreshVerdict, BridgeClaims, capVerdict, ERR_EXPIRED } from "@/lib/vela/bridge-approval";
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
 import { approvalAddresses } from "../../../extension/src/shared/approval-addresses.ts";
-import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
+import { assertMessageBinding, checkMessageToSign, walletSignature } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
 import { assessDomain, checkDomainRisk, domainAllowsApproval, domainBlocksOnMainnet, localBlocklistRisk, recheckDomainBeforeSigning, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
 // The phishing blocklist is downloaded whole (same for everyone) over the shipped snapshot
@@ -171,7 +171,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       try {
         const [{ summarizeTx }, m, { PublicKey }] = await importFresh(() => Promise.all([import("../../../extension/src/shared/summary.ts"), import("@/lib/vela/mainnet"), import("@solana/web3.js")]));
         const summaries: TxSummary[] = [];
-        for (const t of txs) summaries.push(await summarizeTx(m.mainnetConnection(), Buffer.from(t, "base64"), new PublicKey(owner), "mainnet"));
+        for (const t of txs) summaries.push(await summarizeTx(m.mainnetConnection(), Buffer.from(t, "base64"), new PublicKey(owner), "mainnet", { exactBlockhash: req.method !== "solana:signAndSendTransaction" }));
         const tokens = await valueSummaries(summaries, pricesFetcher(""));
         if (live) setAnalysis({ loading: false, summaries, tokens, error: null });
       } catch (e) {
@@ -189,7 +189,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   // H1: SOL + fee + token value against the cap; SetAuthority/Approve/foreign close/nonce, stake
   // hand-overs, priority fees over the site cap etc. block.
   // Audit H1-H3: the fee and priority cap, the watch-list check and stake outflows (bridge-approval.ts).
-  const verdict = capVerdict(summaries, tokenValues);
+  const verdict = capVerdict(summaries, tokenValues, { signOnly: req.method !== "solana:signAndSendTransaction" });
   const { outSol, overCap, blockedReason, needsAck, simFailed, notSigner, unknownPrograms } = verdict;
   // Audit M1: the request expires 60 s after it arrived; the site is told and nothing can be signed.
   const [expired, setExpired] = useState(() => approvalExpired(pending.createdAt));
@@ -205,7 +205,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   const analysisError = !analysis.loading ? analysis.error : null;
   const txReady = isTx && !analysis.loading && !analysisError && !overCap && !blockedReason && !notSigner && domainOk && !expired && (!needsAck || ack);
   // C1: a "message" that parses as a transaction is refused; non-UTF8 gets a warning.
-  const msgCheck = req.method === "solana:signMessage" ? checkMessageToSign(new Uint8Array(Buffer.from(req.payload!.message!, "base64"))) : null;
+  const msgCheck = req.method === "solana:signMessage" ? checkMessageToSign(new Uint8Array(Buffer.from(req.payload!.message!, "base64")), { origin, address: owner ?? undefined, network: "mainnet" }) : null;
 
   async function approve() {
     if (busy) return;
@@ -237,6 +237,8 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       if (req.method === "solana:signMessage") {
         const { signMessage } = await importFresh(() => import("../../../extension/src/shared/sign.ts"));
         const msg = Buffer.from(req.payload!.message!, "base64");
+        // Audit M2: a sign-in (SIWS) message must name this origin, this wallet, Mainnet.
+        assertMessageBinding(new Uint8Array(msg), { origin, address: owner ?? undefined, network: "mainnet" });
         // signMessage itself also refuses transaction-shaped bytes (C1), whatever the UI shows.
         const sig = signMessage(new Uint8Array(msg), kp);
         m.touch();
@@ -255,9 +257,9 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       if (approvalExpired(pending.createdAt)) throw new Error(APPROVAL_EXPIRED_MESSAGE);
       const { PublicKey } = await import("@solana/web3.js");
       const fresh: TxSummary[] = [];
-      for (const t of txs) fresh.push(await summarizeTx(m.mainnetConnection(), Buffer.from(t, "base64"), new PublicKey(owner!), "mainnet"));
+      for (const t of txs) fresh.push(await summarizeTx(m.mainnetConnection(), Buffer.from(t, "base64"), new PublicKey(owner!), "mainnet", { exactBlockhash: req.method !== "solana:signAndSendTransaction" }));
       const freshTokens = await valueSummaries(fresh, pricesFetcher(""));
-      assertFreshVerdict(capVerdict(fresh, freshTokens), verdict, ack, txs.length, fresh.length);
+      assertFreshVerdict(capVerdict(fresh, freshTokens, { signOnly: req.method !== "solana:signAndSendTransaction" }), verdict, ack, txs.length, fresh.length);
       if (approvalExpired(pending.createdAt)) throw new Error(APPROVAL_EXPIRED_MESSAGE);
       const signed = txs.map((t) => {
         const tx = VersionedTransaction.deserialize(Buffer.from(t, "base64"));
@@ -267,10 +269,10 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       });
       if (req.method === "solana:signAndSendTransaction") {
         const sig = await m.mainnetConnection().sendRawTransaction(signed[0]!.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 });
-        onDone(okMessage(req.id, { signature: sig, signatureBase64: Buffer.from(signed[0]!.signatures[0]!).toString("base64") }));
+        onDone(okMessage(req.id, { signature: sig, signatureBase64: Buffer.from(walletSignature(signed[0]!, owner!)).toString("base64") }));
         return;
       }
-      onDone(okMessage(req.id, { signedTransactions: signed.map((s) => Buffer.from(s.serialize()).toString("base64")), signatures: signed.map((s) => base58Encode(s.signatures[0]!)) }));
+      onDone(okMessage(req.id, { signedTransactions: signed.map((s) => Buffer.from(s.serialize()).toString("base64")), signatures: signed.map((s) => base58Encode(walletSignature(s, owner!))) }));
     } catch (e) {
       claims.release(req.id);
       if (approvalExpired(pending.createdAt)) setExpired(true);

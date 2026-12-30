@@ -44,12 +44,12 @@ import {
 } from "../shared/keys.ts";
 import { computeBudgetOf, decodeTx, summarizeTx, type TxSummary } from "../shared/summary.ts";
 import { signMessage, signTx } from "../shared/sign.ts";
-import { checkMessageToSign } from "../shared/tx-risk.ts";
+import { assertMessageBinding, checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
 import { blocklistDownloader, checkDomainRisk, domainBlockMessage, domainBlocksOnMainnet, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
 import { isXCoinSender, lookupXCoin } from "../shared/x-coin-lookup.ts";
-import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, APPROVAL_TOO_MANY_MESSAGE, ApprovalClaims, approvalExpired, pendingAdmission } from "../shared/approval-lifecycle.ts";
+import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, APPROVAL_TOO_MANY_MESSAGE, ApprovalClaims, approvalExpired, clearRejections, cooldownMessage, cooldownRemainingMs, pendingAdmission, recordRejection, type RejectionRecord } from "../shared/approval-lifecycle.ts";
 import {
   assertSitePriority,
   batchCap,
@@ -87,6 +87,8 @@ type Pending = {
   params: DappParams;
   /** Network selected when the request arrived; approving on another network is refused. */
   network: Network;
+  /** Audit L2: wallet address shown when the request arrived; approving for another wallet is refused. */
+  address?: string;
   /** Cached preview from approval:summary, reused for the mainnet beta checks on approve. */
   summaries?: TxSummary[];
   windowId?: number;
@@ -268,7 +270,23 @@ async function deliver(
   }
 }
 
-async function reject(p: Pending, error: WalletError): Promise<void> {
+/** Audit L1: rejection/expiry cooldowns per origin, session-only (cleared on lock). */
+async function rejectionRecords(): Promise<RejectionRecord[]> {
+  const { rejectionCooldowns } = (await chrome.storage.session.get("rejectionCooldowns")) as { rejectionCooldowns?: unknown };
+  if (!Array.isArray(rejectionCooldowns)) return [];
+  return rejectionCooldowns.filter(
+    (r): r is RejectionRecord =>
+      !!r && typeof r === "object" && typeof (r as RejectionRecord).origin === "string" &&
+      typeof (r as RejectionRecord).count === "number" && typeof (r as RejectionRecord).lastAt === "number",
+  );
+}
+
+async function noteRejection(origin: string): Promise<void> {
+  await chrome.storage.session.set({ rejectionCooldowns: recordRejection(await rejectionRecords(), origin) });
+}
+
+async function reject(p: Pending, error: WalletError, cooldown = false): Promise<void> {
+  if (cooldown) await noteRejection(p.origin);
   await chrome.storage.session.remove(`pending:${p.id}`);
   await deliver(p, { ok: false, error: { ...error } });
 }
@@ -322,6 +340,13 @@ async function handleDappRequest(
     return { done: true, ok: false, error: ERR.UNAUTHORIZED };
   }
 
+  // Audit L1: an origin whose last request was rejected/expired waits out its cooldown
+  // instead of reopening approval windows in a loop. Silent/already-connected paths above
+  // never reach here, so a connected site is not punished for a rejected signature.
+  const cooldownLeft = cooldownRemainingMs(await rejectionRecords(), origin);
+  if (cooldownLeft > 0)
+    return { done: true, ok: false, error: { code: ERR.USER_REJECTED.code, message: cooldownMessage(cooldownLeft) } };
+
   // Approval-spam admission, serialized: list -> sweep -> admit -> open is one
   // queue slot, so concurrent requests cannot both pass the caps. Refused
   // requests answer at once; the site never hangs.
@@ -349,7 +374,7 @@ async function handleDappRequest(
       // Re-read before rejecting: a decision claimed in the meantime wins.
       const stale = await getPending(id);
       if (!stale || stale.claimed) continue;
-      await reject(stale, EXPIRED);
+      await reject(stale, EXPIRED, true);
       if (stale.windowId !== undefined) void chrome.windows.remove(stale.windowId).catch(() => {});
     }
     if (!verdict.admit)
@@ -362,6 +387,7 @@ async function handleDappRequest(
       origin,
       params,
       network,
+      address: state.address,
       createdAt: Date.now(),
     });
     return { done: false as const };
@@ -383,7 +409,7 @@ async function getPending(id: string): Promise<Pending | null> {
 async function livePending(id: string): Promise<Pending | null> {
   const p = await getPending(id);
   if (p && !p.claimed && approvalExpired(p.createdAt)) {
-    await reject(p, EXPIRED);
+    await reject(p, EXPIRED, true);
     return null;
   }
   return p;
@@ -403,7 +429,8 @@ async function simulate(p: Pending): Promise<TxSummary[] | null> {
         : null;
   if (!txs) return null;
   const connection = connectionFor(p.network);
-  return Promise.all(txs.map((t) => summarizeTx(connection, fromB64(t), owner, p.network)));
+  const signOnly = params.method === "solana:signTransaction" || params.method === "solana:signAllTransactions";
+  return Promise.all(txs.map((t) => summarizeTx(connection, fromB64(t), owner, p.network, { exactBlockhash: signOnly })));
 }
 
 /** Preview for the approval window. Kept on the request for display only; signing re-simulates. */
@@ -418,7 +445,8 @@ async function summarize(p: Pending): Promise<TxSummary[] | null> {
 /** Beta checks per transaction: SOL + token value vs the cap, and blocking instruction risks (H1). */
 async function betaChecks(p: Pending, summaries: TxSummary[]): Promise<BetaCheck[]> {
   const tokens = p.network === "mainnet" ? await valueSummaries(summaries, pricesFetcher(PRICES_ORIGIN)) : [];
-  return summaries.map((s, i) => betaCheck(s, p.network, tokens[i]));
+  const signOnly = p.params.method === "solana:signTransaction" || p.params.method === "solana:signAllTransactions";
+  return summaries.map((s, i) => betaCheck({ ...s, batchSize: summaries.length, signOnly }, p.network, tokens[i]));
 }
 
 const BLOCKLIST_TTL_MS = 6 * 60 * 60_000;
@@ -484,7 +512,7 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean, ackUnkno
   if (!summaries.length) throw new Error("Could not check this transaction. Nothing was signed.");
   const checks = await betaChecks(p, summaries);
   const batch = batchCap(checks, p.network);
-  if (batch.overCap) throw new Error(batch.reason ?? OVER_CAP_MESSAGE);
+  if (batch.blocked || batch.overCap) throw new Error(batch.reason ?? OVER_CAP_MESSAGE);
   for (const st of checks) {
     if (st.blocked.length) throw new Error(st.reason ?? "Blocked for your safety.");
     if (st.overCap) throw new Error(st.reason ?? OVER_CAP_MESSAGE);
@@ -509,6 +537,9 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
   // refuses in the background, even if the popup was never opened or the wallet is unlocked.
   const termsRefusal = mainnetTermsRefusal(p.network, (await local()).mainnetAck);
   if (termsRefusal) throw new Error(termsRefusal);
+  // Audit L2: the approval was shown for one wallet address; never connect or sign for another.
+  if (p.address && p.address !== kp.publicKey.toBase58())
+    throw new Error("The wallet changed since this request. Nothing was signed.");
   // Audit M1: the site may have been disconnected (or the wallet removed) while the window was open.
   if (p.params.method !== "standard:connect") {
     const { connected = [], address } = await local();
@@ -531,13 +562,17 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
   const params = p.params;
   switch (params.method) {
     case "standard:connect": {
-      const { connected = [] } = await local();
+      const { connected = [], address } = await local();
+      if (address && address !== kp.publicKey.toBase58())
+        throw new Error("The wallet changed since this request. Nothing was connected.");
       if (!connected.includes(p.origin))
         await chrome.storage.local.set({ connected: [...connected, p.origin] });
       return { address: kp.publicKey.toBase58() };
     }
     case "solana:signMessage": {
       const message = fromB64(params.message);
+      // Audit M2: a sign-in (SIWS) message must name this origin, this wallet, this network.
+      assertMessageBinding(message, { origin: p.origin, address: kp.publicKey.toBase58(), network: p.network });
       // Refuses transaction-shaped bytes (C1): a signature over a message is a valid tx signature.
       const signature = signMessage(message, kp);
       return { signedMessage: params.message, signature: toB64(signature) };
@@ -566,7 +601,7 @@ type UiMsg =
   | { type: "ui:lock" }
   | { type: "ui:balance" }
   | { type: "ui:setNetwork"; network: Network; acceptMainnetRisk?: boolean }
-  | { type: "ui:send"; to: string; sol: number }
+  | { type: "ui:send"; to: string; sol: number; confirmed?: boolean }
   | { type: "ui:revoke"; origin: string }
   | { type: "ui:reset"; confirmation?: string }
   | { type: "approval:get"; id: string }
@@ -593,6 +628,9 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       };
     }
     case "ui:setNetwork": {
+      // Audit L8: local wallet controls need an unlocked session in the background,
+      // not only a popup that happens to hide them while locked.
+      if (!(await sessionKeypair())) throw new Error("Wallet is locked. Unlock first.");
       const network = parseNetwork(msg.network);
       if (network === "mainnet") {
         const { mainnetAck } = await local();
@@ -640,6 +678,9 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       const epoch = lockEpoch;
       const kp = await sessionKeypair();
       if (!kp) throw new Error("Wallet is locked");
+      // Audit L8: Send needs the popup's explicit confirmation step (full recipient,
+      // amount and network shown) before anything is signed or broadcast.
+      if (msg.confirmed !== true) throw new Error("Confirm the recipient and amount first. Nothing was sent.");
       await touch();
       const network = await currentNetwork();
       const termsRefusal = mainnetTermsRefusal(network, (await local()).mainnetAck);
@@ -681,6 +722,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       }
     }
     case "ui:revoke": {
+      if (!(await sessionKeypair())) throw new Error("Wallet is locked. Unlock first.");
       const { connected = [] } = await local();
       await chrome.storage.local.set({ connected: connected.filter((o) => o !== msg.origin) });
       return { ok: true };
@@ -708,7 +750,9 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
         mainnetAck: s.mainnetAck === TERMS_VERSION,
         domainRisk: await domainRiskOf(p),
         message:
-          p.params.method === "solana:signMessage" ? checkMessageToSign(fromB64(p.params.message)) : null,
+          p.params.method === "solana:signMessage"
+            ? checkMessageToSign(fromB64(p.params.message), { origin: p.origin, address: p.address ?? s.address ?? undefined, network: p.network })
+            : null,
       };
     }
     case "approval:summary": {
@@ -724,18 +768,19 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       if (!p) return { missing: true };
       if (p.claimed) throw new Error(APPROVAL_ALREADY_DECIDED_MESSAGE);
       if (approvalExpired(p.createdAt)) {
-        await reject(p, EXPIRED);
+        await reject(p, EXPIRED, true);
         if (p.windowId !== undefined) void chrome.windows.remove(p.windowId).catch(() => {});
         if (msg.approve) throw new Error(APPROVAL_EXPIRED_MESSAGE);
         return { ok: true };
       }
       await chrome.storage.session.set({ [`pending:${p.id}`]: { ...p, claimed: true } });
       if (!msg.approve) {
-        await reject(p, ERR.USER_REJECTED);
+        await reject(p, ERR.USER_REJECTED, true);
       } else {
         await touch();
         try {
           const result = await approve(p, !!msg.ackSimFailure, !!msg.ackUnknownPrograms);
+          await chrome.storage.session.set({ rejectionCooldowns: clearRejections(await rejectionRecords(), p.origin) });
           await chrome.storage.session.remove(`pending:${p.id}`);
           await deliver(p, { ok: true, result });
         } catch (err) {
@@ -816,7 +861,7 @@ chrome.windows.onRemoved.addListener((windowId) => {
     for (const [key, value] of Object.entries(all)) {
       // A request already being decided (claimed) delivers its own result.
       if (key.startsWith("pending:") && (value as Pending).windowId === windowId && !(value as Pending).claimed) {
-        await reject(value as Pending, ERR.USER_REJECTED);
+        await reject(value as Pending, ERR.USER_REJECTED, true);
       }
     }
   })();

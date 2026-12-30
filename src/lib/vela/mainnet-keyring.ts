@@ -1060,7 +1060,14 @@ async function prfKey(prf: Uint8Array, salt: Uint8Array): Promise<CryptoKey> {
   );
 }
 
+/** Audit L3: a wiped (zeroed) or wrong-length master key is a locked session, never wrap material. */
+export function assertLiveMasterKey(mk: Uint8Array): void {
+  if (!mk || mk.length !== 32 || mk.every((b) => b === 0))
+    throw new Error("SolPortal locked itself. Unlock with your password, then turn on Face ID.");
+}
+
 export async function wrapWithPrf(mk: Uint8Array, prf: Uint8Array, credentialId: Uint8Array, prfSalt: Uint8Array, rpId: string): Promise<FaceIdWrap> {
+  assertLiveMasterKey(mk);
   const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
   const key = await prfKey(prf, prfSalt);
   const ct = new Uint8Array(await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv: iv as BufferSource }, key, mk as BufferSource));
@@ -1071,7 +1078,7 @@ export async function unwrapWithPrf(wrap: FaceIdWrap, prf: Uint8Array): Promise<
   const key = await prfKey(prf, fromB64(wrap.prfSalt));
   try {
     const mk = new Uint8Array(await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(wrap.iv) as BufferSource }, key, fromB64(wrap.ct) as BufferSource));
-    if (mk.length !== 32) throw new Error("bad");
+    if (mk.length !== 32 || mk.every((b) => b === 0)) throw new Error("bad");
     return mk;
   } catch {
     throw new Error("Face ID didn't match this device's saved unlock. Use your password.");
@@ -1105,6 +1112,8 @@ export function faceIdMarkedUnsupported(store: KeyValueStore): boolean {
 export type FaceIdSetupResult = "on" | "needs-finish";
 
 async function storeWrap(store: KeyValueStore, mk: Uint8Array, prf: Uint8Array, credentialId: Uint8Array, salt: Uint8Array, rpId: string): Promise<void> {
+  // The idle lock can wipe the session array in place while the passkey prompt is up.
+  assertLiveMasterKey(mk);
   const ring = readKeyring(store);
   if (!ring) throw new Error("Set your SolPortal password first.");
   try {
@@ -1139,6 +1148,7 @@ function markUnsupported(store: KeyValueStore): never {
  * Nothing is written to the keyring unless the copy unwraps back to MK.
  */
 export function enableFaceId(store: KeyValueStore, mk: Uint8Array, auth: PrfAuthenticator): Promise<FaceIdSetupResult> {
+  try { assertLiveMasterKey(mk); } catch (e) { return Promise.reject(e); }
   const ring = readKeyring(store);
   if (!ring) return Promise.reject(new Error("Set your SolPortal password first."));
   const pending = readPending(store);

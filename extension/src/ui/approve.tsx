@@ -196,9 +196,11 @@ function App() {
   const isMainnet = network === "mainnet";
   const isTx = p.params.method !== "standard:connect" && p.params.method !== "solana:signMessage";
   // The background computes the checks with token prices; fall back to SOL-only + risks locally.
-  const caps = Array.isArray(summaries) ? summaries.map((s, i) => checks?.[i] ?? betaCheck(s, network)) : [];
+  const caps = Array.isArray(summaries)
+    ? summaries.map((s, i) => checks?.[i] ?? betaCheck({ ...s, batchSize: summaries.length, signOnly: p.params.method !== "solana:signAndSendTransaction" }, network))
+    : [];
   const batch = batchCap(caps, network);
-  const overCap = caps.some((c) => c.overCap) || batch.overCap;
+  const overCap = caps.some((c) => c.overCap) || batch.overCap || batch.blocked;
   const blocked = caps.some((c) => c.blocked.length > 0);
   const needsSimAck = caps.some((c) => c.needsSimAck);
   const needsProgramAck = caps.some((c) => c.needsProgramAck);
@@ -282,7 +284,7 @@ function App() {
             {isMainnet && <p className="limit">Approve is disabled: the beta limit cannot be checked without a preview.</p>}
           </div>
         ))}
-      {batch.overCap && (
+      {(batch.overCap || batch.blocked) && (
         <div className="card warn" data-testid="batch-over-cap" role="alert">
           <p className="limit">{batch.reason}</p>
           <p className="muted">The beta limit covers everything in one approval. Ask the site to send less.</p>

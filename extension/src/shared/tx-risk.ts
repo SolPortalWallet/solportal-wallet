@@ -57,9 +57,12 @@ export function looksLikeSolanaTransaction(bytes: Uint8Array): boolean {
 export const TX_AS_MESSAGE_ERROR =
   "Refused: this \"message\" is actually a Solana transaction. Signing it would let the site move your funds without a preview. Nothing was signed.";
 
+export type SiwsFields = { domain: string; address: string; uri?: string; chainId?: string };
 export type MessageCheck =
-  | { ok: true; utf8: boolean; text: string; warning: string | null }
+  | { ok: true; utf8: boolean; text: string; warning: string | null; siws?: SiwsFields }
   | { ok: false; error: string };
+/** Who is asking, for sign-in binding (audit M2). */
+export type MessageContext = { origin?: string; address?: string; network?: "mainnet" | "devnet" };
 
 /** Readable text for a message: UTF-8 when printable, else hex. */
 export function readableMessage(bytes: Uint8Array): { text: string; utf8: boolean } {
@@ -77,11 +80,80 @@ export function readableMessage(bytes: Uint8Array): { text: string; utf8: boolea
 export const NON_UTF8_WARNING =
   "This message is not readable text. Sites almost never need you to sign raw bytes. Only sign if you know exactly what it is.";
 
+/**
+ * Sign-In With Solana (SIWS) fields, or null when the text is not a SIWS message.
+ * Format: "<domain> wants you to sign in with your Solana account:\n<address>\n\n…"
+ * with optional "URI:" / "Chain ID:" lines. A signature over this text is a login
+ * credential for the named domain, so the domain, URI, address and chain must all
+ * match who is actually asking and which wallet/network would sign (audit M2):
+ * a lookalike site must not collect a login signature for the real service, and a
+ * Devnet signature must not be a Mainnet login (signatures carry no cluster).
+ */
+export function parseSiwsMessage(text: string): SiwsFields | null {
+  const m = /^([^\s/]+) wants you to sign in with your Solana account:\s*\n([1-9A-HJ-NP-Za-km-z]{32,44})\s*(?:\n|$)/.exec(text);
+  if (!m) return null;
+  const field = (name: string) => {
+    const f = new RegExp(`^${name}:\\s*(\\S+)\\s*$`, "m").exec(text);
+    return f?.[1];
+  };
+  return { domain: m[1]!.toLowerCase(), address: m[2]!, uri: field("URI"), chainId: field("Chain ID") };
+}
+
+function hostOfOrigin(origin: string): string {
+  try {
+    return new URL(origin).hostname.toLowerCase().replace(/\.$/, "");
+  } catch {
+    return origin.trim().toLowerCase().replace(/^https?:\/\//, "").split(/[/:?#]/)[0] ?? "";
+  }
+}
+
+/** Why this SIWS message must not be signed for this requester, or null when it binds. */
+export function siwsMismatch(siws: SiwsFields, ctx: MessageContext): string | null {
+  const named = siws.domain.replace(/\.$/, "");
+  if (ctx.origin) {
+    const host = hostOfOrigin(ctx.origin);
+    // The named domain must be the requesting host or a parent of it (app.example.com
+    // may sign in to example.com); anything else is a login for a different site.
+    if (host !== named && !host.endsWith(`.${named}`))
+      return `Refused: this is a sign-in message for ${named}, but ${host} is asking you to sign it. Signing would let ${host} log in as you at ${named}. Nothing was signed.`;
+  }
+  if (siws.uri) {
+    let uriHost = "";
+    try { uriHost = new URL(siws.uri).hostname.toLowerCase(); } catch { /* unparseable URI binds to nothing */ }
+    if (!uriHost || (uriHost !== named && !uriHost.endsWith(`.${named}`)))
+      return `Refused: this sign-in message names ${named} but its URI points at ${uriHost || "an unreadable address"}. Nothing was signed.`;
+  }
+  if (ctx.address && siws.address !== ctx.address)
+    return "Refused: this sign-in message names a different wallet address than the one that would sign it. Nothing was signed.";
+  if (siws.chainId && ctx.network) {
+    const chain = siws.chainId.toLowerCase().replace(/^solana:/, "");
+    const want = ctx.network === "mainnet" ? ["mainnet", "mainnet-beta"] : ["devnet"];
+    if (!want.includes(chain))
+      return `Refused: this sign-in message is for ${siws.chainId}, but SolPortal is on ${ctx.network === "mainnet" ? "Mainnet" : "Devnet"}. A signature carries no network, so it could be replayed there. Nothing was signed.`;
+  }
+  return null;
+}
+
 /** Everything the approval screen and the signer need to decide about a signMessage request. */
-export function checkMessageToSign(bytes: Uint8Array): MessageCheck {
+export function checkMessageToSign(bytes: Uint8Array, ctx: MessageContext = {}): MessageCheck {
   if (looksLikeSolanaTransaction(bytes)) return { ok: false, error: TX_AS_MESSAGE_ERROR };
   const { text, utf8 } = readableMessage(bytes);
+  const siws = utf8 ? parseSiwsMessage(text) : null;
+  if (siws) {
+    const mismatch = siwsMismatch(siws, ctx);
+    if (mismatch) return { ok: false, error: mismatch };
+    const warning = ctx.origin
+      ? null
+      : `This is a sign-in message for ${siws.domain}. Only sign it on ${siws.domain} itself.`;
+    return { ok: true, utf8, text, warning, siws };
+  }
   return { ok: true, utf8, text, warning: utf8 ? null : NON_UTF8_WARNING };
+}
+
+/** Throws when a SIWS message does not bind to this requester. Call right before signing. */
+export function assertMessageBinding(bytes: Uint8Array, ctx: MessageContext): void {
+  const check = checkMessageToSign(bytes, ctx);
+  if (!check.ok) throw new Error(check.error);
 }
 
 /** Throws instead of signing a transaction-shaped message. Call right before ed25519.sign. */
@@ -113,6 +185,7 @@ export type RiskKind =
   | "vote-withdraw"
   | "vote-authority"
   | "priority-fee"
+  | "unvalued"
   | "unmodeled-outflow";
 
 export type TxRisk = {
@@ -434,6 +507,24 @@ export function stakeStateRisks(account: string, before: StakeMeta | null, after
  * Decodes what the signer authorises in this transaction. `keys` resolves v0 lookup-table accounts;
  * without it, accounts loaded from tables show as "" and are treated as foreign (stricter).
  */
+/**
+ * Asset programs whose value the beta cap cannot measure (audit M1): compressed NFTs,
+ * MPL Core assets and Token Metadata NFTs move by leaf/asset state, not by SOL/SPL
+ * balance changes a simulation can price. Mainnet refuses them outright (block, not
+ * decode) until they can be valued; Devnet only warns through the same risk list.
+ */
+export const UNVALUED_PROGRAMS: ReadonlyMap<string, string> = new Map([
+  ["BGUMAp9Gq7iTEuizy4pqaxsTyUCBK68MDfK752saRPUY", "compressed NFTs (Bubblegum)"],
+  ["CoREENxT6tW1HoK8ypY1SxRMZTcVPm7R94rH4PZNhX7d", "MPL Core assets"],
+  ["metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s", "Token Metadata NFTs"],
+  ["cmtDvXumGCrqC1Age74AVPhSRVXJMd8PJS91L8KbNCK", "compressed NFTs (account compression)"],
+  ["mcmt6YrQEMKw8Mw43FmpRLmf7BqRnFMKmAcbxE3xkAW", "compressed NFTs (MPL account compression)"],
+  ["CMACYFENjoBMHzapRXyo1JZkVS6EtaDDzkjMrmQLvr4J", "Core Candy Machine assets"],
+]);
+
+export const UNVALUED_MESSAGE =
+  "this transaction moves assets SolPortal can't value against the beta limit (compressed/Core/Metadata NFTs or confidential balances), so Mainnet beta won't sign it";
+
 export function decodeTxRisks(tx: VersionedTransaction, signer: PublicKey | string, keys?: MessageAccountKeys): TxRisk[] {
   const me = typeof signer === "string" ? signer : signer.toBase58();
   const risks: TxRisk[] = [];
@@ -442,6 +533,11 @@ export function decodeTxRisks(tx: VersionedTransaction, signer: PublicKey | stri
   ixs.forEach((ix, index) => {
     const d = ix.data;
     const a = ix.accounts;
+    const unvalued = UNVALUED_PROGRAMS.get(ix.programId);
+    if (unvalued) {
+      risks.push({ level: "danger", kind: "unvalued", message: `${UNVALUED_MESSAGE}: ${unvalued}.`, account: ix.programId });
+      return;
+    }
     if (ix.programId === STAKE_PROGRAM_ID) {
       risks.push(...stakeRisks(ix, me, funded));
       return;
@@ -550,11 +646,31 @@ export function decodeTxRisks(tx: VersionedTransaction, signer: PublicKey | stri
         risks.push({ level: "danger", kind: "close-foreign", message: `Closes your token account ${short(a[0] ?? "")} and sends its SOL to ${short(a[1] ?? "")}.`, account: a[0], to: a[1] });
         return;
       }
+      case 27: {
+        // Token-2022 ConfidentialTransfer extension: balances are encrypted, so the
+        // simulation's amount field cannot value what moves (audit M1).
+        if (ix.programId === TOKEN_2022_PROGRAM_ID && a.includes(me))
+          risks.push({ level: "danger", kind: "unvalued", message: `${UNVALUED_MESSAGE}: a confidential Token-2022 transfer.`, account: a[0] });
+        return;
+      }
       default:
         return;
     }
   });
   return risks;
+}
+
+/**
+ * This wallet's signature from a signed transaction (audit L13): signatures are in
+ * required-signer order, so signatures[0] is the fee payer's — not necessarily ours
+ * when a site pays the fee. Throws when the wallet is not a required signer.
+ */
+export function walletSignature(tx: VersionedTransaction, signer: PublicKey | string): Uint8Array {
+  const me = typeof signer === "string" ? signer : signer.toBase58();
+  const index = tx.message.staticAccountKeys.findIndex((k) => k.toBase58() === me);
+  if (index < 0 || index >= tx.message.header.numRequiredSignatures || !tx.signatures[index])
+    throw new Error("Transaction does not require this wallet's signature");
+  return tx.signatures[index]!;
 }
 
 export function blockingRisks(risks: TxRisk[]): TxRisk[] {
@@ -601,6 +717,67 @@ export function stateChangeRisks(account: string, before: TokenAccountState | nu
     out.push({ level: "danger", kind: "close-authority-change", message: `After this transaction ${short(after.closeAuthority)} could close ${short(account)}.`, account, mint: before.mint, to: after.closeAuthority });
   }
   return out;
+}
+
+/* ---------------- mint authority + Token-2022 confidential state (audit M1) ---------------- */
+
+export type MintState = { mintAuthority: string | null; freezeAuthority: string | null; supply: bigint };
+
+/** SPL mint layout: mintAuthority COption, supply u64, decimals, initialized, freezeAuthority COption. */
+export function parseMintState(data: Uint8Array): MintState | null {
+  if (data.length < 82) return null;
+  const buf = Buffer.from(data);
+  const opt = (tagAt: number, keyAt: number) =>
+    buf.readUInt32LE(tagAt) === 1 ? new PublicKey(buf.subarray(keyAt, keyAt + 32)).toBase58() : null;
+  return { mintAuthority: opt(0, 4), supply: buf.readBigUInt64LE(36), freezeAuthority: opt(46, 50) };
+}
+
+/** True when this token-program account is a mint (82-byte classic, or Token-2022 account-type 1). */
+export function isMintAccount(ownerProgram: string, data: Uint8Array): boolean {
+  if (ownerProgram === TOKEN_PROGRAM_ID) return data.length === 82;
+  if (ownerProgram === TOKEN_2022_PROGRAM_ID) return data.length === 82 || (data.length > 165 && data[165] === 1);
+  return false;
+}
+
+/** Mint/freeze authority handed away in the simulated post-state (catches CPI, audit M1). */
+export function mintStateRisks(account: string, before: MintState | null, after: MintState | null, me: string): TxRisk[] {
+  if (!before || !after) return [];
+  const out: TxRisk[] = [];
+  if (before.mintAuthority === me && after.mintAuthority !== me)
+    out.push({ level: "danger", kind: "set-authority", message: `After this transaction ${after.mintAuthority ? short(after.mintAuthority) : "nobody"} would be able to mint ${short(account)}, not you.`, account, mint: account, to: after.mintAuthority ?? undefined });
+  if (before.freezeAuthority === me && after.freezeAuthority !== me)
+    out.push({ level: "danger", kind: "set-authority", message: `After this transaction ${after.freezeAuthority ? short(after.freezeAuthority) : "nobody"} would be able to freeze ${short(account)} accounts, not you.`, account, mint: account, to: after.freezeAuthority ?? undefined });
+  return out;
+}
+
+/**
+ * Token-2022 extension types that hide balances: ConfidentialTransferMint (4),
+ * ConfidentialTransferAccount (5), ConfidentialTransferFeeConfig (16),
+ * ConfidentialTransferFeeAmount (17), ConfidentialMintBurn (24). Extensions are TLV
+ * (type u16, length u16) after the 165-byte base + 1 account-type byte.
+ */
+export function hasConfidentialExtension(data: Uint8Array): boolean {
+  if (data.length <= 166) return false;
+  const buf = Buffer.from(data);
+  let at = 166;
+  while (at + 4 <= buf.length) {
+    const type = buf.readUInt16LE(at);
+    const len = buf.readUInt16LE(at + 2);
+    if (type === 0) break;
+    if ([4, 5, 16, 17, 24].includes(type)) return true;
+    at += 4 + len;
+  }
+  return false;
+}
+
+/** True when the signer's 32 key bytes appear in account data (an escrow/PDA naming its authority). */
+export function dataNamesSigner(data: Uint8Array, signer: PublicKey): boolean {
+  const needle = signer.toBytes();
+  outer: for (let i = 0; i + 32 <= data.length; i++) {
+    for (let j = 0; j < 32; j++) if (data[i + j] !== needle[j]) continue outer;
+    return true;
+  }
+  return false;
 }
 
 /** De-duplicates risks that the instruction decode and the simulated state both report. */

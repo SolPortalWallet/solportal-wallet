@@ -91,3 +91,44 @@ export function pendingAdmission(
   if (live.length >= MAX_PENDING_APPROVALS) return { admit: false, sweepIds, reason: "total-cap" };
   return { admit: true, sweepIds, reason: "ok" };
 }
+
+/* ---------------- rejection cooldown (audit L1) ---------------- */
+
+/**
+ * Approval-popup spam: after a request from an origin is rejected or expires, that origin
+ * waits before it may open another approval window. Repeat rejections inside the window
+ * escalate. Records are per origin, kept by the caller (extension session storage); a
+ * successful approval clears the origin's record. Pure rules, injected clock.
+ */
+export type RejectionRecord = { origin: string; count: number; lastAt: number };
+export const REJECTION_COOLDOWNS_MS = [15_000, 60_000, 300_000] as const;
+/** Rejections older than this no longer escalate. */
+export const REJECTION_MEMORY_MS = 10 * 60_000;
+
+export function rejectionCooldownMs(count: number): number {
+  return REJECTION_COOLDOWNS_MS[Math.min(Math.max(count, 1), REJECTION_COOLDOWNS_MS.length) - 1]!;
+}
+
+/** Milliseconds the origin must still wait, 0 when it may ask again. */
+export function cooldownRemainingMs(records: readonly RejectionRecord[], origin: string, now: number = Date.now()): number {
+  const r = records.find((x) => x.origin === origin);
+  if (!r || !Number.isFinite(r.lastAt) || r.lastAt > now) return 0;
+  return Math.max(0, r.lastAt + rejectionCooldownMs(r.count) - now);
+}
+
+/** Record one rejection/expiry for an origin; stale records are pruned. */
+export function recordRejection(records: readonly RejectionRecord[], origin: string, now: number = Date.now()): RejectionRecord[] {
+  const kept = records.filter((r) => r.origin !== origin && now - r.lastAt < REJECTION_MEMORY_MS);
+  const prev = records.find((r) => r.origin === origin);
+  const count = prev && now - prev.lastAt < REJECTION_MEMORY_MS ? prev.count + 1 : 1;
+  return [...kept, { origin, count, lastAt: now }];
+}
+
+export function clearRejections(records: readonly RejectionRecord[], origin: string): RejectionRecord[] {
+  return records.filter((r) => r.origin !== origin);
+}
+
+export function cooldownMessage(remainingMs: number): string {
+  const secs = Math.max(1, Math.ceil(remainingMs / 1000));
+  return `SolPortal is pausing requests from this site after the last one was rejected or expired. Try again in ${secs} seconds. Nothing was signed.`;
+}

@@ -410,9 +410,25 @@ export async function checkDomainRisk(origin: string, remote?: DomainRiskFetch):
   return mergeDomainRisk(local, verdict);
 }
 
-/** localhost / 127.0.0.1: any local process can serve these pages, so they never sign on Mainnet. */
+/**
+ * Local / private-network hosts (audit M3): any local process can serve these pages, so they
+ * never connect or sign on Mainnet (Devnet keeps working). Covers localhost and every
+ * *.localhost, the whole 127.0.0.0/8 loopback range, 0.0.0.0/8 ("this host"), IPv6 loopback
+ * and unspecified, and the .local / .internal private suffixes. Brackets and a trailing dot
+ * are stripped first so "[::1]" and "localhost." cannot slip past.
+ */
 export function isLocalDevHost(host: string): boolean {
-  return host === "localhost" || host === "127.0.0.1";
+  const h = host.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1").replace(/\.$/, "");
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
+  if (h.endsWith(".local") || h.endsWith(".internal")) return true;
+  if (h === "::1" || h === "::" || h === "0:0:0:0:0:0:0:1" || h === "0:0:0:0:0:0:0:0") return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const octets = v4.slice(1).map(Number);
+    if (octets.some((o) => o > 255)) return false;
+    return octets[0] === 127 || octets[0] === 0;
+  }
+  return false;
 }
 
 export const LOCAL_MAINNET_MESSAGE =

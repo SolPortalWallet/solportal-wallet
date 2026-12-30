@@ -13,6 +13,7 @@ import { checkSimulate, checkStonfiIdentity, readStonfiQuote } from "./stonfi-qu
 import { TON_CODE_BOC_BY_ADDRESS } from "./ton-code-hash-fixtures.ts";
 import { signDedustTradeWithKey, signStonfiTradeWithKey, stonfiJettonBodyCell, stonfiPtonBodyCell, stonfiSwapBody, stonfiSwapPayloadCell } from "./mainnet-multichain.ts";
 import { checkedTradeQuote, executeDedustTrade, prepareDedustTrade, stonfiTonPayout } from "./ton-trade-client.ts";
+import { createSendLocks } from "./ton-send-lock.ts";
 import { TONCENTER_COST } from "../upstream-budget.server.ts";
 
 const MAJOR = stonfiJetton("major")!;
@@ -167,7 +168,13 @@ describe("signer and confirmation", () => {
     const quote = await readStonfiQuote(f.deps, f.req);
     assert.ok(quote && quote !== "rate-limited" && quote !== "thin" && quote !== "sell-cap" && quote !== "code-changed");
     let now = 1000; let broadcasts = 0;
+    const lockStore = new Map<string, string>();
     const deps = {
+      locks: createSendLocks(() => ({
+        getItem: (k: string) => lockStore.get(k) ?? null,
+        setItem: (k: string, v: string) => void lockStore.set(k, v),
+        removeItem: (k: string) => void lockStore.delete(k),
+      })),
       api: async (body: Record<string, unknown>) => {
         if (body.action === "state") return { state: "active", balanceNano: "10000000000", seqno: 3, lastLt: "10", syncUtime: 1000, destinationState: null };
         if (body.action === "jetton") return { id: body.id, jettonWallet: "EQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RPp", units: "0", deployed: true };

@@ -2,7 +2,8 @@
 /** DeDust trade client with fake quote/send APIs and signer: no network, no keys, no funds. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { checkedTradeQuote, dedustTonPayout, executeDedustTrade, prepareDedustTrade, tradeBalanceError, tradeConfirmation, type SignedTrade, type TradeDeps } from "./ton-trade-client.ts";
+import { checkedTradeQuote, dedustTonPayout, executeDedustTrade, prepareDedustTrade, refreshTradeLock, tradeBalanceError, tradeConfirmation, type SignedTrade, type TradeDeps } from "./ton-trade-client.ts";
+import { createSendLocks } from "./ton-send-lock.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, tradableJetton } from "./mainnet-core.ts";
 import type { TonWalletState } from "./ton-send-client.ts";
@@ -51,7 +52,14 @@ function harness(over: {
     confirm: () => ({ seqno: 4, windowComplete: true, balanceNano: "8745000000", txs: [{ lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: DEDUST_NATIVE_VAULT, valueNano: "1250000000" }] }] }),
     ...over.api,
   };
+  const lockStore = new Map<string, string>();
+  const locks = createSendLocks(() => ({
+    getItem: (k: string) => lockStore.get(k) ?? null,
+    setItem: (k: string, v: string) => void lockStore.set(k, v),
+    removeItem: (k: string) => void lockStore.delete(k),
+  }));
   const deps = {
+    locks,
     api: async (body: Record<string, unknown>) => {
       const action = String(body.action);
       const n = (counts.get(action) ?? 0) + 1;
@@ -74,7 +82,7 @@ function harness(over: {
     queryId: () => 42n,
     launch: async () => ({ state: over.launchState ?? "verified", user: null, startParam: null }),
   };
-  return { deps, signed, count: (a: string) => counts.get(a) ?? 0, quotes: () => quoteCalls };
+  return { deps, signed, locks, lockStore, count: (a: string) => counts.get(a) ?? 0, quotes: () => quoteCalls };
 }
 const input = { from: FROM, jettonId: "usdt" as const, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
 
@@ -377,5 +385,47 @@ describe("executeDedustTrade", () => {
     for (const f of readdirSync(ext, { recursive: true }) as string[])
       if (/\.(ts|tsx|mjs)$/.test(f) && !f.includes("node_modules"))
         assert.doesNotMatch(readFileSync(new URL(f, ext), "utf8"), /ton-trade|signDedust|signStonfi|stonfi|STONFI_|DEDUST_|TRADABLE_JETTONS|tradableJetton|requestTonTrade/, f);
+  });
+});
+
+describe("audit M14: persistent trade lock", () => {
+  it("unknown outcome keeps the lock across reload; duplicate trade refused; chain proof clears", async () => {
+    const h = harness({
+      api: {
+        broadcast: () => { throw new Error("lost"); },
+        confirm: () => ({ seqno: 3, windowComplete: false, balanceNano: null, txs: [] }),
+      },
+    });
+    assert.equal((await executeDedustTrade(await prepareDedustTrade(input, h.deps), h.deps)).status, "expired");
+    assert.equal(h.locks.read(FROM).locked, true, "lock kept on expired/unknown");
+    // Reload: a fresh lock book over the same storage still sees it.
+    const reloaded = createSendLocks(() => ({
+      getItem: (k: string) => h.lockStore.get(k) ?? null,
+      setItem: (k: string, v: string) => void h.lockStore.set(k, v),
+      removeItem: (k: string) => void h.lockStore.delete(k),
+    }));
+    assert.equal(reloaded.read(FROM).locked, true);
+    await assert.rejects(prepareDedustTrade(input, { ...h.deps, locks: reloaded }), /still unconfirmed/);
+    // Refresh with seqno not advanced: stays locked. Seqno advanced: proof clears.
+    const still = { ...h.deps, locks: reloaded, api: async () => ({ ...STATE, seqno: 3, syncUtime: 1_000 }) };
+    assert.equal(await refreshTradeLock(FROM, still as never), "locked");
+    const advanced = { ...h.deps, locks: reloaded, api: async () => ({ ...STATE, seqno: 4, syncUtime: 2_000 }) };
+    assert.equal(await refreshTradeLock(FROM, advanced as never), "cleared");
+    assert.equal(reloaded.read(FROM).locked, false);
+  });
+
+  it("confirmed and provably-not-sent clear the lock; locked wallet cannot prepare", async () => {
+    const ok = harness({
+      api: { jetton: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "20776435", deployed: true }) },
+    });
+    assert.equal((await executeDedustTrade(await prepareDedustTrade(input, ok.deps), ok.deps)).status, "confirmed");
+    assert.equal(ok.locks.read(FROM).locked, false);
+    const denied = harness({ api: { broadcast: () => ({ outcome: "not_sent" }) } });
+    await assert.rejects(executeDedustTrade(await prepareDedustTrade(input, denied.deps), denied.deps), /Nothing was sent/);
+    assert.equal(denied.locks.read(FROM).locked, false);
+    const locked = harness();
+    locked.locks.set({ from: FROM, asset: "GRAM", seqno: 3, validUntil: 9_999 });
+    await assert.rejects(prepareDedustTrade(input, locked.deps), /still unconfirmed/);
+    assert.equal(locked.quotes(), 0);
   });
 });

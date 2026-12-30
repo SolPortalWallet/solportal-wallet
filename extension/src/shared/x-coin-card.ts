@@ -72,3 +72,29 @@ export function fmtChange(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "— 24h";
   return `${v >= 0 ? "▲" : "▼"} ${Math.abs(v).toFixed(1)}% 24h`;
 }
+
+/** Bounded LRU cache (audit L12): a long X session must not grow the lookup cache forever. */
+export class BoundedCache<V> {
+  private readonly map = new Map<string, V>();
+  private readonly max: number;
+  constructor(max: number) { this.max = max; }
+  get(key: string): V | undefined {
+    const v = this.map.get(key);
+    if (v !== undefined) { this.map.delete(key); this.map.set(key, v); }
+    return v;
+  }
+  set(key: string, value: V): void {
+    this.map.delete(key);
+    this.map.set(key, value);
+    while (this.map.size > this.max) {
+      const oldest = this.map.keys().next().value;
+      if (oldest === undefined) break;
+      this.map.delete(oldest);
+    }
+  }
+  get size(): number { return this.map.size; }
+}
+export const X_COIN_CACHE_MAX = 100;
+/** Most text nodes one scan walks, and most hits wrapped per scan (audit L12). */
+export const X_COIN_SCAN_MAX_NODES = 5_000;
+export const X_COIN_SCAN_MAX_WRAPS = 200;
