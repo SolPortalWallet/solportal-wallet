@@ -164,6 +164,8 @@ export type Sheet =
   | { kind: "send" }
   | { kind: "receive" }
   | { kind: "sign"; intent: TxIntent }
+  /** Practice swap approved (Joe, 2026-12-29): gold-check sheet mirroring mainnet Success, exact amounts, no fake tx. Done lands Home. */
+  | { kind: "practice-swap-success"; input: string; output: string; amountIn: number; amountOut: number }
   | { kind: "connect"; dappId: string; next: TxIntent | { redirect: "swap" } | null }
   | { kind: "url" }
   | { kind: "wallets" }
@@ -281,6 +283,8 @@ type Ephemeral = {
   practiceClaimPhase: PracticeClaimPhase;
   /** Bumped by every cancelToHome so the shell scrolls Home to the top. Never persisted. */
   homeResetSeq: number;
+  /** Bumped when a Practice swap is approved so Swap clears its amount (Joe double-bought off the retained amount, 2026-12-29). Never persisted. */
+  swapAmountResetSeq: number;
 };
 
 type Actions = {
@@ -310,6 +314,8 @@ type Actions = {
   connectSite: (dappId: string) => void;
   revokeSite: (origin: string) => void;
   approve: (intent: TxIntent) => void;
+  /** Done on the Practice swap approved sheet: land Home like mainnet Success Close. */
+  finishPracticeSwapSuccess: () => void;
   /** Sandbox: a friend sends this wallet one of the demo NFTs. */
   receiveNft: () => void;
   reject: () => void;
@@ -475,6 +481,9 @@ export async function restoreSealedPhrases(): Promise<void> {
   }));
 }
 
+/** Intents already approved this session; identity-keyed so a double tap on one review applies once. */
+const approvedIntents = new WeakSet<TxIntent>();
+
 export const useVela = create<Persisted & Ephemeral & Actions>()(
   persist(
     (set, get) => ({
@@ -515,6 +524,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       mainnetAction: null,
       practiceClaimPhase: "ready",
       homeResetSeq: 0,
+      swapAmountResetSeq: 0,
 
       setHydrated: (hydrated) => set({ hydrated }),
       claimDaily: () => {
@@ -876,11 +886,17 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       },
 
       approve: (intent) => {
+        // Double-tap guard: the same intent object approved twice applies
+        // once. A fresh review builds a fresh intent, so a deliberate second
+        // buy still works (Joe, 2026-12-29).
+        if (approvedIntents.has(intent)) return;
+        approvedIntents.add(intent);
         const signature = fakeSignature();
         let holdings = { ...get().holdings };
         let nfts = get().nfts;
         let revenue = { ...get().revenue };
         let activity = get().activity;
+        let practiceSwapOutput: string | null = null;
 
         if (intent.kind === "swap") {
           let output = intent.output;
@@ -890,6 +906,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
             set({ customTokens: registered.list });
             output = registered.key;
           }
+          practiceSwapOutput = output;
           const deltas: Record<string, number> = {};
           deltas[intent.input] = (deltas[intent.input] ?? 0) - intent.amountIn;
           deltas[output] = (deltas[output] ?? 0) + intent.amountOut;
@@ -1048,6 +1065,29 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           });
         }
 
+        if (intent.kind === "swap") {
+          // Approved checkmark sheet like mainnet Success (Joe, 2026-12-29):
+          // exact amounts, Practice-labeled in the sheet, no fake tx. The
+          // amount-clear signal fires now so Swap is empty behind the sheet.
+          const output = practiceSwapOutput ?? intent.output;
+          set({
+            holdings,
+            nfts,
+            revenue,
+            activity,
+            sheet: {
+              kind: "practice-swap-success",
+              input: intent.input,
+              output,
+              amountIn: intent.amountIn,
+              amountOut: intent.amountOut,
+            },
+            lastSignature: signature,
+            toast: null,
+            swapAmountResetSeq: get().swapAmountResetSeq + 1,
+          });
+          return;
+        }
         set({
           holdings,
           nfts,
@@ -1058,6 +1098,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           toast: intent.kind === "drain" ? "Drainer signed. Balances cleared." : "Signed in sandbox",
         });
       },
+
+      finishPracticeSwapSuccess: () => set((state) => cancelHomeState(state.homeResetSeq + 1)),
 
       reject: () => set((state) => ({ ...cancelHomeState(state.homeResetSeq + 1), toast: "Rejected" })),
 

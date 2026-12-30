@@ -87,6 +87,7 @@ export function SwapView() {
   const openXchain = useVela((state) => state.openXchain);
   const setMore = useVela((state) => state.setMore);
   const cancelToHome = useVela((state) => state.cancelToHome);
+  const swapAmountResetSeq = useVela((state) => state.swapAmountResetSeq);
   // Telegram mode: no "Add funds with card" (Buy is hidden there).
   const show = useVisibility();
   const telegram = show.tonHome;
@@ -99,7 +100,9 @@ export function SwapView() {
   const [focusTick, setFocusTick] = useState(0);
   const [inTok, setInTok] = useState<CustomToken>(() => defaultToken("SOL"));
   const [outTok, setOutTok] = useState<CustomToken>(() => defaultToken("USDC"));
-  const [amount, setAmount] = useState("1");
+  // After a Practice swap completes, Swap remounts empty instead of refilling
+  // the default 1 under the user (Joe double-buy, 2026-12-29).
+  const [amount, setAmount] = useState(() => (swapAmountResetSeq > 0 ? "" : "1"));
   const [picking, setPicking] = useState<null | "in" | "out">(null);
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
   const [showSettings, setShowSettings] = useState(false);
@@ -274,6 +277,16 @@ export function SwapView() {
   useEffect(() => {
     if (focusTick) amountRef.current?.focus();
   }, [focusTick]);
+
+  // Practice swap approved (Joe, 2026-12-29): clear the amount behind the
+  // approved sheet so it cannot be re-bought by accident. Skip the mount
+  // value; only a bump after approve clears.
+  const seenAmountResetSeq = useRef(swapAmountResetSeq);
+  useEffect(() => {
+    if (swapAmountResetSeq === seenAmountResetSeq.current) return;
+    seenAmountResetSeq.current = swapAmountResetSeq;
+    setAmount("");
+  }, [swapAmountResetSeq]);
 
   const meta = useTokenMeta([inTok.mint, outTok.mint]);
   // A coin opened from a sheet starts unverified; Jupiter's metadata settles it, as in the token picker.

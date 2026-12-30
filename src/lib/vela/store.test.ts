@@ -78,7 +78,9 @@ describe("store create and approve", () => {
     assert.ok(Math.abs(after.holdings.USDC - (before.USDC + 176.84)) < 1e-9);
     assert.equal(after.activity[0]?.kind, "swap");
     assert.match(after.activity[0]?.title ?? "", /Swapped SOL → USDC/);
-    assert.equal(after.toast, "Signed in sandbox");
+    // Joe, 2026-12-29: Practice swap lands on the approved checkmark sheet, not the sandbox toast.
+    assert.equal(after.toast, null);
+    assert.equal(after.sheet?.kind, "practice-swap-success");
     assert.equal(typeof after.lastSignature, "string");
     assert.ok((after.lastSignature?.length ?? 0) > 10);
     assert.ok(after.revenue.swapFeesUsd > 0);
