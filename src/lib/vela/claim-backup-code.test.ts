@@ -187,8 +187,9 @@ test("UI guards: code shown with warning, sensitive copy, restore re-seals, file
   // Re-show only behind an explicit tap in the detail sheet, never auto-displayed.
   assert.match(page, /Show take-back code/);
   assert.ok(!page.includes("{detailCode}") || page.includes("detailCode ? ("), "code renders only after the tap sets it");
-  assert.match(page, /Recall backup \(advanced\)/);
-  assert.ok(page.indexOf("Restore take-back") < page.indexOf("Recall backup (advanced)"), "code restore sits above the advanced file backup");
+  assert.match(page, /Advanced: backup all links/);
+  assert.match(page, /aria-expanded=\{showAdvancedBackup\}/, "all-links backup stays collapsed behind the Advanced tap");
+  assert.ok(page.indexOf("Restore take-back") < page.indexOf("Advanced: backup all links"), "code restore sits above the advanced file backup");
 });
 
 test("M1 race guard: a late detail-code open cannot render in another sheet", () => {
