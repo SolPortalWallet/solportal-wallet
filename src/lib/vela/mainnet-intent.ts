@@ -52,6 +52,7 @@ export const SWAP_AFTER_UNLOCK_TTL_MS = 10 * 60 * 1000;
 
 type SwapIntent = { prefill: SwapPrefill | null; at: number };
 let swapIntent: SwapIntent | null = null;
+let buyIntent: { at: number } | null = null;
 
 /**
  * Remembers "take me to Swap" while the Mainnet Wallet is locked. The wallet page reads it once,
@@ -60,6 +61,7 @@ let swapIntent: SwapIntent | null = null;
  */
 export function requestSwapAfterUnlock(prefill: SwapPrefill | null = null, now: number = Date.now()): void {
   swapIntent = { prefill, at: now };
+  buyIntent = null; // latest explicit destination wins
 }
 
 /** True while a fresh Swap request is waiting (does not consume it). */
@@ -78,6 +80,33 @@ export function takeSwapAfterUnlock(now: number = Date.now()): { prefill: SwapPr
 /** Drops a waiting request (the person turned it off or left the lock screen). */
 export function clearSwapAfterUnlock(): void {
   swapIntent = null;
+}
+
+/* ---------------- "return to Buy after unlock" hand-off (memory only) ---------------- */
+
+/**
+ * Remembers "take me back to Buy" while the Mainnet Wallet is locked (Joe 2026-12-30: tap
+ * Buy, unlock, landed on the Mainnet Wallet instead of Buy). Same rules as Swap: memory
+ * only, same TTL, read once on unlock, holds no keys/passwords/amounts. Requesting Buy
+ * drops a waiting Swap request and vice versa — the latest explicit destination wins.
+ * Unlike Swap (toggled on the lock screen itself), Buy is requested before the lock screen
+ * mounts and that screen remounts while the wallet loads, so an unmount must NOT clear it
+ * (proved in the 2026-12-30 fixture drive); the TTL bounds a forgotten request instead.
+ */
+export function requestBuyAfterUnlock(now: number = Date.now()): void {
+  buyIntent = { at: now };
+  swapIntent = null;
+}
+
+/** Drops a waiting Buy request (the person left the lock screen without unlocking). */
+export function clearBuyAfterUnlock(): void {
+  buyIntent = null;
+}
+
+function takeBuyAfterUnlock(now: number): boolean {
+  const r = buyIntent;
+  buyIntent = null;
+  return r !== null && now - r.at <= SWAP_AFTER_UNLOCK_TTL_MS;
 }
 
 /* ---------------- "add a recovery-phrase wallet" hand-off (memory only) ---------------- */
@@ -142,7 +171,7 @@ export function clearHomeAfterSwitch(walletId?: string): void {
 
 /**
  * Read once the moment the active wallet is unlocked: where unlock lands.
- * An explicit "go to Swap" wins; a deliberate destination already waiting on this page
+ * An explicit "go to Swap" or "back to Buy" wins; a deliberate destination already waiting on this page
  * (Send/Receive sheet, cross-chain target) stays put and drops the Home request; otherwise
  * a fresh switch request for exactly this wallet lands on Home. Expired requests are dropped.
  */
@@ -150,11 +179,13 @@ export function takeUnlockLanding(
   walletId: string,
   deliberate: boolean,
   now: number = Date.now(),
-): { kind: "swap"; prefill: SwapPrefill | null } | { kind: "home" } | null {
+): { kind: "swap"; prefill: SwapPrefill | null } | { kind: "buy" } | { kind: "home" } | null {
   const swap = takeSwapAfterUnlock(now);
+  const buy = takeBuyAfterUnlock(now);
   const home = homeIntent;
   homeIntent = null;
   if (swap) return { kind: "swap", prefill: swap.prefill };
+  if (buy) return { kind: "buy" };
   if (deliberate || !home || home.walletId !== walletId || now - home.at > SWAP_AFTER_UNLOCK_TTL_MS) return null;
   return { kind: "home" };
 }

@@ -7,6 +7,7 @@ import { type TxIntent } from "@/lib/vela/provider";
 import {
   lstOutForSol,
   nativeStakeStatus,
+  visibleStakeOptions,
   solOutForLst,
   yearlyRewards,
   type LstStakeOption,
@@ -33,6 +34,10 @@ export function StakeView() {
   const [lstSymbol, setLstSymbol] = useState(market.lsts[0]?.symbol ?? "JitoSOL");
   const [vote, setVote] = useState<string | null>(null);
   const [amount, setAmount] = useState("1");
+  // Simplified first screen (Joe 2026-12-30): Jito first, a few liquid options, the rest
+  // and the native validators behind a tap. Presentation only — same options and logic.
+  const [showAllLst, setShowAllLst] = useState(false);
+  const [showNative, setShowNative] = useState(false);
 
   const lst = market.lsts.find((item) => item.symbol === lstSymbol) ?? market.lsts[0];
   const validator = market.validators.find((item) => item.vote === vote) ?? market.validators[0] ?? null;
@@ -232,7 +237,7 @@ export function StakeView() {
 
       <SectionLabel>Liquid staking</SectionLabel>
       <div className="mt-3 grid gap-2">
-        {market.lsts.map((item) => (
+        {visibleStakeOptions(market.lsts, lst?.symbol ?? null, showAllLst).map((item) => (
           <button
             key={item.symbol}
             onClick={() => {
@@ -259,7 +264,28 @@ export function StakeView() {
         ))}
       </div>
 
-      <SectionLabel>Native validators</SectionLabel>
+      {market.lsts.length > 3 ? (
+        <button
+          type="button"
+          aria-expanded={showAllLst}
+          onClick={() => setShowAllLst(!showAllLst)}
+          className="mt-3 flex h-11 w-full items-center justify-center rounded-card border border-line bg-surface text-sm font-medium"
+        >
+          {showAllLst ? "Show fewer liquid staking options" : "More liquid staking options"}
+        </button>
+      ) : null}
+
+      <button
+        type="button"
+        aria-expanded={showNative}
+        onClick={() => setShowNative(!showNative)}
+        className="mt-6 flex h-11 w-full items-center justify-between rounded-card border border-line bg-surface px-4 text-sm font-medium"
+      >
+        <span>Advanced: native validators</span>
+        <span className="text-muted">{showNative ? "Hide" : "Show"}</span>
+      </button>
+      {showNative ? (
+        <>
       <p className="mt-2 text-xs text-muted">Top validators by active stake, with live commission and APY. Simulated only.</p>
       <div className="mt-3 grid gap-2">
         {market.validators.length === 0 ? (
@@ -293,6 +319,8 @@ export function StakeView() {
           ))
         )}
       </div>
+        </>
+      ) : null}
 
       <div className="mt-5 flex gap-2">
         <ModeChip active={mode === "lst-stake"} onClick={() => setMode("lst-stake")}>
@@ -301,7 +329,7 @@ export function StakeView() {
         <ModeChip active={mode === "lst-unstake"} onClick={() => setMode("lst-unstake")}>
           Unstake LST
         </ModeChip>
-        <ModeChip active={mode === "native-stake"} onClick={() => setMode("native-stake")}>
+        <ModeChip active={mode === "native-stake"} onClick={() => { setMode("native-stake"); setShowNative(true); }}>
           Native
         </ModeChip>
       </div>
