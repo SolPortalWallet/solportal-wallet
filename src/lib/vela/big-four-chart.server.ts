@@ -34,10 +34,15 @@ const POOL_TTL_MS = 2 * 60 * 60_000;
 const MISS_TTL_MS = 10 * 60_000;
 const STALE_MAX_MS = 6 * 60 * 60_000;
 
-const EVM_IDS: Record<Exclude<BigFourChartId, "gram">, NativeEvmSparkId> = {
+const EVM_IDS: Partial<Record<BigFourChartId, NativeEvmSparkId>> = {
   eth: "native-eth",
   bnb: "native-bnb",
   btc: "native-btc",
+};
+/** Pinned registry stable contracts (exact identity, never symbol). */
+const STABLE_SOURCES: Partial<Record<BigFourChartId, { network: string; address: string }>> = {
+  "usdt-eth": { network: "eth", address: "0xdAC17F958D2ee523a2206206994597C13D831ec7" },
+  "usdc-eth": { network: "eth", address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
 };
 
 type Entry = { at: number; answer: BigFourChartAnswer };
@@ -106,7 +111,7 @@ export async function loadBigFourChart(
       return answer;
     }
 
-    const source = NATIVE_EVM_SPARK_SOURCES[EVM_IDS[coin]];
+    const source = STABLE_SOURCES[coin] ?? NATIVE_EVM_SPARK_SOURCES[EVM_IDS[coin]!];
     const gecko = `https://api.geckoterminal.com/api/v2/networks/${source.network}`;
     const get = deps.get ?? ((url: string, deadline: number, i?: string) => getSolanaGeckoJson(url, deadline, {}, i));
     const deadline = now() + BUDGET_MS;
@@ -162,7 +167,7 @@ export async function handleBigFourChart(request: Request, deps: BigFourChartDep
   const tfs = params.getAll("tf");
   if (coins.length !== 1 || !isBigFourChartId(coins[0]) || tfs.length !== 1 || !isCoinTimeframe(tfs[0])) {
     return Response.json(
-      { error: "Send one big-four coin (btc, eth, bnb or gram) and one timeframe (15m, 1H, 4H or 1D)." },
+      { error: "Send one chart coin (btc, eth, bnb, gram, usdt-eth or usdc-eth) and one timeframe (15m, 1H, 4H or 1D)." },
       { status: 400, headers: { "cache-control": "no-store" } },
     );
   }

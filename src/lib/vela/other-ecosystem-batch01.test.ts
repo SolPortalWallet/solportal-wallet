@@ -57,15 +57,15 @@ describe("other-ecosystem Batch 0+1 registry", () => {
       { id: "eth.usdc", amount: 12.5, quote: { priceUsd: 1, icon: null, change24hPct: 0 } },
       { id: "eth.usdt", amount: null, quote: { priceUsd: 1, icon: null, change24hPct: 0 } },
     ] });
-    const usdc = held.rows.find((r) => r.xchain === "eth.usdc")!;
+    assert.equal(held.rows.find((r) => r.xchain === "eth.usdc"), undefined, "no USDC-on-Ethereum Home row (Joe 2026-12-30)");
     const usdt = held.rows.find((r) => r.xchain === "eth.usdt")!;
-    assert.equal(usdc.usd, 12.5);
+    assert.equal(usdt.name, "Tether USD on Ethereum");
     assert.equal(usdt.amount, null);
     assert.equal(usdt.usd, null, "unknown never fake 0 in state/total");
-    assert.equal(held.totalUsd, 72.5);
+    assert.equal(held.totalUsd, 60);
   });
 
-  it("Practice twin credits registry coin once and lists it on Practice Home", () => {
+  it("Practice twin credits registry coin once; USDC-Ethereum has no Home row", () => {
     const estimate = simulatedPracticeEstimate("1", "USDC")!;
     const credit = { id: "practice-batch01-1", amountSol: "1", target: { id: "eth.usdc", chain: "eth" as const, symbol: "USDC", name: "USD Coin on Ethereum" }, estimatedOut: estimate.estimatedOut, estimatedOutUsd: estimate.estimatedOutUsd, toPracticeAddress: true };
     const once = applyPracticeXchainCredit({ sol: 10, chainHoldings: {}, appliedIds: [] }, credit);
@@ -74,9 +74,9 @@ describe("other-ecosystem Batch 0+1 registry", () => {
     assert.equal(twice.outcome, "duplicate");
     assert.equal(twice.chainHoldings["eth.usdc"]!.amount, once.chainHoldings["eth.usdc"]!.amount);
     const rows = practiceChainHomeRows(once.chainHoldings);
-    assert.ok(rows.some((r) => r.targetId === "eth.usdc" && r.amount > 0));
-    assert.ok(rows.some((r) => r.targetId === "eth.usdt" && r.amount === 0), "registry rows list at zero");
-    assert.ok(practiceChainUsd(once.chainHoldings, { "eth.usdc": 1 }) > 0);
+    assert.ok(!rows.some((r) => r.targetId === "eth.usdc"), "no USDC-on-Ethereum Practice Home row (Joe 2026-12-30)");
+    assert.ok(rows.some((r) => r.targetId === "eth.usdt" && r.amount === 0), "USDT-on-Ethereum row lists at zero");
+    assert.equal(practiceChainUsd(once.chainHoldings, { "eth.usdc": 1 }), 0, "invisible row never totals");
     const refused = applyPracticeXchainCredit({ sol: 10, chainHoldings: {}, appliedIds: [] }, { ...credit, id: "practice-batch01-2", target: { id: "bsc.usdt", chain: "bsc" as const, symbol: "USDT", name: "Tether" } });
     assert.equal(refused.outcome, "refused", "Batch 2 coin refused in Practice too");
   });

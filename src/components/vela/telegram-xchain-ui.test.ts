@@ -55,13 +55,13 @@ describe("Telegram cross-chain dropdown", () => {
 });
 
 describe("saved swaps per panel", () => {
-  it("Telegram shows forward TON coins and reverse; web never shows reverse as 0 SOL", () => {
+  it("Telegram and web show GRAM reverse (Joe 2026-12-30); malformed reverse nowhere", () => {
     assert.equal(localSwapVisible(base, true), true);
     assert.equal(localSwapVisible({ ...base, to: "ton.usdt" }, true), true);
     assert.equal(localSwapVisible(reverse, true), true);
     assert.equal(localSwapVisible({ ...base, to: "ton.gram" }, true), false, "an old web GRAM record stays out of Telegram");
     assert.equal(localSwapVisible({ ...base, to: "eth.eth" }, true), false);
-    assert.equal(localSwapVisible(reverse), false);
+    assert.equal(localSwapVisible(reverse), true, "web GRAM reverse record shows");
     assert.equal(localSwapVisible({ ...base, to: "eth.eth" }), true);
     assert.equal(localSwapVisible({ ...reverse, amountTon: undefined }, true), false, "a malformed reverse record renders nowhere");
     assert.equal(localSwapVisible({ ...reverse, amountTon: undefined }), false);

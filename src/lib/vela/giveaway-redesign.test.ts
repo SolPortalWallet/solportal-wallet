@@ -24,20 +24,21 @@ const moreView = read("../../components/vela/more-view.tsx");
 const emblem = read("../../components/vela/giveaway-emblem.tsx") + read("../../components/vela/giveaway-emblem-style.ts");
 
 describe("giveaway redesign (approved stills, Practice only)", () => {
-  it("sender header is the centered flame medallion only, serif title, stamped button, entry track", () => {
+  it("sender is Giveaway Design 5 sealed envelope, serif title, seal button, entry track", () => {
     // Joe 2026-12-22: "Get rid of the gold envelope" from the sender
     // paired header. The envelope stays on the entry surface
     // (standalone) and the OG banner — pinned below. The More card
     // moved to the ticket-and-chest emblem the same evening.
     assert.match(emblem, /\/more-art\/claimlinks\.webp/, "existing gold envelope emblem, not a redraw");
     assert.match(emblem, /\/solportal-mark\.jpg/, "real SolPortal flame mark");
-    assert.doesNotMatch(sender, /GiveawayEnvelopeEmblem|claimlinks\.webp/, "no gold envelope in sender header");
-    assert.match(sender, /GiveawayFlameMedallion/);
-    assert.match(sender, /justifyContent: "center"[\s\S]{0,200}?<GiveawayFlameMedallion/, "flame medallion centered");
+    // Joe 2026-12-30 Design 5 supersedes the Dec 22 header: sealed
+    // envelope hero with real Solomon medallion, prize card, rule rows.
+    assert.match(sender, /GiveawayDesign5Hero/);
+    assert.match(sender, /GiveawayDesign5PrizeCard/);
+    assert.match(sender, /GiveawayDesign5Rules/);
+    assert.match(sender, /GiveawayDesign5SealButton/);
     assert.match(emblem, /Georgia/, "serif title per stills");
-    assert.match(sender, /GIVEAWAY_SERIF/);
-    assert.match(sender, /Seal a giveaway/);
-    assert.match(sender, /Review practice seal/);
+    assert.match(sender, /Seal giveaway link/);
     assert.match(sender, /EntryTrack|entry track/i, "1-50 entry track");
     assert.match(sender, /#e0b86a/);
     assert.doesNotMatch(sender, /purple|teal|#7c3aed|#14f195/i);

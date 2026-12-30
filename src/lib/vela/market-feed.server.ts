@@ -298,7 +298,7 @@ async function build(network: string, tab: MarketTab, board: string | null): Pro
   // prices its own GRAM row and stays untouched. Solana rows are never
   // enriched. Same feed, so mainnet and Practice agree.
   let rows = dedupe(coins).slice(0, 80);
-  const bigNatives = rows.filter((c) => c.native && c.xchainTarget && BIG_NATIVE_STAT_SOURCES[c.xchainTarget]);
+  const bigNatives = rows.filter((c) => c.xchainTarget && BIG_NATIVE_STAT_SOURCES[c.xchainTarget] && (c.native || (c.address && c.address.toLowerCase() === BIG_NATIVE_STAT_SOURCES[c.xchainTarget]!.address.toLowerCase())));
   if (bigNatives.length) {
     try {
       const priceByTarget: Record<string, number | null> = {};

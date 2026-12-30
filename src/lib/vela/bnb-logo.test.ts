@@ -28,7 +28,7 @@ test("BNB mark: large yellow diamond chevrons on top", () => {
 
 test("BNB mark: versioned URL + SW bump beat stale phone cache (Joe 2026-12-30)", () => {
   const sw = readFileSync(new URL("../../../public/sw.js", import.meta.url), "utf8");
-  assert.match(sw, /VERSION = "sp-v4"/);
+  assert.match(sw, /VERSION = "sp-v5"/);
   for (const f of ["mainnet-portfolio.ts","market-networks.ts","xchain-practice.ts","xchain-targets.ts"]) {
     const src = readFileSync(new URL(`./${f}`, import.meta.url), "utf8");
     assert.match(src, /\/tokens\/bnb-v2\.svg/, f);

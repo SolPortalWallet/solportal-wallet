@@ -82,7 +82,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const [recipientTouched, setRecipientTouched] = useState(false);
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const [reverse, setReverse] = useState(false);
-  const canReverse = target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc";
+  const canReverse = target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc" || target.id === "ton.gram" || target.id === "ton.ton";
   const holdings = useVela((state) => state.practiceChainHoldings);
   const heldCoin = holdings[target.id]?.amount ?? 0;
   const runRef = useRef<AbortController | null>(null);
@@ -106,7 +106,6 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   function pickChain(c: XchainChainId) {
     if (c === chain) return;
     setPicked(destinationForTarget(targetsOnChain(c)[0]!.id));
-    if (c === "ton") setReverse(false);
     setAmount("");
     // Chain switch replaces only the auto practice address; a pasted
     // address is never overwritten (same rule as the mainnet panel).
