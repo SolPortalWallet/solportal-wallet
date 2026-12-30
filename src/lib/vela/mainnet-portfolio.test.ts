@@ -244,7 +244,8 @@ test("other-chain coins open the Swap to other chains targets with bundled icons
     assert.match(c.icon, /^\/tokens\/[a-z]+\.(webp|svg)$/);
     assert.ok(existsSync(new URL(`../../../public${c.icon}`, import.meta.url)), `${c.icon} bundled`);
   }
-  assert.match(NO_PHRASE_NOTE, /recovery-phrase wallet/);
+  assert.match(NO_PHRASE_NOTE, /imported from a private key/);
+  assert.match(NO_PHRASE_NOTE, /Add companion addresses in Security/);
 });
 
 test("BNB and GRAM rows: all priced, chart sums to the total, no double-count", () => {
