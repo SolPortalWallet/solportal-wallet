@@ -5,7 +5,6 @@
  * to Coinbase, whose checkout owns fees, final limits and KYC.
  */
 import { useRef, useState } from "react";
-import { CreditCard } from "lucide-react";
 import { importFresh } from "@/lib/vela/chunk-reload";
 import { COINBASE_AMOUNT_DEFAULT_USD, COINBASE_AMOUNT_MAX_USD, COINBASE_AMOUNT_MIN_USD, COINBASE_AMOUNT_PRESETS_USD, coinbaseAmountUsd, coinbaseGate } from "@/lib/vela/coinbase";
 import { startCoinbaseBuy } from "@/lib/vela/coinbase-client";
@@ -13,7 +12,8 @@ import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { useTelegramMode } from "@/lib/telegram/mode";
-import { IconTile, PageBar } from "@/components/vela/more-ui";
+import { PageBar } from "@/components/vela/more-ui";
+import { CoinbaseMark } from "@/components/vela/coinbase-mark";
 import { GhostButton, Overlay, PrimaryButton, engravedGoldButton, engravedGoldCard, engravedGhostButton, engravedInsetTray, engravedKicker } from "@/components/vela/ui";
 
 export function CoinbaseBuyPage({ mode = "staging" }: { mode?: "staging" | "production" }) {
@@ -71,7 +71,7 @@ export function CoinbaseBuyPage({ mode = "staging" }: { mode?: "staging" | "prod
       <div className="px-5 pt-4 pb-8">
         <div className={`${engravedGoldCard} px-4 py-6 text-center`}>
           <div className="flex justify-center">
-            <IconTile icon={CreditCard} tone="emerald" size="lg" />
+            <CoinbaseMark />
           </div>
           <p className="mt-3 text-lg font-semibold">Buy SOL with Coinbase</p>
           <p className="mt-2 text-sm text-pretty text-muted">

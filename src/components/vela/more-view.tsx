@@ -90,6 +90,7 @@ import { moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram
 import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
 import { TelegramSolanaMarketPage } from "@/components/vela/telegram-market";
 import { CoinbaseBuyPage } from "@/components/vela/coinbase-buy";
+import { CoinbaseMark } from "@/components/vela/coinbase-mark";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
@@ -1049,7 +1050,7 @@ function PracticeBuyPage() {
   return (
     <SubPage title={PRACTICE_BUY_COPY.title} backdrop>
       <div className="rounded-card border border-[#e0b86a]/35 bg-surface px-4 py-6 text-center">
-        <IconTile icon={CreditCard} tone="emerald" size="lg" />
+        <div className="flex justify-center"><CoinbaseMark /></div>
         <p className="mt-3 font-mono text-[11px] font-bold tracking-[0.18em] text-[#5fd4c4] uppercase">Demo · Practice</p>
         <p className="mt-2 text-lg font-semibold">Coinbase card buy is live only on mainnet</p>
         <p className="mt-2 text-sm text-pretty text-muted">{PRACTICE_BUY_COPY.body}</p>
@@ -1068,7 +1069,7 @@ function BuyComingSoon() {
   return (
     <SubPage title="Buy" backdrop>
       <div className="rounded-card border border-line bg-surface px-4 py-6 text-center">
-        <IconTile icon={CreditCard} tone="emerald" size="lg" />
+        <div className="flex justify-center"><CoinbaseMark /></div>
         <p className="mt-3 text-lg font-semibold">Buy SOL with Coinbase</p>
         <p className="mt-2 text-sm text-pretty text-muted">
           Coinbase card buy isn&apos;t available here right now, so nothing opens and nothing is charged. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
