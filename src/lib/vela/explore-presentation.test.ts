@@ -39,6 +39,13 @@ describe("Explore presentation", () => {
       assert.equal(exploreDisplayName({mint:USDC,name:"USD Coin"},mode), "USD Coin");
     }
   });
+  it("Explore rows carry no graphs (Joe 2026-12-30); coin detail chart stays", () => {
+    const markets = read("../../components/vela/explore-markets.tsx");
+    assert.doesNotMatch(markets, /Sparkline|spark-store/, "no row graph render or data fetch on Explore (Hot Markets + Explore Markets, Practice twin shares this component)");
+    assert.match(markets, /ChangeText/, "price and % change still tell the row story");
+    const detail = read("../../components/vela/coin-detail.tsx");
+    assert.match(detail, /[Cc]hart/, "full chart stays on the coin detail page");
+  });
   it("stale labels never invent freshness", () => {
     assert.equal(staleDataLabel(true, 0, 30*60_000), "Stale · 30m old");
     assert.equal(staleDataLabel(false, 0, 30*60_000), null);

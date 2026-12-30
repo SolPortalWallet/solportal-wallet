@@ -89,8 +89,9 @@ describe("Home + Incinerator v2 visual", () => {
     // Swap / cross-chain doors live inside it, still no graph column.
     assert.ok(home.includes("<CoinDetail") && home.includes("openPracticeXchain"));
     assert.ok(mainnetHome.includes("<CoinDetail") && mainnetHome.includes("openXchain"));
-    // Shared sparkline data layer stays for Market/Explore/chart pages.
-    assert.ok(src("../../components/vela/explore-markets.tsx").includes("Sparkline"));
+    // Explore rows dropped their graphs too (Joe 2026-12-30); the shared
+    // sparkline data layer stays for Telegram Market and coin detail charts.
+    assert.ok(!src("../../components/vela/explore-markets.tsx").includes("Sparkline"));
   });
 
   it("fee stays visible and exact on both Incinerators", () => {
