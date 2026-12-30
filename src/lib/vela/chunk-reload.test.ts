@@ -177,7 +177,7 @@ test("stale route chunks recover in the error screen; ordinary errors never auto
   // Documents never stored; API caching is a different handler.
   assert.match(read("../../server.ts"), /responseHeaders\.set\("Cache-Control", "no-store"\)/);
   const sw = read("../../../public/sw.js");
-  assert.match(sw, /sp-v3/);
+  assert.match(sw, /sp-v4/);
   assert.match(sw, /cache: "no-store"/);
   assert.match(sw, /if \(res\.ok\)/);
   assert.doesNotMatch(sw, /localStorage\.|indexedDB\./);

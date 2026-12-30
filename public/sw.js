@@ -2,7 +2,7 @@
    Documents are never taken from the HTTP cache: a document held across a deploy names
    hashed chunks that no longer exist. Only this worker's own app-shell cache is managed
    here; wallet storage (localStorage / IndexedDB) is never touched. */
-const VERSION = "sp-v3";
+const VERSION = "sp-v4";
 const SHELL = ["/", "/icons/icon-192.png", "/icons/icon-512.png", "/__grok/icon-180.png"];
 
 self.addEventListener("install", (event) => {

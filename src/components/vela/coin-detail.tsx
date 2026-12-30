@@ -46,6 +46,7 @@ import {
   solanaChartRetryDelay,
   type SolanaCoinChartAnswer,
 } from "@/lib/vela/solana-coin-sheet";
+import { NO_OTHER_COIN_STATS, otherCoinStatsNetwork, parseOtherCoinStats, type OtherCoinStats } from "@/lib/vela/other-coin-stats";
 import { CopyAddressButton } from "@/components/vela/address-actions";
 import { SolanaCoinChartPanel, type SolanaCoinSheetChart, type SolanaCoinSheetPrice } from "@/components/vela/solana-coin-sheet";
 import { TokenCheckSheet, useTokenCheck, type TokenCheckState } from "@/components/vela/token-check-ui";
@@ -89,6 +90,20 @@ export function CoinDetail({
   const [attempt, setAttempt] = useState(0);
   const [chart, setChart] = useState<SolanaCoinSheetChart & { key: string }>({ key: "", status: "loading", answer: null });
   const [price, setPrice] = useState<SolanaCoinSheetPrice>({ priceUsd: null, change24hPct: null });
+  const [otherStats, setOtherStats] = useState<OtherCoinStats>(NO_OTHER_COIN_STATS);
+  const otherTarget = coin.kind === "other" ? coin.targetId : null;
+  useEffect(() => {
+    setOtherStats(NO_OTHER_COIN_STATS);
+    const network = otherCoinStatsNetwork(otherTarget);
+    if (!network || !otherTarget) return;
+    const ctrl = new AbortController();
+    let live = true;
+    void fetch(`/api/market-coins?network=${network}&tab=top&board=top30`, { signal: ctrl.signal })
+      .then((r) => r.json().catch(() => null))
+      .catch(() => null)
+      .then((body: unknown) => { if (live) setOtherStats(parseOtherCoinStats(body, otherTarget)); });
+    return () => { live = false; ctrl.abort(); };
+  }, [otherTarget]);
   const proved = useRef(new Map<string, SolanaCoinChartAnswer>());
   const key = mint ? `${mint}:${tf}` : bigFour ? `big-four:${bigFour}:${tf}` : "";
 
@@ -211,6 +226,7 @@ export function CoinDetail({
       onTf={setTf}
       onMode={setMode}
       onRetryChart={() => setAttempt((n) => n + 1)}
+      otherStats={otherStats}
       tokenCheck={tokenCheck}
       onRetryCheck={tokenCheck.retry}
       {...cb}
@@ -233,6 +249,7 @@ export function CoinDetailView({
   onMode,
   onRetryChart,
   tokenCheck,
+  otherStats = NO_OTHER_COIN_STATS,
   onRetryCheck,
   onClose,
   onEnvelope,
@@ -254,6 +271,7 @@ export function CoinDetailView({
   onMode: (mode: "candles" | "line") => void;
   onRetryChart: () => void;
   tokenCheck: TokenCheckState;
+  otherStats?: OtherCoinStats;
   onRetryCheck: () => void;
 } & CoinDetailCallbacks) {
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -281,10 +299,10 @@ export function CoinDetailView({
   const balanceUsd =
     balance.usd ?? (balance.amount !== null && header.priceUsd !== null ? balance.amount * header.priceUsd : null);
   const stats = coinDetailStats({
-    marketCapUsd: coin.marketCapUsd ?? checkData?.marketCapUsd ?? null,
-    poolLiquidityUsd: answer?.liquidityUsd ?? null,
-    volume24hUsd: coin.volume24hUsd ?? answer?.volume24hUsd ?? null,
-    holderCount: checkData?.holderCount ?? null,
+    marketCapUsd: coin.marketCapUsd ?? checkData?.marketCapUsd ?? otherStats.marketCapUsd,
+    poolLiquidityUsd: answer?.liquidityUsd ?? otherStats.liquidityUsd,
+    volume24hUsd: coin.volume24hUsd ?? answer?.volume24hUsd ?? otherStats.volume24hUsd,
+    holderCount: checkData?.holderCount ?? otherStats.holderCount,
   });
   const creditedPool =
     coin.kind === "solana" && answer?.pool ? checkData?.pools.find((p) => p.address === answer.pool) : undefined;
@@ -295,7 +313,7 @@ export function CoinDetailView({
         : null,
     poolBuys24h: creditedPool?.buys24h ?? null,
     poolSells24h: creditedPool?.sells24h ?? null,
-    feedTxns24h: coin.txns24h ?? null,
+    feedTxns24h: coin.txns24h ?? otherStats.txns24h,
   });
   const about = coinDetailAbout(coin);
   const note = coin.kind === "solana" ? coinSheetUnverifiedNote(unverified) : null;
