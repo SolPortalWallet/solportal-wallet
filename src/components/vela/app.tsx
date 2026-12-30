@@ -20,6 +20,7 @@ import { installShellScrollReset } from "@/lib/vela/shell-scroll";
 import { installKeyboardNav } from "@/lib/vela/keyboard-nav";
 import { isTelegramMode, telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab, type TonWalletState } from "@/lib/telegram/mode";
 import { coinLinkIdFromSignedStartParam, coinLinkStep } from "@/lib/telegram/coin-link";
+import { gramClaimIntentFromSignedStartParam } from "@/lib/telegram/gram-claim-link";
 import { decodeTonClaimRequestStartParam, setTonClaimRequestIntent } from "@/lib/vela/ton-claim-request";
 import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { PageBar } from "@/components/vela/more-ui";
@@ -122,6 +123,17 @@ export function VelaApp() {
     setTonClaimRequestIntent(requestIntent);
     setMore("tg-claim-gram");
   }, [requestIntent, inApp, setMore]);
+
+  // Web GRAM envelope door: fixed public claim_gram intent from the
+  // signed start_param only. Waits through set up, opens Claim GRAM
+  // once, never quotes/signs/stores anything by opening.
+  const gramClaimIntent = telegram && telegramSigning ? gramClaimIntentFromSignedStartParam(telegramSigning.startParam) : false;
+  const gramClaimNavigated = useRef(false);
+  useEffect(() => {
+    if (gramClaimNavigated.current || !gramClaimIntent || !inApp) return;
+    gramClaimNavigated.current = true;
+    setMore("tg-claim-gram");
+  }, [gramClaimIntent, inApp, setMore]);
 
   useEffect(() => {
     void useVela.persist.rehydrate();

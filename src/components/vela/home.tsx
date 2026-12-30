@@ -31,7 +31,9 @@ import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { mergeHomeSearchResults, parseHomeTop30Coins, shouldSearchHomeTokens, shouldShowHomeSearch, type HomeSearchCoin } from "@/lib/vela/home-token-search";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { isGramCoin, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
+import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
 import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
@@ -244,6 +246,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
       </div>
       <AssetSearch value={query} onChange={setQuery} />
       {/* ONE combined list (Joe 2026-12-22): Solana coins and ETH/BNB/BTC/GRAM together. */}
+      {heldAssetsBoxVisible({ query, heldMatches: rows.length, otherMatches: chainRows.length, isAddress: isSolanaAddress(query) }) ? (
       <ul className="mt-3 divide-y divide-[#e0b86a]/10 overflow-hidden rounded-[24px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,rgba(224,184,106,0.07),rgba(224,184,106,0.02)_40%),#14110c] shadow-[inset_0_1px_0_rgba(255,248,220,0.12)]">
         <TokenAddressResult query={query} knownMints={heldRows.map((token) => token.mint)} />
         {rows.length === 0 && chainRows.length === 0 ? (
@@ -332,6 +335,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to open its Practice page. Other-chain balances are practice-only, from Practice cross-chain swaps.</li>
         ) : null}
       </ul>
+      ) : null}
       {/* Held Practice rows above stay first; a catalog coin at 0 (JUP, PYUSD) is not held, so search must still find it. Wrapped ETH/BTC mints stay out — their chain rows above own them. */}
       <HomeTokenSearchResults
         query={query}
@@ -367,7 +371,10 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           coin={detail.coin}
           balance={{ amount: detail.amount, usd: detail.usd }}
           onClose={() => setDetail(null)}
-          onEnvelope={() => { setDetail(null); setMore("claim-links"); }}
+          onEnvelope={() => {
+            if (isGramCoin(detail.coin)) { openGramClaimEnvelope({ practice: true, toast: setToast }); return; }
+            setDetail(null); setMore("claim-links");
+          }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
             if (detail.coin.kind !== "solana" || detail.coin.decimals === null) return;
