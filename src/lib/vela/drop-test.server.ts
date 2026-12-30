@@ -677,6 +677,8 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   const config = dropTestConfig(deps.env ?? process.env, requestHostname(request));
   if (!config) return notFound();
   const now = deps.now ?? Date.now();
+  // Operator token first: unauthenticated requests must not burn the seed quota.
+  if (!sameSecret(request.headers.get("x-drop-test-seed-token"), config.seedToken)) return notFound();
   const rate = await dropRateStore(deps).consume(now, [
     { key: `drop-test:seed:${hash(clientIp(request))}`, limit: 5, windowMs: 10 * 60_000 },
     { key: "drop-test:seed:global", limit: 20, windowMs: 10 * 60_000 },
@@ -686,7 +688,6 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
       ? unavailable()
       : json({ error: "rate-limited" }, 429, { "retry-after": String(rate.retryAfterSec) });
   }
-  if (!sameSecret(request.headers.get("x-drop-test-seed-token"), config.seedToken)) return notFound();
   const body = await readJson(request);
   if (!body) return json({ error: "invalid-request" }, 400);
   // Stage A harness params are seed-token-only (checked above) and TEST

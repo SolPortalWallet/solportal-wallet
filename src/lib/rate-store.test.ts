@@ -371,7 +371,7 @@ describe("routes use the shared store", () => {
     process.env.DEVNET_FAUCET_SECRET = JSON.stringify(Array.from(Keypair.generate().secretKey));
     const faucetReq = new Request("https://app.solportalwallet.com/api/devnet-faucet", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-forwarded-for": "7.7.7.7" },
+      headers: { "content-type": "application/json", "x-forwarded-for": "7.7.7.7", "sec-fetch-site": "same-origin" },
       body: JSON.stringify({ address: "11111111111111111111111111111111" }),
     });
     await handleDevnetFaucet(faucetReq, {

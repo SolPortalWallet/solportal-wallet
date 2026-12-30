@@ -5,6 +5,7 @@ import { getRateStore, type RateStore } from "@/lib/rate-store";
 import { looksLikePhrase, redactPhrases } from "@/lib/vela/support-kb";
 import { cronAuthorized } from "@/lib/vela/checkup.server";
 import { looksLikeSecret } from "@/lib/vela/support-secret";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 export { looksLikeSecret };
 
@@ -109,8 +110,9 @@ export async function handleTelegramSupportWebhook(request: Request, deps: Deps 
 
   if (!sameSecret(request.headers.get("x-telegram-bot-api-secret-token"), supportWebhookSecret(token)))
     return Response.json({ ok: false }, { status: 401 });
-  const raw = await request.text();
-  if (raw.length > 65_536) return Response.json({ ok: true });
+  const read = await readBoundedBody(request, 65_536);
+  if (!read.ok) return Response.json({ ok: true });
+  const raw = read.text;
   let update: any;
   try { update = JSON.parse(raw); } catch { return Response.json({ ok: true }); }
   const msg = update?.message;

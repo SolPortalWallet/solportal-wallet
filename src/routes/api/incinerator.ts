@@ -5,6 +5,7 @@ import { isSolanaAddress } from "@/lib/vela/address";
 import { type IncineratorInput } from "@/lib/vela/incinerator";
 import { parseIncineratorTokenQuery } from "@/lib/vela/incinerator-parse";
 import { loadIncineratorForAddress, loadIncineratorForHoldings } from "@/lib/vela/incinerator.server";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 function readHoldings(url: URL, body: unknown): unknown[] {
   const fromQuery = parseIncineratorTokenQuery(url.searchParams.get("tokens"));
@@ -46,13 +47,9 @@ async function handle(request: Request): Promise<Response> {
   const address = url.searchParams.get("address")?.trim() ?? "";
   let body: unknown = null;
   if (request.method === "POST") {
-    if (Number(request.headers.get("content-length") ?? "0") > INCINERATOR_MAX_BODY_BYTES) {
-      return Response.json({ error: "Too many tokens in one request." }, { status: 413 });
-    }
-    const raw = await request.text();
-    if (new TextEncoder().encode(raw).byteLength > INCINERATOR_MAX_BODY_BYTES) {
-      return Response.json({ error: "Too many tokens in one request." }, { status: 413 });
-    }
+    const read = await readBoundedBody(request, INCINERATOR_MAX_BODY_BYTES);
+    if (!read.ok) return Response.json({ error: "Too many tokens in one request." }, { status: 413 });
+    const raw = read.text;
     try {
       body = JSON.parse(raw);
     } catch {

@@ -136,7 +136,16 @@ async function touch(): Promise<void> {
   await chrome.storage.session.set({ lastActive: Date.now() });
 }
 
+/** Lock epoch: any lock invalidates keypairs captured by in-flight approvals/sends. */
+let lockEpoch = 0;
+async function assertStillUnlocked(epoch: number, kp: Keypair): Promise<void> {
+  const current = await sessionKeypair();
+  if (epoch !== lockEpoch || !current || current.publicKey.toBase58() !== kp.publicKey.toBase58())
+    throw new Error("Wallet was locked. Nothing was signed.");
+}
+
 async function lock(): Promise<void> {
+  lockEpoch += 1;
   // Wipe everything in session storage: key, activity stamp and pending approvals.
   const all = await chrome.storage.session.get(null);
   for (const [key, value] of Object.entries(all)) {
@@ -487,6 +496,7 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean, ackUnkno
 }
 
 async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = false): Promise<unknown> {
+  const epoch = lockEpoch;
   const kp = await sessionKeypair();
   if (!kp) throw new Error("Wallet is locked");
   const now = await currentNetwork();
@@ -516,6 +526,7 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
   const devnetRefusal = devnetSignOnlyRefusal(p.params.method, p.network);
   if (devnetRefusal) throw new Error(devnetRefusal);
   await enforceMainnetLimits(p, ackSimFailure, ackUnknownPrograms);
+  await assertStillUnlocked(epoch, kp);
   const connection = connectionFor(p.network);
   const params = p.params;
   switch (params.method) {
@@ -536,6 +547,7 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
       return { signedTransactions: params.transactions.map((t) => toB64(signTx(fromB64(t), kp))) };
     case "solana:signAndSendTransaction": {
       const signed = signTx(fromB64(params.transaction), kp);
+      await assertStillUnlocked(epoch, kp);
       const sig = await connection.sendRawTransaction(signed, forcedSendOptions(params.options));
       return { signature: sig };
     }
@@ -625,6 +637,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       }
     }
     case "ui:send": {
+      const epoch = lockEpoch;
       const kp = await sessionKeypair();
       if (!kp) throw new Error("Wallet is locked");
       await touch();
@@ -647,7 +660,9 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
         const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight }).add(
           SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: to, lamports }),
         );
+        await assertStillUnlocked(epoch, kp);
         tx.sign(kp);
+        await assertStillUnlocked(epoch, kp);
         const signature = await connection.sendRawTransaction(tx.serialize());
         // Poll instead of a websocket subscription: works the same in a sleeping/waking worker.
         for (let i = 0; i < 30; i++) {
