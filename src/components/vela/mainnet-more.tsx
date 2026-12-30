@@ -42,6 +42,7 @@ import { MainnetBadge, MainnetUnlock, SecurityGradeBadge } from "@/components/ve
 import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
+import { CompanionCard } from "@/components/vela/companion-card";
 import { useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { claimLinksMainnetEnabled } from "@/lib/vela/claim-flags";
 import { TelegramFaceIdCard } from "@/components/vela/telegram-faceid";
@@ -653,6 +654,7 @@ export function MainnetSecurityPage() {
         </p>
       </div>
 
+      {kind === "secretKey" ? <CompanionCard /> : null}
       {kind ? <RevealSecretCard hasPhrase={kind === "mnemonic"} address={net.mainnetAddress} /> : null}
 
       <div className="mt-4 rounded-card border border-line bg-surface p-4">

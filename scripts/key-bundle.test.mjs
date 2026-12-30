@@ -30,6 +30,7 @@ const KEY_MODULES = [
   "src/lib/vela/mainnet-keyring.ts",
   "src/lib/vela/mainnet-vault.ts",
   "src/lib/vela/mainnet-multichain.ts",
+  "src/lib/vela/companion-keys.ts",
 ];
 /** Holds the decrypted keypair in memory; reached only through src/lib/vela/mainnet-lazy.ts. */
 const SESSION_MODULE = "src/lib/vela/mainnet.ts";

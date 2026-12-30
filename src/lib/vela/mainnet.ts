@@ -26,7 +26,8 @@ import {
   WrongPasswordError,
   type StoredSecret,
 } from "@/lib/vela/mainnet-core";
-import { unlockVaultRecord, verifyRecoverySecret, type ImportMode } from "@/lib/vela/mainnet-vault";
+import { newMnemonic, unlockVaultRecord, verifyRecoverySecret, type ImportMode } from "@/lib/vela/mainnet-vault";
+import { attachCompanion, companionAddresses, hasCompanion, openCompanionPhrase, removeCompanion } from "@/lib/vela/companion-keys";
 import {
   FACE_ID_OFFER_KEY,
   MAINNET_WALLETS_V2_KEY,
@@ -78,7 +79,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -604,7 +605,7 @@ export function removeWalletFromDevice(id: string): void {
   const target = listWallets(store).find((w) => w.id === id);
   lock();
   removeWallet(store, id);
-  if (target) removeSealed(store, target.address);
+  if (target) { removeSealed(store, target.address); removeCompanion(store, target.address); }
   if (listWallets(store).length === 0) {
     const tgWasOn = Boolean(readKeyring(store)?.tgFaceId);
     deleteKeyring(store);
@@ -818,12 +819,12 @@ export async function getMultichainAddresses(): Promise<MultichainResult> {
   const kp = getSession();
   const active = activeWallet(localStorage);
   if (!kp || !active || kp.publicKey.toBase58() !== active.address) return { kind: "locked" };
-  if (active.kind !== "mnemonic") return { kind: "no-phrase" };
   if (multichain && multichain.sol === active.address) return { kind: "ok", addresses: multichain.addresses };
   const mk = getMasterKey();
-  const sealed = mk ? sealedFor(localStorage, active.address) : null;
-  if (!mk || !sealed) return { kind: "locked" };
-  const addresses = await sealedMultichainAddresses(mk, sealed);
+  if (!mk) return { kind: "locked" };
+  const addresses = active.kind === "mnemonic"
+    ? await (async () => { const sealed = sealedFor(localStorage, active.address); return sealed ? sealedMultichainAddresses(mk, sealed) : null; })()
+    : await companionAddresses(mk, localStorage, active.address);
   if (!addresses) return { kind: "no-phrase" };
   // Still the same unlocked wallet once the derivation finished.
   if (getSession()?.publicKey.toBase58() !== active.address) return { kind: "locked" };
@@ -831,48 +832,50 @@ export async function getMultichainAddresses(): Promise<MultichainResult> {
   return { kind: "ok", addresses };
 }
 
-/** Sign a TON transfer for the unlocked phrase wallet only. Locked, switched or private-key state never signs. */
-export async function signTonTransfer(args: TonTransferArgs): Promise<SignedTonTransfer> {
-  const kp = getSession();
+
+/** Companion other-chain addresses (private-key wallets, opt-in). */
+export function companionStatus(): { eligible: boolean; attached: boolean } {
   const active = activeWallet(localStorage);
-  if (!kp || !active || kp.publicKey.toBase58() !== active.address) throw new Error("Unlock your wallet first. Nothing was sent.");
-  if (active.kind !== "mnemonic") throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
-  const mk = getMasterKey();
-  const sealed = mk ? sealedFor(localStorage, active.address) : null;
-  if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
-  const signed = await sealedSignTonTransfer(mk, sealed, args);
-  if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while signing. Nothing was sent.");
-  return signed;
+  return { eligible: active?.kind === "secretKey", attached: active ? hasCompanion(localStorage, active.address) : false };
+}
+/** Fresh companion phrase for the backup screen. Shown once by UI, never stored until attach. */
+export function beginCompanionSetup(): string {
+  const kp = getSession(); const active = activeWallet(localStorage);
+  if (!kp || !active || kp.publicKey.toBase58() !== active.address || !getMasterKey()) throw new Error("Unlock your wallet first.");
+  if (active.kind !== "secretKey") throw new Error("This wallet already has other-chain addresses from its recovery phrase.");
+  if (hasCompanion(localStorage, active.address)) throw new Error("This wallet already has companion addresses.");
+  return newMnemonic();
+}
+export async function attachCompanionAddresses(phrase: string, backupVerified: boolean): Promise<MultichainAddresses> {
+  assertCurrentTerms();
+  const kp = getSession(); const active = activeWallet(localStorage); const mk = getMasterKey();
+  if (!kp || !active || kp.publicKey.toBase58() !== active.address || !mk) throw new Error("Unlock your wallet first. Nothing was changed.");
+  if (active.kind !== "secretKey") throw new Error("This wallet already has other-chain addresses from its recovery phrase.");
+  const addresses = await attachCompanion(mk, localStorage, active.address, phrase, backupVerified);
+  if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while saving. Check Security before receiving.");
+  multichain = { sol: active.address, addresses };
+  notify();
+  return addresses;
+}
+
+/** Sign a TON transfer for the unlocked phrase/companion wallet only. Locked, switched or private-key state never signs. */
+export async function signTonTransfer(args: TonTransferArgs): Promise<SignedTonTransfer> {
+  return tonSign((mk, sealed) => sealedSignTonTransfer(mk, sealed, args), (phrase) => signTonTransferFromPhrase(phrase, args));
 }
 
 /** Sign GRAM claim funding for the unlocked phrase wallet. Same gates as native TON. */
 export async function signTonClaimFunding(args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const signed = await sealedSignTonClaimFunding(mk, sealed, args);
-  stillActive(address);
-  return signed;
+  return tonSign((mk, sealed) => sealedSignTonClaimFunding(mk, sealed, args), (phrase) => signTonClaimFundingFromPhrase(phrase, args));
 }
 
 /** Dedicated claim sender address for the unlocked phrase wallet. */
 export async function tonClaimSenderAddress(network: "mainnet" | "testnet"): Promise<string> {
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const sender = await sealedTonClaimSenderAddress(mk, sealed, network);
-  stillActive(address);
-  return sender;
+  return tonSign((mk, sealed) => sealedTonClaimSenderAddress(mk, sealed, network), async (phrase) => tonClaimSenderAddressFromPhrase(phrase, network));
 }
 
 /** Sign a USDT jetton transfer for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonJetton(args: TonJettonArgs): Promise<SignedTonTransfer> {
-  const kp = getSession();
-  const active = activeWallet(localStorage);
-  if (!kp || !active || kp.publicKey.toBase58() !== active.address) throw new Error("Unlock your wallet first. Nothing was sent.");
-  if (active.kind !== "mnemonic") throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
-  const mk = getMasterKey();
-  const sealed = mk ? sealedFor(localStorage, active.address) : null;
-  if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
-  const signed = await sealedSignTonJetton(mk, sealed, args);
-  if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while signing. Nothing was sent.");
-  return signed;
+  return tonSign((mk, sealed) => sealedSignTonJetton(mk, sealed, args), (phrase) => signTonJettonFromPhrase(phrase, args));
 }
 
 /* ---------------- TON Connect (Telegram beta) ---------------- */
@@ -882,11 +885,24 @@ function unlockedPhraseWallet() {
   const kp = getSession();
   const active = activeWallet(localStorage);
   if (!kp || !active || kp.publicKey.toBase58() !== active.address) throw new Error("Unlock your wallet first. Nothing was sent.");
-  if (active.kind !== "mnemonic") throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
   const mk = getMasterKey();
-  const sealed = mk ? sealedFor(localStorage, active.address) : null;
-  if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
-  return { mk, sealed, address: active.address };
+  if (!mk) throw new Error("Unlock your wallet first. Nothing was sent.");
+  const sealed = active.kind === "mnemonic" ? sealedFor(localStorage, active.address) : null;
+  if (active.kind === "mnemonic" && !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
+  return { mk, sealed, address: active.address, kind: active.kind };
+}
+/** TON signing: phrase wallet via sealed secret, private-key wallet via companion phrase. Same caps in signer. */
+async function tonSign<T>(sealedFn: (mk: Uint8Array, sealed: NonNullable<ReturnType<typeof sealedFor>>) => Promise<T>, phraseFn: (phrase: string) => Promise<T>): Promise<T> {
+  const { mk, sealed, address, kind } = unlockedPhraseWallet();
+  let out: T;
+  if (kind === "mnemonic") out = await sealedFn(mk, sealed!);
+  else {
+    const phrase = await openCompanionPhrase(mk, localStorage, address);
+    if (!phrase) throw new Error("Add companion other-chain addresses in Security first. Nothing was sent.");
+    try { out = await phraseFn(phrase); } finally { /* phrase string dropped */ }
+  }
+  stillActive(address);
+  return out;
 }
 function stillActive(address: string): void {
   if (getSession()?.publicKey.toBase58() !== address) throw new Error("The wallet changed while signing. Nothing was sent.");
@@ -910,28 +926,20 @@ export async function requireVerifiedTelegramLaunch(
 /** Public TON Connect account for the unlocked phrase wallet. */
 export async function tonConnectAccount(): Promise<TonConnectAccountInfo & { solAddress: string }> {
   await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was shared.");
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const account = await sealedTonConnectAccount(mk, sealed);
-  stillActive(address);
-  return { ...account, solAddress: address };
+  const account = await tonSign((mk, sealed) => sealedTonConnectAccount(mk, sealed), async (phrase) => tonConnectAccountFromPhrase(phrase));
+  return { ...account, solAddress: activeWallet(localStorage)!.address };
 }
 
 /** Sign one ton_proof for the unlocked phrase wallet only. */
 export async function signTonProof(args: { domain: string; payload: string; timestamp: number }): Promise<TonProofReply> {
   await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const proof = await sealedSignTonProof(mk, sealed, args);
-  stillActive(address);
-  return proof;
+  return tonSign((mk, sealed) => sealedSignTonProof(mk, sealed, args), (phrase) => signTonProofFromPhrase(phrase, args));
 }
 
 /** Sign one SignData text request for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnectText(args: { domain: string; text: string; timestamp: number; expectedAddress: string }): Promise<TonSignDataTextReply> {
   await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const signed = await sealedSignTonConnectText(mk, sealed, args);
-  stillActive(address);
-  return signed;
+  return tonSign((mk, sealed) => sealedSignTonConnectText(mk, sealed, args), (phrase) => signTonConnectTextFromPhrase(phrase, args));
 }
 
 /**
@@ -948,19 +956,13 @@ export { decodeTonConnectMessages };
  */
 export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
   await requireVerifiedTelegramLaunch("GRAM jetton trading is inside Telegram only. Nothing was sent.");
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const signed = await sealedSignDedustTrade(mk, sealed, args);
-  stillActive(address);
-  return signed;
+  return tonSign((mk, sealed) => sealedSignDedustTrade(mk, sealed, args), (phrase) => signDedustTradeFromPhrase(phrase, args));
 }
 
 /** STON.fi twin: identical verified-Telegram + unlocked phrase-wallet gates. */
 export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
   await requireVerifiedTelegramLaunch("GRAM jetton trading is inside Telegram only. Nothing was sent.");
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const signed = await sealedSignStonfiTrade(mk, sealed, args);
-  stillActive(address);
-  return signed;
+  return tonSign((mk, sealed) => sealedSignStonfiTrade(mk, sealed, args), (phrase) => signStonfiTradeFromPhrase(phrase, args));
 }
 
 /**
@@ -969,19 +971,13 @@ export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedu
  */
 export async function signGramStaking(args: GramStakingArgs): Promise<SignedGramStaking> {
   await requireVerifiedTelegramLaunch("GRAM staking is inside Telegram only. Nothing was sent.");
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const signed = await sealedSignGramStaking(mk, sealed, args);
-  stillActive(address);
-  return signed;
+  return tonSign((mk, sealed) => sealedSignGramStaking(mk, sealed, args), (phrase) => signGramStakingFromPhrase(phrase, args));
 }
 
 /** Sign one TON Connect transaction for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnect(args: TonConnectSignArgs): Promise<SignedTonTransfer> {
   await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
-  const { mk, sealed, address } = unlockedPhraseWallet();
-  const signed = await sealedSignTonConnect(mk, sealed, args);
-  stillActive(address);
-  return signed;
+  return tonSign((mk, sealed) => sealedSignTonConnect(mk, sealed, args), (phrase) => signTonConnectFromPhrase(phrase, args));
 }
 
 const TON_CONNECT_PURPOSE = "solportal.ton-connect.sessions.v1";

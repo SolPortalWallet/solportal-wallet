@@ -59,7 +59,7 @@ function ownAddressFor(chain: XchainChainId, a: MultichainAddresses | null): str
 
 /** Why the recipient didn't fill itself in, so the empty box isn't a dead end. */
 function ownMissingNote(kind: "ok" | "no-phrase" | "locked" | null, network: string): string {
-  if (kind === "no-phrase") return `This wallet was imported with a private key, so it has no ${network} address of its own. Paste your ${network} wallet address, or switch to a recovery-phrase wallet.`;
+  if (kind === "no-phrase") return `This wallet was imported with a private key, so it has no ${network} address of its own. Paste your ${network} wallet address, or add companion addresses in Security.`;
   if (kind === "locked") return `Unlock with your SolPortal password to fill in this wallet's ${network} address, or paste your own.`;
   if (kind === null) return `Finding this wallet's ${network} address…`;
   return `Paste your ${network} wallet address.`;

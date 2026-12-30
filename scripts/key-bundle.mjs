@@ -27,6 +27,7 @@ export const KEY_MODULE_PATHS = [
   "src/lib/vela/mainnet-keyring.ts",
   "src/lib/vela/mainnet-vault.ts",
   "src/lib/vela/mainnet-multichain.ts",
+  "src/lib/vela/companion-keys.ts",
   // Telegram GRAM claim links slice 1: shared v4R2 identity the signer imports. Grouped with
   // the keystore or the bundler parks it in the mainnet chunk and the chunks import each
   // other (scripts/keystore-chunk.test.mjs). Later slices must re-check what a public
