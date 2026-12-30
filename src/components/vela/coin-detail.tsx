@@ -26,11 +26,13 @@ import {
   coinDetailDoors,
   coinDetailKey,
   coinDetailSmallPrint,
+  coinDetailStatExplain,
   coinDetailStats,
   coinDetailTxns,
   isSolCoin,
   txnBarSplit,
   type CoinDetailCoin,
+  type CoinDetailStat,
 } from "@/lib/vela/coin-detail";
 import { BIG_FOUR_CHART_SOURCE, bigFourChartId, parseBigFourChart } from "@/lib/vela/big-four-chart";
 import { formatAmt, formatCompactUsd, formatUsd, shortAddr } from "@/lib/vela/format";
@@ -90,10 +92,12 @@ export function CoinDetail({
   const [attempt, setAttempt] = useState(0);
   const [chart, setChart] = useState<SolanaCoinSheetChart & { key: string }>({ key: "", status: "loading", answer: null });
   const [price, setPrice] = useState<SolanaCoinSheetPrice>({ priceUsd: null, change24hPct: null });
-  const [otherStats, setOtherStats] = useState<OtherCoinStats>(NO_OTHER_COIN_STATS);
+  const [otherStats, setOtherStats] = useState<{ target: string | null; stats: OtherCoinStats }>({
+    target: null,
+    stats: NO_OTHER_COIN_STATS,
+  });
   const otherTarget = coin.kind === "other" ? coin.targetId : null;
   useEffect(() => {
-    setOtherStats(NO_OTHER_COIN_STATS);
     const network = otherCoinStatsNetwork(otherTarget);
     if (!network || !otherTarget) return;
     const ctrl = new AbortController();
@@ -101,7 +105,9 @@ export function CoinDetail({
     void fetch(`/api/market-coins?network=${network}&tab=top&board=top30`, { signal: ctrl.signal })
       .then((r) => r.json().catch(() => null))
       .catch(() => null)
-      .then((body: unknown) => { if (live) setOtherStats(parseOtherCoinStats(body, otherTarget)); });
+      .then((body: unknown) => {
+        if (live) setOtherStats({ target: otherTarget, stats: parseOtherCoinStats(body, otherTarget) });
+      });
     return () => { live = false; ctrl.abort(); };
   }, [otherTarget]);
   const proved = useRef(new Map<string, SolanaCoinChartAnswer>());
@@ -226,7 +232,7 @@ export function CoinDetail({
       onTf={setTf}
       onMode={setMode}
       onRetryChart={() => setAttempt((n) => n + 1)}
-      otherStats={otherStats}
+      otherStats={otherStats.target === otherTarget ? otherStats.stats : NO_OTHER_COIN_STATS}
       tokenCheck={tokenCheck}
       onRetryCheck={tokenCheck.retry}
       {...cb}
@@ -275,6 +281,7 @@ export function CoinDetailView({
   onRetryCheck: () => void;
 } & CoinDetailCallbacks) {
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [explainStat, setExplainStat] = useState<CoinDetailStat | null>(null);
   const doors = coinDetailDoors(coin, practice);
   const sol = isSolCoin(coin);
   // Token Check only when it names this exact mint; another coin's
@@ -299,13 +306,19 @@ export function CoinDetailView({
   const balanceUsd =
     balance.usd ?? (balance.amount !== null && header.priceUsd !== null ? balance.amount * header.priceUsd : null);
   const stats = coinDetailStats({
+    kind: coin.kind,
     marketCapUsd: coin.marketCapUsd ?? checkData?.marketCapUsd ?? otherStats.marketCapUsd,
     poolLiquidityUsd: answer?.liquidityUsd ?? otherStats.liquidityUsd,
     volume24hUsd: coin.volume24hUsd ?? answer?.volume24hUsd ?? otherStats.volume24hUsd,
     holderCount: checkData?.holderCount ?? otherStats.holderCount,
+    txns24h: coin.txns24h ?? otherStats.txns24h,
   });
   const creditedPool =
     coin.kind === "solana" && answer?.pool ? checkData?.pools.find((p) => p.address === answer.pool) : undefined;
+  const explainPool =
+    coin.kind === "other"
+      ? { poolName: otherStats.poolName, poolAddress: otherStats.poolAddress }
+      : { poolName: creditedPool?.name ?? null, poolAddress: answer?.pool ?? null };
   const txns = coinDetailTxns({
     sample:
       checkData?.trades?.source === "pool"
@@ -457,15 +470,27 @@ export function CoinDetailView({
 
         <h3 className="mt-5 flex items-center gap-1.5 font-serif text-lg font-bold">
           Stats <Info className="size-4 text-muted" aria-hidden />
+          <span className="text-xs font-normal text-muted">Tap a box — where it came from</span>
         </h3>
         <div className="mt-2 grid grid-cols-2 gap-2" data-testid="coin-detail-stats">
           {stats.map((stat) => (
-            <div key={stat.label} className="min-w-0 rounded-card border border-line bg-surface px-3 py-3">
-              <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{stat.label}</p>
+            <button
+              key={stat.id}
+              type="button"
+              data-testid={`coin-detail-stat-${stat.id}`}
+              aria-haspopup="dialog"
+              aria-label={`Explain ${stat.label}`}
+              onClick={() => setExplainStat(stat)}
+              className="min-w-0 rounded-card border border-line bg-surface px-3 py-3 text-left active:border-[#e0b86a]/60"
+            >
+              <p className="flex items-center gap-1 text-[11px] font-semibold tracking-widest text-muted uppercase">
+                <span className="truncate">{stat.label}</span>
+                <Info className="size-3 shrink-0 text-[#e0b86a]/70" aria-hidden />
+              </p>
               <p className="mt-1 truncate text-base font-semibold tabular-nums">
                 {stat.value === null ? "—" : stat.kind === "usd" ? formatCompactUsd(stat.value) : Math.round(stat.value).toLocaleString("en-US")}
               </p>
-            </div>
+            </button>
           ))}
         </div>
 
@@ -619,6 +644,65 @@ export function CoinDetailView({
           </button>
         </div>
         {detailsOpen && check.kind === "done" ? <TokenCheckSheet result={check.result} onClose={() => setDetailsOpen(false)} /> : null}
+        {explainStat ? (
+          <StatExplainSheet
+            stat={explainStat}
+            explain={coinDetailStatExplain(explainStat.id, {
+              kind: coin.kind,
+              symbol: coin.symbol,
+              networkName: coin.kind === "solana" ? "Solana" : coin.networkName,
+              targetId: coin.kind === "other" ? coin.targetId : null,
+              ...explainPool,
+            })}
+            onClose={() => setExplainStat(null)}
+          />
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function StatExplainSheet({
+  stat,
+  explain,
+  onClose,
+}: {
+  stat: CoinDetailStat;
+  explain: ReturnType<typeof coinDetailStatExplain>;
+  onClose: () => void;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex items-end bg-black/70"
+      role="dialog"
+      aria-modal="true"
+      aria-label={explain.title}
+      data-testid="coin-detail-stat-sheet"
+      onClick={onClose}
+    >
+      <div
+        className="mx-auto w-full max-w-lg rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold tracking-[0.18em] text-[#e0b86a] uppercase">{explain.title}</p>
+            <p className="mt-1 truncate text-2xl font-bold tabular-nums">
+              {stat.value === null ? "—" : stat.kind === "usd" ? formatCompactUsd(stat.value) : Math.round(stat.value).toLocaleString("en-US")}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-black/60 text-[#f3e3bd]"
+          >
+            <X className="size-5" aria-hidden />
+          </button>
+        </div>
+        <p className="mt-3 text-sm text-pretty">{explain.meaning}</p>
+        <p className="mt-2 text-sm text-pretty text-muted">{explain.source}</p>
+        <p className="mt-2 text-sm text-pretty text-muted">{explain.dash}</p>
       </div>
     </div>
   );

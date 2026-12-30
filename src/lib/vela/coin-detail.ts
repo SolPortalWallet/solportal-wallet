@@ -133,28 +133,120 @@ export function coinDetailSmallPrint(input: {
   return `Swap in-wallet on Solana, beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Envelope claim links send SOL or USDC only.`;
 }
 
-export type CoinDetailStat = { label: string; value: number | null; kind: "usd" | "count" };
+export type CoinDetailStatId = "market-cap" | "pool-liquidity" | "volume-24h" | "holders" | "transactions-24h";
+export type CoinDetailStat = { id: CoinDetailStatId; label: string; value: number | null; kind: "usd" | "count" };
 
 /**
  * Stats grid from real fields only. Market cap / volume prefer the
  * exact-mint feed or Token Check value the caller proved; liquidity is
- * the one credited pool's, never a summed guess; holders only from
- * Token Check. Missing = null = dash in the UI.
+ * the one credited/proven pool's, never a summed guess. Solana keeps
+ * Holders (Token Check only, value logic unchanged); other-ecosystem
+ * coins have no holders feed, so their fourth box is Transactions 24h
+ * from the exact target-id feed row. Missing/zero = null = dash.
  */
 export function coinDetailStats(input: {
+  kind: "solana" | "other";
   marketCapUsd: number | null | undefined;
   poolLiquidityUsd: number | null | undefined;
   volume24hUsd: number | null | undefined;
   holderCount: number | null | undefined;
+  txns24h?: number | null | undefined;
 }): CoinDetailStat[] {
   const clean = (v: number | null | undefined): number | null =>
     typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
   return [
-    { label: "Market cap", value: clean(input.marketCapUsd), kind: "usd" },
-    { label: "Pool liquidity", value: clean(input.poolLiquidityUsd), kind: "usd" },
-    { label: "Volume 24h", value: clean(input.volume24hUsd), kind: "usd" },
-    { label: "Holders", value: clean(input.holderCount), kind: "count" },
+    { id: "market-cap", label: "Market cap", value: clean(input.marketCapUsd), kind: "usd" },
+    { id: "pool-liquidity", label: "Pool liquidity", value: clean(input.poolLiquidityUsd), kind: "usd" },
+    { id: "volume-24h", label: "Volume 24h", value: clean(input.volume24hUsd), kind: "usd" },
+    input.kind === "other"
+      ? { id: "transactions-24h", label: "Transactions 24h", value: clean(input.txns24h), kind: "count" }
+      : { id: "holders", label: "Holders", value: clean(input.holderCount), kind: "count" },
   ];
+}
+
+export type CoinDetailStatExplain = { title: string; meaning: string; source: string; dash: string };
+
+const BIG_NATIVE_TARGETS = new Set(["btc.btc", "eth.eth", "bsc.bnb", "ton.gram", "ton.ton"]);
+const WRAPPED_NAME: Record<string, string> = {
+  "btc.btc": "WBTC on Ethereum (custodied BTC wrapper)",
+  "eth.eth": "WETH on Ethereum (wrapped ETH)",
+  "bsc.bnb": "WBNB on BNB Chain (wrapped BNB)",
+  "ton.gram": "GRAM on TON",
+  "ton.ton": "GRAM on TON",
+};
+
+/**
+ * Plain-words explain sheet for a tapped stat box: what it means,
+ * where the number came from, and what a dash means. Sources are
+ * named exactly as the feed proves them — big natives' market cap is
+ * CoinGecko's true global cap (never the wrapped token's), volume /
+ * liquidity / transactions are GeckoTerminal's for the pinned
+ * identity's one proven pool; Solana liquidity/volume ride the one
+ * credited chart pool and holders come from Token Check.
+ */
+export function coinDetailStatExplain(
+  id: CoinDetailStatId,
+  coin: {
+    kind: "solana" | "other";
+    symbol: string;
+    networkName: string;
+    targetId: string | null;
+    poolName: string | null;
+    poolAddress: string | null;
+  },
+): CoinDetailStatExplain {
+  const pool = coin.poolName ? `the ${coin.poolName} pool` : "one proven pool";
+  const poolAddr = coin.poolAddress ? ` Pool address: ${coin.poolAddress}.` : "";
+  const bigNative = coin.kind === "other" && coin.targetId !== null && BIG_NATIVE_TARGETS.has(coin.targetId);
+  const wrapped = coin.targetId ? WRAPPED_NAME[coin.targetId] : undefined;
+  switch (id) {
+    case "market-cap":
+      return {
+        title: "Market cap",
+        meaning: `Roughly what all ${coin.symbol} in circulation is worth at the current price. Bigger usually means a more established coin — it is not money you can take out.`,
+        source: bigNative
+          ? `Source: CoinGecko's global market cap for ${coin.symbol}. The wrapped token used for the chart has its own much smaller cap — that number is never shown here.`
+          : coin.kind === "solana"
+            ? "Source: the Market feed / Token Check for this exact mint, never a same-symbol coin."
+            : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
+        dash: "A dash means we could not read a trustworthy market cap right now. It never means zero.",
+      };
+    case "pool-liquidity":
+      return {
+        title: "Pool liquidity",
+        meaning: `How much money sits in ${pool} for trading. It is one pool only, not every pool added together, and it is not a promise you can sell at the shown price.`,
+        source:
+          coin.kind === "solana"
+            ? `Source: reported for the one credited GeckoTerminal chart pool for this exact mint.${poolAddr}`
+            : `Source: GeckoTerminal reserve for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ` for the exact pinned ${coin.symbol} contract`}.${poolAddr}`,
+        dash: "A dash means that pool's liquidity could not be read or did not pass our spoof check. It never means zero.",
+      };
+    case "volume-24h":
+      return {
+        title: "Volume 24h",
+        meaning: `How much ${coin.symbol} changed hands on decentralized exchanges in the past 24 hours. More volume usually means easier trading.`,
+        source: bigNative
+          ? `Source: GeckoTerminal trading volume for ${wrapped ?? coin.symbol}. That is DEX volume, not every exchange in the world.`
+          : coin.kind === "solana"
+            ? "Source: reported for the one credited chart pool for this exact mint."
+            : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
+        dash: "A dash means volume could not be read right now. It never means zero trades.",
+      };
+    case "transactions-24h":
+      return {
+        title: "Transactions 24h",
+        meaning: `How many buys plus sells happened in ${pool} in the past 24 hours. It counts trades in that one pool, not every transfer on ${coin.networkName}.`,
+        source: `Source: GeckoTerminal buy and sell counts for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ""}.${poolAddr}`,
+        dash: "A dash means the count could not be read right now. It is never zero — we do not guess a number.",
+      };
+    case "holders":
+      return {
+        title: "Holders",
+        meaning: `How many wallets hold ${coin.symbol}. More holders can mean wider spread, but one person can own many wallets.`,
+        source: "Source: Token Check for this exact mint.",
+        dash: "A dash means the holder count could not be read right now. It never means zero holders.",
+      };
+  }
 }
 
 export type CoinDetailTxns = {

@@ -325,6 +325,43 @@ export function isReserveSupportedByTrading(pool: {
   return !(reserve >= 10_000_000 && trades !== null && trades < 10);
 }
 
+/**
+ * One GeckoTerminal pool's display stats for coin detail (Joe,
+ * 2026-12-30): reserve counts only when real trading supports it (the
+ * spoof-pool rule above — billions claimed on near-zero volume dash),
+ * and 24h transactions need BOTH buy and sell counts, summed, > 0.
+ * Zero/missing is null = honest dash, never a fake 0. Callers prove
+ * the pool's identity first (exact pinned contract on a proven side);
+ * this only judges the numbers.
+ */
+export function geckoPoolDisplayStats(input: {
+  reserveUsd: number | null;
+  volume24hUsd: number | null;
+  buys24h: number | null;
+  sells24h: number | null;
+}): { poolLiquidityUsd: number | null; txns24h: number | null } {
+  const count = (v: number | null): number | null =>
+    v !== null && Number.isFinite(v) && v >= 0 && v <= 1e8 ? v : null;
+  const buys = count(input.buys24h);
+  const sells = count(input.sells24h);
+  const txns24h = buys !== null && sells !== null && buys + sells > 0 ? buys + sells : null;
+  const reserve =
+    input.reserveUsd !== null && Number.isFinite(input.reserveUsd) && input.reserveUsd > 0 && input.reserveUsd <= 1e12
+      ? input.reserveUsd
+      : null;
+  const poolLiquidityUsd =
+    reserve !== null &&
+    isReserveSupportedByTrading({
+      liquidityUsd: reserve,
+      volume24hUsd: input.volume24hUsd,
+      buys24h: buys,
+      sells24h: sells,
+    })
+      ? reserve
+      : null;
+  return { poolLiquidityUsd, txns24h };
+}
+
 export type CrediblePoolSelection = { credible: TokenCheckPool[]; excluded: TokenCheckPool[]; duplicates: number };
 
 /**
