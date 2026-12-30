@@ -9,7 +9,7 @@ import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAIN
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
-import { mainnetHomeBalanceDisplay, mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote, type MainnetPinnedQuote } from "@/lib/vela/mainnet-portfolio";
+import { mainnetHomeBalanceDisplay, mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote, PORTAL_BTC_MINT, PORTAL_ETH_MINT, type MainnetPinnedQuote } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
@@ -363,9 +363,31 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to open its page.</li>
         ) : null}
       </ul>
-      {/* Wider search waits until holdings are known: before that, a held coin would list as "don't hold" with a $0 sheet (never fake 0). Chain rows' wrapped mints are known too, so wrapped ETH/BTC never duplicate the native rows. */}
+      {/* Wider search waits until holdings are known: before that, a held coin would list as "don't hold" with a $0 sheet (never fake 0). Only Solana rows are known mints — chain rows carry price mints, and Ethereum USDC/USDT must not hide the Solana coins. Wrapped ETH/BTC mints stay out explicitly, so they never duplicate the native rows. */}
       {!loading && solLamports !== null && !error ? (
-        <HomeTokenSearchResults query={query} knownMints={portfolio.rows.map((row) => row.mint).filter(Boolean)} />
+        <HomeTokenSearchResults
+          query={query}
+          knownMints={[...portfolio.rows.filter((row) => !row.chain).map((row) => row.mint).filter(Boolean), PORTAL_ETH_MINT, PORTAL_BTC_MINT]}
+          onOpenCoin={(coin) =>
+            setDetail({
+              amount: 0,
+              usd: 0,
+              coin: {
+                kind: "solana",
+                mint: coin.mint,
+                symbol: coin.symbol,
+                name: coin.name,
+                decimals: coin.decimals,
+                icon: coin.icon,
+                priceUsd: coin.priceUsd,
+                change24hPct: coin.change24hPct,
+                marketCapUsd: coin.marketCapUsd,
+                volume24hUsd: coin.volume24hUsd,
+                txns24h: coin.txns24h,
+              },
+            })
+          }
+        />
       ) : null}
 
       {detail ? (
