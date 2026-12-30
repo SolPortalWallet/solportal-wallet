@@ -40,7 +40,7 @@ export function ExploreView() {
 
   return (
     <div className="pb-8">
-      <header className="px-5 pt-6 pb-2">
+      <header className="px-5 pt-5 pb-1">
         <div className="flex items-end justify-between gap-3">
           <p className={engravedKicker}>Solana discovery</p>
           <p className="font-mono text-[10px] font-bold tracking-[0.22em] text-muted uppercase">No. 05 · Astrolabe</p>
@@ -52,10 +52,10 @@ export function ExploreView() {
         </div>
         <p className="mt-2 text-sm text-muted">Apps, coins and safety tools.</p>
       </header>
+      <TopBar query={query} onQuery={setQuery} />
       {searching ? null : (
         <ExploreAstrolabe trending={news?.trending ?? []} feedCoins={feed?.coins ?? []} trendingStale={news?.trendingStale} trendingUpdatedAt={news?.trendingUpdatedAt} practice={practice} />
       )}
-      <TopBar query={query} onQuery={setQuery} />
       {searching ? (
         <SearchResults query={query} feedCoins={feed?.coins ?? []} trending={news?.trending ?? []} onDone={() => setQuery("")} balanceFor={balanceFor} />
       ) : (
@@ -81,7 +81,7 @@ function TopBar({ query, onQuery }: { query: string; onQuery: (value: string) =>
   const isUrl = looksLikeUrl(query);
 
   return (
-    <div className="sticky top-0 z-30 border-b border-[#e0b86a]/25 bg-bg/90 px-5 pt-4 pb-3 backdrop-blur-md">
+    <div className="sticky top-0 z-30 border-b border-[#e0b86a]/25 bg-bg/90 px-5 pt-2.5 pb-3 backdrop-blur-md">
       <form
         className="flex items-center gap-3"
         role="search"

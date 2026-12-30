@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { checkedMintTicks, exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoinAllowed, headlineCoins, marketHeat, shortMint, staleDataLabel } from "./explore-presentation.ts";
+import { astrolabeMarkers, checkedMintTicks, exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoinAllowed, headlineCoins, marketHeat, shortMint, staleDataLabel } from "./explore-presentation.ts";
+import { mergeNewsSnapshot, parseJupiterTrending } from "./social.ts";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -100,5 +101,86 @@ describe("Explore presentation", () => {
     assert.match(markets, /Exact mint · check first/);
     assert.match(css, /astrolabe-glow/);
     assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.astrolabe-glow/);
+  });
+  it("astrolabe markers are exact-mint logos, hottest furthest out, copycats borrow nothing", () => {
+    const SOL = "So11111111111111111111111111111111111111112";
+    const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+    const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+    const coins = [
+      { mint: SOL, symbol: "SOL", image: "https://cdn.example/sol.png" },
+      { mint: USDC, symbol: "USDC", image: "https://cdn.example/usdc.png" },
+      // Copycat wears the SOL symbol on a different mint with no logo of its own:
+      // it must fall back to its initial, never borrow SOL's logo by symbol.
+      { mint: USDT, symbol: "SOL", image: null },
+      { mint: BONK, symbol: "BONK", image: "javascript:alert(1)" },
+      { mint: SOL, symbol: "SOL2", image: "https://cdn.example/dupe.png" },
+      { mint: "bad", symbol: "BAD", image: "https://cdn.example/bad.png" },
+    ];
+    const markers = astrolabeMarkers(coins);
+    assert.deepEqual(markers.map((m) => m.mint), [SOL, USDC, USDT, BONK], "exact mints only, deduped, feed rank order kept");
+    assert.equal(markers[0]?.image, `/api/image?u=${encodeURIComponent("https://cdn.example/sol.png")}`, "logo rides the same-origin image proxy (CSP img-src self)");
+    assert.equal(markers[2]?.image, null, "copycat symbol never borrows a logo");
+    assert.equal(markers[2]?.initial, "S", "clean initial medallion fallback");
+    assert.equal(markers[3]?.image, null, "non-https logo refused, fallback initial");
+    assert.equal(markers[3]?.initial, "B");
+    const radii = markers.map((m) => m.radius);
+    assert.ok(radii.every((r, i) => i === 0 || r < radii[i - 1]!), `hottest furthest, cooler closer in: ${radii}`);
+    assert.equal(astrolabeMarkers(coins.slice(0, 1))[0]?.radius, radii[0], "a lone hottest coin sits outermost");
+    assert.ok(astrolabeMarkers(Array.from({ length: 15 }, (_, i) => ({ mint: [SOL, USDC, USDT, BONK][i % 4]!, symbol: "X", image: null }))).length <= 8, "marker count capped so logos stay legible, never overlapping");
+  });
+  it("Market Heat fills from the real Jupiter payload shape (stats24h.priceChange + icon)", () => {
+    // Live shape checked 2026-12-30 against api.jup.ag/tokens/v2/toptrending/1h:
+    // stats24h.priceChange is a numeric percent, icon is an https logo URL.
+    const live = (id: string, symbol: string, priceChange: number) => ({
+      id, symbol, name: symbol, decimals: 6, isVerified: true, usdPrice: 1,
+      icon: `https://static.datapi.jup.ag/token-icons/${symbol.toLowerCase()}`,
+      audit: { topHoldersPercentage: 12.7, devMints: 1 },
+      stats1h: { priceChange: 0.5 }, stats24h: { priceChange, buyVolume: 10, sellVolume: 9 },
+    });
+    const rows = parseJupiterTrending([
+      live(USDC, "USDC", 1.19),
+      live("So11111111111111111111111111111111111111112", "SOL", -0.49),
+      live("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "USDT", 0.21),
+    ]);
+    assert.deepEqual(rows.map((r) => r.change24hPct), [1.19, -0.49, 0.21]);
+    assert.ok(rows.every((r) => r.image?.startsWith("https://static.datapi.jup.ag/")), "logo URL rides the exact-mint row");
+    assert.deepEqual(marketHeat(rows), { pct: 67, up: 2, total: 3 }, "heat fills, no dash, from live-shaped data");
+  });
+  it("an empty trending leg never wipes the last-good hot coins inside expiry", () => {
+    const t = 1_000_000_000;
+    const coin = { mint: USDC, symbol: "USDC", name: "USD Coin", priceUsd: 1, change24hPct: 1, image: null, decimals: 6 };
+    const previous = { headlines: [], trending: [coin], updatedAt: t, headlinesUpdatedAt: t, trendingUpdatedAt: t, trendingStale: false };
+    const incoming = { headlines: [], trending: [], updatedAt: t + 60_000, headlinesUpdatedAt: t + 60_000, trendingUpdatedAt: null, trendingStale: false };
+    const merged = mergeNewsSnapshot(incoming, previous, t + 60_000);
+    assert.deepEqual(merged.trending, [coin], "last-good hot coins survive an empty leg");
+    assert.equal(merged.trendingUpdatedAt, t, "age stays honest, never reset");
+    assert.equal(merged.trendingStale, true);
+    const expired = mergeNewsSnapshot(incoming, previous, t + 61 * 60_000);
+    assert.deepEqual(expired.trending, [], "past hard expiry the dash is honest");
+    const fresh = mergeNewsSnapshot({ ...incoming, trending: [{ ...coin, symbol: "NEW" }], trendingUpdatedAt: t + 60_000 }, previous, t + 60_000);
+    assert.equal(fresh.trending[0]?.symbol, "NEW", "a real fresh leg always wins");
+    assert.equal(fresh.trendingStale, false);
+  });
+  it("astrolabe logo dial: smaller, layered glow + needle glint, reduced-motion static, Practice twin", () => {
+    const view = read("../../components/vela/explore-view.tsx");
+    const dial = read("../../components/vela/explore-astrolabe.tsx");
+    const css = read("../../styles.css");
+    assert.match(dial, /astrolabeMarkers\(hot\)/);
+    assert.match(dial, /<image/, "real coin logos on the dial, not letters");
+    assert.match(dial, /onError/, "broken logo falls back to the initial medallion");
+    assert.match(dial, /max-w-\[268px\]/, "smaller dial so Explore breathes (was 330px)");
+    assert.doesNotMatch(dial, /max-w-\[330px\]/);
+    assert.match(dial, /astrolabe-glow-halo/);
+    assert.match(dial, /astrolabe-glint/);
+    assert.match(dial, /Hottest logo outermost/);
+    assert.match(css, /@keyframes astrolabe-glow/);
+    assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.astrolabe-glow[\s\S]*?animation: none/);
+    assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.astrolabe-glint[\s\S]*?animation: none/);
+    assert.match(view, /practice=\{practice\}/, "Practice twin shares the dial");
+    assert.match(dial, /Practice, no real money/);
+    assert.match(view, /searching \? null : \(\s*<ExploreAstrolabe/, "dial still hides while searching");
+    assert.ok(view.indexOf("<TopBar") < view.indexOf("<ExploreAstrolabe"), "search sits compact under the header, above the dial");
+    assert.match(view, /Search apps or type URL/);
+    assert.match(view, /h-11/, "search tap target stays 44px even though compact");
   });
 });

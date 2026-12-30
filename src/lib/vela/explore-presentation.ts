@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Presentation-only Explore rules. A filter here is never a safety verdict. */
 import { validSolanaMint } from "@/lib/vela/coin-data";
+import { privateImageSrc } from "@/lib/vela/private-image";
 
 const HEADLINE_TERMS = new Set([
   "fuck", "fucking", "fucker", "shit", "shitty", "bitch", "cunt", "dick", "cock",
@@ -99,4 +100,54 @@ export function checkedMintTicks(coins: readonly { mint: string; safetyState: "c
   const total = seen.size;
   const checked = [...seen.values()].filter(Boolean).length;
   return { checked, total, litTicks: total === 0 ? 0 : Math.round((checked / total) * ticks), ticks };
+}
+
+export type AstrolabeMarker = {
+  mint: string;
+  symbol: string;
+  /** The exact-mint row's own https logo, or null for the initial medallion. */
+  image: string | null;
+  initial: string;
+  /** 0 = hottest (first in Jupiter trending order). */
+  rank: number;
+  /** SVG radius from dial center: hottest furthest out, cooler closer in. */
+  radius: number;
+};
+
+/**
+ * Astrolabe coin markers (Joe 2026-12-30): real logos, hottest furthest out.
+ * Hotness is the Jupiter 1h trending order Explore already fetches (headline-
+ * filtered by the caller) — rank 0 is the hottest coin and sits on the outer
+ * ring; each cooler rank steps inward. A logo only ever comes from the same
+ * exact-mint row: a copycat wearing a known symbol on a different mint gets
+ * its own logo or the initial medallion, never a borrowed one. Capped at 8
+ * so logos stay legible on the smaller dial instead of overlapping.
+ */
+export function astrolabeMarkers(
+  coins: readonly { mint: string; symbol: string; image: string | null }[],
+  max = 8,
+): AstrolabeMarker[] {
+  const seen = new Set<string>();
+  const kept: Array<{ mint: string; symbol: string; image: string | null }> = [];
+  for (const coin of coins) {
+    const mint = validSolanaMint(coin.mint);
+    if (!mint || seen.has(mint)) continue;
+    seen.add(mint);
+    kept.push({
+      mint,
+      symbol: coin.symbol,
+      // Same-origin proxy only: CSP img-src is 'self', so a raw remote logo
+      // URL would be blocked and every marker would fall back to a letter.
+      image: typeof coin.image === "string" && /^https:\/\/[^\s"'<>]+$/i.test(coin.image) ? privateImageSrc(coin.image) : null,
+    });
+    if (kept.length >= max) break;
+  }
+  const OUTER = 147;
+  const INNER = 123;
+  return kept.map((coin, rank) => ({
+    ...coin,
+    initial: (coin.symbol.trim().slice(0, 1) || "?").toUpperCase(),
+    rank,
+    radius: kept.length === 1 ? OUTER : OUTER - ((OUTER - INNER) * rank) / (kept.length - 1),
+  }));
 }

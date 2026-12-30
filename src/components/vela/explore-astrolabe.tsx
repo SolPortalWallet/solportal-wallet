@@ -7,12 +7,14 @@
  * No number here is decorative: an empty feed draws a dash and an unlit ring.
  * Scan progress is NOT wired: FREE SCAN opens the separate X-ray page, and no
  * scan state lives in the Explore tree, so the ring never fakes progress.
+ * Coin markers are the hot coins' real logos (exact-mint row only, initial
+ * medallion fallback), hottest furthest out in Jupiter trending order.
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import type { MemeCoin } from "@/lib/vela/memecoins";
 import type { TrendingCoin } from "@/lib/vela/social";
-import { checkedMintTicks, headlineCoins, marketHeat, staleDataLabel } from "@/lib/vela/explore-presentation";
+import { astrolabeMarkers, checkedMintTicks, headlineCoins, marketHeat, staleDataLabel } from "@/lib/vela/explore-presentation";
 import { PRACTICE_XRAY } from "@/lib/vela/practice-pitch";
 import { engravedGoldButton, engravedGoldCard } from "@/components/vela/ui";
 
@@ -53,12 +55,13 @@ export function ExploreAstrolabe({
   const needleDeg = START + ((pct ?? 0) / 100) * SWEEP;
   const [needleX, needleY] = polar(160, 160, 118, needleDeg);
   const [hubX, hubY] = polar(160, 160, 96, needleDeg);
-  const markers = hot.slice(0, 12);
+  const markers = useMemo(() => astrolabeMarkers(hot), [hot]);
+  const [brokenLogos, setBrokenLogos] = useState<ReadonlySet<string>>(new Set());
 
   return (
-    <section aria-label="Market heat dial" className="px-5 pt-1">
-      <div className="relative mx-auto w-full max-w-[330px]">
-        <svg viewBox="0 0 320 320" className="block w-full" role="img" aria-label={heat ? `Market heat ${heat.pct} percent, ${heat.up} of ${heat.total} hot coins up in 24 hours` : "Market heat unavailable right now"}>
+    <section aria-label="Market heat dial" className="px-5 pt-3">
+      <div className="relative mx-auto w-full max-w-[268px]">
+        <svg viewBox="0 0 320 320" className="block w-full" role="img" aria-label={heat ? `Market heat ${heat.pct} percent, ${heat.up} of ${heat.total} hot coins up in 24 hours${markers[0] ? `. Hottest coin ${markers[0].symbol} outermost` : ""}` : "Market heat unavailable right now"}>
           <defs>
             <radialGradient id="astrolabe-face" cx="50%" cy="42%" r="65%">
               <stop offset="0%" stopColor="#2a2010" />
@@ -70,6 +73,15 @@ export function ExploreAstrolabe({
               <stop offset="55%" stopColor="#e0b86a" />
               <stop offset="100%" stopColor="#b98736" />
             </linearGradient>
+            {markers.map((marker, i) => {
+              const deg = START + (markers.length === 1 ? SWEEP / 2 : (i / (markers.length - 1)) * SWEEP);
+              const [x, y] = polar(160, 160, marker.radius, deg);
+              return (
+                <clipPath key={marker.mint} id={`astrolabe-logo-${marker.mint}`}>
+                  <circle cx={x} cy={y} r="10" />
+                </clipPath>
+              );
+            })}
           </defs>
           <circle cx="160" cy="160" r="156" fill="url(#astrolabe-face)" stroke={GOLD} strokeOpacity="0.55" />
           {/* guilloché rings */}
@@ -88,7 +100,8 @@ export function ExploreAstrolabe({
           <path d={arc(160, 160, 114, START, START + SWEEP)} fill="none" stroke="#3a2d16" strokeWidth="15" strokeLinecap="round" />
           {pct !== null && pct > 0 ? (
             <>
-              <path className="astrolabe-glow" d={arc(160, 160, 114, START, needleDeg)} fill="none" stroke="#f1d08e" strokeWidth="21" strokeLinecap="round" />
+              <path className="astrolabe-glow astrolabe-glow-halo" d={arc(160, 160, 114, START, needleDeg)} fill="none" stroke="#e0b86a" strokeWidth="30" strokeLinecap="round" />
+              <path className="astrolabe-glow" d={arc(160, 160, 114, START, needleDeg)} fill="none" stroke="#f6dc9f" strokeWidth="20" strokeLinecap="round" />
               <path d={arc(160, 160, 114, START, needleDeg)} fill="none" stroke="url(#astrolabe-gold)" strokeWidth="15" strokeLinecap="round" />
             </>
           ) : null}
@@ -100,14 +113,29 @@ export function ExploreAstrolabe({
             const lit = i < ticks.litTicks;
             return <line key={i} x1={x1} y1={y1} x2={x2} y2={y2} stroke={lit ? "#f1d08e" : "#4a3a1e"} strokeWidth="4" strokeLinecap="round" />;
           })}
-          {/* coin markers as hour indices */}
-          {markers.map((coin, i) => {
+          {/* coin logo markers: hottest furthest out, cooler closer in */}
+          {markers.map((marker, i) => {
             const deg = START + (markers.length === 1 ? SWEEP / 2 : (i / (markers.length - 1)) * SWEEP);
-            const [x, y] = polar(160, 160, 145, deg);
+            const [x, y] = polar(160, 160, marker.radius, deg);
+            const showLogo = marker.image !== null && !brokenLogos.has(marker.mint);
             return (
-              <g key={coin.mint}>
-                <circle cx={x} cy={y} r="9" fill="#171208" stroke={GOLD} strokeOpacity="0.8" />
-                <text x={x} y={y + 3.5} textAnchor="middle" fontSize="9" fontWeight="800" fill="#f3e3bd">{coin.symbol.slice(0, 1).toUpperCase()}</text>
+              <g key={marker.mint}>
+                <circle cx={x} cy={y} r="11" fill="#171208" stroke={GOLD} strokeOpacity="0.9" strokeWidth="1.4" />
+                {showLogo ? (
+                  <image
+                    href={marker.image!}
+                    x={x - 10}
+                    y={y - 10}
+                    width="20"
+                    height="20"
+                    preserveAspectRatio="xMidYMid slice"
+                    clipPath={`url(#astrolabe-logo-${marker.mint})`}
+                    onError={() => setBrokenLogos((prev) => new Set(prev).add(marker.mint))}
+                  />
+                ) : (
+                  <text x={x} y={y + 3.5} textAnchor="middle" fontSize="10" fontWeight="800" fill="#f3e3bd">{marker.initial}</text>
+                )}
+                <circle cx={x} cy={y} r="11" fill="none" stroke={GOLD} strokeOpacity="0.9" strokeWidth="1.4" />
               </g>
             );
           })}
@@ -121,6 +149,10 @@ export function ExploreAstrolabe({
             <g>
               <line x1={hubX} y1={hubY} x2={needleX} y2={needleY} stroke="#f6dc9f" strokeWidth="3" strokeLinecap="round" />
               <circle cx={needleX} cy={needleY} r="6" fill="#f6dc9f" stroke="#5a3f16" strokeWidth="2" />
+              <g className="astrolabe-glint" aria-hidden>
+                <circle cx={needleX} cy={needleY} r="3" fill="#fff7e0" />
+                <path d={`M ${needleX} ${needleY - 11} L ${needleX + 2.2} ${needleY - 2.2} L ${needleX + 11} ${needleY} L ${needleX + 2.2} ${needleY + 2.2} L ${needleX} ${needleY + 11} L ${needleX - 2.2} ${needleY + 2.2} L ${needleX - 11} ${needleY} L ${needleX - 2.2} ${needleY - 2.2} Z`} fill="#fff3cf" />
+              </g>
             </g>
           ) : null}
           <circle cx="160" cy="160" r="82" fill="none" stroke={GOLD} strokeOpacity="0.6" strokeWidth="2" />
@@ -134,7 +166,7 @@ export function ExploreAstrolabe({
         />
       </div>
 
-      <div className={`${engravedGoldCard} -mt-7 px-4 pt-4 pb-3 text-center`}>
+      <div className={`${engravedGoldCard} -mt-5 px-4 pt-4 pb-3.5 text-center`}>
         <p className="text-[19px] font-black tracking-[0.08em] text-[#f1d08e]">
           MARKET HEAT&nbsp; {heat ? `${heat.pct}%` : "—"}
         </p>
@@ -143,6 +175,7 @@ export function ExploreAstrolabe({
         </p>
         <p className="mt-0.5 text-[11.5px] text-muted">
           {ticks.total > 0 ? `Inner ticks: ${ticks.checked} of ${ticks.total} exact mints checked` : "Inner ticks: exact-mint checks unavailable right now"}
+          {markers.length > 0 ? " · Hottest logo outermost" : ""}
           {stale ? ` · ${stale}` : ""}
           {practice ? " · Practice, no real money" : ""}
         </p>

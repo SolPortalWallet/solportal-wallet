@@ -92,7 +92,7 @@ export function ExploreBanners() {
   const banners = useBanners(net.ready && net.network === "sandbox");
   const visibility = useVisibility();
   if (!visibility.homeBanners) return null;
-  return <BannerCarousel banners={banners} storageKey={DISMISS_KEY} className="mt-3" compact />;
+  return <BannerCarousel banners={banners} storageKey={DISMISS_KEY} className="mt-5" compact />;
 }
 
 /**

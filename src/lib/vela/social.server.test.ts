@@ -107,4 +107,20 @@ describe("social.server news quota", () => {
     assert.equal(retried.headlines[0]?.title, "Solana headline");
     assert.equal(retried.trending[0]?.symbol, "SOL");
   });
+  it("a 429 on the trending leg retries like the price leg instead of serving empty hot coins", async () => {
+    let jupiter = 0;
+    globalThis.fetch = async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("api.jup.ag")) {
+        jupiter += 1;
+        if (jupiter === 1) return new Response("rate limited", { status: 429 });
+        return new Response(JSON.stringify(TRENDING), { headers: { "content-type": "application/json" } });
+      }
+      return new Response(url.includes("cointelegraph.com") ? RSS : "<rss></rss>");
+    };
+    const snapshot = await loadNews();
+    assert.equal(jupiter, 2, "one bounded 429 retry");
+    assert.equal(snapshot.trending[0]?.symbol, "SOL", "Market Heat gets real rows, not an empty leg");
+    assert.equal(snapshot.trending[0]?.change24hPct, 1.5);
+  });
 });
