@@ -17,7 +17,8 @@
  * a delivery guarantee — Instaswap takes no min-out and holds the deposit.
  */
 import { isSolanaAddress } from "./address.ts";
-import { DEPOSIT_DRIFT, TON_TO_SOL_FROM_ID, TON_TO_SOL_TO_ID, XCHAIN_MAX_SOL, XCHAIN_MAX_TON_NANO, XCHAIN_EXPIRY_MARGIN_MS, XCHAIN_REVERSE_EXPIRY_MARGIN_MS, decimalToNano, sameRecipientAddress, solDecimal, toNum, validateTonAddress, type FeeItem, type XchainQuote, type XchainSwap, type XchainTonQuote, type XchainTonSwap } from "./xchain.ts";
+import { XCHAIN_TARGETS } from "./xchain-targets.ts";
+import { DEPOSIT_DRIFT, decimalToScaled18, otherQuoteSolEquivalent, validateXchainRecipient, TON_TO_SOL_FROM_ID, TON_TO_SOL_TO_ID, XCHAIN_MAX_SOL, XCHAIN_MAX_TON_NANO, XCHAIN_EXPIRY_MARGIN_MS, XCHAIN_REVERSE_EXPIRY_MARGIN_MS, decimalToNano, sameRecipientAddress, solDecimal, toNum, validateTonAddress, type FeeItem, type XchainQuote, type XchainSwap, type XchainTonQuote, type XchainTonSwap, type OtherToSolFromId, type XchainOtherQuote, type XchainOtherSwap } from "./xchain.ts";
 
 /**
  * Largest drop allowed between the output the user approved and the created order's estimatedOut, per SOL
@@ -200,4 +201,35 @@ export function checkTonToSolOrder(approved: TonToSolApproved, created: TonToSol
     return fail("fee_too_high", `Fees on this route are about ${(serviceFee * 100).toFixed(1)}% of your GRAM, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit.`);
   }
   return { ok: true, minReceived, expectedOut: createdOut, serviceFee };
+}
+
+/* ---------------- reverse external deposit (ETH/BNB/BTC -> SOL) ---------------- */
+export type OtherToSolApproved={from:OtherToSolFromId;amount:string;recipientAddress:string;refundAddress:string;estimatedOut:number;quote?:Pick<XchainOtherQuote,"fees"|"depositAmountUsd"|"estimatedOutUsd"|"estimatedOut">|null};
+export type OtherToSolCreated={swap:Partial<XchainOtherSwap>|null|undefined;direction?:unknown;from?:unknown;to?:unknown;recipientAddress?:unknown;refundAddress?:unknown;quote?:Pick<XchainOtherQuote,"fees"|"depositAmountUsd"|"estimatedOutUsd"|"estimatedOut">|null};
+export function checkOtherToSolOrder(approved:OtherToSolApproved,created:OtherToSolCreated,now=Date.now()):XchainGuardResult{
+ const asked=decimalToScaled18(approved.amount); const approvedOut=toNum(approved.estimatedOut);
+ if(asked===null||asked<=0n||approvedOut===null||!(approvedOut>0)||approvedOut>XCHAIN_MAX_SOL+1e-9||!approved.recipientAddress||!approved.refundAddress) return fail("missing_fields","The quote you approved is incomplete or over the beta limit. Get a fresh quote.");
+ const s=created.swap; const createdOut=toNum(s?.estimatedOut);
+ if(!s||typeof s.id!=="string"||!s.id||typeof s.depositAddress!=="string"||createdOut===null||!(createdOut>0)||createdOut>XCHAIN_MAX_SOL+1e-9||typeof created.recipientAddress!=="string") return fail("missing_fields","The swap provider's order is missing details we need to check it.");
+ if((created.direction??s.direction)!=="other_to_sol"||(created.from??s.from)!==approved.from||(created.to??s.to)!==TON_TO_SOL_TO_ID) return fail("mismatch_target","The order is for a different route than you chose.");
+ if(created.recipientAddress.trim()!==approved.recipientAddress.trim()) return fail("mismatch_recipient","The order would deliver to a different address than yours.");
+ if(created.refundAddress!==undefined&&(typeof created.refundAddress!=="string"||!sameRecipientAddress(created.refundAddress.trim(),approved.refundAddress))) return fail("mismatch_recipient","Swap provider's refund address isn't yours.");
+ const target=XCHAIN_TARGETS[approved.from];
+ const dep=validateXchainRecipient(target.chain,s.depositAddress);
+ if(!dep.ok||sameRecipientAddress(dep.address,approved.refundAddress)) return fail("mismatch_deposit",`The swap provider returned an invalid ${target.symbol} deposit address.`);
+ const [net]=approved.from.split(".");
+ if(s.depositNetwork!==net||s.depositToken!==target.symbol||s.depositMemo!==null) return fail("mismatch_deposit",`The swap provider asked for a deposit that isn't plain native ${target.symbol}.`);
+ if(decimalToScaled18(s.depositAmount)!==asked) return fail("mismatch_amount","The swap provider asked for a different deposit amount than you approved.");
+ const expiry=typeof s.expiresAt==="string"?new Date(s.expiresAt).getTime():NaN;
+ if(!Number.isFinite(expiry)||expiry<=now+XCHAIN_EXPIRY_MARGIN_MS) return fail("expiry_too_soon","The deposit address expires too soon. Get a fresh quote.");
+ const minReceived=approvedOut*(1-XCHAIN_OUT_TOLERANCE);
+ if(createdOut<minReceived) return fail("worse_rate",`The order would pay about ${createdOut} SOL instead of the ${approvedOut} SOL you approved. Get a fresh quote.`);
+ const quotes=[approved.quote,created.quote].filter(Boolean) as Array<Pick<XchainOtherQuote,"fees"|"depositAmountUsd"|"estimatedOutUsd"|"estimatedOut">>;
+ if(!quotes.length) return fail("missing_fields","The quote doesn't price this route, so SolPortal can't check the beta limit. Get a fresh quote.");
+ for(const q of quotes){const equiv=otherQuoteSolEquivalent(q); if(equiv===null) return fail("missing_fields","The quote doesn't price this route, so SolPortal can't check the beta limit. Get a fresh quote."); if(equiv>XCHAIN_MAX_SOL+1e-9) return fail("mismatch_amount","This swap is over SolPortal's 1 SOL-equivalent beta limit.");}
+ const fees=quotes.map(q=>serviceFeeFraction(q)).filter((f):f is number=>f!==null);
+ const serviceFee=fees.length?Math.max(...fees):null;
+ if(serviceFee===null) return fail("missing_fields","The quote doesn't price this route's fees, so SolPortal can't check them. Get a fresh quote.");
+ if(serviceFee>XCHAIN_MAX_SERVICE_FEE) return fail("fee_too_high",`Fees on this route are about ${(serviceFee*100).toFixed(1)}% of your ${target.symbol}, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE*100}% limit.`);
+ return {ok:true,minReceived,expectedOut:createdOut,serviceFee};
 }

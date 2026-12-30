@@ -28,8 +28,8 @@ describe("cross-chain swap Option 2 revised (Joe-approved 2026-12-26, no extra B
     assert.doesNotMatch(practice, /chipDests/, "redundant single-native chip row removed");
     // Selection + honesty preserved: chain pick, YOU RECEIVE row, cap, simulated wording.
     assert.match(practice, /onPick=\{pickChain\}/);
-    assert.match(practice, /on \{net\.name\}/, "YOU RECEIVE coin row kept");
-    assert.match(practice, /beta cap \{XCHAIN_MAX_SOL\} SOL/);
+    assert.match(practice, /on \$\{net\.name\}/, "YOU RECEIVE coin row kept");
+    assert.match(practice, /beta cap \$\{XCHAIN_MAX_SOL\} SOL/);
     assert.match(practice, /simulated estimate, not a live quote/);
     assert.match(practice, /PRACTICE_LABEL|Practice — no real coins move/);
   });
