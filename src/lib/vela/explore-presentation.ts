@@ -84,6 +84,21 @@ export function marketHeat(coins: readonly { mint: string; change24hPct: number 
 }
 
 /**
+ * Market Heat plaque mood (Design 1 Engraved Gold Flames, Joe 2026-12-30):
+ * flames when hot, frost when cold, quiet middle between. Intensity 0..1
+ * scales the decoration with the real percentage — hotter market, taller
+ * flames; colder market, deeper frost. Unknown feed = no decoration mood,
+ * the plaque keeps its honest dash.
+ */
+export function marketHeatMood(pct: number | null): { mood: "hot" | "mid" | "cold" | "unknown"; intensity: number } {
+  if (pct === null || !Number.isFinite(pct)) return { mood: "unknown", intensity: 0 };
+  const clamped = Math.min(100, Math.max(0, pct));
+  if (clamped >= 60) return { mood: "hot", intensity: 0.45 + ((clamped - 60) / 40) * 0.55 };
+  if (clamped <= 40) return { mood: "cold", intensity: 0.45 + ((40 - clamped) / 40) * 0.55 };
+  return { mood: "mid", intensity: 0.35 };
+}
+
+/**
  * Astrolabe inner ticks: 30 segments lit in proportion to exact feed mints
  * whose mint account the feed actually read this cycle (safetyState
  * "checked"). Counts are the real deduped numbers; the label says exactly

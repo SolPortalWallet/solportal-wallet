@@ -1217,3 +1217,30 @@
     opacity: 0.7;
   }
 }
+
+/* Market Heat Design 1 (Joe 2026-12-30): engraved flames flicker gently
+   when hot, frost shimmers when cold. Opacity/transform only, contained
+   plaque layers. Off under Reduce Motion, leaving still art. */
+@keyframes heat-flame-flicker {
+  0%, 100% { opacity: 0.88; transform: scaleY(1); }
+  50% { opacity: 1; transform: scaleY(1.035); }
+}
+@keyframes heat-frost-shimmer {
+  0%, 100% { opacity: 0.82; }
+  50% { opacity: 1; }
+}
+.heat-flames {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: heat-flame-flicker 2.8s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+.heat-frost {
+  animation: heat-frost-shimmer 4.5s ease-in-out infinite;
+  will-change: opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+  .heat-flames, .heat-frost {
+    animation: none;
+  }
+}

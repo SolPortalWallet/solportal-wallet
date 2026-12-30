@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
-import { astrolabeMarkers, checkedMintTicks, exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoinAllowed, headlineCoins, marketHeat, shortMint, staleDataLabel } from "./explore-presentation.ts";
+import { astrolabeMarkers, checkedMintTicks, exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoinAllowed, headlineCoins, marketHeat, marketHeatMood, shortMint, staleDataLabel } from "./explore-presentation.ts";
 import { mergeNewsSnapshot, parseJupiterTrending } from "./social.ts";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -173,7 +173,7 @@ describe("Explore presentation", () => {
     assert.doesNotMatch(dial, /max-w-\[330px\]/);
     assert.match(dial, /astrolabe-glow-halo/);
     assert.match(dial, /astrolabe-glint/);
-    assert.match(dial, /Further from Solomon = hotter/);
+    assert.match(dial, /Fuller gauge = hotter market/);
     assert.match(css, /@keyframes astrolabe-glow/);
     assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.astrolabe-glow[\s\S]*?animation: none/);
     assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.astrolabe-glint[\s\S]*?animation: none/);
@@ -192,7 +192,7 @@ describe("Explore presentation", () => {
     assert.doesNotMatch(view, /No\. 05|Chronometer|ExploreBanners|HotMarkets/, "no chronometer text, banners or Hot Markets on Explore");
     assert.match(view, /<ExploreMarkets/, "Explore Markets rows kept");
     assert.match(dial, /explore-solomon-magnifier\.svg/, "Solomon magnifying-glass center");
-    assert.match(dial, /Further from Solomon = hotter/);
+    assert.match(dial, /Fuller gauge = hotter market/);
     assert.doesNotMatch(dial, /-mt-5|FREE SCAN/, "plaque disconnected, FREE SCAN gone");
     assert.match(dial, /FREE WALLET HEALTH CHECK/);
     assert.match(dial, /X-ray any wallet — free/);
@@ -202,5 +202,28 @@ describe("Explore presentation", () => {
     const b64 = svg.match(/data:image\/webp;base64,([A-Za-z0-9+/=]+)/)?.[1] ?? "";
     assert.equal(createHash("sha256").update(Buffer.from(b64, "base64")).digest("hex"), "9a0fa2aecbe5c6a19f3dea1cb2add17e6204b298c8652c368e70b445927cea99", "center art bytes pinned");
     assert.doesNotMatch(svg, /<script|href="http/, "wrapper inert");
+  });
+
+  it("Market Heat Design 1: flames hot, frost cold, mood scales with real pct", () => {
+    assert.equal(marketHeatMood(null).mood, "unknown");
+    assert.equal(marketHeatMood(93).mood, "hot");
+    assert.equal(marketHeatMood(60).mood, "hot");
+    assert.equal(marketHeatMood(50).mood, "mid");
+    assert.equal(marketHeatMood(40).mood, "cold");
+    assert.equal(marketHeatMood(13).mood, "cold");
+    assert.ok(marketHeatMood(93).intensity > marketHeatMood(60).intensity, "hotter market, taller flames");
+    assert.ok(marketHeatMood(13).intensity > marketHeatMood(40).intensity, "colder market, deeper frost");
+    assert.equal(marketHeatMood(Number.NaN).mood, "unknown");
+    const dial = read("../../components/vela/explore-astrolabe.tsx");
+    const css = read("../../styles.css");
+    assert.match(dial, /Fuller gauge = hotter market/);
+    assert.doesNotMatch(dial, /Further from Solomon/);
+    assert.match(dial, /marketHeatMood\(pct\)/);
+    assert.match(dial, /heat-flames/, "engraved flames when hot");
+    assert.match(dial, /heat-frost/, "frost ferns when cold");
+    assert.match(dial, /data-heat-mood/, "mood is inspectable, decoration follows data");
+    assert.doesNotMatch(dial, /93%|14 of 15/, "still numbers never hardcoded");
+    assert.match(css, /@keyframes heat-flame-flicker/);
+    assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*?\.heat-flames[\s\S]*?animation: none/);
   });
 });
