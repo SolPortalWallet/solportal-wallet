@@ -9,7 +9,6 @@ import type { NewsSnapshot, TrendingCoin } from "@/lib/vela/social";
 import { useVela } from "@/lib/vela/store";
 import { useLivePrices } from "@/lib/vela/use-live";
 import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-ui";
-import { Sparkline } from "@/components/vela/sparkline";
 import { WatchStar } from "@/components/vela/watch-star";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
 import { isBigWatchItem } from "@/lib/vela/market-coins";
@@ -39,7 +38,7 @@ type Row = {
   marketCapUsd: number | null;
   capLabel: "MC" | "FDV";
   change24hPct: number | null;
-  /** Watchlist coin on another chain: no Solana mint, so no live price, sparkline or coin sheet. */
+  /** Watchlist coin on another chain: no Solana mint, so no live price or coin sheet. */
   other?: { network: string; xchain: XchainDestination | null };
 };
 
@@ -74,7 +73,7 @@ export function HotMarkets({ news, balanceFor }: { news: NewsSnapshot | null; ba
       <div className="mt-2 flex snap-x gap-3 overflow-x-auto scroll-px-5 px-5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {coins.length === 0
           ? Array.from({ length: 3 }, (_, i) => (
-              <div key={i} className={`${engravedGoldCard} h-[10rem] w-44 shrink-0 p-3`}>
+              <div key={i} className={`${engravedGoldCard} h-[8rem] w-44 shrink-0 p-3`}>
                 {!news ? <div className="h-full animate-pulse rounded-control bg-surface-2/60" /> : i === 0 ? <p className="text-xs text-muted">Verified market data is unavailable right now.</p> : null}
               </div>
             ))
@@ -97,11 +96,10 @@ function HotCard({ coin, change, livePrice, balance }: { coin: TrendingCoin; cha
           </span>
         </span>
         <span className="mt-2 block text-base font-black tabular-nums">{formatTokenPrice(price)}</span>
-        <span className="flex items-center justify-between gap-2 text-[11px] text-muted">
+        <span className="flex items-center justify-between gap-2 pr-3 text-[11px] text-muted">
           <span className="truncate">{coin.marketCapUsd ? `MC ${formatCompactUsd(coin.marketCapUsd)}` : "MC —"}</span>
           <ChangeText pct={change} />
         </span>
-        <span className="mt-1 block"><Sparkline mint={coin.mint} width={132} height={24} change24hPct={change} /></span>
         <BalanceLine balance={balance} />
         <span className="block font-mono text-[10px] text-muted">{shortMint(coin.mint)}</span>
       </button>
@@ -260,7 +258,6 @@ export function ExploreMarkets({ feed, news, balanceFor, practice = false }: { f
                       )}
                       {!row.other ? <><BalanceLine balance={balanceFor(row.mint, row.symbol)} /><span className="block font-mono text-[10px] text-muted">{shortMint(row.mint)}</span></> : null}
                     </span>
-                    {row.other ? null : <span className="hidden min-[390px]:block"><Sparkline mint={row.mint} width={48} height={24} change24hPct={change} /></span>}
                     <span className="shrink-0 text-right">
                       <span className="block text-sm font-medium tabular-nums">{formatTokenPrice(price)}</span>
                       <ChangeText pct={change} className="block text-xs" />
