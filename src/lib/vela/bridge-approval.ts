@@ -30,10 +30,12 @@ export type CapVerdict = {
 };
 
 /** The beta-cap verdict for a set of transactions (the same check the approval sheet shows). */
-export function capVerdict(summaries: TxSummary[], tokens: (TokenOutflow | undefined)[] = []): CapVerdict {
+export function capVerdict(summaries: TxSummary[], tokens: (TokenOutflow | undefined)[] = [], opts: { signOnly?: boolean } = {}): CapVerdict {
   const caps = summaries.map((s, i) =>
     betaCheck(
       {
+        batchSize: summaries.length,
+        signOnly: opts.signOnly,
         signerIsFeePayer: s.signerIsFeePayer,
         decodedOutSol: s.decodedOutSol,
         onlyDecodedTransfers: s.onlyDecodedTransfers,

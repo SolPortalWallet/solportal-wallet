@@ -224,6 +224,7 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
   const [to, setTo] = useState("");
   const [amount, setAmount] = useState("");
   const [sendMsg, setSendMsg] = useState<{ ok: boolean; text: string; sig?: string } | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -263,8 +264,9 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
     setBusy(true);
     setSendMsg(null);
     try {
-      const r = await api<{ signature: string }>({ type: "ui:send", to, sol: Number(amount) });
+      const r = await api<{ signature: string }>({ type: "ui:send", to, sol: Number(amount), confirmed: true });
       setSendMsg({ ok: true, text: `Sent on ${net.label}.`, sig: r.signature });
+      setConfirming(false);
       setTo("");
       setAmount("");
       void loadBalance();
@@ -356,12 +358,25 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       <div className="card">
         <p className="engraved">Send SOL ({net.label})</p>
         {network === "mainnet" && <p className="muted">Real funds. Beta limit {MAINNET_SEND_CAP_SOL} SOL per send.</p>}
-        <input placeholder="Recipient address" value={to} spellCheck={false} onChange={(e) => setTo(e.target.value)} />
-        <input placeholder="Amount in SOL" inputMode="decimal" value={amount} style={{ marginTop: 8 }} onChange={(e) => setAmount(e.target.value)} />
+        <input placeholder="Recipient address" value={to} spellCheck={false} onChange={(e) => { setTo(e.target.value); setConfirming(false); }} />
+        <input placeholder="Amount in SOL" inputMode="decimal" value={amount} style={{ marginTop: 8 }} onChange={(e) => { setAmount(e.target.value); setConfirming(false); }} />
         {overCap && <p className="limit">{OVER_SEND_CAP_MESSAGE}</p>}
-        <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !to || !(amountNum > 0) || overCap} onClick={send}>
-          {busy ? "Sending…" : "Send"}
-        </button>
+        {confirming ? (
+          <div className="card warn" role="dialog" aria-label="Confirm send" style={{ marginTop: 10 }}>
+            <p className="engraved">Confirm send on {net.label}</p>
+            <p className="muted">Send <strong>{amount} SOL</strong> to:</p>
+            <p className="mono">{to}</p>
+            <p className="muted">Check every character. {network === "mainnet" ? "Real funds, final once confirmed." : "Devnet test SOL."}</p>
+            <div className="row" style={{ marginTop: 10 }}>
+              <button className="ghost" disabled={busy} onClick={() => setConfirming(false)}>Back</button>
+              <button disabled={busy} onClick={send}>{busy ? "Sending…" : `Confirm send ${amount} SOL`}</button>
+            </div>
+          </div>
+        ) : (
+          <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !to || !(amountNum > 0) || overCap} onClick={() => setConfirming(true)}>
+            Review send
+          </button>
+        )}
         {sendMsg && (
           <p className={sendMsg.ok ? "ok" : "err"}>
             {sendMsg.text}{" "}

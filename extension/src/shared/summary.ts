@@ -14,7 +14,7 @@ import {
   type AddressLookupTableAccount,
   type MessageAccountKeys,
 } from "@solana/web3.js";
-import { friendlyRpcError, NETWORKS, type Network } from "./networks.ts";
+import { friendlyRpcError, KNOWN_PROGRAMS, NETWORKS, type Network } from "./networks.ts";
 import {
   decodeTxRisks,
   instructionsOf,
@@ -29,6 +29,13 @@ import {
   stakeIsMine,
   stakeStateRisks,
   STAKE_PROGRAM_ID,
+  UNVALUED_MESSAGE,
+  UNVALUED_PROGRAMS,
+  dataNamesSigner,
+  hasConfidentialExtension,
+  isMintAccount,
+  mintStateRisks,
+  parseMintState,
   stateChangeRisks,
   VOTE_PROGRAM_ID,
   type StakeMeta,
@@ -188,7 +195,7 @@ export async function summarizeTx(
   bytes: Uint8Array,
   signer: PublicKey,
   network: Network = "devnet",
-  opts: { alsoWatch?: string[] } = {},
+  opts: { alsoWatch?: string[]; exactBlockhash?: boolean } = {},
 ): Promise<TxSummary> {
   const tx = decodeTx(bytes);
   const warnings: string[] = [];
@@ -327,7 +334,18 @@ export async function summarizeTx(
     const voteMaybeMine = owner === VOTE_PROGRAM_ID && data ? (parseVoteWithdrawer(data) ?? signerB58) === signerB58 : false;
     const uninitNonce = owner === SYSTEM_PROGRAM_B58 && data ? isUninitializedNonce(data) : false;
     const plainSystem = owner === SYSTEM_PROGRAM_B58 && data !== null && data.length === 0 && (info?.lamports ?? 0) > 0 && !writableSigns[i - 1];
-    if ((tok && tok.owner === signerB58) || stakeIsMine(preStakeOf(i), signerB58) || nonceMine || uninitStake || voteMaybeMine || uninitNonce || plainSystem) mineIdx.push(i);
+    // Audit M1: accounts whose value the cap cannot see must be watched first, or the
+    // simulation verdict is blind to them: unvalued-asset program accounts (cNFT trees,
+    // MPL Core assets), mints the signer controls, the signer's confidential token
+    // accounts, and program escrows/PDA state naming the signer as authority.
+    const mint = owner && data && isMintAccount(owner, data) ? parseMintState(data) : null;
+    const myMint = !!mint && (mint.mintAuthority === signerB58 || mint.freezeAuthority === signerB58);
+    const confidentialMine = !!tok && tok.owner === signerB58 && !!data && hasConfidentialExtension(data);
+    const unvaluedOwned = !!owner && UNVALUED_PROGRAMS.has(owner);
+    const escrowMine =
+      !!owner && !!data && data.length >= 32 && !KNOWN_PROGRAMS.has(owner) && owner !== VOTE_PROGRAM_ID &&
+      dataNamesSigner(data, signer);
+    if ((tok && tok.owner === signerB58) || stakeIsMine(preStakeOf(i), signerB58) || nonceMine || uninitStake || voteMaybeMine || uninitNonce || plainSystem || myMint || confidentialMine || unvaluedOwned || escrowMine) mineIdx.push(i);
     else otherIdx.push(i);
   }
   // Fill the first simulation with other writable accounts while there is room (inflows, new
@@ -364,7 +382,9 @@ export async function summarizeTx(
     for (let i = 0; i < watch.length; i += SIM_WATCH_CHUNK) {
       const sim = await connection.simulateTransaction(tx, {
         sigVerify: false,
-        replaceRecentBlockhash: true,
+        // Audit M4: sign-only verdicts simulate the exact blockhash that would be signed,
+        // never a fresh replacement the signed bytes will not carry.
+        replaceRecentBlockhash: !opts.exactBlockhash,
         commitment: "confirmed",
         accounts: { encoding: "base64", addresses: watch.slice(i, i + SIM_WATCH_CHUNK).map((k) => k.toBase58()) },
       });
@@ -412,6 +432,46 @@ export async function summarizeTx(
         // Pre-funded uninitialized stake account initialized for someone else (audit H3 residual).
         const beforeData = before ? new Uint8Array(before.data) : null;
         const beforeOwner = before?.owner.toBase58();
+        const dataChanged =
+          (beforeData?.length ?? 0) !== (afterBytes?.length ?? 0) ||
+          (!!beforeData && !!afterBytes && beforeData.some((b, j) => b !== afterBytes[j])) ||
+          (!!before && !after);
+        const lamportsChanged = (before?.lamports ?? 0) !== (after?.lamports ?? 0);
+        // Audit M1 (CPI side): an unvalued-asset account changed under some other program.
+        if (beforeOwner && UNVALUED_PROGRAMS.has(beforeOwner) && (dataChanged || lamportsChanged)) {
+          simRisks.push({ level: "danger", kind: "unvalued", message: `${UNVALUED_MESSAGE}: ${UNVALUED_PROGRAMS.get(beforeOwner)}.`, account: key.toBase58() });
+          return;
+        }
+        // Audit M1: mint/freeze authority the signer held changed in post-state (CPI).
+        if (beforeOwner && beforeData && isMintAccount(beforeOwner, beforeData)) {
+          const beforeMint = parseMintState(beforeData);
+          const afterMint = after && afterBytes && isMintAccount(after.owner, afterBytes) ? parseMintState(afterBytes) : null;
+          const risks = mintStateRisks(key.toBase58(), beforeMint, afterMint, signerB58);
+          if (risks.length) { simRisks.push(...risks); return; }
+          if (beforeMint && (beforeMint.mintAuthority === signerB58 || beforeMint.freezeAuthority === signerB58) &&
+              hasConfidentialExtension(beforeData) && (dataChanged || lamportsChanged)) {
+            simRisks.push({ level: "danger", kind: "unvalued", message: `${UNVALUED_MESSAGE}: a confidential mint you control changed.`, account: key.toBase58() });
+            return;
+          }
+        }
+        // Audit M1: the signer's confidential token account changed; its real balance is hidden.
+        if (beforeOwner === TOKEN_2022_PROGRAM && beforeData && hasConfidentialExtension(beforeData)) {
+          const tokBefore = parseTokenAccountState(beforeData);
+          if (tokBefore?.owner === signerB58 && (dataChanged || lamportsChanged)) {
+            simRisks.push({ level: "danger", kind: "unvalued", message: `${UNVALUED_MESSAGE}: your confidential token account ${key.toBase58().slice(0, 4)}…${key.toBase58().slice(-4)} changed.`, account: key.toBase58() });
+            return;
+          }
+        }
+        // Audit M1: program escrow/PDA state naming the signer lost SOL or changed state.
+        // Known swap/native programs are exempt (their pool state changes every trade and
+        // the SOL/token deltas already price it); an unknown program's escrow is not priced.
+        if (beforeOwner && beforeData && beforeData.length >= 32 && !KNOWN_PROGRAMS.has(beforeOwner) &&
+            beforeOwner !== VOTE_PROGRAM_ID && dataNamesSigner(beforeData, signer) &&
+            ((after?.lamports ?? 0) < (before?.lamports ?? 0) ||
+              (dataChanged && (!afterBytes || !dataNamesSigner(afterBytes, signer))))) {
+          simRisks.push({ level: "danger", kind: "unvalued", message: `${UNVALUED_MESSAGE}: a program account naming your wallet changed or lost SOL (${key.toBase58().slice(0, 4)}…${key.toBase58().slice(-4)}).`, account: key.toBase58() });
+          return;
+        }
         // Vote accounts the wallet may withdraw from (or whose layout can't be read).
         if (before && beforeOwner === VOTE_PROGRAM_ID && beforeData && (parseVoteWithdrawer(beforeData) ?? signerB58) === signerB58) {
           const afterWithdrawer = after && after.owner === VOTE_PROGRAM_ID && afterBytes ? parseVoteWithdrawer(afterBytes) : null;

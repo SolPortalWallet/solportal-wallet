@@ -8,6 +8,15 @@
 import { WrongPasswordError } from "./vault-error.ts";
 
 export const PBKDF2_ITERATIONS = 600_000;
+/**
+ * Audit L4: stored KDF parameters are unauthenticated until decryption succeeds, so a
+ * tampered blob must not hang unlock. Iterations are capped well above the shipped
+ * 600k (headroom for a future raise) and the blob shape is checked before any PBKDF2
+ * work. A lowered iteration count cannot weaken an existing ciphertext — it was
+ * encrypted under the original count, so decryption simply fails.
+ */
+export const PBKDF2_MAX_ITERATIONS = 2_000_000;
+export const VAULT_DAMAGED_MESSAGE = "This wallet's saved data is damaged or was changed, so SolPortal won't try to unlock it. Restore from your recovery phrase or private key.";
 
 export type VaultBlob = {
   v: 1;
@@ -46,12 +55,26 @@ async function deriveKey(password: string, salt: Uint8Array, iterations: number)
   );
 }
 
+function checkedBlob(blob: VaultBlob): { salt: Uint8Array; iv: Uint8Array; ct: Uint8Array } {
+  const bad = () => { throw new Error(VAULT_DAMAGED_MESSAGE); };
+  if (!blob || typeof blob !== "object" || blob.v !== 1 || blob.kdf !== "PBKDF2-SHA256") bad();
+  if (!Number.isSafeInteger(blob.iterations) || blob.iterations < 1 || blob.iterations > PBKDF2_MAX_ITERATIONS) bad();
+  let salt: Uint8Array, iv: Uint8Array, ct: Uint8Array;
+  try {
+    salt = fromB64(blob.salt); iv = fromB64(blob.iv); ct = fromB64(blob.ct);
+  } catch { return bad(); }
+  if (salt.length < 16 || salt.length > 64 || iv.length !== 12 || ct.length < 17 || ct.length > 65_536) bad();
+  return { salt, iv, ct };
+}
+
 export async function encryptVault(
   plaintext: string,
   password: string,
   iterations = PBKDF2_ITERATIONS,
 ): Promise<VaultBlob> {
   if (!password) throw new Error("Password required");
+  if (!Number.isSafeInteger(iterations) || iterations < 1 || iterations > PBKDF2_MAX_ITERATIONS)
+    throw new Error(VAULT_DAMAGED_MESSAGE);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(password, salt, iterations);
@@ -62,12 +85,13 @@ export async function encryptVault(
 }
 
 export async function decryptVault(blob: VaultBlob, password: string): Promise<string> {
-  const key = await deriveKey(password, fromB64(blob.salt), blob.iterations);
+  const { salt, iv, ct } = checkedBlob(blob);
+  const key = await deriveKey(password, salt, blob.iterations);
   try {
     const pt = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: fromB64(blob.iv) as BufferSource },
+      { name: "AES-GCM", iv: iv as BufferSource },
       key,
-      fromB64(blob.ct) as BufferSource,
+      ct as BufferSource,
     );
     return new TextDecoder().decode(pt);
   } catch {

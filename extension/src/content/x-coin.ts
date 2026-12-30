@@ -4,13 +4,13 @@
  * (manifest matches). Hover/focus a $TICKER or mint in post text -> card.
  * Read-only: no trading, signing, keys or tracking in X. Buy opens SolPortal.
  */
-import { findCoinHits, fmtChange, fmtPrice, tokenCheckSearchUrl, tokenCheckUrl, type XCoinHit } from "../shared/x-coin-card.ts";
+import { BoundedCache, findCoinHits, fmtChange, fmtPrice, tokenCheckSearchUrl, tokenCheckUrl, X_COIN_CACHE_MAX, X_COIN_SCAN_MAX_NODES, X_COIN_SCAN_MAX_WRAPS, type XCoinHit } from "../shared/x-coin-card.ts";
 import type { XCoinLookupResult } from "../shared/x-coin-lookup.ts";
 
 const MARK = "data-solportal-xcoin";
 let card: HTMLElement | null = null;
 let hideTimer: number | undefined;
-const cache = new Map<string, Promise<XCoinLookupResult>>();
+const cache = new BoundedCache<Promise<XCoinLookupResult>>(X_COIN_CACHE_MAX);
 
 function lookup(hit: XCoinHit): Promise<XCoinLookupResult> {
   const key = hit.kind === "ticker" ? `$${hit.ticker}` : hit.mint;
@@ -126,15 +126,32 @@ function scan(root: Node) {
     },
   });
   const nodes: Text[] = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-  nodes.slice(0, 200).forEach(wrapTextNode);
+  let visited = 0;
+  while (walker.nextNode() && visited++ < X_COIN_SCAN_MAX_NODES) nodes.push(walker.currentNode as Text);
+  nodes.slice(0, X_COIN_SCAN_MAX_WRAPS).forEach(wrapTextNode);
 }
 
 scan(document.body);
+// Audit L12: scan only what changed, never the whole body on every mutation.
+// Added subtrees are collected (bounded), our own card/marks are ignored, and
+// scans pause while the tab is hidden.
 let queued = false;
-new MutationObserver(() => {
-  if (queued) return;
+const pendingRoots = new Set<Node>();
+new MutationObserver((records) => {
+  for (const r of records) {
+    for (const node of r.addedNodes) {
+      if (node instanceof HTMLElement && node.closest(`[${MARK}]`)) continue;
+      if (pendingRoots.size < 20) pendingRoots.add(node);
+    }
+  }
+  if (queued || !pendingRoots.size) return;
   queued = true;
-  window.setTimeout(() => { queued = false; scan(document.body); }, 600);
+  window.setTimeout(() => {
+    queued = false;
+    if (document.hidden) { pendingRoots.clear(); return; }
+    const roots = [...pendingRoots];
+    pendingRoots.clear();
+    for (const root of roots) if (root.isConnected) scan(root);
+  }, 600);
 }).observe(document.body, { childList: true, subtree: true });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") card?.remove(); });

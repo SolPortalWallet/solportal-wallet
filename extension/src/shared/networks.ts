@@ -296,7 +296,13 @@ export function explorerAddress(addr: string, network: Network): string {
   return `https://explorer.solana.com/address/${addr}${NETWORKS[network].explorerSuffix}`;
 }
 
-export type BetaCheckInput = CapInput & { risks?: TxRisk[] };
+export type BetaCheckInput = CapInput & {
+  risks?: TxRisk[];
+  /** Transactions in this approval (audit M4): unknown programs are refused in batches. */
+  batchSize?: number;
+  /** Sign-only: signed bytes leave the wallet, so the verdict must bind to them (audit M4). */
+  signOnly?: boolean;
+};
 export type BetaCheck = CapStatus & {
   /** SOL value of SPL tokens leaving the wallet (priced outflows only). */
   tokenOutSol: number;
@@ -318,24 +324,38 @@ export type BatchCap = {
   /** SOL value (SOL and priced tokens) all transactions in one approval send out, summed. */
   totalOutSol: number;
   overCap: boolean;
+  /** Audit M4: a batch calling unknown programs is refused, ack or not. */
+  blocked: boolean;
   reason: string | null;
 };
+
+export const UNKNOWN_BATCH_MESSAGE =
+  "these transactions together call a program SolPortal doesn't know. Each one was simulated from the same starting state, so SolPortal can't tell what they do together. Ask the site to send them one at a time. Nothing was signed";
+export const SIGN_ONLY_SIM_MESSAGE =
+  "this transaction couldn't be simulated with the exact blockhash that would be signed, so the verdict wouldn't bind to the signed bytes. Ask the site to rebuild it. Nothing was signed";
 
 /**
  * The beta cap applies to one approval as a whole, not to each transaction in it (audit M1):
  * signAllTransactions with 50 transactions of 0.49 SOL each would otherwise move ~24.5 SOL.
  * Each transaction is simulated against the same starting state, so their outflows add up.
  */
-export function batchCap(checks: ReadonlyArray<Pick<BetaCheck, "totalOutSol">>, network: Network): BatchCap {
+export function batchCap(
+  checks: ReadonlyArray<Pick<BetaCheck, "totalOutSol"> & { unknownPrograms?: string[] }>,
+  network: Network,
+): BatchCap {
   const totalOutSol = checks.reduce((sum, c) => sum + (Number.isFinite(c.totalOutSol) ? Math.max(0, c.totalOutSol) : 0), 0);
-  if (network !== "mainnet" || checks.length < 2) return { totalOutSol, overCap: false, reason: null };
+  if (network !== "mainnet" || checks.length < 2) return { totalOutSol, overCap: false, blocked: false, reason: null };
   const overCap = totalOutSol > MAINNET_DAPP_CAP_SOL + 1e-12;
+  const blocked = checks.some((c) => (c.unknownPrograms?.length ?? 0) > 0);
   return {
     totalOutSol,
     overCap,
-    reason: overCap
-      ? `${OVER_CAP_MESSAGE}: these ${checks.length} transactions together send about ${totalOutSol.toFixed(4)} SOL of value out (SOL, fees and tokens).`
-      : null,
+    blocked,
+    reason: blocked
+      ? `Blocked for your safety: ${UNKNOWN_BATCH_MESSAGE}.`
+      : overCap
+        ? `${OVER_CAP_MESSAGE}: these ${checks.length} transactions together send about ${totalOutSol.toFixed(4)} SOL of value out (SOL, fees and tokens).`
+        : null,
   };
 }
 
@@ -366,6 +386,17 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
   if (!s.simulation.ok && !s.onlyDecodedTransfers) {
     blocked.push({ level: "danger", kind: "unverifiable", message: SIM_BLIND_MESSAGE });
   }
+  // Audit M4: sign-only bytes can be submitted later, so a failed exact-blockhash
+  // simulation is a refusal, never an ack; durable-nonce sign-only is already danger.
+  if (s.signOnly && !s.simulation.ok) {
+    blocked.push({ level: "danger", kind: "unverifiable", message: SIGN_ONLY_SIM_MESSAGE });
+  }
+  // Audit M4: batch members are each simulated from the same start state, so an
+  // unknown program's later transactions can spend what earlier ones created.
+  // Refuse unknown-program batches outright; one at a time keeps the ack path.
+  if ((s.batchSize ?? 1) > 1 && unknownPrograms.length > 0) {
+    blocked.push({ level: "danger", kind: "unverifiable", message: UNKNOWN_BATCH_MESSAGE });
+  }
   // Fail closed like swaps: a token with no price can't be counted against the cap, so a site
   // could move a whole unlisted balance. Refuse unpriced outflows on mainnet.
   if (tokens.unpriced.length > 0) {
@@ -375,7 +406,7 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
   const needsSimAck = base.needsSimAck;
   // Audit Dec 11: a simulation that succeeded is not enough on its own for programs SolPortal
   // doesn't know; the caps and blocks above still apply, and this adds an explicit acknowledgement.
-  const needsProgramAck = s.simulation.ok && unknownPrograms.length > 0;
+  const needsProgramAck = s.simulation.ok && unknownPrograms.length > 0 && (s.batchSize ?? 1) <= 1;
   const reason = blocked.length
     ? `Blocked for your safety: ${blocked[0]!.message}`
     : overCap

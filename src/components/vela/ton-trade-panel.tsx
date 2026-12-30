@@ -21,7 +21,8 @@ import {
   DEDUST_SLIPPAGE_DEFAULT_BPS, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, tradableJetton,
   type DedustDirection, type TradableJetton, type TradableJettonId,
 } from "@/lib/vela/mainnet-core";
-import { executeDedustTrade, prepareDedustTrade, type PreparedTrade } from "@/lib/vela/ton-trade-client";
+import { executeDedustTrade, prepareDedustTrade, refreshTradeLock, TRADE_LOCKED_MESSAGE, type PreparedTrade } from "@/lib/vela/ton-trade-client";
+import { tonSendLocks } from "@/lib/vela/ton-send-lock";
 import { tonTransferInFlight, type TonTransferPhase } from "@/lib/vela/ton-send-client";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { tradeCapError, tradeQuickAmounts } from "@/lib/telegram/market";
@@ -86,13 +87,18 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   const [review, setReview] = useState<PreparedTrade | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [tradeUnknown, setTradeUnknown] = useState(false);
+  // Audit M14: a persisted unconfirmed-send lock (this trade, a GRAM send or staking)
+  // blocks trading for this wallet until chain proof clears it — reload included.
+  const [locked, setLocked] = useState(() => tonSendLocks.read(from).locked);
+  const [lockedFor, setLockedFor] = useState(from);
+  if (lockedFor !== from) { setLockedFor(from); setLocked(tonSendLocks.read(from).locked); }
   useEffect(() => {
     onBusyChange?.(busy !== null);
     return () => onBusyChange?.(false);
   }, [busy, onBusyChange]);
 
   async function prepare() {
-    if (busy || tradeUnknown) return;
+    if (busy || tradeUnknown || locked) return;
     setError(null);
     const exact = keypadAmount(amount);
     const cap = tradeCapError(entry, direction, exact);
@@ -106,7 +112,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   }
 
   async function trade() {
-    if (!review || review.balanceError || busy || tonTransferInFlight() || tradeUnknown) return; // quote-only reviews never reach execute
+    if (!review || review.balanceError || busy || tonTransferInFlight() || tradeUnknown || locked) return; // quote-only reviews never reach execute
     setError(null);
     setBusy(PHASE_TEXT.signing);
     try {
@@ -120,13 +126,32 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
       // next tap quotes fresh instead of re-trying the old terms.
       if (e instanceof Error && /price moved|wallet changed/.test(e.message)) setReview(null);
       setError(await mainnetErrText(e));
-    } finally { setBusy(null); }
+    } finally { setBusy(null); setLocked(tonSendLocks.read(from).locked); }
   }
 
+  async function refreshLock() {
+    if (busy) return;
+    setBusy("Checking TON activity…");
+    try {
+      const r = await refreshTradeLock(from);
+      setLocked(r !== "cleared");
+      if (r === "cleared") { setTradeUnknown(false); setResult(null); setReview(null); onDone(); }
+      else setError(r === "corrupt" ? "This device's record of the unconfirmed send can't be read, so trading stays paused for this wallet." : TRADE_LOCKED_MESSAGE);
+    } catch { setError(TRADE_LOCKED_MESSAGE); }
+    finally { setBusy(null); }
+  }
+
+  if (locked && !result) return (
+    <div className="pb-2" data-testid="ton-trade-locked">
+      <p className="text-sm text-pretty">{TRADE_LOCKED_MESSAGE} Check your TON activity and balances before trading again — the earlier message may have gone through.</p>
+      {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
+      <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void refreshLock()}>{busy ?? "Refresh TON activity"}</PrimaryButton>
+    </div>
+  );
   if (result) return (
     <div className="pb-2">
       <p className="text-sm text-pretty" data-testid="ton-trade-result">{result}</p>
-      {tradeUnknown ? <PrimaryButton className="mt-4" onClick={() => { onDone(); setTradeUnknown(false); setReview(null); setAmount(""); setResult(null); }}>Refresh TON activity</PrimaryButton> : null}
+      {tradeUnknown ? <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void refreshLock()}>{busy ?? "Refresh TON activity"}</PrimaryButton> : null}
     </div>
   );
   if (review) {
