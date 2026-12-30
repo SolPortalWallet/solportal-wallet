@@ -208,11 +208,12 @@ describe("Playground practice swap to other chains", () => {
     assert.match(sheet, />You pay</);
     assert.match(sheet, />You receive</);
     assert.match(sheet, /\[25, 50, 75, 100\]/);
-    assert.match(sheet, /Balance \{formatAmt\(simulatedSol\)\} practice SOL/);
+    assert.match(sheet, /Balance \{formatAmt\(heldCoin\)\} practice \{sym\}/);
+    assert.match(sheet, /formatAmt\(simulatedSol\)\} practice SOL/);
     assert.match(sheet, /Estimated, not guaranteed · simulated estimate, not a live quote/);
     assert.doesNotMatch(sheet, /live Instaswap quote/);
     assert.doesNotMatch(sheet, /label="Amount \(practice SOL\)"/);
-    assert.match(sheet, /beta cap \{XCHAIN_MAX_SOL\} SOL/);
+    assert.match(sheet, /beta cap \$\{XCHAIN_MAX_SOL\} SOL/);
   });
 });
 

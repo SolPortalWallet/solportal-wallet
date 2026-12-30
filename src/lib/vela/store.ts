@@ -15,10 +15,12 @@ import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/ve
 import { toastInstance } from "@/lib/vela/toast";
 import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
 import {
+  applyPracticeReverseXchainCredit,
   applyPracticeXchainCredit,
   sanitizePracticeAppliedIds,
   sanitizePracticeChainHoldings,
   type PracticeChainHoldings,
+  type PracticeReverseCredit,
   type PracticeXchainCredit,
   type PracticeXchainOutcome,
 } from "@/lib/vela/xchain-practice";
@@ -348,6 +350,7 @@ type Actions = {
    * insufficient practice SOL, watching, or no Playground wallet.
    */
   applyPracticeXchain: (credit: PracticeXchainCredit) => PracticeXchainOutcome;
+  applyPracticeReverseXchain: (credit: PracticeReverseCredit) => PracticeXchainOutcome;
   /** Reset demo for recording: fresh holdings/activity/banners state, wallet kept, no phrase shown. */
   resetDemoForRecording: () => void;
 };
@@ -759,6 +762,29 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
               result.outcome === "credited"
                 ? `Practice \u00b7 ${credit.amountSol} SOL \u2192 ${formatAmt(credit.estimatedOut ?? 0)} ${symbol} on Practice Home \u00b7 simulated, nothing broadcasts`
                 : `Practice \u00b7 ${credit.amountSol} SOL \u2192 ${symbol} at the address entered \u00b7 simulated, nothing broadcasts`,
+            usd: 0,
+          }),
+        });
+        return result.outcome;
+      },
+
+      applyPracticeReverseXchain: (credit) => {
+        const state = get();
+        if (!state.wallet || state.watchAddress) return "refused";
+        const result = applyPracticeReverseXchainCredit(
+          { sol: state.holdings.SOL ?? null, chainHoldings: state.practiceChainHoldings, appliedIds: state.practiceXchainAppliedIds },
+          credit,
+        );
+        if (result.outcome !== "credited") return result.outcome;
+        const symbol = credit.source.symbol.toUpperCase();
+        set({
+          holdings: { ...state.holdings, SOL: result.sol ?? 0 },
+          practiceChainHoldings: result.chainHoldings,
+          practiceXchainAppliedIds: result.appliedIds,
+          activity: pushActivity(state.activity, {
+            kind: "swap",
+            title: `Swapped practice ${symbol} \u2192 SOL`,
+            detail: `Practice \u00b7 ${credit.amountCoin} ${symbol} \u2192 ${formatAmt(credit.estimatedOutSol ?? 0)} SOL \u00b7 simulated, nothing broadcasts`,
             usd: 0,
           }),
         });

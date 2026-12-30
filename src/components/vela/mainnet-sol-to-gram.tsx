@@ -23,6 +23,7 @@ import {
   isXchainTarget,
   parseXchainAmount,
   targetChain,
+  targetSymbol,
   targetsOnChain,
   telegramXchainForwardDestination,
   xchainInitialDirection,
@@ -35,10 +36,11 @@ import {
   type XchainStatus,
   type XchainSwap,
 } from "@/lib/vela/xchain";
-import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, isTonToSolLocalSwap, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, solDepositOutcome, type LocalSwap } from "@/lib/vela/xchain-client";
+import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, isOtherToSolLocalSwap, isTonToSolLocalSwap, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, solDepositOutcome, type LocalSwap } from "@/lib/vela/xchain-client";
 import { XchainChainGrid, XchainCountdown as Countdown, XchainOption2Header, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
 import { XCHAIN_CHAIN_ICON as CHAIN_ICON, XCHAIN_GOLD as GOLD, xchainEtaText as etaText, xchainExpired as expired, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import { TELEGRAM_COIN_OPTIONS, forwardPanelIdAllowed, localSwapLabel, localSwapVisible, reverseBlockedReason, xchainDisplaySymbol, xchainStepLabel } from "@/components/vela/telegram-xchain-ui";
+import { OtherToSolPanel } from "@/components/vela/mainnet-other-to-sol";
 import { TonToSolPanel } from "@/components/vela/mainnet-ton-to-sol";
 import { XCHAIN_OUT_TOLERANCE, checkXchainOrder } from "@/lib/vela/xchain-guard";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
@@ -136,9 +138,12 @@ export function SolToGramPanel({
   const target = useMemo(() => (tonOnly ? telegramXchainForwardDestination(picked) : bigXchainDestination(picked)), [picked, tonOnly]);
   /** Telegram only; the web panel only ever runs forward. The opening direction reads the RAW pick, not the canonicalised target, so another chain's intent cannot become native GRAM reverse by canonicalisation. */
   const [direction, setDirection] = useState<XchainDirection>(() =>
-    xchainInitialDirection({ tonOnly, targetId: picked.id, requested: initialDirection }),
+    !tonOnly && initialDirection === "other_to_sol" && (picked.id === "eth.eth" || picked.id === "bsc.bnb" || picked.id === "btc.btc")
+      ? "other_to_sol"
+      : xchainInitialDirection({ tonOnly, targetId: picked.id, requested: initialDirection }),
   );
   const reverse = tonOnly && direction === "ton_to_sol";
+  const otherReverse = !tonOnly && direction === "other_to_sol" && (target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc");
   /** The reverse panel has an order or a send under way: flip and the dropdown stay hidden. */
   const [reverseLocked, setReverseLocked] = useState(false);
   const [reverseBusy, setReverseBusy] = useState(false);
@@ -218,7 +223,7 @@ export function SolToGramPanel({
   useEffect(() => {
     setQuote(null);
     setQuoteErr(null);
-    if (!amt || reverse || stage.kind !== "form") return; // reverse quotes its own route, never this one
+    if (!amt || reverse || otherReverse || stage.kind !== "form") return; // reverse quotes its own route, never this one
     const ctrl = new AbortController();
     let live = true;
     const run = () => {
@@ -248,7 +253,7 @@ export function SolToGramPanel({
       window.clearTimeout(first);
       window.clearInterval(every);
     };
-  }, [amt, reverse, stage.kind, target]);
+  }, [amt, reverse, otherReverse, stage.kind, target]);
 
   const minNow = quote?.minAmountSol ?? minSol;
   const belowMin = Boolean(amt && minNow !== null && Number(amt) < minNow);
@@ -265,6 +270,7 @@ export function SolToGramPanel({
   function pickChain(c: XchainChainId) {
     if (tonOnly || c === chain) return;
     setPicked(destinationForTarget(targetsOnChain(c)[0]!.id));
+    if (c === "ton") setDirection("sol_to_other");
     setAck(false);
   }
 
@@ -416,6 +422,10 @@ export function SolToGramPanel({
 
   /** Opening a saved swap also points the panel its way, so Back lands on the same route. */
   function openSwap(s: LocalSwap) {
+    if (!tonOnly && isOtherToSolLocalSwap(s)) {
+      setDirection("other_to_sol");
+      setPicked(destinationForTarget(s.from));
+    } else if (!tonOnly) setDirection("sol_to_other");
     if (tonOnly) {
       if (isTonToSolLocalSwap(s)) {
         setDirection("ton_to_sol");
@@ -431,9 +441,10 @@ export function SolToGramPanel({
 
   const recentList = <RecentSwaps list={recent.filter((s) => localSwapVisible(s, tonOnly))} tonOnly={tonOnly} onOpen={openSwap} />;
   const trackReverse = stage.kind === "track" && isTonToSolLocalSwap(stage.swap);
+  const trackOtherReverse = stage.kind === "track" && isOtherToSolLocalSwap(stage.swap);
   const blocked = reverse ? reverseBlockedReason(target.id) : null;
   const heading = !tonOnly
-    ? "Swap to other chains"
+    ? otherReverse || trackOtherReverse ? `${sym} → SOL` : "Swap to other chains"
     : trackReverse || reverse
       ? `${trackReverse ? "GRAM" : sym} → SOL`
       : `SOL → ${stage.kind === "track" ? xchainDisplaySymbol(stage.swap.to, true) : sym}`;
@@ -453,7 +464,7 @@ export function SolToGramPanel({
           </div>
         </div>
       ) : (
-        <XchainOption2Header title={heading} route={`Solana > ${net.name}`} banner="Live quote — estimate not guaranteed" />
+        <XchainOption2Header title={heading} route={otherReverse || trackOtherReverse ? `${net.name} > Solana` : `Solana > ${net.name}`} banner="Live quote — estimate not guaranteed" />
       )}
 
       {tonOnly && stage.kind === "form" && !reverseLocked ? (
@@ -521,7 +532,23 @@ export function SolToGramPanel({
         )
       ) : null}
 
-      {!reverse && (stage.kind === "form" || stage.kind === "creating") ? (
+      {!tonOnly && stage.kind === "form" && (target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc") ? (
+        <div className="mt-3 flex justify-end">
+          <button type="button" disabled={reverseLocked} aria-label={otherReverse ? `Flip direction: swap SOL for ${sym} instead` : `Flip direction: swap ${sym} for SOL instead`}
+            onClick={() => { setError(null); setAck(false); setDirection((d) => d === "other_to_sol" ? "sol_to_other" : "other_to_sol"); }}
+            className="inline-flex h-11 items-center gap-1.5 rounded-2xl border border-[#ffd21f]/55 bg-[#ffd21f]/10 px-3.5 text-sm font-semibold text-[#ffd21f]">
+            <ArrowUpDown className="size-4" aria-hidden /> Flip
+          </button>
+        </div>
+      ) : null}
+      {otherReverse && stage.kind === "form" ? (
+        <>
+          <XchainChainGrid chain={chain} disabled={reverseLocked} onPick={pickChain} />
+          <OtherToSolPanel address={address} target={target} ownRefund={own} recent={recentList} onClose={onClose}
+            onTrack={(swap) => { setStage({ kind: "track", swap }); onDone(); }} onBusyChange={(b) => { setReverseBusy(b); setReverseLocked(b); }} />
+        </>
+      ) : null}
+      {!reverse && !otherReverse && (stage.kind === "form" || stage.kind === "creating") ? (
         <>
           {tonOnly ? null : (
             <>
@@ -810,8 +837,9 @@ function RecentSwaps({ list, tonOnly = false, onOpen }: { list: LocalSwap[]; ton
       <ul className="mt-2 divide-y divide-white/10 overflow-hidden rounded-control bg-[#18181B]">
         {list.slice(0, 5).map((s) => {
           const rev = isTonToSolLocalSwap(s);
-          const paySym = rev ? "GRAM" : "SOL";
-          const outSym = rev ? "SOL" : xchainDisplaySymbol(s.to, tonOnly);
+          const revOther = isOtherToSolLocalSwap(s);
+          const paySym = rev ? "GRAM" : revOther ? targetSymbol(s.from) : "SOL";
+          const outSym = rev || revOther ? "SOL" : xchainDisplaySymbol(s.to, tonOnly);
           return (
             <li key={s.id}>
               <button type="button" onClick={() => onOpen(s)} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm">
@@ -841,6 +869,7 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
   const [status, setStatus] = useState<XchainStatus | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const rev = isTonToSolLocalSwap(swap);
+  const revOther = isOtherToSolLocalSwap(swap);
   // An unconfirmed TON deposit may have landed, so it is polled like a funded swap.
   const tracking = localSwapNeedsTracking(swap);
   const [now, setNow] = useState(() => Date.now());
@@ -881,9 +910,9 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
   const state = status?.state ?? swap.state;
   const idx = (XCHAIN_STEPS as readonly string[]).indexOf(state);
   const bad = state === "failed" || state === "refund" || state === "expired";
-  const paySym = rev ? "GRAM" : "SOL";
-  const sym = rev ? "SOL" : xchainDisplaySymbol(swap.to, tonOnly);
-  const refundTo = rev ? "your TON address" : "your SOL wallet";
+  const paySym = rev ? "GRAM" : revOther ? targetSymbol(swap.from) : "SOL";
+  const sym = rev || revOther ? "SOL" : xchainDisplaySymbol(swap.to, tonOnly);
+  const refundTo = rev ? "your TON address" : revOther ? `your ${paySym} refund address` : "your SOL wallet";
   const unknownDeposit = swap.depositOutcome === "unknown";
   const badText = unknownDeposit && !status?.depositSeen && state !== "refund"
     ? `Instaswap says this swap ${state === "expired" ? "expired" : "failed"} without seeing a deposit, and your ${paySym} send was never confirmed here. Check your ${rev ? "TON" : "Solana"} activity before starting a new swap.`
@@ -900,10 +929,10 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
   return (
     <div className="mt-3">
       <p className="text-sm">
-        <span className="tabular-nums">{rev ? `${swap.amountTon} GRAM` : `${swap.amountSol} SOL`}</span> → <span style={{ color: GOLD }}>
+        <span className="tabular-nums">{rev ? `${swap.amountTon} GRAM` : revOther ? `${swap.amountDeposit} ${paySym}` : `${swap.amountSol} SOL`}</span> → <span style={{ color: GOLD }}>
           {formatAmt(status?.actualOut ?? status?.expectedOut ?? swap.estimatedOut ?? 0)} {sym}
         </span>
-        <span className="block font-mono text-[11px] text-muted">to {shortAddr(rev ? swap.recipientAddress : swap.tonAddress)} · id {swap.id}</span>
+        <span className="block font-mono text-[11px] text-muted">to {shortAddr(rev || revOther ? swap.recipientAddress : swap.tonAddress)} · id {swap.id}</span>
       </p>
       {unknownDeposit && !bad && !status?.depositSeen ? (
         <p className="mt-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200" data-testid={rev ? "ton-to-sol-unknown" : "sol-deposit-unknown"}>
@@ -924,7 +953,7 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
           Deposit address expires in <Countdown iso={swap.expiresAt} />
         </p>
       ) : null}
-      {swap.external === true && tonOnly ? <ExternalDeposit swap={swap} state={state} depositSeen={Boolean(status?.depositSeen)} now={now} sym={sym} /> : null}
+      {swap.external === true && (tonOnly || revOther) ? <ExternalDeposit swap={swap} state={state} depositSeen={Boolean(status?.depositSeen)} now={now} sym={sym} paySym={paySym} /> : null}
       <ol className="mt-3 space-y-2">
         {XCHAIN_STEPS.map((s, i) => {
           const done = idx >= i || state === "complete";
@@ -968,10 +997,10 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
 }
 
 /** One-time deposit instructions. QR and copy actions exist only while the order is usable. */
-function ExternalDeposit({ swap, state, depositSeen, now, sym }: { swap: LocalSwap; state: XchainState; depositSeen: boolean; now: number; sym: string }) {
+function ExternalDeposit({ swap, state, depositSeen, now, sym, paySym = "SOL" }: { swap: LocalSwap; state: XchainState; depositSeen: boolean; now: number; sym: string; paySym?: string }) {
   const [copied, setCopied] = useState<string | null>(null);
   const usable = externalDepositUsable(swap, state, depositSeen, now);
-  const qr = usable ? solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, sym) : null;
+  const qr = usable ? (paySym === "SOL" ? solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, sym) : swap.depositAddress) : null;
   if (depositSeen || (state !== "awaiting_deposit" && state !== "expired")) return null;
   if (!usable || !qr)
     return (
@@ -984,14 +1013,14 @@ function ExternalDeposit({ swap, state, depositSeen, now, sym }: { swap: LocalSw
   };
   return (
     <div className="mt-3 rounded-card border border-line bg-surface p-4" data-testid="external-deposit">
-      <p className="text-sm font-semibold">Send exactly {swap.depositAmount} SOL</p>
+      <p className="text-sm font-semibold">Send exactly {swap.depositAmount} {paySym}</p>
       <p className="mt-1 text-xs text-muted">
-        Send only SOL, only from the address you named, only once. The network fee is extra. You get about {formatAmt(swap.estimatedOut ?? 0)} {sym} — estimated, not guaranteed.
+        Send only {paySym} on {paySym === "SOL" ? "Solana" : targetChain(swap.from).name}, only once, before expiry. The network fee is extra. You get about {formatAmt(swap.estimatedOut ?? 0)} {sym} — estimated, not guaranteed.
       </p>
       <div className="mt-3 flex justify-center"><QrSvg value={qr} /></div>
       <p className="mt-3 text-xs text-muted">Exact amount</p>
       <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 font-mono text-sm tabular-nums">{swap.depositAmount} SOL</span>
+        <span className="min-w-0 flex-1 font-mono text-sm tabular-nums">{swap.depositAmount} {paySym}</span>
         <button type="button" onClick={() => copy("amount", swap.depositAmount)} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-xs text-[#e0b86a]"><Copy className="size-3.5" aria-hidden /> {copied === "amount" ? "Copied" : "Copy amount"}</button>
       </div>
       <p className="mt-2 text-xs text-muted">One-time deposit address</p>
@@ -999,7 +1028,7 @@ function ExternalDeposit({ swap, state, depositSeen, now, sym }: { swap: LocalSw
       <button type="button" onClick={() => copy("address", swap.depositAddress)} className="inline-flex min-h-11 items-center gap-1 text-xs text-[#e0b86a]"><Copy className="size-3.5" aria-hidden /> {copied === "address" ? "Copied" : "Copy address"}</button>
       <dl className="mt-2 space-y-2 text-sm">
         {swap.expiresAt ? <Row k="Address expires in" v={<Countdown iso={swap.expiresAt} />} /> : null}
-        <Row k="Delivers to" v={shortAddr(swap.tonAddress)} mono />
+        <Row k="Delivers to" v={shortAddr(isOtherToSolLocalSwap(swap) ? swap.recipientAddress : swap.tonAddress)} mono />
       </dl>
       <p className="mt-2 text-xs text-muted">Refunds go to</p>
       <p className="font-mono text-xs break-all">{swap.refundAddress}</p>

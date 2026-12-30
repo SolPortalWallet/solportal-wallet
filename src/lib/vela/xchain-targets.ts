@@ -168,7 +168,7 @@ export function xchainPanelIdAllowed(id: unknown, tonOnly = false): boolean {
  * a jetton source (ton.usdt included) has no deposit contract in Instaswap's reply, so the
  * server refuses it rather than guessing one.
  */
-export const XCHAIN_DIRECTIONS = ["sol_to_other", "ton_to_sol"] as const;
+export const XCHAIN_DIRECTIONS = ["sol_to_other", "ton_to_sol", "other_to_sol"] as const;
 export type XchainDirection = (typeof XCHAIN_DIRECTIONS)[number];
 
 /** Request field -> direction. Missing (undefined / null / "") is the legacy forward route; anything unknown is null. */
@@ -180,6 +180,13 @@ export function parseXchainDirection(v: unknown): XchainDirection | null {
 /** The reverse route's fixed sides. GRAM is TON renamed, so the native coin is ton.ton here — never a second ton.gram entry. */
 export const TON_TO_SOL_FROM_ID = "ton.ton";
 export const TON_TO_SOL_TO_ID = "sol.sol";
+
+/** Phase 1 external-deposit reverse sources: big natives only, never tokens/stablecoins. */
+export const OTHER_TO_SOL_FROM_IDS = ["eth.eth", "bsc.bnb", "btc.btc"] as const;
+export type OtherToSolFromId = (typeof OTHER_TO_SOL_FROM_IDS)[number];
+export function isOtherToSolFromId(v: unknown): v is OtherToSolFromId {
+  return typeof v === "string" && (OTHER_TO_SOL_FROM_IDS as readonly string[]).includes(v);
+}
 
 /**
  * What Telegram may offer, per direction. Forward (SOL -> TON network): the native coin and
@@ -205,7 +212,7 @@ export function isTelegramXchainReverseFromId(id: unknown): id is typeof TON_TO_
  * check the record's direction first, then this with its `to` (forward) or `from` (reverse).
  */
 export function telegramXchainIdAllowed(id: unknown, direction: XchainDirection): boolean {
-  return direction === "ton_to_sol" ? isTelegramXchainReverseFromId(id) : isTelegramXchainForwardId(id);
+  return direction === "ton_to_sol" ? isTelegramXchainReverseFromId(id) : direction === "sol_to_other" ? isTelegramXchainForwardId(id) : false;
 }
 
 /**
