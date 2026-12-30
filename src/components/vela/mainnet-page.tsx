@@ -165,6 +165,9 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         if (landing?.kind === "swap") {
           writePreference("mainnet");
           state.openSwap(landing.prefill ?? undefined);
+        } else if (landing?.kind === "buy") {
+          // Asked for Buy while locked: unlock returns to Buy, not the wallet screen.
+          useVela.setState({ tab: "more", more: "buy" });
         } else if (landing?.kind === "home") {
           useVela.setState({ tab: "home", more: "root" });
         }
@@ -1059,6 +1062,9 @@ function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: Re
   useEffect(
     () => () => {
       clearSwapAfterUnlock();
+      // Buy return is NOT cleared here: it was requested before this screen mounted and
+      // this screen remounts while the wallet loads — clearing on unmount ate the request
+      // before unlock (fixture-proved). Its TTL in mainnet-intent bounds it instead.
       // Leaving this wallet's lock screen without unlocking drops its switch-to-Home
       // request; a switch remounts this screen, and the new wallet's request survives.
       clearHomeAfterSwitch(wallet.id);

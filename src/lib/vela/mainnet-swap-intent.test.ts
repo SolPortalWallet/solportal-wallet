@@ -3,9 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   SWAP_AFTER_UNLOCK_TTL_MS,
+  clearBuyAfterUnlock,
   clearHomeAfterSwitch,
   clearSwapAfterUnlock,
   hasSwapAfterUnlock,
+  requestBuyAfterUnlock,
   requestHomeAfterSwitch,
   requestSwapAfterUnlock,
   takeSwapAfterUnlock,
@@ -92,4 +94,38 @@ test("leaving the old wallet's lock screen does not clear the new wallet's reque
 test("no switch, no landing: deliberate details and plain unlock stay put", () => {
   clearSwapAfterUnlock(); clearHomeAfterSwitch();
   assert.equal(takeUnlockLanding("wallet-1", false, 0), null);
+});
+
+/* ---------------- Buy (Coinbase) return after unlock ---------------- */
+// Joe 2026-12-30: tap Buy while locked -> unlock -> landed on Mainnet Wallet, not back on Buy.
+
+test("buy request: unlocking returns to Buy, once", () => {
+  clearSwapAfterUnlock(); clearHomeAfterSwitch(); clearBuyAfterUnlock();
+  requestBuyAfterUnlock(1000);
+  assert.deepEqual(takeUnlockLanding("wallet-1", false, 2000), { kind: "buy" });
+  assert.equal(takeUnlockLanding("wallet-1", false, 2001), null);
+});
+
+test("buy request expires and clear drops it (left the lock screen)", () => {
+  requestBuyAfterUnlock(0);
+  assert.equal(takeUnlockLanding("wallet-1", false, SWAP_AFTER_UNLOCK_TTL_MS + 1), null);
+  requestBuyAfterUnlock(0);
+  clearBuyAfterUnlock();
+  assert.equal(takeUnlockLanding("wallet-1", false, 1), null);
+});
+
+test("latest explicit destination wins: Buy after Swap, Swap after Buy", () => {
+  requestSwapAfterUnlock({ input: "SOL", output: "USDC" }, 0);
+  requestBuyAfterUnlock(1);
+  assert.deepEqual(takeUnlockLanding("wallet-1", false, 2), { kind: "buy" });
+  requestBuyAfterUnlock(3);
+  requestSwapAfterUnlock(null, 4);
+  assert.deepEqual(takeUnlockLanding("wallet-1", false, 5), { kind: "swap", prefill: null });
+});
+
+test("buy wins over a switch-to-Home request and drops it", () => {
+  requestHomeAfterSwitch("wallet-2", 0);
+  requestBuyAfterUnlock(1);
+  assert.deepEqual(takeUnlockLanding("wallet-2", false, 2), { kind: "buy" });
+  assert.equal(takeUnlockLanding("wallet-2", false, 3), null);
 });

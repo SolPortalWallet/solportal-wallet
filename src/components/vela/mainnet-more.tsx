@@ -30,6 +30,7 @@ import { useMarket } from "@/lib/vela/use-market";
 import { capSolPriceUsd } from "@/lib/vela/market";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useStakeMarket } from "@/lib/vela/use-stake";
+import { visibleStakeOptions } from "@/lib/vela/stake";
 import { useVela } from "@/lib/vela/store";
 import { chunkErrorText, importFresh } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
@@ -100,6 +101,9 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedSwap | null>(null);
+  // Simplified first screen (Joe 2026-12-30): Jito first and full-width, a few liquid
+  // options visible, the rest behind a tap. Presentation only — same rows and logic.
+  const [showAllLst, setShowAllLst] = useState(false);
   const cancelToHome = useVela((state) => state.cancelToHome);
 
   const lst = rows.find((r) => r.symbol === symbol) ?? rows[0]!;
@@ -250,10 +254,10 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
       </div>
 
       <ul className="mt-3 grid grid-cols-2 gap-2" aria-label="Liquid staking token">
-        {rows.map((r) => {
+        {visibleStakeOptions(rows, lst.symbol, showAllLst).map((r) => {
           const active = r.symbol === lst.symbol;
           return (
-            <li key={r.mint}>
+            <li key={r.mint} className={r.symbol === "JitoSOL" ? "col-span-2" : undefined}>
               <button
                 type="button"
                 aria-pressed={active}
@@ -277,6 +281,16 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
           );
         })}
       </ul>
+      {rows.length > 3 ? (
+        <button
+          type="button"
+          aria-expanded={showAllLst}
+          onClick={() => setShowAllLst(!showAllLst)}
+          className="mt-3 flex h-11 w-full items-center justify-center rounded-card border border-line bg-surface text-sm font-medium"
+        >
+          {showAllLst ? "Show fewer liquid staking options" : "More liquid staking options"}
+        </button>
+      ) : null}
 
       {locked ? (
         <div className="mt-4">

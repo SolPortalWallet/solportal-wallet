@@ -14,6 +14,26 @@ export const STAKE_LSTS = [
 
 export type StakeLstSymbol = (typeof STAKE_LSTS)[number]["symbol"];
 
+/**
+ * Presentation order for the staking screens (Joe 2026-12-30): Jito first, a few liquid
+ * options visible, the rest behind a "more options" tap. Same options and same relative
+ * order after Jito — nothing is removed, and a selected option beyond the fold stays
+ * visible so the current pick is never hidden by collapsing.
+ */
+export function visibleStakeOptions<T extends { symbol: string }>(
+  rows: readonly T[],
+  selectedSymbol: string | null,
+  expanded: boolean,
+  visibleCount = 3,
+): T[] {
+  const ordered = [...rows].sort((a, b) => (a.symbol === "JitoSOL" ? -1 : b.symbol === "JitoSOL" ? 1 : 0));
+  if (expanded || ordered.length <= visibleCount) return ordered;
+  const visible = ordered.slice(0, visibleCount);
+  const selected = ordered.find((r) => r.symbol === selectedSymbol);
+  if (selected && !visible.includes(selected)) visible.push(selected);
+  return visible;
+}
+
 export type StakeSource = "live" | "fallback";
 
 export type LstStakeOption = {

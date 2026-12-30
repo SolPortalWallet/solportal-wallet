@@ -9,6 +9,7 @@ import { importFresh } from "@/lib/vela/chunk-reload";
 import { COINBASE_AMOUNT_DEFAULT_USD, COINBASE_AMOUNT_MAX_USD, COINBASE_AMOUNT_MIN_USD, COINBASE_AMOUNT_PRESETS_USD, coinbaseAmountUsd, coinbaseGate } from "@/lib/vela/coinbase";
 import { startCoinbaseBuy } from "@/lib/vela/coinbase-client";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+import { requestBuyAfterUnlock } from "@/lib/vela/mainnet-intent";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { useTelegramMode } from "@/lib/telegram/mode";
@@ -161,7 +162,7 @@ export function CoinbaseBuyPage({ mode = "staging" }: { mode?: "staging" | "prod
           <div className="mt-4">
             <p className="text-sm text-pretty text-muted">Unlock your Mainnet Wallet first, then come back here.</p>
             <div className="mt-3">
-              <PrimaryButton onClick={() => setMore("mainnet")}>Unlock Mainnet Wallet</PrimaryButton>
+              <PrimaryButton onClick={() => { requestBuyAfterUnlock(); setMore("mainnet"); }}>Unlock Mainnet Wallet</PrimaryButton>
             </div>
           </div>
         ) : null}
