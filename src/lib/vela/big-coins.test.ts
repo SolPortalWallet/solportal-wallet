@@ -81,14 +81,14 @@ describe("big coins only", () => {
 
   it("destination chips are the native only, except Telegram TON keeps USDT", () => {
     assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"]);
-    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth"]);
+    assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"]);
   });
 
   it("search/picker matches never offer a non-big other-chain coin", () => {
-    assert.deepEqual(matchOtherChainCoins("usdt"), []);
-    assert.deepEqual(matchOtherChainCoins("usdc"), []);
+    assert.deepEqual(matchOtherChainCoins("usdt").map((t) => t.id), ["eth.usdt"]);
+    assert.deepEqual(matchOtherChainCoins("usdc").map((t) => t.id), ["eth.usdc"]);
     assert.deepEqual(matchTonCoins("usdt"), []);
     assert.deepEqual(matchOtherChainCoins("bnb").map((t) => t.id), ["bsc.bnb"]);
     assert.deepEqual(matchTonCoins("gram").map((t) => t.id), ["ton.gram"]);
@@ -96,7 +96,7 @@ describe("big coins only", () => {
 
   it("a handed-over non-big destination canonicalises to its chain's native", () => {
     assert.equal(bigXchainDestination({ id: "bsc.cap", chain: "bsc", symbol: "CAP", name: "Cap", native: false }).id, "bsc.bnb");
-    assert.equal(bigXchainDestination({ id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether", native: false }).id, "eth.eth");
+    assert.equal(bigXchainDestination({ id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether", native: false }).id, "eth.usdt", "pinned registry coin kept (Batch 1)");
     assert.equal(bigXchainDestination({ id: "ton.usdt", chain: "ton", symbol: "USDT", name: "Tether", native: false }).id, "ton.gram");
     assert.equal(bigXchainDestination({ id: "base.eth", chain: "base" as never, symbol: "ETH", name: "Ether on Base", native: true }).id, "eth.eth", "stale Base hand-over lands on Ethereum ETH");
     const relabelled = bigXchainDestination({ id: "bsc.bnb", chain: "bsc", symbol: "CAP", name: "Cap", native: false });
@@ -106,10 +106,10 @@ describe("big coins only", () => {
   it("the server gate refuses non-big ids even when Instaswap lists them; Telegram ton.usdt stays", () => {
     const list = new Set(["bsc.cap", "eth.usdt", "bsc.bnb", "ton.usdt", "ton.ton"]);
     assert.equal(resolveXchainTo("bsc.cap", list), null);
-    assert.equal(resolveXchainTo("eth.usdt", list), null);
+    assert.equal(resolveXchainTo("eth.usdt", list), "eth.usdt", "pinned registry stable passes when listed");
     assert.equal(resolveXchainTo("bsc.bnb", list), "bsc.bnb");
     assert.equal(resolveXchainTo("ton.usdt", list), "ton.usdt", "Telegram SOL -> USDT on TON is untouched");
-    assert.equal(resolveXchainTo("eth.usdt", null), null, "no list: curated stables no longer pass on web");
+    assert.equal(resolveXchainTo("eth.usdt", null), "eth.usdt", "no list: pinned registry stable passes on web");
     assert.equal(resolveXchainTo("ton.usdt", null), "ton.usdt");
   });
 
@@ -125,7 +125,7 @@ describe("big coins only", () => {
       "bsc.cap": { targetId: "bsc.cap", chain: "bsc" as const, symbol: "CAP", name: "Cap", amount: 100, usd: 50 },
       "bsc.bnb": { targetId: "bsc.bnb", chain: "bsc" as const, symbol: "BNB", name: "BNB", amount: 1, usd: 442 },
     };
-    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"], "CAP never lists; big four always do");
+    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "eth.usdc", "eth.usdt"], "CAP never lists; big four always do");
     assert.equal(practiceChainUsd(holdings), 442);
   });
 });

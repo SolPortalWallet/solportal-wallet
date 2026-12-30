@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowDown, Check, RefreshCw } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
-import { XchainChainGrid, XchainOption2Header } from "@/components/vela/xchain-panel-ui";
+import { XchainChainGrid, XchainCoinChips, XchainOption2Header } from "@/components/vela/xchain-panel-ui";
 import { XCHAIN_CHAIN_ICON as CHAIN_ICON, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import {
   DEFAULT_XCHAIN_TARGET,
@@ -140,6 +140,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
       {stage.kind === "form" ? (
         <>
           <XchainChainGrid chain={chain} onPick={pickChain} />
+          <XchainCoinChips chain={chain} targetId={target.id} onPick={setPicked} />
           <p className="mt-2.5 text-xs leading-relaxed text-muted">
             Swap practice SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to your practice address there. Simulated on this device — nothing is sent and no order is made; when it finishes, the practice {sym} shows on Practice Home. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
           </p>

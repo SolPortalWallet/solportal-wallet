@@ -36,7 +36,7 @@ import {
   type XchainSwap,
 } from "@/lib/vela/xchain";
 import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, isTonToSolLocalSwap, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, solDepositOutcome, type LocalSwap } from "@/lib/vela/xchain-client";
-import { XchainChainGrid, XchainCountdown as Countdown, XchainOption2Header, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
+import { XchainChainGrid, XchainCoinChips, XchainCountdown as Countdown, XchainOption2Header, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
 import { XCHAIN_CHAIN_ICON as CHAIN_ICON, XCHAIN_GOLD as GOLD, xchainEtaText as etaText, xchainExpired as expired, xchainOption2CardCls, xchainOption2CoinPillCls, xchainOption2MedallionCls, xchainOption2PercentCls } from "@/components/vela/xchain-panel-format";
 import { TELEGRAM_COIN_OPTIONS, forwardPanelIdAllowed, localSwapLabel, localSwapVisible, reverseBlockedReason, xchainDisplaySymbol, xchainStepLabel } from "@/components/vela/telegram-xchain-ui";
 import { TonToSolPanel } from "@/components/vela/mainnet-ton-to-sol";
@@ -526,6 +526,7 @@ export function SolToGramPanel({
           {tonOnly ? null : (
             <>
           <XchainChainGrid chain={chain} disabled={stage.kind === "creating"} onPick={pickChain} />
+          <XchainCoinChips chain={chain} targetId={target.id} disabled={stage.kind === "creating"} onPick={(dest) => { setError(null); setPicked(dest); }} />
             </>
           )}
           {tonOnly ? (

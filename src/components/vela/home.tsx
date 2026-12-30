@@ -25,6 +25,7 @@ import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { practiceChainHomeRows, practiceChainUsd } from "@/lib/vela/xchain-practice";
+import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { filterHomeSearchResults, shouldSearchHomeTokens } from "@/lib/vela/home-token-search";
@@ -36,7 +37,7 @@ import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
 
 /** Wrapped-mint price legs for the Practice big-four rows (ETH/BTC); BNB/GRAM ride the native leg. */
-const PRACTICE_CHAIN_PRICE_MINTS = [PORTAL_ETH_MINT, PORTAL_BTC_MINT];
+const PRACTICE_CHAIN_PRICE_MINTS = [PORTAL_ETH_MINT, PORTAL_BTC_MINT, ...OTHER_ECOSYSTEM_COINS.map((coin) => coin.priceMint)];
 
 // Loaded on demand: the TON Home reads the wallet's phrase-derived addresses, which live in the keystore
 // chunk that must stay out of the startup graph (scripts/key-bundle.test.mjs).
@@ -134,7 +135,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             ? nativeQuotes.gram
             : undefined;
   const chainLivePrices = Object.fromEntries(
-    ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"].map((id) => {
+    ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", ...OTHER_ECOSYSTEM_COINS.map((coin) => coin.id)].map((id) => {
       const quote = chainQuoteOf(id);
       // A bounded-delayed price displays labelled; it never totals as live.
       return [id, quote && "delayed" in quote && quote.delayed ? null : (quote?.priceUsd ?? null)];

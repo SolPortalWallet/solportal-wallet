@@ -238,7 +238,7 @@ describe("Practice cross-chain credit (Practice Home)", () => {
     assert.ok(Math.abs((r.chainHoldings["eth.eth"]?.amount ?? 0) - 0.0198) < 1e-12);
     assert.equal(practiceChainUsd(r.chainHoldings), 59.4);
     const rows = practiceChainHomeRows(r.chainHoldings);
-    assert.deepEqual(rows.map((row) => row.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"], "big four always list (Joe 2026-12-22)");
+    assert.deepEqual(rows.map((row) => row.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "eth.usdc", "eth.usdt"], "big four always list (Joe 2026-12-22)");
     assert.ok((rows[0]?.amount ?? 0) > 0, "ETH row credited");
     assert.ok(practiceChainHomeRows({}).every((row) => row.amount === 0), "fresh Practice wallet: big four at zero");
   });
@@ -259,7 +259,7 @@ describe("Practice cross-chain credit (Practice Home)", () => {
     assert.equal(state.sol, 14.42);
     assert.ok(!("ton.ton" in state.chainHoldings), "no second TON row");
     assert.ok((state.chainHoldings["ton.gram"]?.amount ?? 0) > 0);
-    assert.ok(practiceChainHomeRows(state.chainHoldings).every((row) => row.amount > 0));
+    assert.ok(practiceChainHomeRows(state.chainHoldings).filter((row) => row.native).every((row) => row.amount > 0));
   });
 
   it("replay and double-apply never double-credit or double-debit", () => {

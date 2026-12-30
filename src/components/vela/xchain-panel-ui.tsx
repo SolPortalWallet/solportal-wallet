@@ -2,7 +2,8 @@
 /** Small pieces both cross-chain directions draw the same way (detail rows, expiry clock). */
 import { useEffect, useState, type ReactNode } from "react";
 import { XCHAIN_CHAIN_ICON, XCHAIN_GOLD } from "@/components/vela/xchain-panel-format";
-import { XCHAIN_CHAINS, XCHAIN_CHAIN_IDS, type XchainChainId } from "@/lib/vela/xchain";
+import { XCHAIN_CHAINS, XCHAIN_CHAIN_IDS, destinationForTarget, targetsOnChain, type XchainChainId, type XchainDestination } from "@/lib/vela/xchain";
+import { isOtherEcosystemCoinId, OTHER_ECOSYSTEM_GAS_WARNING } from "@/lib/vela/other-ecosystem-registry";
 
 
 function mmss(ms: number): string {
@@ -97,5 +98,30 @@ export function XchainChainGrid({ chain, disabled, onPick }: { chain: XchainChai
         );
       })}
     </div>
+  );
+}
+
+
+/** Coin chips when a chain offers more than its native (Ethereum: ETH + pinned USDC/USDT). */
+export function XchainCoinChips({ chain, targetId, disabled, onPick }: { chain: XchainChainId; targetId: string; disabled?: boolean; onPick: (dest: XchainDestination) => void }) {
+  const coins = targetsOnChain(chain);
+  if (coins.length < 2) return null;
+  return (
+    <>
+      <div role="radiogroup" aria-label={`Coin to receive on ${XCHAIN_CHAINS[chain].name}`} className="mt-2 flex flex-wrap gap-2">
+        {coins.map((coin) => {
+          const on = coin.id === targetId;
+          return (
+            <button key={coin.id} type="button" role="radio" aria-checked={on} disabled={disabled} onClick={() => onPick(destinationForTarget(coin.id))}
+              className={`inline-flex h-10 items-center rounded-full px-4 text-sm font-semibold ${on ? "bg-[#ffd21f] text-black" : "border border-white/15 bg-[#151515] text-fg"}`}>
+              {coin.symbol}{coin.native ? "" : ` on ${XCHAIN_CHAINS[chain].name}`}
+            </button>
+          );
+        })}
+      </div>
+      {isOtherEcosystemCoinId(targetId) ? (
+        <p className="mt-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200" data-testid="other-ecosystem-gas-warning">{OTHER_ECOSYSTEM_GAS_WARNING}</p>
+      ) : null}
+    </>
   );
 }
