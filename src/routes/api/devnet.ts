@@ -2,6 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isAllowedOrigin, paramProblem } from "@/lib/rpc-proxy.server";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 /**
  * Devnet JSON-RPC proxy for the web app's devnet features. Forwards only to the public
@@ -54,8 +55,9 @@ async function forward(url: string, body: string, doFetch: typeof fetch): Promis
 export async function handleDevnetProxy(request: Request, deps: { fetch?: typeof fetch; now?: () => number } = {}): Promise<Response> {
   const origin = request.headers.get("origin") ?? "";
   if (!isAllowedOrigin(origin, request.url)) return Response.json({ error: "origin not allowed" }, { status: 403 });
-  const body = await request.text();
-  if (body.length > DEVNET_MAX_BODY_BYTES) return Response.json({ error: "too large" }, { status: 413 });
+  const read = await readBoundedBody(request, DEVNET_MAX_BODY_BYTES);
+  if (!read.ok) return Response.json({ error: read.reason === "too-large" ? "too large" : "bad json" }, { status: read.reason === "too-large" ? 413 : 400 });
+  const body = read.text;
   let calls: Array<{ method?: unknown; params?: unknown }>;
   try {
     const parsed = JSON.parse(body) as unknown;

@@ -272,3 +272,22 @@ describe("store + receiver network tagging", () => {
     void bounceable;
   });
 });
+
+describe("batch2 TON relay binding", () => {
+  it("valid seal accepted on mainnet, same seal refused on testnet route", async () => {
+    setRateStore(new FakeRateStore());
+    const key = new Uint8Array(32).fill(11);
+    const soon = Math.floor(Date.now() / 1000) + 120;
+    const signed = await signTonClaimFundingWithKey(key, {
+      network: "mainnet", seqno: 0, validUntil: soon, deploy: true,
+      legs: [
+        { to: MAIN_ADDR, valueNano: 150_000_000n, bounce: false },
+        { to: TON_CLAIM_FEE_WALLETS.mainnet, valueNano: 500_000n, bounce: false },
+      ],
+    });
+    const f = fake(698983195);
+    const deps = { fetch: f.fetchFn, env: {}, sleep: async () => {} };
+    assert.equal((await handleTonClaimMainnet(req({ action: "broadcast", boc: signed.boc, purpose: "seal" }), deps)).status, 200);
+    assert.equal((await handleTonClaimTestnet(req({ action: "broadcast", boc: signed.boc, purpose: "seal" }), deps)).status, 400);
+  });
+});

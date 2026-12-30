@@ -284,6 +284,16 @@ test("stats verify only a real on-chain split; fakes record nothing", () => {
   assert.equal(verifyClaimFeeTx(solTxResult(plan, { err: { InstructionError: [0, "Custom"] } }), post, now, FIXTURE), null, "failed tx");
   assert.equal(verifyClaimFeeTx(solTxResult(plan, { signature: base58Encode(new Uint8Array(64).fill(9)) }), post, now, FIXTURE), null, "signature mismatch");
   assert.equal(verifyClaimFeeTx(null, post, now, FIXTURE), null);
+  const extra = solTxResult(plan); extra.transaction.message.instructions.push({ programId: SystemProgram.programId.toBase58(), parsed: { type: "transfer", info: { source: plan.from, destination: ATTACKER, lamports: 1 } } });
+  assert.equal(verifyClaimFeeTx(extra, post, now, FIXTURE), null, "fourth leg");
+  const inner = solTxResult(plan); (inner.meta as any).innerInstructions = [{ index: 0, instructions: [] }];
+  assert.equal(verifyClaimFeeTx(inner, post, now, FIXTURE), null, "inner instructions under transfer");
+  const realistic = solTxResult(plan);
+  realistic.transaction.message.instructions.unshift(
+    { programId: "ComputeBudget111111111111111111111111111111", parsed: { type: "setComputeUnitLimit", info: { units: 200000 } } } as never,
+    { programId: "ComputeBudget111111111111111111111111111111", parsed: { type: "setComputeUnitPrice", info: { microLamports: 1000 } } } as never,
+  );
+  assert.ok(verifyClaimFeeTx(realistic, post, now, FIXTURE), "priority instructions allowed");
   // Fixture ref is not in the real pinned map: even a perfect tx records nothing.
   assert.equal(verifyClaimFeeTx(solTxResult(plan), post, now), null);
   // Post shape bounds.

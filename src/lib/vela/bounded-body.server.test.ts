@@ -14,7 +14,7 @@ import { handleTonSend, TON_SEND_MAX_BODY_BYTES, TON_SEND_MAX_BODY_CHARS } from 
 const post = (path: string, body: string, ip: string, headers: Record<string, string> = {}) =>
   new Request(`https://app.solportalwallet.com${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-forwarded-for": ip, ...headers },
+    headers: { "content-type": "application/json", "x-forwarded-for": ip, "sec-fetch-site": "same-origin", ...headers },
     body,
   });
 

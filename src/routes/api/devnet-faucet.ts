@@ -4,6 +4,7 @@ import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transa
 import { clientIp, getRateStore, type RateConsume } from "@/lib/rate-store";
 import { noteBudgetDenial, upstreamBudgetOps, upstreamOf } from "@/lib/upstream-budget.server";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
+import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 
 /**
  * Optional in-app devnet faucet. Solana closed the public RPC faucet, so this drips a little
@@ -98,6 +99,7 @@ async function defaultSend(to: PublicKey, faucet: Keypair): Promise<string> {
 
 /** POST /api/devnet-faucet. Attempts and the reservation charge before any RPC; the hour cooldown only after a successful send. */
 export async function handleDevnetFaucet(request: Request, deps: FaucetDeps = {}): Promise<Response> {
+  if (!isFirstPartyBrowserRequest(request)) return Response.json({ error: "origin-not-allowed" }, { status: 403 });
   const faucet = faucetKey();
   if (!faucet) return Response.json({ error: "faucet-off" }, { status: 503 });
   const read = await readBoundedBody(request, FAUCET_MAX_BODY_BYTES);

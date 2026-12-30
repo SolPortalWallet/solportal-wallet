@@ -161,7 +161,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
     await handleDevnetFaucet(
       new Request("https://app.solportalwallet.com/api/devnet-faucet", {
         method: "POST",
-        headers: { "content-type": "application/json", "x-forwarded-for": ip },
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "sec-fetch-site": "same-origin" },
         body: JSON.stringify({ address: Keypair.generate().publicKey.toBase58() }),
       }),
       { now: () => 4_000_000, send: async () => { throw new Error("do not send"); } },

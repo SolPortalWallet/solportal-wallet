@@ -91,6 +91,7 @@ export type JupiterRouteArgs = {
   authorityIndex: number;
   sourceMintIndex: number;
   destinationMintIndex: number;
+  destinationIndex: number;
 };
 
 /** Decodes the Jupiter route instruction's fixed arguments; null for anything else (fail closed). */
@@ -100,15 +101,15 @@ export function decodeJupiterRoute(data: Uint8Array): JupiterRouteArgs | null {
   const disc = b.subarray(0, 8).toString("hex");
   let at: number;
   let kind: JupiterRouteArgs["kind"];
-  let idx: [number, number, number];
+  let idx: [number, number, number, number];
   if (disc === JUPITER_ROUTE_V2_DISCRIMINATOR) {
     kind = "route_v2";
     at = 8;
-    idx = [0, 3, 4];
+    idx = [0, 3, 4, 2];
   } else if (disc === JUPITER_SHARED_ROUTE_V2_DISCRIMINATOR) {
     kind = "shared_accounts_route_v2";
     at = 9; // id: u8
-    idx = [1, 6, 7];
+    idx = [1, 6, 7, 5];
   } else {
     return null;
   }
@@ -124,6 +125,7 @@ export function decodeJupiterRoute(data: Uint8Array): JupiterRouteArgs | null {
     authorityIndex: idx[0],
     sourceMintIndex: idx[1],
     destinationMintIndex: idx[2],
+    destinationIndex: idx[3],
   };
 }
 
@@ -136,6 +138,8 @@ export function checkJupiterRoute(data: Uint8Array, accounts: readonly string[],
   if (!r) return "It uses a Jupiter instruction SolPortal can't read.";
   if (accounts[r.authorityIndex] !== user) return "The swap isn't signed by your wallet.";
   if (accounts[r.sourceMintIndex] !== approved.inputMint || accounts[r.destinationMintIndex] !== approved.outputMint) return "The swap is for a different pair than you approved.";
+  const destinations = [findAssociatedTokenAddress(user, approved.outputMint, TOKEN_PROGRAM_ID), findAssociatedTokenAddress(user, approved.outputMint, TOKEN_2022_PROGRAM_ID)];
+  if (!destinations.includes(accounts[r.destinationIndex] ?? "")) return "The swap would send the output to someone else.";
   if (!/^\d+$/.test(approved.inAmount) || r.inAmount !== BigInt(approved.inAmount)) return "The swap spends a different amount than you approved.";
   if (r.platformFeeBps !== expectedFeeBps) return `The swap's fee (${r.platformFeeBps} bps) isn't the ${expectedFeeBps} bps you were shown.`;
   if (r.positiveSlippageBps !== 0) return "The swap would take part of any better price.";

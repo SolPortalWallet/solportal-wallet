@@ -740,8 +740,7 @@ describe("drop-test config and handlers", () => {
       );
       statuses.push(response.status);
     }
-    assert.deepEqual(statuses.slice(0, 20), Array(20).fill(404), "wrong token refused before global cap");
-    assert.equal(statuses[20], 429, "21st seed attempt in window hits the global bucket");
+    assert.deepEqual(statuses, Array(21).fill(404), "wrong token never burns seed quota");
   });
 
   it("L1: seed record carries a separate never-revealed IP salt", async () => {
@@ -947,7 +946,7 @@ describe("drop-test config and handlers", () => {
     }
     // Seed surface fails closed 503 on a partial pair before any store read.
     const seeded = await handleDropTestSeed(
-      request("/api/drop-test/seed", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+      request("/api/drop-test/seed", { method: "POST", headers: { "content-type": "application/json", "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN }, body: "{}" }),
       { env: { ...ENV, DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" }, now: NOW },
     );
     assert.equal(seeded.status, 503);

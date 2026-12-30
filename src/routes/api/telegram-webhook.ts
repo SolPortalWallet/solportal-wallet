@@ -8,6 +8,7 @@ import { NOT_A_PARTNER_TEXT, partnerMessage } from "@/lib/vela/partner-stats";
 import { checkupTokenFromStart } from "@/lib/vela/checkup";
 import { checkupNow, cronAuthorized, startCheckup, stopCheckup } from "@/lib/vela/checkup.server";
 import { recordBotActivity } from "@/lib/telegram/bot-stats.server";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 /**
  * Telegram bot webhook for @SolPortalWalletbot.
@@ -169,8 +170,9 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
   const rate = await getRateStore().consume(now, [{ key: `tgwebhook:${ip}`, limit: 300, windowMs: 60_000 }]);
   if (!rate.ok) return Response.json({ ok: false }, { status: 429 });
 
-  const raw = await request.text();
-  if (raw.length > 65_536) return Response.json({ ok: true });
+  const read = await readBoundedBody(request, 65_536);
+  if (!read.ok) return Response.json({ ok: true });
+  const raw = read.text;
   type Update = {
     message?: {
       chat?: { id?: number; type?: string };

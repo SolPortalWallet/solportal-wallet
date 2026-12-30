@@ -120,19 +120,34 @@ export function verifyClaimFeeTx(
   const message = asRecord(tx?.message);
   const ixs = asArray(message?.instructions) as ParsedIx[];
   if (!ixs.length || ixs.length > 16) return null;
+  for (const group of asArray(meta.innerInstructions)) {
+    const g = asRecord(group);
+    const parent = typeof g?.index === "number" ? ixs[g.index] : undefined;
+    const parentParsed = asRecord(parent?.parsed);
+    if (parent?.programId !== "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" ||
+        (parentParsed?.type !== "create" && parentParsed?.type !== "createIdempotent")) return null;
+    for (const inner of asArray(g?.instructions) as ParsedIx[]) {
+      const t = asRecord(inner.parsed)?.type;
+      if (t === "transfer" || t === "transferChecked") return null;
+    }
+  }
 
   const legs: Array<{ from: string; to: string; amount: bigint }> = [];
   for (const ix of ixs) {
     const parsed = asRecord(ix.parsed);
     const info = asRecord(parsed?.info);
-    if (!parsed || !info) continue;
+    if (!parsed || !info) return null;
+    // USDC funding may create the three ATAs; every other instruction is a fourth leg in disguise.
+    if (ix.programId === "ComputeBudget111111111111111111111111111111" &&
+        (parsed.type === "setComputeUnitLimit" || parsed.type === "setComputeUnitPrice")) continue;
+    if (post.token === "USDC" && ix.programId === "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" && (parsed.type === "create" || parsed.type === "createIdempotent")) continue;
     if (post.token === "SOL") {
-      if (parsed.type !== "transfer") continue;
+      if (parsed.type !== "transfer") return null;
       const amount = rawAmount(info.lamports);
       if (typeof info.source !== "string" || typeof info.destination !== "string" || amount === null) return null;
       legs.push({ from: info.source, to: info.destination, amount });
     } else {
-      if (parsed.type !== "transferChecked") continue;
+      if (parsed.type !== "transferChecked") return null;
       const tokenAmount = asRecord(info.tokenAmount);
       const amount = rawAmount(tokenAmount?.amount);
       if (

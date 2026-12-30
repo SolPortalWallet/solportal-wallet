@@ -26,7 +26,7 @@ import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { clientIp } from "@/lib/vela/xchain.server";
-import { parseTonFriendlyAddress, TON_CLAIM_SUBWALLET, tonClaimSenderSubwallet, type TonClaimNetwork } from "@/lib/vela/ton-address-codec";
+import { parseTonFriendlyAddress, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_FEE_WALLETS, TON_CLAIM_MIN_AMOUNT_NANO, TON_CLAIM_SUBWALLET, tonClaimSenderSubwallet, type TonClaimNetwork } from "@/lib/vela/ton-address-codec";
 import { broadcastOutcome, isUnsignedTonBody, parseLandedTxs } from "@/lib/vela/ton-send.server";
 import { TON_BROADCAST_NOT_SENT, TON_CONFIRM_LIMIT, tonWindowComplete } from "@/lib/vela/ton-send";
 
@@ -103,36 +103,81 @@ async function seqnoOf(network: TonClaimNetwork, deps: TonClaimTestnetDeps, addr
 }
 
 /**
- * Broadcast BoC shape, checked before budget: exactly one root cell, bounded cell count,
- * one external-in message to a workchain-0 destination with a body. The destination cell
- * carries no network flag — the route's pinned host decides the network.
+ * Broadcast BoC binding, checked before budget: exactly one external-in to a
+ * workchain-0 account, wallet_id is this network's claim or sender subwallet,
+ * opcode 0, and internal legs are exactly a seal (claim leg + pinned fee leg,
+ * exact 0.5% split, mode 1) or a sweep (one mode-128 carry-all leg, value 0).
+ * Any other destination shape refuses: this relay cannot move GRAM elsewhere.
  */
-export async function singleExternalBocWalletId(boc: string): Promise<number | null> {
+async function boundWalletBody(body: unknown, externalDest: unknown, network: TonClaimNetwork): Promise<number | null> {
+  try {
+    const ton = await import("@ton/core");
+    const cell = body as InstanceType<typeof ton.Cell>;
+    const slice = cell.beginParse();
+    if (slice.remainingBits < 512 + 32 + 32 + 32 + 8) return null;
+    slice.loadBuffer(64);
+    const walletId = slice.loadUint(32);
+    slice.loadUint(32); slice.loadUint(32);
+    if (slice.loadUint(8) !== 0) return null;
+    const legs: Array<{ mode: number; to: string; value: bigint; bounce: boolean; hasInit: boolean; hasBody: boolean }> = [];
+    while (slice.remainingBits >= 8 && slice.remainingRefs >= 1) {
+      const mode = slice.loadUint(8);
+      const internal = ton.loadMessageRelaxed(slice.loadRef().beginParse());
+      if (internal.info.type !== "internal" || !(internal.info.dest instanceof ton.Address) || internal.info.dest.workChain !== 0) return null;
+      legs.push({ mode, to: internal.info.dest.toRawString(), value: internal.info.value.coins, bounce: internal.info.bounce, hasInit: !!internal.init, hasBody: !!internal.body && (internal.body.bits.length > 0 || internal.body.refs.length > 0) });
+    }
+    if (slice.remainingBits !== 0 || slice.remainingRefs !== 0) return null;
+    const externalRaw = externalDest instanceof ton.Address ? externalDest.toRawString() : null;
+    if (!externalRaw || legs.some((l) => l.bounce || l.hasInit || l.hasBody)) return null;
+    if (walletId === TON_CLAIM_SUBWALLET[network]) {
+      if (legs.length !== 1 || legs[0]!.mode !== 128 || legs[0]!.value !== 0n || legs[0]!.to === externalRaw) return null;
+      return walletId;
+    }
+    if (walletId === tonClaimSenderSubwallet(network)) {
+      if (legs.length !== 2 || legs.some((l) => l.mode !== 1 || l.value <= 0n)) return null;
+      const fee = parseTonFriendlyAddress(TON_CLAIM_FEE_WALLETS[network]);
+      if (!fee) return null;
+      const feeRaw = `0:${Buffer.from(fee.accountId).toString("hex")}`;
+      const amount = legs[0]!.value - TON_CLAIM_FEE_RESERVE_NANO;
+      const exactFee = (amount * BigInt(TON_CLAIM_FEE_BPS) + 9_999n) / 10_000n;
+      if (legs[1]!.to !== feeRaw || legs[0]!.to === feeRaw || legs[0]!.to === externalRaw) return null;
+      if (amount < TON_CLAIM_MIN_AMOUNT_NANO || legs[0]!.value > 10_000_000_000n || legs[1]!.value !== exactFee) return null;
+      return walletId;
+    }
+    return null;
+  } catch { return null; }
+}
+
+export async function singleExternalBocWalletId(boc: string, network: TonClaimNetwork = "mainnet"): Promise<number | null> {
   try {
     const ton = await import("@ton/core");
     const cells = ton.Cell.fromBoc(Buffer.from(boc, "base64"));
     if (cells.length !== 1) return null;
     let count = 0;
-    const walk = (c: InstanceType<typeof ton.Cell>): boolean => {
-      if (++count > 64) return false;
-      return c.refs.every(walk);
-    };
+    const walk = (c: InstanceType<typeof ton.Cell>): boolean => ++count <= 64 && c.refs.every(walk);
     if (!walk(cells[0]!)) return null;
     const msg = ton.loadMessage(cells[0]!.beginParse());
     if (!(msg.info.type === "external-in" && msg.info.dest instanceof ton.Address &&
-      msg.info.dest.workChain === 0 && !!msg.body && msg.body.beginParse().remainingBits >= 512 + 32)) return null;
-    // Body = 64-byte signature + wallet_id: tells a seal (sender subwallet)
-    // from a sweep (claim subwallet) without trusting the client's label.
-    const slice = msg.body.beginParse();
-    slice.loadBuffer(64);
-    return slice.loadUint(32);
-  } catch {
-    return null;
-  }
+      msg.info.dest.workChain === 0 && !!msg.body)) return null;
+    return boundWalletBody(msg.body, msg.info.dest, network);
+  } catch { return null; }
 }
 
-export async function isSingleExternalBoc(boc: string): Promise<boolean> {
-  return (await singleExternalBocWalletId(boc)) !== null;
+export async function isSingleExternalBoc(boc: string, network: TonClaimNetwork = "mainnet"): Promise<boolean> {
+  return (await singleExternalBocWalletId(boc, network)) !== null;
+}
+
+/** Fee-estimate body binding: unsigned body for `address`, same internal-leg rules. */
+export async function boundTonClaimFeeBody(bodyB64: string, address: string, network: TonClaimNetwork): Promise<boolean> {
+  try {
+    const ton = await import("@ton/core");
+    const cells = ton.Cell.fromBoc(Buffer.from(bodyB64, "base64"));
+    if (cells.length !== 1) return false;
+    const parsed = parseTonFriendlyAddress(address);
+    if (!parsed) return false;
+    const dest = ton.Address.parseRaw(`0:${Buffer.from(parsed.accountId).toString("hex")}`);
+    return (await boundWalletBody(cells[0]!, dest, network)) !== null;
+  } catch { return false; }
 }
 
 const ALLOWED: Record<string, ReadonlySet<string>> = {
@@ -191,10 +236,10 @@ export async function handleTonClaim(network: TonClaimNetwork, request: Request,
     }
     initCode = b64(b.initCode, 4096) ?? undefined;
     initData = b64(b.initData, 4096) ?? undefined;
-    if (!(await isUnsignedTonBody(feeBody))) return json({ error: "Fee estimates take an unsigned message only." }, 400);
+    if (!(await isUnsignedTonBody(feeBody)) || !(await boundTonClaimFeeBody(feeBody, address, network))) return json({ error: "Fee estimates take an unsigned claim message only." }, 400);
     cost = TONCENTER_COST.fee;
   } else if (action === "broadcast" && (boc = b64(b.boc, 8192))) {
-    bocWalletId = await singleExternalBocWalletId(boc);
+    bocWalletId = await singleExternalBocWalletId(boc, network);
     if (bocWalletId === null) return json({ error: "Bad request." }, 400);
     cost = TONCENTER_COST.broadcast;
   } else if (action === "confirm" && address) {

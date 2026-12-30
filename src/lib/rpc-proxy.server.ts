@@ -10,6 +10,7 @@
 import { MemoryRateStore, clientIp, getRateStore } from "@/lib/rate-store";
 import { sleepMs, with429Retry } from "@/lib/retry-429.server";
 import { spendUpstreamVerdict } from "@/lib/upstream-budget.server";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 /**
  * RPC methods the extension and the web app actually call through this proxy (reviewed in the
@@ -57,7 +58,10 @@ export const RPC_EXPENSIVE_LIMIT = 30;
 /** Per IP, per window, per instance: sendTransaction. Landing rebroadcasts every ~2 s (~30 a minute). */
 export const RPC_SEND_LIMIT = 40;
 /** All callers together, per window, per instance: a ceiling on what one instance forwards to Helius. */
-export const RPC_GLOBAL_LIMIT = 1_500;
+export const RPC_GLOBAL_LIMIT = 900;
+/** Global sub-budgets: spoofed-Origin scripts cannot spend the whole ceiling on heavy reads or sends. */
+export const RPC_GLOBAL_EXPENSIVE_LIMIT = 300;
+export const RPC_GLOBAL_SEND_LIMIT = 300;
 export const RPC_RATE_WINDOW_MS = 60_000;
 /**
  * Redis budget for this route's rate consumes. The shared store denies as
@@ -212,6 +216,8 @@ export async function takeRateBudget(ip: string, calls: number, heavy: number, n
     { key: `rpc:${ip}`, limit: RPC_RATE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
     { key: `rpc:${ip}:heavy`, limit: RPC_EXPENSIVE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: heavy },
     { key: `rpc:${ip}:sends`, limit: RPC_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
+    { key: "rpc:global:heavy", limit: RPC_GLOBAL_EXPENSIVE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: heavy },
+    { key: "rpc:global:sends", limit: RPC_GLOBAL_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
   ];
   let result = await getRateStore(RPC_RATE_STORE_TIMEOUT_MS).consume(now, ops);
   if (!result.ok && result.failedKey === "redis-unavailable" && sends === 0) {
@@ -339,12 +345,9 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   const upstream = heliusRpcUrl();
   if (!upstream) return json(request, rpcError(null, -32603, "RPC not configured"), 503);
 
-  const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > RPC_MAX_BODY_BYTES) return json(request, rpcError(null, -32600, "Request too large"), 413);
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > RPC_MAX_BODY_BYTES) {
-    return json(request, rpcError(null, -32600, "Request too large"), 413);
-  }
+  const read = await readBoundedBody(request, RPC_MAX_BODY_BYTES);
+  if (!read.ok) return json(request, rpcError(null, -32600, "Request too large"), 413);
+  const raw = read.text;
 
   let body: unknown;
   try {

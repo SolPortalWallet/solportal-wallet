@@ -472,3 +472,20 @@ test("Token-2022 ATA rent size comes from GetAccountDataSize, not the classic 16
   } as unknown as Parameters<typeof token2022AtaSize>[0];
   await assert.rejects(token2022AtaSize(malformed, U, mint), /account size/);
 });
+
+test("batch2: Jupiter destination redirected to attacker ATA is refused", () => {
+  const evil = new TransactionInstruction({
+    programId: JUP,
+    keys: [k(user, true), k(userWsol), k(new PublicKey(findAssociatedTokenAddress(attacker.toBase58(), USDC_MINT))), k(WSOL, false, false), k(USDC, false, false), k(TOKEN, false, false), k(TOKEN, false, false)],
+    data: routeData(),
+  });
+  const r = verifySwapTx(swapTx(evil), body(), U, undefined, FEES_OFF);
+  assert.ok(!r.ok && /send the output to someone else/.test(r.reason), JSON.stringify(r));
+  const evilShared = new TransactionInstruction({
+    programId: JUP,
+    keys: [k(Keypair.generate().publicKey, false, false), k(user, true), k(userWsol), k(Keypair.generate().publicKey), k(Keypair.generate().publicKey), k(attacker), k(WSOL, false, false), k(USDC, false, false)],
+    data: routeData({ shared: true }),
+  });
+  const r2 = verifySwapTx(swapTx(evilShared), body(), U, undefined, FEES_OFF);
+  assert.ok(!r2.ok && /send the output to someone else/.test(r2.reason), JSON.stringify(r2));
+});

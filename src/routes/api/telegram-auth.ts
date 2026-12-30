@@ -2,6 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { TELEGRAM_CONNECT_MAX_AGE_SEC, verifyTelegramLaunchData } from "@/lib/telegram/verify-init-data.server";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 /**
  * POST { initData } -> { ok, user, startParam } when Telegram signed it within the
@@ -16,8 +17,9 @@ export async function handleTelegramAuth(request: Request, now = Date.now()): Pr
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [{ key: `tgauth:${ip}`, limit: 20, windowMs: 60_000 }]);
   if (!rate.ok) return Response.json({ ok: false, error: "slow down" }, { status: 429 });
-  const text = await request.text();
-  if (text.length > 8_192) return Response.json({ ok: false, error: "too large" }, { status: 413 });
+  const read = await readBoundedBody(request, 8_192);
+  if (!read.ok) return Response.json({ ok: false, error: "too large" }, { status: 413 });
+  const text = read.text;
   let initData = "";
   try {
     initData = String((JSON.parse(text) as { initData?: unknown }).initData ?? "");

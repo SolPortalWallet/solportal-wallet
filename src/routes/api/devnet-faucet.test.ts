@@ -18,7 +18,7 @@ const addr = () => Keypair.generate().publicKey.toBase58();
 const req = (address: string, ip = "203.0.113.8") =>
   new Request("https://app.solportalwallet.com/api/devnet-faucet", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-vercel-forwarded-for": ip },
+    headers: { "content-type": "application/json", "x-vercel-forwarded-for": ip, "sec-fetch-site": "same-origin" },
     body: JSON.stringify({ address }),
   });
 const err = async (r: Response) => ((await r.json()) as { error?: string }).error;
@@ -159,7 +159,7 @@ describe("devnet faucet quota", () => {
 
     getRateStore().reset("faucet:");
     const bad = (body: string) => new Request("https://app.solportalwallet.com/api/devnet-faucet", {
-      method: "POST", headers: { "x-vercel-forwarded-for": "192.0.2.13" }, body,
+      method: "POST", headers: { "x-vercel-forwarded-for": "192.0.2.13", "sec-fetch-site": "same-origin" }, body,
     });
     assert.equal((await handleDevnetFaucet(bad("{no"), empty)).status, 400);
     assert.equal((await handleDevnetFaucet(bad("x".repeat(2048)), empty)).status, 413);
