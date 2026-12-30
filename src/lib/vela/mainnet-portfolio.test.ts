@@ -241,7 +241,7 @@ test("other-chain coins open the Swap to other chains targets with bundled icons
   );
   for (const c of MAINNET_OTHER_CHAINS) {
     assert.ok(isXchainTarget(c.xchain));
-    assert.match(c.icon, /^\/tokens\/[a-z]+\.(webp|svg)$/);
+    assert.match(c.icon, /^\/tokens\/[a-z0-9-]+\.(webp|svg)$/);
     assert.ok(existsSync(new URL(`../../../public${c.icon}`, import.meta.url)), `${c.icon} bundled`);
   }
   assert.match(NO_PHRASE_NOTE, /imported from a private key/);

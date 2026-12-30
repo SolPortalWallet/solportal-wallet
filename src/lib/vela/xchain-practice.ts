@@ -194,7 +194,7 @@ export type PracticeChainHoldings = Record<string, PracticeChainHolding>;
 /** Native practice coins always listed on Practice Home (Joe 2026-12-22: big four are fixtures, zero included). */
 export const PRACTICE_CHAIN_ROWS: Array<{ targetId: string; chain: XchainChainId; symbol: string; name: string; icon: string }> = [
   { targetId: "eth.eth", chain: "eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
-  { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb.svg" },
+  { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb-v2.svg" },
   { targetId: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp" },
   { targetId: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram on TON", icon: "/tokens/ton.svg" },
 ];
@@ -202,7 +202,7 @@ export const PRACTICE_CHAIN_ROWS: Array<{ targetId: string; chain: XchainChainId
 const CHAIN_ICON: Record<XchainChainId, string> = {
   ton: "/tokens/ton.svg",
   eth: "/tokens/eth.webp",
-  bsc: "/tokens/bnb.svg",
+  bsc: "/tokens/bnb-v2.svg",
   btc: "/tokens/btc.webp",
 };
 

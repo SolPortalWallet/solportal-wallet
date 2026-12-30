@@ -39,7 +39,7 @@ export const xchainOption2MedallionCls =
 export const XCHAIN_CHAIN_ICON: Record<XchainChainId, string> = {
   ton: "/tokens/ton.svg",
   eth: "/tokens/eth.webp",
-  bsc: "/tokens/bnb.svg",
+  bsc: "/tokens/bnb-v2.svg",
   btc: "/tokens/btc.webp",
 };
 

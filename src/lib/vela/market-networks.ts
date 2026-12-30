@@ -40,7 +40,7 @@ export const PINNED_NETWORKS: MarketNetworkInfo[] = [
   { id: ALL_NETWORK, name: "All networks", icon: "/networks/all.svg", gecko: null, dex: null },
   { id: "sol", name: "Solana", icon: "/networks/sol.svg", gecko: "solana", dex: "solana" },
   { id: "eth", name: "Ethereum", icon: "/tokens/eth.webp", gecko: "eth", dex: "ethereum" },
-  { id: "bsc", name: "BNB Chain", icon: "/tokens/bnb.svg", gecko: "bsc", dex: "bsc" },
+  { id: "bsc", name: "BNB Chain", icon: "/tokens/bnb-v2.svg", gecko: "bsc", dex: "bsc" },
   { id: "btc", name: "Bitcoin", icon: "/tokens/btc.webp", gecko: null, dex: null },
   { id: "ton", name: "TON", icon: "/tokens/ton.svg", gecko: "ton", dex: "ton" },
 ];

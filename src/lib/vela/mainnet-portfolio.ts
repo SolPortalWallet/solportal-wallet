@@ -53,7 +53,7 @@ export const MAINNET_OTHER_CHAINS: Array<{
   decimals: number;
 }> = [
   { chain: "eth", symbol: "ETH", name: "Ethereum", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "eth.eth", decimals: 18 },
-  { chain: "bsc", symbol: "BNB", name: "BNB Chain", priceMint: null, nativePrice: "bnb", icon: "/tokens/bnb.svg", xchain: "bsc.bnb", decimals: 18 },
+  { chain: "bsc", symbol: "BNB", name: "BNB Chain", priceMint: null, nativePrice: "bnb", icon: "/tokens/bnb-v2.svg", xchain: "bsc.bnb", decimals: 18 },
   { chain: "btc", symbol: "BTC", name: "Bitcoin", priceMint: PORTAL_BTC_MINT, icon: "/tokens/btc.webp", xchain: "btc.btc", decimals: 8 },
   { chain: "ton", symbol: "GRAM", name: "TON", priceMint: null, nativePrice: "gram", icon: "/tokens/ton.svg", xchain: "ton.gram", decimals: 9 },
 ];

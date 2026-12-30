@@ -379,7 +379,7 @@ export function ChangePasswordCard({ keyring }: { keyring: boolean }) {
   }
   if (!open) {
     return (
-      <GhostButton className="mt-2" onClick={() => setOpen(true)}>
+      <GhostButton className="mt-2" data-change-password-open onClick={() => setOpen(true)}>
         <KeyRound className="mr-1.5 size-4" aria-hidden /> Change password
       </GhostButton>
     );

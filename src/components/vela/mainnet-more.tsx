@@ -5,7 +5,7 @@
  * Loaded lazily from more-view so the mainnet session code stays out of the first paint.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ExternalLink, FlaskConical, Globe, KeyRound, Layers, Lock, RefreshCw, ScanFace, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ChevronRight, ExternalLink, FlaskConical, Globe, KeyRound, Layers, Lock, RefreshCw, ScanFace, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatAmt, formatUsd, formatWhen, shortAddr } from "@/lib/vela/format";
 import { CAP_LAMPORTS, formatSol, IDLE_LOCK_MIN, MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { normalizeAmountInput, SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS, swapSolBudget, swapSolBudgetMessage } from "@/lib/vela/mainnet-swap";
@@ -615,21 +615,40 @@ export function MainnetSecurityPage() {
     if (!unlocked) setToast("Unlock with your SolPortal password — Face ID setup is next.");
     setMore("mainnet");
   }
+  function scrollToId(id: string) {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  async function copyWallet() {
+    if (!net.mainnetAddress) return setToast("No wallet address yet");
+    try { await navigator.clipboard.writeText(net.mainnetAddress); setToast("Wallet address copied"); }
+    catch { setToast(net.mainnetAddress); }
+  }
   return (
     <Shell title="Security">
-      <ul className="divide-y divide-line rounded-card border border-line bg-surface text-sm">
-        <SecRow icon={<KeyRound className="size-4" aria-hidden />} k="Wallet" v={net.mainnetName ?? "Mainnet Wallet"} sub={net.mainnetAddress ? shortAddr(net.mainnetAddress) : undefined} />
+      {/* Design 3 Solomon Vault (Joe pick 2026-12-30): real Solomon arch art. */}
+      <div className="relative mb-3 overflow-hidden rounded-t-[999px] rounded-b-card border border-[#e0b86a]/55 bg-[#100d08]">
+        <img src="/ecosystem-solomon.svg" alt="" aria-hidden draggable={false} className="h-44 w-full object-cover object-[50%_28%] opacity-95" />
+        <span aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,transparent_35%,rgba(8,6,3,0.92)_88%)]" />
+        <div className="absolute inset-x-0 bottom-0 pb-3 text-center">
+          <p className="text-[10px] font-bold tracking-[0.34em] text-[#e0b86a]">SOLOMON VAULT</p>
+          <p className="font-serif text-xl font-bold text-[#f3e3bd]">Your keys. Your control.</p>
+        </div>
+      </div>
+      <ul className="space-y-2 text-sm">
+        <SecRow onClick={() => void copyWallet()} icon={<KeyRound className="size-4" aria-hidden />} k="Wallet" v={net.mainnetName ?? "Mainnet Wallet"} sub={net.mainnetAddress ? shortAddr(net.mainnetAddress) : undefined} />
         <SecRow
+          onClick={() => scrollToId("security-reveal")}
           icon={<ShieldCheck className="size-4" aria-hidden />}
           k="Recovery"
           v={kind === "mnemonic" ? "Recovery phrase" : kind ? "Private key" : "…"}
           sub="Encrypted on this device under your SolPortal password"
         />
-        <SecRow icon={<Lock className="size-4" aria-hidden />} k="SolPortal password" v={!sec ? "…" : sec.keyring ? "Set" : "Set on next unlock"} />
+        <SecRow onClick={() => { scrollToId("security-change-password"); document.querySelector<HTMLButtonElement>("[data-change-password-open]")?.click(); }} icon={<Lock className="size-4" aria-hidden />} k="SolPortal password" v={!sec ? "…" : sec.keyring ? "Set" : "Set on next unlock"} />
         {bio ? null : (
-          <SecRow icon={<ScanFace className="size-4" aria-hidden />} k="Face ID unlock" v={faceLabel} sub="Passkey on this device unlocks your wallets" />
+          <SecRow onClick={onFaceIdTap} icon={<ScanFace className="size-4" aria-hidden />} k="Face ID unlock" v={faceLabel} sub="Passkey on this device unlocks your wallets" />
         )}
         <SecRow
+          onClick={() => (unlocked ? void lockNow() : setToast("Wallet is locked — unlock from Home"))}
           icon={<Lock className="size-4" aria-hidden />}
           k="Session"
           v={unlocked ? "Unlocked" : "Locked"}
@@ -658,18 +677,18 @@ export function MainnetSecurityPage() {
       ) : faceAction.action === "unlock-first" ? (
         <p className="mt-2 text-xs text-pretty text-muted">Tap Face ID, unlock with your SolPortal password, then turn it on with one tap.</p>
       ) : null}
-      <ChangePasswordCard keyring={Boolean(sec?.keyring)} />
+      <div id="security-change-password"><ChangePasswordCard keyring={Boolean(sec?.keyring)} /></div>
 
       <div className="mt-5 rounded-card border border-danger/40 bg-surface p-4">
-        <SectionLabel>Your backup</SectionLabel>
+        <SectionLabel>⚠ Your backup</SectionLabel>
         <p className="mt-2 text-sm text-pretty text-muted">
-          SolPortal never sees your key and can&apos;t recover it. Keep a copy of your {kind === "mnemonic" ? "recovery phrase" : "private key"} somewhere safe and offline: it is your only backup.
-          Deleting the Home Screen app or clearing Safari data removes the wallet from this device. Nobody from SolPortal will ever ask for it.
+          Never share your {kind === "mnemonic" ? "recovery phrase" : "private key"}. Anyone with it controls your wallet — SolPortal can&apos;t recover it.
+          Keep a copy somewhere safe and offline: it is your only backup. Deleting the Home Screen app or clearing Safari data removes the wallet from this device.
         </p>
       </div>
 
       {kind === "secretKey" ? <CompanionCard /> : null}
-      {kind ? <RevealSecretCard hasPhrase={kind === "mnemonic"} address={net.mainnetAddress} /> : null}
+      {kind ? <div id="security-reveal"><RevealSecretCard hasPhrase={kind === "mnemonic"} address={net.mainnetAddress} /></div> : null}
 
       <div className="mt-4 rounded-card border border-line bg-surface p-4">
         <div className="flex items-center gap-2">
@@ -691,19 +710,32 @@ export function MainnetSecurityPage() {
       </div>
 
       <PracticeLink text="See what a drainer request looks like, safely, with the simulated drainer in Practice mode." />
+      <p className="mt-4 text-center text-xs text-muted">Beta caps stay on while SolPortal is in testing.</p>
     </Shell>
   );
 }
 
-function SecRow({ icon, k, v, sub }: { icon: ReactNode; k: string; v: string; sub?: string }) {
-  return (
-    <li className="flex items-center gap-3 px-4 py-3">
+function SecRow({ icon, k, v, sub, onClick }: { icon: ReactNode; k: string; v: string; sub?: string; onClick?: () => void }) {
+  const inner = (
+    <>
       <span className="text-[#e0b86a]">{icon}</span>
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 text-left">
         <span className="block">{k}</span>
         {sub ? <span className="block truncate text-xs text-muted">{sub}</span> : null}
       </span>
-      <span className="shrink-0 text-right text-muted">{v}</span>
+      <span className="shrink-0 rounded-full border border-[#e0b86a]/45 px-3 py-1 text-xs font-bold text-[#e0b86a]">{v}</span>
+      {onClick ? <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden /> : null}
+    </>
+  );
+  return (
+    <li className="overflow-hidden rounded-card border border-line bg-surface">
+      {onClick ? (
+        <button type="button" onClick={onClick} aria-label={`${k}: ${v}`} className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left active:bg-white/5">
+          {inner}
+        </button>
+      ) : (
+        <div className="flex min-h-14 items-center gap-3 px-4 py-3">{inner}</div>
+      )}
     </li>
   );
 }
