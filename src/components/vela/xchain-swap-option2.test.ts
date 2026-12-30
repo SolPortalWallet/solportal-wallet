@@ -79,3 +79,32 @@ describe("center flip medallion + coin logos by coin (Joe, 2026-12-30)", () => {
     assert.match(ui, /useEffect\(\(\) => setFailed\(false\), \[image, symbol\]\)/, "a past logo error never sticks to the flipped coin");
   });
 });
+
+describe("companion prompt on reverse swap (Joe, 2026-12-30)", () => {
+  it("mainnet reverse prompts only imported-key wallets with no companion, paste stays usable", () => {
+    const other = read("./mainnet-other-to-sol.tsx");
+    assert.match(other, /walletKind === "no-phrase" && !ownRefund/, "seed and companion wallets never see the prompt");
+    assert.match(other, /CompanionPrompt/, "shared prompt card");
+    assert.match(other, /refund address/, "refund field kept");
+    const prompt = read("./companion-prompt.tsx");
+    assert.match(prompt, /data-testid="companion-prompt-reverse"/);
+    assert.match(prompt, /imported with a private key/);
+    assert.match(prompt, /Add companion addresses in Security/);
+    assert.match(prompt, /paste your own/, "external refund address alternative named");
+    assert.match(prompt, /min-h-11/, "tap target at least 44px");
+    const panel = read("./mainnet-sol-to-gram.tsx");
+    assert.match(panel, /walletKind=\{multi\?\.kind \?\? null\}/, "exact multichain kind passed to reverse panel");
+    assert.match(panel, /onAddCompanion=\{onAddCompanion\}/);
+    const page = read("./mainnet-page.tsx");
+    assert.match(page, /onAddCompanion=\{/, "page wires the Security tap");
+    assert.match(page, /setMore\("security"\)/, "tap lands on Security companion card");
+  });
+
+  it("Practice twin shows the same prompt shape, simulated only", () => {
+    const practice = read("./practice-xchain.tsx");
+    assert.match(practice, /CompanionPrompt/);
+    assert.match(practice, /practice/, "practice variant flagged");
+    const prompt = read("./companion-prompt.tsx");
+    assert.match(prompt, /Practice preview/, "simulated wording, no real keys");
+  });
+});

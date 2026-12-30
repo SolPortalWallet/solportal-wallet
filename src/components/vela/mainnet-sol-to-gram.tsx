@@ -115,6 +115,7 @@ export function SolToGramPanel({
   onClose,
   onDone,
   onBusyChange,
+  onAddCompanion,
 }: {
   address: string;
   balance: number | null;
@@ -129,6 +130,8 @@ export function SolToGramPanel({
   onDone: () => void;
   /** True while an order is being created or a send is signing/submitting: the sheet must not close. */
   onBusyChange?: (busy: boolean) => void;
+  /** Reverse panel, imported key with no companion: leave for Security to add companion addresses. */
+  onAddCompanion?: () => void;
 }) {
   const [picked, setPicked] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
   // Derived from the pick, so a stale pick or hand-over can never reach a quote or an order:
@@ -524,8 +527,9 @@ export function SolToGramPanel({
       {otherReverse && stage.kind === "form" ? (
         <>
           <XchainChainGrid chain={chain} disabled={reverseLocked} onPick={pickChain} />
-          <OtherToSolPanel address={address} target={target} ownRefund={own} recent={recentList} onClose={onClose}
+          <OtherToSolPanel address={address} target={target} ownRefund={own} walletKind={multi?.kind ?? null} recent={recentList} onClose={onClose}
             onTrack={(swap) => { setStage({ kind: "track", swap }); onDone(); }} onBusyChange={(b) => { setReverseBusy(b); setReverseLocked(b); }}
+            onAddCompanion={onAddCompanion}
             onFlip={() => { setError(null); setAck(false); setDirection("sol_to_other"); }} />
         </>
       ) : null}

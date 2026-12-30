@@ -18,6 +18,7 @@ import {
 } from "@/lib/vela/xchain";
 import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, checkPracticeReverseAmount, isPracticeAddress, practiceAddress, practicePercentAmount, runPracticeSwap, simulatedPracticeEstimate, simulatedPracticeReverseEstimate, type PracticeEstimate, type PracticeResult, type PracticeXchainOutcome } from "@/lib/vela/xchain-practice";
 import { useVela } from "@/lib/vela/store";
+import { CompanionPrompt } from "@/components/vela/companion-prompt";
 
 /**
  * "Swap to other chains" in the Playground (Practice mode). Same networks and coin chips as the real
@@ -86,6 +87,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const heldCoin = holdings[target.id]?.amount ?? 0;
   const runRef = useRef<AbortController | null>(null);
   const runningRef = useRef(false);
+  const setToast = useVela((state) => state.setToast);
   const applyPracticeXchain = useVela((state) => state.applyPracticeXchain);
   const applyPracticeReverseXchain = useVela((state) => state.applyPracticeReverseXchain);
   useEffect(() => {
@@ -245,7 +247,10 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
           </div>
 
           {reverse && canReverse ? (
-            <p className="mt-3 text-xs text-emerald-300">Practice SOL goes to this Playground wallet. No real {sym} is sent.</p>
+            <>
+              <CompanionPrompt network={net.name} practice onAddCompanion={() => setToast("Practice only — add companion addresses in Security on your Mainnet Wallet.")} />
+              <p className="mt-3 text-xs text-emerald-300">Practice SOL goes to this Playground wallet. No real {sym} is sent.</p>
+            </>
           ) : (<>
           <Field label={`Your practice ${net.name} address`}>
             <input value={recipient} onChange={(e) => { setRecipient(e.target.value); setRecipientTouched(true); }} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />

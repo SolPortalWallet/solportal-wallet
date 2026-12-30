@@ -1519,6 +1519,13 @@ function WalletScreen({
               initialTarget={gramTarget}
               initialDirection={gramDirection}
               onClose={closeGram}
+              onAddCompanion={() => {
+                if (gramBusy) return;
+                setGram(false);
+                setGramDirection(null);
+                writePreference("mainnet");
+                setMore("security");
+              }}
               onBusyChange={setGramBusy}
               onDone={() => {
                 void refresh();
