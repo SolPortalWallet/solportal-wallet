@@ -35,9 +35,10 @@ import {
   BEP20_GAS_LIMIT, BNB_CHAIN_ID, BNB_GAS_LIMIT, ERC20_GAS_LIMIT, ETH_CHAIN_ID, ETH_GAS_LIMIT,
   bep20SendAsset, bep20TransferCalldata, bytesHex, checkBep20RawTx, checkBep20SendCap,
   checkBnbRawTx, checkBnbSendCap, checkErc20RawTx, checkErc20SendCap,
-  checkEthRawTx, checkEthSendCap, erc20SendAsset, erc20TransferCalldata, ethTxRaw,
+  checkEthClaimFund, checkEthRawTx, checkEthSendCap, erc20SendAsset, erc20TransferCalldata, ethTxRaw,
   ethTxSigningPayload, validateBnbDestination, validateEthDestination,
-  type Bep20SendAssetId, type Erc20SendAssetId, type EthTxFields,
+  type Bep20SendAssetId, type Erc20SendAssetId, type EthClaimFundIntent, type EthClaimFundPlan, type EthTxFields,
+  ethClaimSweep, isEthClaimKey,
 } from "./eth-send.ts";
 import {
   BTC_DUST_SATS, BTC_MAX_INPUTS, BTC_MIN_INPUT_SATS, btcSighashPreimage, bytesToHex,
@@ -1420,6 +1421,124 @@ export function signEthTransferWithKey(privateKey: Uint8Array, args: EthSendArgs
     }),
     checkRaw: checkEthRawTx,
   });
+}
+
+/* ---------------- ETH claim link funding + sweep (PR2) ---------------- */
+
+/**
+ * Two-leg funding, one reviewed intent: fee leg at nonce N to the
+ * PINNED fee wallet, envelope leg at nonce N+1 (amount + gas
+ * reserve). Nonce order means the fee can never mine after the
+ * envelope. checkEthClaimFund binds caps/fee/reserve/total debit
+ * and refuses any non-pinned fee destination before a signature
+ * exists. Both legs decode-checked exact bytes.
+ */
+export type EthClaimFundingArgs = {
+  intent: EthClaimFundIntent;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  expectedFrom: string;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+};
+export type SignedEthClaimFunding = {
+  fee: SignedEthTransfer;
+  envelope: SignedEthTransfer;
+  plan: EthClaimFundPlan;
+  from: string;
+};
+
+function signPlainEthTx(privateKey: Uint8Array, tx: EthTxFields): SignedEthTransfer {
+  const digest = keccak_256(ethTxSigningPayload(tx));
+  const sig = secp256k1.sign(digest, privateKey, { prehash: false, format: "recovered" });
+  const raw = ethTxRaw(tx, sig[0]!, BigInt(bytesHex(sig.subarray(1, 33))), BigInt(bytesHex(sig.subarray(33, 65))));
+  checkEthRawTx(raw, tx);
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), from, to: tx.to };
+}
+
+function checkedEthAddress(address: string, from: string): string {
+  const dest = validateEthDestination(address, from);
+  if (!dest.ok) throw new Error(dest.reason);
+  const to = toChecksumAddress(dest.value.address);
+  if (dest.value.mixedCase && to !== dest.value.address)
+    throw new Error("That Ethereum address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.");
+  return to;
+}
+
+export function signEthClaimFundingWithKey(privateKey: Uint8Array, args: EthClaimFundingArgs): SignedEthClaimFunding {
+  if (privateKey.length !== 32) throw new Error("Bad Ethereum key. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xfffffffffffffffen) throw new Error("Bad Ethereum nonce. Nothing was sent.");
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
+    throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
+  const checked = checkEthClaimFund({
+    intent: args.intent, senderAddress: from,
+    maxFeePerGas: args.maxFeePerGas, maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    prices: args.prices, nowMs: args.nowMs,
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  const plan = checked.value;
+  const envelopeTo = checkedEthAddress(plan.envelopeAddress, from);
+  const feeTo = checkedEthAddress(plan.feeDestination, from);
+  const leg = (nonce: bigint, to: string, value: bigint): EthTxFields => ({
+    chainId: BigInt(ETH_CHAIN_ID), nonce,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas, maxFeePerGas: args.maxFeePerGas,
+    gasLimit: ETH_GAS_LIMIT, to, value, data: new Uint8Array(0), accessList: [],
+  });
+  const fee = signPlainEthTx(privateKey, leg(args.nonce, feeTo, plan.feeWei));
+  const envelope = signPlainEthTx(privateKey, leg(args.nonce + 1n, envelopeTo, plan.envelopeValueWei));
+  return { fee, envelope, plan: { ...plan, envelopeAddress: envelopeTo, feeDestination: feeTo }, from };
+}
+
+export function signEthClaimFundingFromPhrase(phrase: string, args: EthClaimFundingArgs): SignedEthClaimFunding {
+  return signWithEvmPhrase(phrase, (key) => signEthClaimFundingWithKey(key, args));
+}
+
+/** Envelope public address for a claim key. Key bytes stay with the caller to wipe. */
+export function ethClaimEnvelopeAddress(key: Uint8Array): string {
+  if (!isEthClaimKey(key)) throw new Error("That claim link is damaged.");
+  return evmAddressFromPublicKey(secp256k1.getPublicKey(key));
+}
+
+export type EthClaimSweepArgs = {
+  destination: string;
+  balanceWei: bigint;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  nowMs: number;
+  expiresAtMs: number;
+};
+export type SignedEthClaimSweep = SignedEthTransfer & { valueWei: bigint; remainderWei: bigint; gasMaxWei: bigint };
+
+/**
+ * Claim/take-back sweep signed by the envelope key itself. Value is
+ * balance minus claim-gas maximum, chunked at the relay cap
+ * (ethClaimSweep); destination EIP-55 checked; chainId 1. The
+ * plain-send value cap does not apply here — the envelope was
+ * capped at funding, and a top-up chunk must stay sweepable.
+ */
+export function signEthClaimSweepWithKey(key: Uint8Array, args: EthClaimSweepArgs): SignedEthClaimSweep {
+  if (!isEthClaimKey(key)) throw new Error("That claim link is damaged. Nothing was sent.");
+  if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
+    throw new Error("This claim review expired. Review again. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error("Bad Ethereum nonce. Nothing was sent.");
+  const envelopeAddress = ethClaimEnvelopeAddress(key);
+  const sweep = ethClaimSweep({
+    balanceWei: args.balanceWei, destination: args.destination, envelopeAddress,
+    maxFeePerGas: args.maxFeePerGas, maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+  });
+  if (!sweep.ok) throw new Error(sweep.reason);
+  const to = checkedEthAddress(sweep.value.destination, envelopeAddress);
+  const signed = signPlainEthTx(key, {
+    chainId: BigInt(ETH_CHAIN_ID), nonce: args.nonce,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas, maxFeePerGas: args.maxFeePerGas,
+    gasLimit: ETH_GAS_LIMIT, to, value: sweep.value.valueWei,
+    data: new Uint8Array(0), accessList: [],
+  });
+  return { ...signed, valueWei: sweep.value.valueWei, remainderWei: sweep.value.remainderWei, gasMaxWei: sweep.value.gasMaxWei };
 }
 
 /** Derive the EVM key from the phrase (m/44'/60'/0'/0/0), sign once, wipe. */

@@ -26,7 +26,7 @@ import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../.
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD, type VaultRecord } from "@/lib/vela/mainnet-core";
 import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
-import { deriveMultichainAddresses, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, tonClaimSenderAddressFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthTransferFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type DedustTradeArgs, type Erc20SendArgs, type EthSendArgs, type GramStakingArgs, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonJettonArgs, type TonSignDataTextReply, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { deriveMultichainAddresses, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, tonClaimSenderAddressFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type DedustTradeArgs, type Erc20SendArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedEthClaimFunding, type GramStakingArgs, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonJettonArgs, type TonSignDataTextReply, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import {
   errName,
   FACE_ID_NO_PRF_MESSAGE,
@@ -436,6 +436,11 @@ export async function sealedSignTonJetton(mk: Uint8Array, sealed: SealedWallet, 
 /** Sign one native ETH transfer inside the keystore boundary (PR3). Same gates as TON. */
 export function sealedSignEthTransfer(mk: Uint8Array, sealed: SealedWallet, args: EthSendArgs): Promise<SignedEthTransfer> {
   return withSealedPhrase(mk, sealed, async (phrase) => signEthTransferFromPhrase(phrase, args));
+}
+
+/** Sign ETH claim two-leg funding inside the keystore boundary (PR2). Same gates as ETH. */
+export function sealedSignEthClaimFunding(mk: Uint8Array, sealed: SealedWallet, args: EthClaimFundingArgs): Promise<SignedEthClaimFunding> {
+  return withSealedPhrase(mk, sealed, async (phrase) => signEthClaimFundingFromPhrase(phrase, args));
 }
 
 /** Sign one pinned ERC-20 stable transfer inside the keystore boundary (PR4). Same gates as ETH. */

@@ -147,6 +147,7 @@ export function MarketView() {
             else if (action.kind === "send-btc") setSheet({ kind: "send", mint: "btc.native" });
               else if (action.kind === "receive") setSheet({ kind: "receive", coinId: action.coinId });
               else if (action.kind === "send-by-link") setMore("claim-links");
+              else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
               return;
             }
             if (action.kind === "send") openMainnetAction("send");
@@ -158,6 +159,7 @@ export function MarketView() {
             else if (action.kind === "send-btc") openMainnetAction("send", undefined, "btc.native");
             else if (action.kind === "receive") openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
+            else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
           }}
           onBuySol={() => {
             setToast(null);
@@ -185,6 +187,11 @@ export function MarketView() {
               setToast(null); setOtherDoor(null);
               if (practice) setSheet({ kind: "send", mint: "ton.gram" });
               else openMainnetAction("send", undefined, "ton.gram");
+              return;
+            }
+            if (action.kind === "send-by-link-eth") {
+              setToast(null); setOtherDoor(null);
+              openClaimLinks("ETH");
               return;
             }
             if (practice || action.kind !== "receive") return;

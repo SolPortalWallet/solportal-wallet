@@ -18,6 +18,8 @@
 import { PublicKey } from "@solana/web3.js";
 import { claimKeypair, decodeClaimFragment, type ClaimNetwork } from "@/lib/vela/claim-link";
 import type { ClaimLinkRecord } from "@/lib/vela/claim-store";
+import { decodeEthClaimFragment } from "@/lib/vela/eth-claim-link";
+import type { EthClaimRecord } from "@/lib/vela/eth-claim-store";
 
 export const RECALL_INDEX_VERSION = 1;
 export const RECALL_EXPIRY_DAYS = [1, 7, 30] as const;
@@ -51,7 +53,8 @@ export function recallAuthMessage(sender: string, action: "save" | "list", issue
 export type RecallIndexEntry = {
   v: 1;
   claimAddress: string;
-  network: ClaimNetwork;
+  /** Solana mainnet/devnet, or "ethereum" for ETH claim envelopes (v2 chain tag). */
+  network: ClaimNetwork | "ethereum";
   createdAt: number;
   expiresAt: number;
   iv: string;
@@ -65,6 +68,10 @@ export const recallUnb64 = unb64;
 
 function aad(sender: string, claimAddress: string): Uint8Array {
   return new TextEncoder().encode(`solportal.claim-recall-index.v1:${sender}:${claimAddress}`);
+}
+/** ETH entries bind the chain into AAD so a Solana entry can never open as ETH or vice versa. */
+function aadEth(sender: string, claimAddress: string): Uint8Array {
+  return new TextEncoder().encode(`solportal.claim-recall-index.v2:ethereum:${sender}:${claimAddress.toLowerCase()}`);
 }
 
 async function keyFromSignature(signature: Uint8Array): Promise<CryptoKey> {
@@ -126,6 +133,63 @@ export async function decryptRecallEntry(sender: string, entry: RecallIndexEntry
   return payload;
 }
 
+type EthRecallPayload = Omit<EthClaimRecord, "secret"> & { fragment: string };
+
+/**
+ * ETH take-back save: same wallet-keyed ciphertext index, chain-
+ * tagged. The envelope address is derived by the caller (signer
+ * chunk) and re-bound here against the record; the fragment must
+ * be a valid e1m payload. Server sees ciphertext only.
+ */
+export async function encryptEthRecallEntry(
+  sender: string,
+  record: Omit<EthClaimRecord, "secret">,
+  fragment: string,
+  keySignature: Uint8Array,
+): Promise<RecallIndexEntry> {
+  const key = decodeEthClaimFragment(fragment);
+  if (!key || record.chain !== "ethereum" || !/^0x[0-9a-fA-F]{40}$/.test(record.id)) {
+    key?.fill(0);
+    throw new Error("That ETH claim link could not be saved for restore. Nothing was saved.");
+  }
+  key.fill(0);
+  const payload: EthRecallPayload = { ...record, fragment };
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aes = await keyFromSignature(keySignature);
+  const ct = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: aadEth(sender, record.id) as BufferSource },
+    aes,
+    new TextEncoder().encode(JSON.stringify(payload)) as BufferSource,
+  ));
+  return { v: 1, claimAddress: record.id, network: "ethereum", createdAt: record.createdAt, expiresAt: record.expiresAt, iv: b64(iv), ct: b64(ct) };
+}
+
+export async function decryptEthRecallEntry(sender: string, entry: RecallIndexEntry, keySignature: Uint8Array): Promise<EthRecallPayload> {
+  if (!validRecallEntry(entry) || entry.network !== "ethereum")
+    throw new Error("A saved ETH take-back copy could not be read. Nothing was restored from it.");
+  let plain: ArrayBuffer;
+  try {
+    const aes = await keyFromSignature(keySignature);
+    plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(entry.iv) as BufferSource, additionalData: aadEth(sender, entry.claimAddress) as BufferSource },
+      aes,
+      unb64(entry.ct) as BufferSource,
+    );
+  } catch {
+    throw new Error("That wallet could not unlock the saved take-back copies. Nothing was restored.");
+  }
+  let payload: EthRecallPayload;
+  try { payload = JSON.parse(new TextDecoder().decode(plain)) as EthRecallPayload; } catch {
+    throw new Error("A saved ETH take-back copy could not be read. Nothing was restored from it.");
+  }
+  const key = typeof payload.fragment === "string" ? decodeEthClaimFragment(payload.fragment) : null;
+  const ok = Boolean(key) && payload.chain === "ethereum" &&
+    typeof payload.id === "string" && payload.id.toLowerCase() === entry.claimAddress.toLowerCase();
+  key?.fill(0);
+  if (!ok) throw new Error("A saved ETH take-back copy did not match its link. Nothing was restored from it.");
+  return payload;
+}
+
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** Strict entry validation, shared by client and server. Ciphertext only, bounded sizes. */
@@ -134,8 +198,11 @@ export function validRecallEntry(x: unknown): x is RecallIndexEntry {
   const e = x as Record<string, unknown>;
   if (e.v !== 1) return false;
   if (typeof e.claimAddress !== "string") return false;
-  try { if (new PublicKey(e.claimAddress).toBase58() !== e.claimAddress) return false; } catch { return false; }
-  if (e.network !== "mainnet" && e.network !== "devnet") return false;
+  if (e.network === "ethereum") {
+    if (!/^0x[0-9a-fA-F]{40}$/.test(e.claimAddress) || /^0x0+$/.test(e.claimAddress)) return false;
+  } else if (e.network === "mainnet" || e.network === "devnet") {
+    try { if (new PublicKey(e.claimAddress).toBase58() !== e.claimAddress) return false; } catch { return false; }
+  } else return false;
   if (typeof e.createdAt !== "number" || !Number.isFinite(e.createdAt) || e.createdAt <= 0) return false;
   if (typeof e.expiresAt !== "number" || !Number.isFinite(e.expiresAt) || e.expiresAt <= e.createdAt) return false;
   if (typeof e.iv !== "string" || e.iv.length > 64 || !BASE64.test(e.iv)) return false;

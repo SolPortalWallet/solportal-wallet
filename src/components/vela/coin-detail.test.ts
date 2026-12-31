@@ -64,10 +64,11 @@ describe("Option 2 coin detail page (source guards)", () => {
   });
   it("preselects are session-only and consumed, never persisted", () => {
     assert.match(store, /mainnetReceiveChain: "sol" \| "eth" \| "bsc" \| "btc" \| "ton" \| null/);
-    assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| null/);
+    assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| "ETH" \| null/);
     const partialize = store.slice(store.indexOf("partialize:"));
     assert.doesNotMatch(partialize, /mainnetReceiveChain|mainnetReceiveCoin|claimLinkToken/);
-    assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken \?\? "SOL"\)/);
+    assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken === "USDC" \? "USDC" : "SOL"\)/);
+    assert.match(claimPage, /claimLinkToken === "ETH" \? "ethereum" : "solana"/);
     assert.match(claimPage, /clearClaimLinkToken\(\)/);
     assert.match(mainnetPage, /initial=\{homeReceiveChain\}/);
     assert.match(mainnetPage, /setHomeReceiveChain\(mainnetReceiveChain \?\? undefined\)/);

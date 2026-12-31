@@ -62,6 +62,7 @@ import {
   sealedSignBnbTransfer,
   sealedSignBtcTransfer,
   sealedSignErc20Transfer,
+  sealedSignEthClaimFunding,
   sealedSignEthTransfer,
   sealedSignTonProof,
   sealedTonConnectAccount,
@@ -84,7 +85,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type EthSendArgs, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -123,12 +124,12 @@ import {
 } from "@/lib/vela/spl-send";
 import {
   BEP20_GAS_LIMIT, BNB_GAS_LIMIT, BNB_PRIORITY_FEE_FLOOR, ERC20_DECIMALS_SELECTOR,
-  ERC20_GAS_LIMIT, ETH_GAS_LIMIT, bep20BalanceOfCalldata, bep20SendAsset, bep20TransferCalldata,
-  bytesHex, checkBep20SendCap, checkBnbSendCap, checkErc20SendCap, checkEthSendCap,
+  ERC20_GAS_LIMIT, ETH_CLAIM_FEE_WALLET, ETH_GAS_LIMIT, bep20BalanceOfCalldata, bep20SendAsset, bep20TransferCalldata,
+  bytesHex, checkBep20SendCap, checkBnbSendCap, checkErc20SendCap, checkEthClaimFund, checkEthSendCap,
   erc20BalanceOfCalldata, erc20SendAsset, erc20TransferCalldata, ethNotLandedProof,
   formatBnb, formatEth, validateBnbDestination, validateEthDestination,
   type Bep20SendAsset, type Bep20SendIntent, type BnbSendIntent,
-  type Erc20SendAsset, type Erc20SendIntent, type EthSendIntent,
+  type Erc20SendAsset, type Erc20SendIntent, type EthClaimFundIntent, type EthClaimFundPlan, type EthSendIntent,
 } from "@/lib/vela/eth-send";
 import { buildSendReviewLedger, sendLockBlocks, sendLockReduce, type PriceQuote, type SendLockState, type SendReviewLedger } from "@/lib/vela/send-contract";
 import {
@@ -1904,6 +1905,207 @@ export async function signAndSendEth(p: PreparedEthSend, onSent?: (hash: string)
     writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash });
     onSent?.(hash);
     return pollEthOutcome(p, hash, p.intent.destination);
+  } catch (error) {
+    if (!broadcast) {
+      usedEthIntents.delete(p.intentId);
+      const lock = readEthLock();
+      if (lock.kind === "armed" && lock.intentId === p.intentId) writeEthLock({ kind: "idle" });
+    }
+    throw error;
+  } finally {
+    ethNonceInFlight = null;
+  }
+}
+
+/* ---------------- ETH claim link funding (PR2) ---------------- */
+
+export type PreparedEthClaimFund = {
+  intent: EthClaimFundIntent;
+  from: string;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  balanceWei: bigint;
+  plan: EthClaimFundPlan;
+  ledger: SendReviewLedger;
+  intentId: string;
+};
+
+/** Sign two-leg ETH claim funding; prices fetched HERE fresh, signer pins fee wallet + caps. */
+async function signEthClaimFunding(args: Omit<EthClaimFundingArgs, "prices" | "nowMs">): Promise<SignedEthClaimFunding> {
+  const prices = await fetchEthPrices();
+  const full: EthClaimFundingArgs = { ...args, prices, nowMs: Date.now() };
+  return tonSign((mk, sealed) => sealedSignEthClaimFunding(mk, sealed, full),
+    async (phrase) => signEthClaimFundingFromPhrase(phrase, full));
+}
+
+/**
+ * Two-endpoint cross-checked read for claim funding: chainId 1,
+ * agreeing pending nonce, envelope + fee wallet plain EOAs (no
+ * code), balance covers total debit maximum. The envelope must be
+ * fresh: nonce 0 and zero balance on both reads, or a reused
+ * envelope could already be claimed/swept.
+ */
+async function readEthClaimFundState(from: string, intent: EthClaimFundIntent): Promise<{
+  nonce: bigint; balanceWei: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; plan: EthClaimFundPlan;
+}> {
+  if (intent.feeDestination !== ETH_CLAIM_FEE_WALLET)
+    throw new Error("The fee destination isn't SolPortal's pinned ETH fee wallet. Nothing was sent.");
+  const envelope = validateEthDestination(intent.envelopeAddress, from);
+  if (!envelope.ok) throw new Error(envelope.reason);
+  const read = async (source: "primary" | "secondary") => {
+    const [chainId, nonce, balance, block, priority, envelopeCode, feeCode, envelopeNonce, envelopeBalance] = await Promise.all([
+      ethRpc(source, "eth_chainId", []),
+      ethRpc(source, "eth_getTransactionCount", [from, "pending"]),
+      ethRpc(source, "eth_getBalance", [from, "latest"]),
+      ethRpc(source, "eth_getBlockByNumber", ["latest", false]),
+      ethRpc(source, "eth_maxPriorityFeePerGas", []),
+      ethRpc(source, "eth_getCode", [envelope.value.address, "latest"]),
+      ethRpc(source, "eth_getCode", [ETH_CLAIM_FEE_WALLET, "latest"]),
+      ethRpc(source, "eth_getTransactionCount", [envelope.value.address, "latest"]),
+      ethRpc(source, "eth_getBalance", [envelope.value.address, "latest"]),
+    ]);
+    const baseFee = (block as { baseFeePerGas?: unknown } | null)?.baseFeePerGas;
+    return {
+      chainId: hexQuantity(chainId, "chain"), nonce: hexQuantity(nonce, "nonce"),
+      balance: hexQuantity(balance, "balance"), baseFee: hexQuantity(baseFee, "base fee"),
+      priority: hexQuantity(priority, "priority fee"), envelopeCode, feeCode,
+      envelopeNonce: hexQuantity(envelopeNonce, "envelope nonce"),
+      envelopeBalance: hexQuantity(envelopeBalance, "envelope balance"),
+    };
+  };
+  const [a, b] = await Promise.all([read("primary"), read("secondary")]);
+  if (a.chainId !== 1n || b.chainId !== 1n)
+    throw new Error("Ethereum network check failed (wrong chain). Nothing was sent.");
+  if (a.nonce !== b.nonce)
+    throw new Error("Ethereum reads disagree on the nonce, so sending is paused. Nothing was sent.");
+  if (a.envelopeCode !== "0x" || b.envelopeCode !== "0x" || a.feeCode !== "0x" || b.feeCode !== "0x")
+    throw new Error("Claim envelope or fee wallet check failed. Nothing was sent.");
+  if (a.envelopeNonce !== 0n || b.envelopeNonce !== 0n || a.envelopeBalance !== 0n || b.envelopeBalance !== 0n)
+    throw new Error("That claim envelope isn't fresh. Make a new link. Nothing was sent.");
+  const balanceWei = a.balance < b.balance ? a.balance : b.balance;
+  const baseFee = a.baseFee > b.baseFee ? a.baseFee : b.baseFee;
+  let priority = a.priority > b.priority ? a.priority : b.priority;
+  if (priority < 1_000_000n) priority = 1_000_000n;
+  const maxFeePerGas = baseFee * 2n + priority;
+  const prices = await fetchEthPrices();
+  const checked = checkEthClaimFund({
+    intent, senderAddress: from, maxFeePerGas, maxPriorityFeePerGas: priority,
+    prices, nowMs: Date.now(),
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  if (balanceWei < checked.value.totalDebitWei)
+    throw new Error(`Not enough ETH: this link needs up to ${formatEth(checked.value.totalDebitWei)} ETH including fee, gas reserve and network fee maximum. Nothing was sent.`);
+  return { nonce: a.nonce, balanceWei, maxFeePerGas, maxPriorityFeePerGas: priority, plan: checked.value };
+}
+
+export async function prepareEthClaimFund(intent: EthClaimFundIntent): Promise<PreparedEthClaimFund> {
+  if (sendLockBlocks(readEthLock()))
+    throw new Error("A previous ETH send is still unconfirmed. Check activity before sending again. Nothing was sent.");
+  const addresses = await getMultichainAddresses();
+  if (addresses.kind !== "ok")
+    throw new Error("Add companion other-chain addresses in Security first. Nothing was sent.");
+  const from = addresses.addresses.evm;
+  const state = await readEthClaimFundState(from, intent);
+  const amt = formatEth(intent.amountWei);
+  const ledger = buildSendReviewLedger({
+    youSend: `${amt} ETH by claim link`,
+    youSendUsd: null,
+    network: "Ethereum",
+    assetIdentity: "Native coin · claim envelope",
+    to: intent.envelopeAddress, intentDestination: intent.envelopeAddress,
+    recipientGets: `${amt} ETH plus unused gas reserve`,
+    feeEstimate: `0.5% fee ${formatEth(state.plan.feeWei)} ETH + up to ${formatEth(state.plan.fundingGasMaxWei)} ETH network fee`,
+    feeMaximum: `${formatEth(state.plan.totalDebitWei)} ETH maximum total`,
+    betaCap: `0.04 ETH and 0.5 SOL of value per claim link (uses ${state.plan.capSharePct.toFixed(1)}%)`,
+    capSharePct: state.plan.capSharePct,
+    leftInWallet: `${formatEth(state.balanceWei - state.plan.totalDebitWei)} ETH after the maximum`,
+    checkResult: "Chain, nonce, balance, fresh envelope and pinned fee wallet checked on two Ethereum reads",
+    finality: "Anyone with the link can claim it. Private DM only. Take it back until it's claimed.",
+    swipeLabel: `Swipe to seal ${amt} ETH in a claim link`,
+  });
+  if (!ledger.ok) throw new Error(ledger.reason);
+  return {
+    intent, from, nonce: state.nonce, maxFeePerGas: state.maxFeePerGas,
+    maxPriorityFeePerGas: state.maxPriorityFeePerGas, balanceWei: state.balanceWei,
+    plan: state.plan, ledger: ledger.value,
+    intentId: `eth-claim:${from.toLowerCase()}:${intent.envelopeAddress.toLowerCase()}:${intent.amountWei}:${intent.reviewExpiresAtMs}`,
+  };
+}
+
+/**
+ * Broadcasts fee leg (nonce N) then envelope leg (N+1); the link is
+ * revealed by the caller ONLY when this resolves, which requires
+ * both receipts 0x1 on two endpoints. Any unknown outcome keeps
+ * the ETH send lock on and throws — the saved pending dispatch
+ * row is the recovery path (check / take back the envelope).
+ */
+export async function signAndSendEthClaimFund(
+  p: PreparedEthClaimFund,
+  onHashes?: (hashes: { feeHash: string; envelopeHash: string; feeRaw: string; envelopeRaw: string }) => void,
+): Promise<{ feeHash: string; envelopeHash: string }> {
+  if (usedEthIntents.has(p.intentId)) throw new Error("This claim link was already submitted. Nothing was sent again.");
+  if (sendLockBlocks(readEthLock())) throw new Error("A previous ETH send is still unconfirmed. Nothing was sent.");
+  if (ethNonceInFlight !== null) throw new Error("Another ETH send is in flight. Nothing was sent.");
+  usedEthIntents.add(p.intentId);
+  ethNonceInFlight = p.intentId;
+  let broadcast = false;
+  try {
+    const addresses = await getMultichainAddresses();
+    if (addresses.kind !== "ok" || addresses.addresses.evm.toLowerCase() !== p.from.toLowerCase())
+      throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
+    const state = await readEthClaimFundState(p.from, p.intent);
+    if (state.nonce !== p.nonce)
+      throw new Error("Ethereum nonce changed since review. Review again. Nothing was sent.");
+    if (state.maxFeePerGas > p.maxFeePerGas || state.maxPriorityFeePerGas > p.maxPriorityFeePerGas)
+      throw new Error("Ethereum fee rose above the reviewed maximum. Review again. Nothing was sent.");
+    if (state.plan.envelopeValueWei !== p.plan.envelopeValueWei || state.plan.feeWei !== p.plan.feeWei)
+      throw new Error("Claim amounts changed since review. Review again. Nothing was sent.");
+    const armed = sendLockReduce(readEthLock(), { type: "arm", intentId: p.intentId });
+    if (armed.kind !== "armed" || armed.intentId !== p.intentId || !writeEthLock(armed))
+      throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
+    const signed = await signEthClaimFunding({
+      intent: p.intent, nonce: p.nonce,
+      maxFeePerGas: p.maxFeePerGas, maxPriorityFeePerGas: p.maxPriorityFeePerGas,
+      expectedFrom: p.from,
+    });
+    touch();
+    broadcast = true;
+    const hashes = { feeHash: signed.fee.hash, envelopeHash: signed.envelope.hash };
+    onHashes?.({ ...hashes, feeRaw: signed.fee.rawTx, envelopeRaw: signed.envelope.rawTx });
+    const sendLeg = async (rawTx: string, hash: string) => {
+      try {
+        const result = await ethRpc("primary", "eth_sendRawTransaction", [rawTx]);
+        if (typeof result !== "string" || result.toLowerCase() !== hash.toLowerCase())
+          throw new Error("Ethereum broadcast answer didn't match the signed send. Check activity before sending again.");
+      } catch (error) {
+        if (/already known/i.test(errText(error))) return;
+        throw error;
+      }
+    };
+    try {
+      await sendLeg(signed.fee.rawTx, signed.fee.hash);
+      await sendLeg(signed.envelope.rawTx, signed.envelope.hash);
+    } catch (error) {
+      writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.envelope.hash });
+      throw error;
+    }
+    writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.envelope.hash });
+    // Both receipts must land; pollEthOutcome clears the lock on the
+    // envelope receipt, so confirm the fee leg first without clearing.
+    let feeOk = false;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const feeReceipt = await readEthReceiptBoth(signed.fee.hash, p.from, ETH_CLAIM_FEE_WALLET);
+      if (feeReceipt?.status === "0x1") { feeOk = true; break; }
+      if (feeReceipt?.status === "0x0") break;
+      if (attempt < 29) await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    // Envelope poll always runs so the unknown-outcome lock can clear
+    // even when the fee leg failed/timed out (partial-leg recovery).
+    await pollEthOutcome(p, signed.envelope.hash, p.intent.envelopeAddress);
+    if (!feeOk)
+      throw new Error("ETH claim funding is still unconfirmed. The link was not revealed — Resume it from your dispatches before sending again.");
+    return hashes;
   } catch (error) {
     if (!broadcast) {
       usedEthIntents.delete(p.intentId);

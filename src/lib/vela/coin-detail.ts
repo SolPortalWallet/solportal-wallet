@@ -117,6 +117,8 @@ export type CoinDetailMoveAction =
   /** Receive preselects the exact coin, never symbol alone (USDC-on-Ethereum door must not land on "Receive SOL"). */
   | { kind: "receive"; chain: CoinDetailReceiveChain; coinId: string; symbol: string; icon: string | null }
   | { kind: "send-by-link"; token: "SOL" | "USDC" }
+  /** ETH claim link, exact eth.eth identity; Practice twin simulated. */
+  | { kind: "send-by-link-eth" }
   | { kind: "send-by-link-gram" }
   /** Web/Practice GRAM plain send, exact ton.gram only. */
   | { kind: "send-gram" };
@@ -290,6 +292,16 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       ariaLabel: `Receive ${coin.symbol} on ${coin.networkName}`,
       action: { kind: "receive", chain: "sol", coinId: coin.targetId ?? `${coin.networkName}:${coin.symbol}`, symbol: coin.symbol, icon: coin.icon },
       ...off(`Receive isn't offered for ${coin.symbol} on ${coin.networkName} here yet.`),
+    });
+  }
+  if (isEthCoin(coin)) {
+    doors.push({
+      id: "send-by-link",
+      label: "Send by link",
+      sublabel: practice ? "Practice · simulated" : "private DM",
+      ariaLabel: practice ? "Send practice ETH by link, private DM" : "Send ETH by link on Ethereum, private DM",
+      action: { kind: "send-by-link-eth" },
+      ...on(),
     });
   }
   if (gram) {

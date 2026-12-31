@@ -8,10 +8,11 @@
  */
 
 /**
- * Claim fragment payloads: Solana "c1" + network letter + base58 seed, and Telegram GRAM
- * "t1" + network letter + 43-char base64url seed (ton-claim-link.ts).
+ * Claim fragment payloads: Solana "c1" + network letter + base58 seed, Telegram GRAM
+ * "t1" + network letter + 43-char base64url seed (ton-claim-link.ts), and Ethereum
+ * "e1m" + 43-char base64url key (eth-claim-link.ts).
  */
-export const CLAIM_SECRET_PATTERN = /\b(?:c1[md][1-9A-HJ-NP-Za-km-z]{30,50}|t1[mt][A-Za-z0-9_-]{43})\b/g;
+export const CLAIM_SECRET_PATTERN = /\b(?:c1[md][1-9A-HJ-NP-Za-km-z]{30,50}|t1[mt][A-Za-z0-9_-]{43}|e1m[A-Za-z0-9_-]{43})\b/g;
 
 /** Drops any #fragment from a URL string. */
 export function stripUrlFragment(url: string): string {
@@ -22,7 +23,7 @@ export function stripUrlFragment(url: string): string {
 /**
  * Removes anything that could be a claim secret from free text (error messages, stacks, URLs):
  * - every URL fragment ("https://x/claim#abc" -> "https://x/claim#[redacted]", "/claim#abc" too);
- * - any bare claim payload ("c1m<base58>", "t1t<base64url>").
+ * - any bare claim payload ("c1m<base58>", "t1t<base64url>", "e1m<base64url>").
  */
 export function scrubSecrets(text: string): string {
   if (!text) return text;
@@ -33,14 +34,14 @@ export function scrubSecrets(text: string): string {
 
 /**
  * Inline script that runs in <head> before any other script (analytics, crash reporter, the app).
- * On /claim and /claim-ton it moves the fragment into a non-enumerable window property the claim
+ * On /claim, /claim-ton and /claim-eth it moves the fragment into a non-enumerable window property the claim
  * page reads once, then removes it from the address bar with history.replaceState. Nothing is
  * stored. Telegram Mini App launch params (#tgWebApp…) are not a claim secret and are left alone.
  * It also tells Vercel Web Analytics to drop fragments from every URL it reports.
  */
 export const CLAIM_FRAGMENT_GUARD_JS =
   "(function(){try{var l=window.location;" +
-  "if(/^\\/(?:claim|claim-ton)\\/?$/.test(l.pathname)&&l.hash.length>1&&l.hash.indexOf('#tgWebApp')!==0){" +
+  "if(/^\\/(?:claim|claim-ton|claim-eth)\\/?$/.test(l.pathname)&&l.hash.length>1&&l.hash.indexOf('#tgWebApp')!==0){" +
   "Object.defineProperty(window,'__spClaim',{value:l.hash.slice(1),configurable:true,writable:true,enumerable:false});" +
   "history.replaceState(history.state,'',l.pathname+l.search);}" +
   "}catch(e){}" +

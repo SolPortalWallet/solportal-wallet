@@ -121,6 +121,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   const openPracticeXchain = useVela((state) => state.openPracticeXchain);
   const setSheet = useVela((state) => state.setSheet);
   const setMore = useVela((state) => state.setMore);
+  const openClaimLinks = useVela((state) => state.openClaimLinks);
   const openSwap = useVela((state) => state.openSwap);
   const setToast = useVela((state) => state.setToast);
   const restoreSandbox = useVela((state) => state.restoreSandbox);
@@ -445,6 +446,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             else if (action.kind === "send-btc") setSheet({ kind: "send", mint: "btc.native" });
             else if (action.kind === "receive") setSheet({ kind: "receive", coinId: action.coinId });
             else if (action.kind === "send-by-link") setMore("claim-links");
+            else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {

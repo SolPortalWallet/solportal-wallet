@@ -850,7 +850,7 @@ export function ethNotLandedProof(input: {
 /** Chain-agnostic name for the same proof (BNB Chain lock clearing, PR5). */
 export const evmNotLandedProof = ethNotLandedProof;
 
-/* ---------------- ETH claim link funding intent (PR1, logic only) ---------------- */
+/* ---------------- ETH claim link funding intent (PR1 logic + PR2 fee pin) ---------------- */
 
 /**
  * ETH claim link (assessment 2026-12-31): the sender signs TWO
@@ -858,22 +858,23 @@ export const evmNotLandedProof = ethNotLandedProof;
  * reserve to a fresh envelope address, (2) the 0.5% fee to the fee
  * destination. Fee at funding, kept on take-back, matching Solana.
  * Fee inside the envelope was rejected: whoever holds the bearer
- * link could drain the envelope directly and skip it. This module
- * is pure rules only; no route, door, or signer wiring ships in PR1,
- * and ETH is not claimable until PR2 + tiny mainnet proof.
- * The fee destination is bound exactly as reviewed here; pinning
- * SolPortal's ETH fee address is a PR2 blocker (none exists in code
- * yet), and fee == sender or fee == envelope refuses (fee-skip).
+ * link could drain the envelope directly and skip it.
+ * The fee destination is PINNED in code below (Joe confirmed his ETH
+ * Receive address as the fee wallet, 2026-12-31): any other fee
+ * destination refuses here, so a mutated UI/env cannot redirect or
+ * skip the fee. Fee == sender or fee == envelope also refuses.
  */
 export const ETH_CLAIM_CAP_WEI = ETH_SEND_CAP_WEI; // 0.04 ETH unit cap
 export const ETH_CLAIM_VALUE_CAP_SOL = 0.5; // 0.5 SOL-equivalent, lower wins
 export const ETH_CLAIM_MIN_WEI = 1_000_000_000_000_000n; // 0.001 ETH minimum link
 export const ETH_CLAIM_FEE_BPS = 50; // 0.5%, on top, receiver gets full amount
+/** SolPortal ETH fee wallet, EIP-55 checksummed. Signer-enforced pin: never env/UI supplied. */
+export const ETH_CLAIM_FEE_WALLET = "0x7b9Eb81F9aD8b0E29333183d69e0500fF9BC0995";
 
 export type EthClaimFundIntent = {
   /** Fresh envelope address, exactly as reviewed. */
   envelopeAddress: string;
-  /** Fee destination, exactly as reviewed; PR2 pins SolPortal's ETH fee address. */
+  /** Fee destination; must equal the pinned ETH_CLAIM_FEE_WALLET exactly. */
   feeDestination: string;
   amountWei: bigint;
   reviewExpiresAtMs: number;
@@ -932,8 +933,16 @@ export function checkEthClaimFund(input: {
     return sendRefuse("unsupported", "This review expired. Review again before creating the link. Nothing was sent.");
   const envelope = validateEthDestination(intent.envelopeAddress, input.senderAddress);
   if (!envelope.ok) return envelope;
-  const feeDest = validateEthDestination(intent.feeDestination, input.senderAddress);
+  // Fee-owner exemption: pin is Joe's ETH Receive address, so when
+  // the sender IS the pinned fee wallet the fee leg pays himself;
+  // everyone else still refuses fee==sender via validate below.
+  const feeDest = intent.feeDestination === ETH_CLAIM_FEE_WALLET &&
+      input.senderAddress.toLowerCase() === ETH_CLAIM_FEE_WALLET.toLowerCase()
+    ? validateEthDestination(intent.feeDestination, intent.envelopeAddress)
+    : validateEthDestination(intent.feeDestination, input.senderAddress);
   if (!feeDest.ok) return sendRefuse("bad-address", "The fee destination isn't valid. Nothing was sent.");
+  if (feeDest.value.address !== ETH_CLAIM_FEE_WALLET)
+    return sendRefuse("bad-address", "The fee destination isn't SolPortal's pinned ETH fee wallet. Nothing was sent.");
   if (envelope.value.address.toLowerCase() === feeDest.value.address.toLowerCase())
     return sendRefuse("bad-address", "The fee can't go to the claim envelope. Nothing was sent.");
   if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas < 0n || input.maxPriorityFeePerGas > input.maxFeePerGas)
@@ -959,4 +968,45 @@ export function checkEthClaimFund(input: {
   const capSharePct = Math.min(100, Math.max((valueSol / ETH_CLAIM_VALUE_CAP_SOL) * 100,
     Number((intent.amountWei * 10_000n) / ETH_CLAIM_CAP_WEI) / 100));
   return { ok: true, value: { envelopeAddress: envelope.value.address, feeDestination: feeDest.value.address, amountWei: intent.amountWei, envelopeValueWei, feeWei, reserveWei, fundingGasMaxWei, totalDebitWei, valueSol, capSharePct } };
+}
+
+const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+/** True only for a usable secp256k1 private key: 32 bytes, 1 <= k < n. */
+export function isEthClaimKey(key: Uint8Array): boolean {
+  if (key.length !== 32) return false;
+  let value = 0n;
+  for (const b of key) value = value * 256n + BigInt(b);
+  return value >= 1n && value < SECP256K1_ORDER;
+}
+
+/**
+ * Sweep value for claim or take-back: envelope balance minus the
+ * claim gas maximum, so the receiver gets the full amount plus any
+ * unused reserve. Chunked at the plain-send relay cap (0.04 ETH):
+ * a top-up past the cap sweeps in chunks, remainder stays in the
+ * envelope for the next nonce — never widen the relay guard, it
+ * cannot verify envelope provenance. Refuses when gas would eat the whole
+ * balance: wait for lower gas or top up the envelope address.
+ * Destination must be a valid non-envelope address; mixed-case
+ * EIP-55 checksum is verified where keccak lives (signer, PR2).
+ */
+export function ethClaimSweep(input: {
+  balanceWei: bigint;
+  destination: string;
+  envelopeAddress: string;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}): SendResult<{ destination: string; valueWei: bigint; gasMaxWei: bigint; remainderWei: bigint }> {
+  const dest = validateEthDestination(input.destination, input.envelopeAddress);
+  if (!dest.ok) return dest;
+  if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas < 0n || input.maxPriorityFeePerGas > input.maxFeePerGas)
+    return sendRefuse("unsupported", "Gas price is invalid. Nothing was sent.");
+  if (input.maxFeePerGas > ETH_MAX_FEE_PER_GAS_CEILING || input.maxPriorityFeePerGas > ETH_MAX_PRIORITY_FEE_CEILING)
+    return sendRefuse("over-cap", "Network gas is above the beta ceiling right now. Nothing was sent.");
+  const gasMaxWei = ETH_GAS_LIMIT * input.maxFeePerGas;
+  if (input.balanceWei <= gasMaxWei)
+    return sendRefuse("over-cap", "Gas would eat the whole link right now. Wait for lower gas, or top up the envelope address. Nothing was sent.");
+  const sweepableWei = input.balanceWei - gasMaxWei;
+  const valueWei = sweepableWei > ETH_SEND_CAP_WEI ? ETH_SEND_CAP_WEI : sweepableWei;
+  return { ok: true, value: { destination: dest.value.address, valueWei, gasMaxWei, remainderWei: sweepableWei - valueWei } };
 }
