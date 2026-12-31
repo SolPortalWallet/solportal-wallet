@@ -64,9 +64,9 @@ describe("Giveaway Design 5 + Home USDC row", () => {
     assert.match(read("../../components/vela/giveaway-mainnet-sender.tsx"), /GiveawayDesign5/);
     assert.match(read("../../components/vela/giveaway-practice-sender.tsx"), /GiveawayDesign5/);
   });
-  it("Home removes USDC Ethereum row, keeps USDT Ethereum label", () => {
-    assert.match(read("./mainnet-portfolio.ts"), /coin\.id !== "eth\.usdc"/);
-    assert.match(read("./xchain-practice.ts"), /coin\.id !== "eth\.usdc"/);
+  it("Home other stables held-only, labeled network", () => {
+    assert.match(read("./mainnet-portfolio.ts"), /amount === 0\) continue/);
+    assert.match(read("./xchain-practice.ts"), /holdings\[coin\.id\]\?\.amount \?\? 0\) > 0/);
     assert.match(read("./other-ecosystem-registry.ts"), /Tether USD on Ethereum/);
   });
 });

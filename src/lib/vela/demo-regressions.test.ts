@@ -78,7 +78,7 @@ describe("demo live regressions 2026-12-31", () => {
     assert.deepEqual(display, { state: "loading", totalUsd: null, missing: ["SOL"] });
   });
 
-  it("Practice total dashes as stale, and invisible chain value never holds it partial", () => {
+  it("Practice total dashes as stale; held other stable unpriced holds partial, non-registry never does", () => {
     const stale = practiceBalanceDisplay({
       holdings: { SOL: 2 },
       quotes: { SOL: quote("SOL", 100) },
@@ -88,7 +88,7 @@ describe("demo live regressions 2026-12-31", () => {
       updatedAt: NOW - 121_000,
       now: NOW,
     });
-    assert.deepEqual(stale, { state: "stale", totalUsd: null, missing: [] });
+    assert.deepEqual(stale, { state: "stale", totalUsd: null, missing: ["USDC"] });
 
     const fresh = practiceBalanceDisplay({
       holdings: { SOL: 2 },
@@ -99,7 +99,7 @@ describe("demo live regressions 2026-12-31", () => {
       updatedAt: NOW,
       now: NOW,
     });
-    assert.deepEqual(fresh, { state: "complete", totalUsd: 200, missing: [] });
+    assert.deepEqual(fresh, { state: "partial", totalUsd: 200, missing: ["USDC"] });
   });
 
   it("bottom More tab always returns to the More root, even from Staking", () => {
