@@ -16,7 +16,7 @@ const mainnet = read("./mainnet-page.tsx");
 const sheets = read("./sheets.tsx");
 
 const sendPanel = mainnet.slice(mainnet.indexOf("function SendPanel("));
-const sendSheet = sheets.slice(sheets.indexOf("function SendSheet()"), sheets.indexOf("function UrlSheet()"));
+const sendSheet = sheets.slice(sheets.indexOf("function SendSheet("), sheets.indexOf("function UrlSheet()"));
 
 describe("Option 4 Big Amount Send design", () => {
   it("mainnet: amount hero with oval rings renders before the recipient field", () => {

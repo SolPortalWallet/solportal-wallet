@@ -111,6 +111,13 @@ import {
   type MainnetWallet,
 } from "@/lib/vela/mainnet-wallets";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
+import {
+  buildSplSendTx, checkSplSendCap, checkSplSendTx, formatUnits, parseSplMint, parseSplTokenAccount,
+  splSendAsset, splSourceAta, splTransferFee, validateSplDestination,
+  SPL_SEND_FEE_CEILING_LAMPORTS, type SplSendAsset, type SplSendIntent, type SplSendPlan,
+} from "@/lib/vela/spl-send";
+import { buildSendReviewLedger, sendLockBlocks, sendLockReduce, type PriceQuote, type SendLockState, type SendReviewLedger } from "@/lib/vela/send-contract";
+import { isBlockhashExpired } from "@/lib/vela/tx-landing";
 import { clearPasswordUpgrade, notePasswordUnlock } from "@/lib/vela/password-upgrade";
 import { assertCreationAllowed } from "@/lib/vela/domain-migration";
 
@@ -1233,6 +1240,261 @@ export async function signAndSend(p: Prepared, onSent?: (sig: string) => void): 
   tx.sign(kp);
   touch();
   return landSigned(tx.serialize(), lastValidBlockHeight, onSent);
+}
+
+/* ---------------- PR1 SPL / Token-2022 plain send ---------------- */
+
+export type PreparedSplSend = {
+  plan: SplSendPlan;
+  ledger: SendReviewLedger;
+  feeLamports: bigint;
+  rentLamports: bigint;
+  recipientGetsUnits: bigint;
+  sourceBalanceUnits: bigint;
+  intentId: string;
+};
+
+const SPL_LOCK_KEY = "solportal.splSendLock.v1";
+const usedSplIntents = new Set<string>();
+
+function readSplLock(): SendLockState {
+  try {
+    const raw = localStorage.getItem(SPL_LOCK_KEY);
+    if (!raw) return { kind: "idle" };
+    const parsed = JSON.parse(raw) as SendLockState;
+    if (parsed.kind === "idle" || ((parsed.kind === "armed" || parsed.kind === "unknown") && typeof parsed.intentId === "string")) return parsed;
+    return { kind: "unknown", intentId: "", corrupt: true };
+  } catch {
+    return { kind: "unknown", intentId: "", corrupt: true };
+  }
+}
+function writeSplLock(state: SendLockState & { sig?: string }): boolean {
+  try {
+    if (state.kind === "idle") localStorage.removeItem(SPL_LOCK_KEY);
+    else localStorage.setItem(SPL_LOCK_KEY, JSON.stringify(state));
+    const back = splSendLockState();
+    return back.kind === state.kind &&
+      (state.kind === "idle" || ("intentId" in back && back.intentId === state.intentId));
+  } catch { return false; }
+}
+
+/** Current SPL unknown-outcome lock, for recovery UI. */
+export function splSendLockState(): SendLockState & { sig?: string } {
+  try {
+    const raw = localStorage.getItem(SPL_LOCK_KEY);
+    if (!raw) return { kind: "idle" };
+    const parsed = JSON.parse(raw) as SendLockState & { sig?: string };
+    if (parsed.kind === "idle" || ((parsed.kind === "armed" || parsed.kind === "unknown") && typeof parsed.intentId === "string")) return parsed;
+  } catch { /* corrupt below */ }
+  return { kind: "unknown", intentId: "", corrupt: true };
+}
+
+/** Recovery: only after activity checked + duplicate acknowledged (PR0 reducer). */
+export function recoverSplSendLock(): boolean {
+  let state: SendLockState = splSendLockState();
+  if (state.kind === "armed") state = sendLockReduce(state, { type: "broadcast-unknown", intentId: state.intentId });
+  state = sendLockReduce(state, { type: "activity-checked" });
+  state = sendLockReduce(state, { type: "duplicate-ack" });
+  state = sendLockReduce(state, { type: "recover" });
+  return state.kind === "idle" && writeSplLock(state);
+}
+
+async function fetchSplPrices(mint: string): Promise<[PriceQuote | null, PriceQuote | null]> {
+  try {
+    const res = await fetch(`/api/send-price?mint=${encodeURIComponent(mint)}`, { cache: "no-store" });
+    if (!res.ok) return [null, null];
+    const body = (await res.json()) as { quotes?: Array<{ tokenUsd: number; solUsd: number; atMs: number }> };
+    const quotes = (body.quotes ?? []).filter((q) => q.tokenUsd > 0 && q.solUsd > 0)
+      .map((q) => ({ solPerUnit: q.tokenUsd / q.solUsd, atMs: q.atMs }));
+    return [quotes[0] ?? null, quotes[1] ?? null];
+  } catch { return [null, null]; }
+}
+
+type SplChainState = {
+  plan: SplSendPlan; rentLamports: bigint; recipientGetsUnits: bigint;
+  sourceBalanceUnits: bigint; destBalanceUnits: bigint; capSharePct: number; valueSol: number; solPerUnit: number;
+  transferFeeUnits: bigint;
+};
+
+/** Re-reads every signer input from chain + fresh prices; throws a plain refusal. */
+async function readSplSendState(intent: SplSendIntent, priority?: { units: number; microLamports: number }): Promise<SplChainState> {
+  const asset = splSendAsset(intent.asset.mint);
+  if (!asset || asset.programId !== intent.asset.programId || asset.decimals !== intent.asset.decimals)
+    throw new Error("This coin isn't in the pinned send registry, so sending is paused for it. Nothing was sent.");
+  if (Date.now() > intent.expiresAtMs) throw new Error("This send review expired. Review again before sending. Nothing was sent.");
+  const dest = validateSplDestination(intent);
+  if (!dest.ok) throw new Error(dest.reason);
+  const sourceAta = splSourceAta(asset, intent.from);
+  const [mintInfo, sourceInfo, destAtaInfo, destOwnerInfo, solBalance, prices] = await Promise.all([
+    conn().getAccountInfo(new PublicKey(asset.mint), "confirmed"),
+    conn().getAccountInfo(sourceAta, "confirmed"),
+    conn().getAccountInfo(dest.value.ata, "confirmed"),
+    conn().getAccountInfo(dest.value.owner, "confirmed"),
+    conn().getBalance(new PublicKey(intent.from), "confirmed"),
+    fetchSplPrices(asset.mint),
+  ]);
+  if (!mintInfo) throw new Error("Coin mint couldn't be read, so sending is paused. Nothing was sent.");
+  const mint = parseSplMint(mintInfo.owner.toBase58(), mintInfo.data, asset);
+  if (!mint.ok) throw new Error(mint.reason);
+  if (!sourceInfo) throw new Error(`No ${asset.symbol} account found for this wallet. Nothing was sent.`);
+  const source = parseSplTokenAccount(sourceInfo.owner.toBase58(), sourceInfo.data, asset);
+  if (!source.ok) throw new Error(source.reason);
+  if (source.value.owner !== intent.from) throw new Error("Token account isn't owned by this wallet. Nothing was sent.");
+  if (source.value.amount < intent.amountUnits) throw new Error(`Not enough ${asset.symbol} for this send. Nothing was sent.`);
+  // A pasted token account (any mint) is not an owner address.
+  if (destOwnerInfo && (destOwnerInfo.executable || ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"].includes(destOwnerInfo.owner.toBase58())))
+    throw new Error("That's a token account, not a wallet. Paste the recipient's wallet address. Nothing was sent.");
+  let createDestinationAta = false;
+  let destBalance = 0n;
+  if (!destAtaInfo) {
+    createDestinationAta = true;
+    if (mint.value.defaultFrozen)
+      throw new Error("New recipient accounts for this coin start frozen, so sending is paused until they have an account. Nothing was sent.");
+  } else {
+    const destAcct = parseSplTokenAccount(destAtaInfo.owner.toBase58(), destAtaInfo.data, asset);
+    if (!destAcct.ok) throw new Error(destAcct.reason);
+    if (destAcct.value.owner !== intent.destination) throw new Error("Recipient token account owner doesn't match. Nothing was sent.");
+    destBalance = destAcct.value.amount;
+  }
+  const rentLamports = createDestinationAta
+    ? BigInt(await conn().getMinimumBalanceForRentExemption(asset.programId === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" ? 182 : 165, "confirmed"))
+    : 0n;
+  const cap = checkSplSendCap({ asset, amountUnits: intent.amountUnits, rentLamports, prices, nowMs: Date.now() });
+  if (!cap.ok) throw new Error(cap.reason);
+  if (BigInt(solBalance) < rentLamports + SPL_SEND_FEE_CEILING_LAMPORTS)
+    throw new Error(`You need SOL for the network fee${createDestinationAta ? " and recipient-account rent" : ""}. Add SOL first. Nothing was sent.`);
+  // Transfer fee: epoch isn't readable through the RPC allowlist, so
+  // bound by the larger schedule and bind the exact net by simulation.
+  const feeOlder = splTransferFee(mint.value, intent.amountUnits, 0n);
+  const feeNewer = mint.value.transferFee ? splTransferFee(mint.value, intent.amountUnits, mint.value.transferFee.newerEpoch) : 0n;
+  const transferFeeUnits = feeOlder > feeNewer ? feeOlder : feeNewer;
+  const recipientGetsUnits = intent.amountUnits - transferFeeUnits;
+  if (recipientGetsUnits <= 0n) throw new Error("This coin's transfer fee would take the whole amount, so sending is paused. Nothing was sent.");
+  const plan: SplSendPlan = {
+    intent: { ...intent, asset },
+    sourceAta: sourceAta.toBase58(), destinationAta: dest.value.ata.toBase58(), createDestinationAta,
+    units: priority?.units ?? 60_000, microLamports: priority?.microLamports ?? 10_000,
+  };
+  return { plan, rentLamports, recipientGetsUnits, sourceBalanceUnits: source.value.amount, destBalanceUnits: destBalance, capSharePct: cap.value.capSharePct, valueSol: cap.value.valueSol, solPerUnit: cap.value.solPerUnit, transferFeeUnits };
+}
+
+/** Simulates and binds recipient net exactly; returns sized priority + fee. */
+async function simulateSplSend(state: SplChainState): Promise<{ units: number; microLamports: number; feeLamports: bigint }> {
+  const { blockhash, lastValidBlockHeight } = await conn().getLatestBlockhash("confirmed");
+  const probe = buildSplSendTx({ ...state.plan, units: SIM_CU_LIMIT }, blockhash, lastValidBlockHeight);
+  const res = await conn().simulateTransaction(new VersionedTransaction(probe.compileMessage()), {
+    sigVerify: false, commitment: "confirmed",
+    accounts: { encoding: "base64", addresses: [state.plan.destinationAta] },
+  });
+  if (res.value.err) throw new Error(`${simError(res.value.err, res.value.logs)} Nothing was sent.`);
+  const post = res.value.accounts?.[0];
+  if (!post) throw new Error("Simulation couldn't prove what the recipient gets, so sending is paused. Nothing was sent.");
+  const postAcct = parseSplTokenAccount(post.owner, Buffer.from(post.data[0], "base64"), state.plan.intent.asset);
+  if (!postAcct.ok) throw new Error(postAcct.reason);
+  // Exact net: post balance must equal reviewed recipient-gets plus
+  // any pre-existing balance the state read proved (0 when creating).
+  // readSplSendState re-reads dest balance at sign; here creation and
+  // existing cases both bind via the delta the caller reviewed.
+  if (postAcct.value.amount !== state.destBalanceUnits + state.recipientGetsUnits)
+    throw new Error("Simulation shows the recipient would get a different amount than reviewed. Review again. Nothing was sent.");
+  const units = sizeComputeUnits(res.value.unitsConsumed, 60_000);
+  const fees = await recentPriorityFees([state.plan.intent.from, state.plan.destinationAta]);
+  const microLamports = pickPriorityMicroLamports(fees, units);
+  const tx = buildSplSendTx({ ...state.plan, units, microLamports }, blockhash, lastValidBlockHeight);
+  let feeLamports = BigInt(DEFAULT_FEE_LAMPORTS) + BigInt(Math.ceil((units * microLamports) / 1_000_000));
+  try {
+    const fee = await conn().getFeeForMessage(tx.compileMessage(), "confirmed");
+    if (typeof fee.value === "number") feeLamports = BigInt(fee.value);
+  } catch { /* base + priority fallback */ }
+  if (feeLamports > SPL_SEND_FEE_CEILING_LAMPORTS) throw new Error("Network fee is over the beta ceiling right now. Try again later. Nothing was sent.");
+  return { units, microLamports, feeLamports };
+}
+
+export async function prepareSplSend(intent: SplSendIntent): Promise<PreparedSplSend> {
+  if (sendLockBlocks(readSplLock()))
+    throw new Error("A previous coin send is still unconfirmed. Check activity before sending again. Nothing was sent.");
+  const state = await readSplSendState(intent);
+  const sim = await simulateSplSend(state);
+  const plan = { ...state.plan, units: sim.units, microLamports: sim.microLamports };
+  const asset: SplSendAsset = plan.intent.asset;
+  const amt = formatUnits(intent.amountUnits, asset.decimals);
+  const gets = formatUnits(state.recipientGetsUnits, asset.decimals);
+  const ledger = buildSendReviewLedger({
+    youSend: `${amt} ${asset.symbol}`,
+    youSendUsd: null,
+    network: "Solana",
+    assetIdentity: asset.mint,
+    to: intent.destination, intentDestination: intent.destination,
+    recipientGets: state.transferFeeUnits > 0n ? `${gets} ${asset.symbol} after the coin's transfer fee` : `${gets} ${asset.symbol}`,
+    feeEstimate: `${formatUnits(sim.feeLamports + state.rentLamports, 9)} SOL${state.rentLamports > 0n ? " incl. recipient-account rent" : ""}`,
+    feeMaximum: `${formatUnits(SPL_SEND_FEE_CEILING_LAMPORTS + state.rentLamports, 9)} SOL maximum`,
+    betaCap: `1 SOL of value per send (uses ${state.capSharePct.toFixed(1)}%)`,
+    capSharePct: state.capSharePct,
+    leftInWallet: `${formatUnits(state.sourceBalanceUnits - intent.amountUnits, asset.decimals)} ${asset.symbol}`,
+    checkResult: "Simulation: recipient amount checked exactly",
+    finality: "Sends on Solana are final. No undo.",
+    swipeLabel: `Swipe to send ${amt} ${asset.symbol} on Solana`,
+  });
+  if (!ledger.ok) throw new Error(ledger.reason);
+  return {
+    plan, ledger: ledger.value, feeLamports: sim.feeLamports, rentLamports: state.rentLamports,
+    recipientGetsUnits: state.recipientGetsUnits, sourceBalanceUnits: state.sourceBalanceUnits,
+    intentId: `${intent.asset.mint}:${intent.destination}:${intent.amountUnits}:${intent.expiresAtMs}`,
+  };
+}
+
+/**
+ * Signs an SPL send: re-reads chain state + fresh prices, rebuilds
+ * exact bytes, decode-checks them, arms the unknown-outcome lock
+ * BEFORE broadcast, and clears it only on confirmed/failed/expired.
+ */
+export async function signAndSendSpl(p: PreparedSplSend, onSent?: (sig: string) => void): Promise<string> {
+  const kp = getSession();
+  if (!kp) throw new Error("Wallet locked. Unlock and try again; nothing was sent.");
+  if (p.plan.intent.from !== kp.publicKey.toBase58()) throw new Error("This wallet isn't the sender. Nothing was sent.");
+  if (usedSplIntents.has(p.intentId)) throw new Error("This send was already submitted. Nothing was sent again.");
+  if (sendLockBlocks(readSplLock())) throw new Error("A previous coin send is still unconfirmed. Nothing was sent.");
+  usedSplIntents.add(p.intentId); // synchronous claim before any await: concurrent calls refuse
+  let broadcast = false;
+  try {
+  const state = await readSplSendState(p.plan.intent, { units: p.plan.units, microLamports: p.plan.microLamports });
+  if (state.plan.sourceAta !== p.plan.sourceAta || state.plan.destinationAta !== p.plan.destinationAta ||
+      state.plan.createDestinationAta !== p.plan.createDestinationAta || state.recipientGetsUnits !== p.recipientGetsUnits)
+    throw new Error("Send details changed since review. Review again. Nothing was sent.");
+  await simulateSplSend(state);
+  const { blockhash, lastValidBlockHeight } = await conn().getLatestBlockhash("confirmed");
+  const tx = buildSplSendTx(state.plan, blockhash, lastValidBlockHeight);
+  checkSplSendTx(tx, state.plan);
+  const armed = sendLockReduce(readSplLock(), { type: "arm", intentId: p.intentId });
+  if (armed.kind !== "armed" || armed.intentId !== p.intentId || !writeSplLock(armed))
+    throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
+  tx.sign(kp);
+  touch();
+  broadcast = true;
+  let sentSig: string | null = null;
+  try {
+    const sig = await landSigned(tx.serialize(), lastValidBlockHeight, (s) => {
+      sentSig = s;
+      { const cur = splSendLockState(); if (cur.kind !== "idle" && cur.intentId === p.intentId) writeSplLock({ kind: "unknown", intentId: p.intentId, sig: s }); }
+      onSent?.(s);
+    });
+    writeSplLock(sendLockReduce(readSplLock(), { type: "confirmed", intentId: p.intentId }));
+    return sig;
+  } catch (error) {
+    const text = errText(error);
+    if (isBlockhashExpired(error) || /Transaction failed on mainnet/.test(text) ||
+        (!sentSig && /preflight|simulation failed|custom program error|insufficient/i.test(text))) {
+      writeSplLock({ kind: "idle" });
+    } else {
+      { const cur = splSendLockState(); if (cur.kind !== "idle" && cur.intentId === p.intentId)
+        writeSplLock({ kind: "unknown", intentId: p.intentId, ...(sentSig ? { sig: sentSig } : {}) }); }
+    }
+    throw error;
+  }
+  } catch (error) {
+    if (!broadcast) usedSplIntents.delete(p.intentId);
+    throw error;
+  }
 }
 
 /** The shared mainnet connection (same-origin /api/rpc). For previews and simulations. */

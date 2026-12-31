@@ -58,6 +58,7 @@ describe("cancel returns Home", () => {
       mainnetAction: null,
       mainnetReceiveChain: null,
       claimLinkToken: null,
+      mainnetSendMint: null,
       swapPrefill: null,
       homeResetSeq: 7,
     });

@@ -50,6 +50,7 @@ import { Route as ApiPriceRouteImport } from './routes/api/price'
 import { Route as ApiPricesRouteImport } from './routes/api/prices'
 import { Route as ApiQuoteRouteImport } from './routes/api/quote'
 import { Route as ApiRpcRouteImport } from './routes/api/rpc'
+import { Route as ApiSendPriceRouteImport } from './routes/api/send-price'
 import { Route as ApiSolanaCoinChartRouteImport } from './routes/api/solana-coin-chart'
 import { Route as ApiSolomonPassBronzeRouteImport } from './routes/api/solomon-pass-bronze'
 import { Route as ApiSparklinesRouteImport } from './routes/api/sparklines'
@@ -317,6 +318,11 @@ const ApiQuoteRoute = ApiQuoteRouteImport.update({
 const ApiRpcRoute = ApiRpcRouteImport.update({
   id: '/api/rpc',
   path: '/api/rpc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSendPriceRoute = ApiSendPriceRouteImport.update({
+  id: '/api/send-price',
+  path: '/api/send-price',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSolanaCoinChartRoute = ApiSolanaCoinChartRouteImport.update({
@@ -679,6 +685,7 @@ export interface FileRoutesByFullPath {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/send-price': typeof ApiSendPriceRoute
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
@@ -785,6 +792,7 @@ export interface FileRoutesByTo {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/send-price': typeof ApiSendPriceRoute
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
@@ -892,6 +900,7 @@ export interface FileRoutesById {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/send-price': typeof ApiSendPriceRoute
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
@@ -1000,6 +1009,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/send-price'
     | '/api/solana-coin-chart'
     | '/api/solomon-pass-bronze'
     | '/api/sparklines'
@@ -1106,6 +1116,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/send-price'
     | '/api/solana-coin-chart'
     | '/api/solomon-pass-bronze'
     | '/api/sparklines'
@@ -1212,6 +1223,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/send-price'
     | '/api/solana-coin-chart'
     | '/api/solomon-pass-bronze'
     | '/api/sparklines'
@@ -1319,6 +1331,7 @@ export interface RootRouteChildren {
   ApiPricesRoute: typeof ApiPricesRoute
   ApiQuoteRoute: typeof ApiQuoteRoute
   ApiRpcRoute: typeof ApiRpcRoute
+  ApiSendPriceRoute: typeof ApiSendPriceRoute
   ApiSolanaCoinChartRoute: typeof ApiSolanaCoinChartRoute
   ApiSolomonPassBronzeRoute: typeof ApiSolomonPassBronzeRoute
   ApiSparklinesRoute: typeof ApiSparklinesRoute
@@ -1671,6 +1684,13 @@ declare module '@tanstack/react-router' {
       path: '/api/rpc'
       fullPath: '/api/rpc'
       preLoaderRoute: typeof ApiRpcRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/send-price': {
+      id: '/api/send-price'
+      path: '/api/send-price'
+      fullPath: '/api/send-price'
+      preLoaderRoute: typeof ApiSendPriceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/solana-coin-chart': {
@@ -2159,6 +2179,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPricesRoute: ApiPricesRoute,
   ApiQuoteRoute: ApiQuoteRoute,
   ApiRpcRoute: ApiRpcRoute,
+  ApiSendPriceRoute: ApiSendPriceRoute,
   ApiSolanaCoinChartRoute: ApiSolanaCoinChartRoute,
   ApiSolomonPassBronzeRoute: ApiSolomonPassBronzeRoute,
   ApiSparklinesRoute: ApiSparklinesRoute,

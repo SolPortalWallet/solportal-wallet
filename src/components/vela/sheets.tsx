@@ -8,7 +8,7 @@ import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { intentBlocked, type TxIntent } from "@/lib/vela/provider";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { sheetAllowed, useTelegramMode } from "@/lib/telegram/mode";
-import { tokenBySymbol, walletTokens } from "@/lib/vela/tokens";
+import { TOKENS, tokenBySymbol, walletTokens } from "@/lib/vela/tokens";
 import { AssetSheet } from "@/components/vela/asset-sheet";
 import { CardSkinSheet } from "@/components/vela/balance-card";
 import { AddWalletSheet, WalletsSheet } from "@/components/vela/wallets-sheet";
@@ -29,7 +29,7 @@ export function Sheets() {
   if (sheet.kind === "sign") return <SignSheet intent={sheet.intent} />;
   if (sheet.kind === "practice-swap-success") return <PracticeSwapSuccessSheet sheet={sheet} />;
   if (sheet.kind === "receive") return <ReceiveSheet />;
-  if (sheet.kind === "send") return <SendSheet />;
+  if (sheet.kind === "send") return <SendSheet mint={sheet.mint} />;
   if (sheet.kind === "url") return <UrlSheet />;
   if (sheet.kind === "connect") return <ConnectSheet dappId={sheet.dappId} next={sheet.next} />;
   if (sheet.kind === "wallets") return <WalletsSheet />;
@@ -319,13 +319,13 @@ function ReceiveSheet() {
   );
 }
 
-function SendSheet() {
+function SendSheet({ mint }: { mint?: string }) {
   const holdings = useVela((state) => state.holdings);
   const setMore = useVela((state) => state.setMore);
   const priority = useVela((state) => state.priority);
   const setSheet = useVela((state) => state.setSheet);
   const cancelToHome = useVela((state) => state.cancelToHome);
-  const [symbol, setSymbol] = useState("SOL");
+  const [symbol, setSymbol] = useState(() => TOKENS.find((t) => t.mint === mint)?.symbol ?? "SOL");
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const token = tokenBySymbol(symbol);

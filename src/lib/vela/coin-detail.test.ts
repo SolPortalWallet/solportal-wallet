@@ -64,16 +64,15 @@ describe("coin detail Vault Lever doors", () => {
       assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled, d.stake?.enabled], [true, true, true, true]);
     }
   });
-  it("USDC mainnet: gated Send + Receive + Send by link preselecting USDC", () => {
+  it("USDC mainnet: PR1 real Send + Receive + Send by link preselecting USDC", () => {
     const d = coinDetailDoors(usdc, false);
-    assert.deepEqual(moveIds(usdc, false), [["send", false], ["receive", true], ["send-by-link", true]]);
+    assert.deepEqual(moveIds(usdc, false), [["send", true], ["receive", true], ["send-by-link", true]]);
     assert.deepEqual(d.move[2]!.action, { kind: "send-by-link", token: "USDC" });
-    assert.deepEqual(d.move[0]!.action, { kind: "send-gated" });
-    assert.match(d.move[0]!.reason!, /isn't built yet/);
+    assert.deepEqual(d.move[0]!.action, { kind: "send-spl", mint: USDC_MINT });
   });
-  it("USDC Practice: Send by link honestly gated, no SOL demo wearing USDC words", () => {
+  it("USDC Practice: simulated Send, Send by link honestly gated, no SOL demo wearing USDC words", () => {
     const d = coinDetailDoors(usdc, true);
-    assert.deepEqual(moveIds(usdc, true), [["send", false], ["receive", true], ["send-by-link", false]]);
+    assert.deepEqual(moveIds(usdc, true), [["send", true], ["receive", true], ["send-by-link", false]]);
     assert.match(d.move[2]!.reason!, /practice SOL only/);
   });
   it("copycat SOL/USDC symbols get gated Send + Receive only — identity is the mint", () => {

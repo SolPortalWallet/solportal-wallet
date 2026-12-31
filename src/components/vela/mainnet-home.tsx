@@ -406,6 +406,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice: false, toast: setToast }); return; }
             setDetail(null);
             if (action.kind === "send") openMainnetAction("send");
+            else if (action.kind === "send-spl") openMainnetAction("send", undefined, action.mint);
             else if (action.kind === "receive") openMainnetAction("receive", action.chain);
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}
