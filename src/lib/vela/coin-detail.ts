@@ -207,7 +207,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
     gatedSendDoor(
       coin,
       gram
-        ? "GRAM sending lives in Telegram today — open SolPortal in Telegram to send GRAM. Web sending lands with the TON jetton step."
+        ? "GRAM and pinned TON jetton sending live in Telegram today — open SolPortal in Telegram to send GRAM."
         : isBtcCoin(coin)
           ? "Sending BTC from your own balance isn't built yet — BTC here is receive only for now. Sell opens the BTC → SOL external-deposit flow."
           : `Sending ${coin.symbol} on ${coin.networkName} isn't built yet — Receive works today, and sending lands chain by chain with its own proof.`,

@@ -17,7 +17,7 @@ import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendScreen } from "@/components/vela/ton-send-screen";
-import { TON_SEND_FROM_HOME, TON_SEND_FROM_MARKET_USDT, tonSendScreenInput, type TonSendOpen } from "@/lib/vela/ton-send-entry";
+import { TON_SEND_FROM_HOME, tonSendScreenInput, type TonSendOpen } from "@/lib/vela/ton-send-entry";
 import { TonTradePanel } from "@/components/vela/ton-trade-panel";
 import { TonConnectApps } from "@/components/vela/ton-connect-apps";
 import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
@@ -250,7 +250,7 @@ export function TonHome() {
             usdtUnits={usdtWallet?.units ?? null}
             onTradeDone={refreshHome}
             balanceSeq={refresh}
-            onSendUsdt={usdtWallet === null || (usdtWallet && BigInt(usdtWallet.units) > 0n) ? () => setSendOpen(TON_SEND_FROM_MARKET_USDT) : undefined}
+            onSendJetton={(id) => setSendOpen({ asset: id === "usdt" ? "USDT" : id, origin: "market" })}
           />
 
 

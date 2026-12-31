@@ -10,18 +10,45 @@
 import {
   TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, checkTonRecipient, parseTonAmount, tonAddressIdentity,
 } from "./ton-send.ts";
-import { USDT_DECIMALS, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS, parseUsdtAmount } from "./ton-jetton.ts";
+import { USDT_GAS_NANO } from "./ton-jetton.ts";
+import { TRADABLE_JETTONS, jettonSendCapUnits, type TradableJettonId } from "./mainnet-core.ts";
+import { parsePinnedAmount } from "./ton-jetton-registry.ts";
 import { keypadAmount, keypadPress, type KeypadKey } from "../telegram/keypad.ts";
 
-export type SendAsset = "GRAM" | "USDT";
+/** GRAM native, USDT (kept label), or another pinned jetton by registry id. */
+export type SendAsset = "GRAM" | "USDT" | Exclude<TradableJettonId, "usdt">;
+export const SEND_ASSETS: readonly SendAsset[] = ["GRAM", "USDT", ...TRADABLE_JETTONS.filter((e) => e.id !== "usdt").map((e) => e.id as SendAsset)];
+export function jettonIdForAsset(asset: SendAsset): TradableJettonId | null {
+  return asset === "GRAM" ? null : asset === "USDT" ? "usdt" : asset;
+}
+export function sendAssetSymbol(asset: SendAsset): string {
+  if (asset === "GRAM" || asset === "USDT") return asset;
+  return TRADABLE_JETTONS.find((e) => e.id === asset)?.symbol ?? asset;
+}
+export function sendAssetName(asset: SendAsset): string {
+  if (asset === "GRAM") return "GRAM on TON";
+  const id = jettonIdForAsset(asset);
+  return TRADABLE_JETTONS.find((e) => e.id === id)?.name ?? asset;
+}
 
-/** GRAM is 9 decimals (nanotons); official USDT on TON is 6 (ton-jetton.ts). */
-export const SEND_ASSET_DECIMALS: Readonly<Record<SendAsset, number>> = { GRAM: 9, USDT: USDT_DECIMALS };
-/** Whole-digit limits match the existing parsers (parseTonAmount 9, parseUsdtAmount 12). */
-export const SEND_ASSET_MAX_WHOLE: Readonly<Record<SendAsset, number>> = { GRAM: 9, USDT: 12 };
-/** Existing beta caps, read from the shared constants (not redefined). */
-export const SEND_ASSET_CAP_UNITS: Readonly<Record<SendAsset, bigint>> = { GRAM: TON_SEND_CAP_NANO, USDT: USDT_SEND_CAP_UNITS };
-export const SEND_ASSET_CAP_LABEL: Readonly<Record<SendAsset, number>> = { GRAM: TON_SEND_CAP_TON, USDT: USDT_SEND_CAP };
+/** Decimals/caps from the pinned table (GRAM 9; jettons registry decimals). */
+export const SEND_ASSET_DECIMALS: Readonly<Record<SendAsset, number>> = Object.fromEntries(
+  SEND_ASSETS.map((a) => [a, a === "GRAM" ? 9 : TRADABLE_JETTONS.find((e) => e.id === jettonIdForAsset(a))!.decimals]),
+) as Record<SendAsset, number>;
+export const SEND_ASSET_MAX_WHOLE: Readonly<Record<SendAsset, number>> = Object.fromEntries(
+  SEND_ASSETS.map((a) => [a, a === "GRAM" ? 9 : 12]),
+) as Record<SendAsset, number>;
+export const SEND_ASSET_CAP_UNITS: Readonly<Record<SendAsset, bigint>> = Object.fromEntries(
+  SEND_ASSETS.map((a) => [a, a === "GRAM" ? TON_SEND_CAP_NANO : jettonSendCapUnits(jettonIdForAsset(a))!]),
+) as Record<SendAsset, bigint>;
+/** Cap in whole coins for copy (exact decimal string via fromBaseUnits below is circular; labels precomputed). */
+export const SEND_ASSET_CAP_LABEL: Readonly<Record<SendAsset, string>> = Object.fromEntries(
+  SEND_ASSETS.map((a) => {
+    if (a === "GRAM") return [a, String(TON_SEND_CAP_TON)];
+    const e = TRADABLE_JETTONS.find((x) => x.id === jettonIdForAsset(a))!;
+    return [a, a === "USDT" ? "50" : e.jettonCapText];
+  }),
+) as Record<SendAsset, string>;
 /** GRAM a USDT send needs available: attached jetton gas + outer fee reserve (same sum usdtBalanceCheck uses). */
 export const USDT_GRAM_NEEDED_NANO = USDT_GAS_NANO + TON_FEE_RESERVE_NANO;
 
@@ -43,7 +70,7 @@ export function sendKeypadPress(asset: SendAsset, value: string, key: KeypadKey)
 export function parseSendAmount(asset: SendAsset, value: string): bigint | null {
   if (typeof value !== "string") return null;
   const v = keypadAmount(value);
-  return asset === "GRAM" ? parseTonAmount(v) : parseUsdtAmount(v);
+  return asset === "GRAM" ? parseTonAmount(v) : parsePinnedAmount(v, SEND_ASSET_DECIMALS[asset]);
 }
 
 /** Base units -> shortest exact decimal string ("12.5", "0.000001", "75"). Never a trailing dot. */
@@ -66,11 +93,14 @@ export function balanceToBaseUnits(value: string | null | undefined, decimals: n
 }
 
 export type SendBalances = {
-  /** GRAM balance in nanotons, null when unknown. */
   gramNano: bigint | null;
-  /** USDT balance in micro-units, null when unknown. */
   usdtUnits: bigint | null;
+  /** Other pinned jetton balances by asset; missing/null = unknown. */
+  jettonUnits?: Partial<Record<SendAsset, bigint | null>>;
 };
+export function sendAssetBalance(asset: SendAsset, b: SendBalances): bigint | null {
+  return asset === "GRAM" ? b.gramNano : asset === "USDT" ? b.usdtUnits : b.jettonUnits?.[asset] ?? null;
+}
 
 /**
  * The most one send may be.
@@ -81,7 +111,7 @@ export type SendBalances = {
  */
 export function sendMax(asset: SendAsset, b: SendBalances): bigint | null {
   const cap = SEND_ASSET_CAP_UNITS[asset];
-  const bal = asset === "GRAM" ? b.gramNano : b.usdtUnits;
+  const bal = sendAssetBalance(asset, b);
   if (bal === null || bal < 0n) return null;
   const spendable = asset === "GRAM" ? bal - TON_FEE_RESERVE_NANO : bal;
   if (spendable <= 0n) return 0n;
@@ -112,7 +142,9 @@ export function chipValue(asset: SendAsset, chip: SendChip, b: SendBalances): st
  * Smallest amount a quick button may offer, in base units: 0.001 GRAM / 0.01 USDT. Below
  * this a percentage of Max is dust, so the button is not shown (the keypad still works).
  */
-export const SEND_CHIP_MIN_UNITS: Readonly<Record<SendAsset, bigint>> = { GRAM: 1_000_000n, USDT: 10_000n };
+export const SEND_CHIP_MIN_UNITS: Readonly<Record<SendAsset, bigint>> = Object.fromEntries(
+  SEND_ASSETS.map((a) => [a, a === "GRAM" ? 1_000_000n : 10n ** BigInt(Math.max(0, SEND_ASSET_DECIMALS[a] - 2))]),
+) as Record<SendAsset, bigint>;
 
 export type SendChipOption = { chip: SendChip; label: string; value: string; units: bigint };
 
@@ -168,19 +200,20 @@ export function amountState(asset: SendAsset, value: string, b: SendBalances): A
     if (units + TON_FEE_RESERVE_NANO > b.gramNano) return { kind: "needs_fee", units };
     return { kind: "ok", units, checked: true };
   }
-  if (b.usdtUnits !== null && units > b.usdtUnits) return { kind: "over_balance", units };
+  const bal = sendAssetBalance(asset, b);
+  if (bal !== null && units > bal) return { kind: "over_balance", units };
   if (usdtGasState(b.gramNano) === "short") return { kind: "needs_gas", units };
-  return { kind: "ok", units, checked: b.usdtUnits !== null && b.gramNano !== null };
+  return { kind: "ok", units, checked: bal !== null && b.gramNano !== null };
 }
 
-export const USDT_GAS_MESSAGE = `USDT sends need at least ${fromBaseUnits(USDT_GRAM_NEEDED_NANO, 9)} GRAM available for jetton gas and the network fee. Unused gas comes back.`;
+export const USDT_GAS_MESSAGE = `Jetton sends need at least ${fromBaseUnits(USDT_GRAM_NEEDED_NANO, 9)} GRAM available for jetton gas and the network fee. Unused gas comes back.`;
 
 /** Plain words for an amount problem, or null when there is none. */
 export function amountMessage(asset: SendAsset, s: AmountState): string | null {
   switch (s.kind) {
-    case "invalid": return `Enter an amount in ${asset}, up to ${SEND_ASSET_DECIMALS[asset]} decimals.`;
-    case "over_cap": return `Over the beta cap: up to ${SEND_ASSET_CAP_LABEL[asset]} ${asset} per send.`;
-    case "over_balance": return `Not enough ${asset} for this amount.`;
+    case "invalid": return `Enter an amount in ${sendAssetSymbol(asset)}, up to ${SEND_ASSET_DECIMALS[asset]} decimals.`;
+    case "over_cap": return asset === "GRAM" ? `Over the beta cap: up to ${SEND_ASSET_CAP_LABEL[asset]} GRAM per send.` : `Over the beta cap: up to ${SEND_ASSET_CAP_LABEL[asset]} ${sendAssetSymbol(asset)} and 25 GRAM of value per send.`;
+    case "over_balance": return `Not enough ${sendAssetSymbol(asset)} for this amount.`;
     case "needs_fee": return `Leave at least ${fromBaseUnits(TON_FEE_RESERVE_NANO, 9)} GRAM above the amount for the network fee.`;
     case "needs_gas": return USDT_GAS_MESSAGE;
     default: return null;

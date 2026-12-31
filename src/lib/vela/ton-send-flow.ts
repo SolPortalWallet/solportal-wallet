@@ -25,16 +25,16 @@
  * concurrent confirm runs prepare/execute at most once and a refused tap dispatches nothing.
  */
 import { TON_NOT_SENT_MESSAGE, TON_REJECTED_MESSAGE, type PreparedTonTransfer, type TonBeforeBroadcast, type TonTransferPhase, type TonTransferResult, type TonWalletState } from "./ton-send-client.ts";
-import type { PreparedUsdt, UsdtResult } from "./ton-jetton-client.ts";
+import type { PreparedJetton, UsdtResult } from "./ton-jetton-client.ts";
 import type { KeypadKey } from "../telegram/keypad.ts";
-import { amountState, recipientState, sendKeypadPress, type SendAsset, type SendBalances } from "./ton-send-rules.ts";
+import { SEND_ASSETS, amountState, jettonIdForAsset, recipientState, sendAssetSymbol, sendKeypadPress, type SendAsset, type SendBalances } from "./ton-send-rules.ts";
 import { checkTonComment } from "./ton-send.ts";
 import { formatTon } from "./ton-parse.ts";
-import { formatUsdt } from "./ton-jetton.ts";
+import { formatPinnedUnits } from "./ton-jetton-registry.ts";
 import { TON_LOCK_EXPIRY_RECHECK_MS, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced, type ClearIfSame, type SendLockRead, type SendLockStateRead, type SendLocks, type UnknownSendLock } from "./ton-send-lock.ts";
 
 export type SendStep = "to" | "amount" | "review";
-export type SendReview = { asset: "GRAM"; p: PreparedTonTransfer } | { asset: "USDT"; p: PreparedUsdt };
+export type SendReview = { asset: "GRAM"; p: PreparedTonTransfer } | { asset: Exclude<SendAsset, "GRAM">; p: PreparedJetton };
 
 export type SendState = {
   /** The wallet this state belongs to. Any change of wallet resets everything below. */
@@ -77,20 +77,14 @@ function lockedState(s: SendState, corrupt: boolean): SendState {
 
 const UNLOCKED = { corrupt: false, activityChecked: false, duplicateAck: false } as const;
 
-export const PHASE_TEXT: Readonly<Record<SendAsset, Record<TonTransferPhase, string>>> = {
-  GRAM: {
+export const PHASE_TEXT: Readonly<Record<SendAsset, Record<TonTransferPhase, string>>> = Object.fromEntries(
+  SEND_ASSETS.map((a) => [a, {
     signing: "Signing on this device…",
     sending: "Sending…",
-    confirming: "Waiting for TON to confirm…",
+    confirming: a === "GRAM" ? "Waiting for TON to confirm…" : `Waiting for the ${sendAssetSymbol(a)} transfer to confirm…`,
     confirming_unknown: "Answer lost — checking whether it landed. Don't send again…",
-  },
-  USDT: {
-    signing: "Signing on this device…",
-    sending: "Sending…",
-    confirming: "Waiting for the USDT transfer to confirm…",
-    confirming_unknown: "Answer lost — checking whether it landed. Don't send again…",
-  },
-};
+  }]),
+) as Record<SendAsset, Record<TonTransferPhase, string>>;
 
 export const IN_FLIGHT_MESSAGE = "Another TON send is still in progress on this device. Wait for it to finish before sending again.";
 export const WALLET_CHANGED_MESSAGE = "The wallet changed since review. Nothing was sent — check the details again.";
@@ -204,9 +198,9 @@ export function sendReducer(s: SendState, a: SendAction): SendState {
 
 export type SendDeps = {
   prepareTon: (input: { from: string; destination: string; amountNano: bigint; comment: string }) => Promise<PreparedTonTransfer>;
-  prepareUsdt: (input: { from: string; destination: string; amountUnits: bigint; comment: string }) => Promise<PreparedUsdt>;
+  prepareJetton: (input: { jettonId: NonNullable<ReturnType<typeof jettonIdForAsset>>; from: string; destination: string; amountUnits: bigint; comment: string }) => Promise<PreparedJetton>;
   executeTon: (input: { from: string; destination: string; amountNano: bigint; comment: string | null; expectedState: TonWalletState; onPhase: (p: TonTransferPhase) => void; beforeBroadcast: TonBeforeBroadcast }) => Promise<TonTransferResult>;
-  executeUsdt: (input: { from: string; destination: string; amountUnits: bigint; comment: string | null; expectedState: TonWalletState; onPhase: (p: TonTransferPhase) => void; beforeBroadcast: TonBeforeBroadcast }) => Promise<UsdtResult>;
+  executeJetton: (input: { jettonId: NonNullable<ReturnType<typeof jettonIdForAsset>>; from: string; destination: string; amountUnits: bigint; comment: string | null; expectedState: TonWalletState; onPhase: (p: TonTransferPhase) => void; beforeBroadcast: TonBeforeBroadcast }) => Promise<UsdtResult>;
   /** The existing one-TON-send-at-a-time flag (ton-send-client tonTransferInFlight). */
   inFlight: () => boolean;
   errText: (e: unknown) => Promise<string> | string;
@@ -229,7 +223,7 @@ export function sendBlock(s: SendState, inFlight: boolean): string | null {
 
 /** Recipient + memo valid (and, for USDT, gas not known to be short) — the "to" step may continue. */
 export function toReady(s: SendState, gasShort: boolean): boolean {
-  return recipientState(s.to, s.from).ok && checkTonComment(s.comment).ok && !(s.asset === "USDT" && gasShort);
+  return recipientState(s.to, s.from).ok && checkTonComment(s.comment).ok && !(s.asset !== "GRAM" && gasShort);
 }
 
 /**
@@ -250,7 +244,7 @@ export async function runPrepare(s: SendState, from: string, balances: SendBalan
   try {
     const review: SendReview = s.asset === "GRAM"
       ? { asset: "GRAM", p: await deps.prepareTon({ from, destination: recipient.address, amountNano: amt.units, comment: s.comment }) }
-      : { asset: "USDT", p: await deps.prepareUsdt({ from, destination: recipient.address, amountUnits: amt.units, comment: s.comment }) };
+      : { asset: s.asset, p: await deps.prepareJetton({ jettonId: jettonIdForAsset(s.asset)!, from, destination: recipient.address, amountUnits: amt.units, comment: s.comment }) };
     if (review.p.from !== from) { dispatch({ type: "failed", from, error: WALLET_CHANGED_MESSAGE }); return; }
     dispatch({ type: "prepared", from, review });
   } catch (e) {
@@ -336,9 +330,9 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
       shown = `${formatTon(p.amountNano.toString())} GRAM`;
     } else {
       const p = review.p;
-      const r = await deps.executeUsdt({ from: p.from, destination: p.to, amountUnits: p.amountUnits, comment: p.comment, expectedState: p.state, onPhase, beforeBroadcast });
+      const r = await deps.executeJetton({ jettonId: p.asset.id, from: p.from, destination: p.to, amountUnits: p.amountUnits, comment: p.comment, expectedState: p.state, onPhase, beforeBroadcast });
       status = r.status; if (r.status === "confirmed") hash = r.hash;
-      shown = `${formatUsdt(p.amountUnits.toString())} USDT`;
+      shown = `${formatPinnedUnits(p.amountUnits.toString(), p.asset.decimals)} ${p.asset.symbol}`;
     }
     if (status === "unknown" || status === "expired") {
       // Keep the pre-broadcast lock. A client that reported this without calling the hook

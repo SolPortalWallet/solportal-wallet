@@ -12,6 +12,7 @@ import { SendPicker } from "@/components/vela/send-picker";
 import { formatUnits, parseUnits, splSendAsset, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
 import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
+import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { useMarket } from "@/lib/vela/use-market";
 import type { SendPickerItem } from "@/lib/vela/send-picker";
 
@@ -30,6 +31,11 @@ const GATED_ITEMS: SendPickerItem[] = [
     gatedReason: "BTC sending is coming last, with its own signer and proof. Receive and Sell work today." },
   { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: null,
     gatedReason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
+  ...TRADABLE_JETTONS.map((e): SendPickerItem => ({
+    id: `ton.jetton.${e.id}`, symbol: e.symbol, name: `${e.name} on TON`, network: "TON",
+    balance: null, usd: null, image: null,
+    gatedReason: `${e.symbol} sending lives in Telegram today, under the pinned beta caps. Open SolPortal in Telegram to send ${e.symbol}.`,
+  })),
 ];
 
 type Stage =
