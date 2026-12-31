@@ -83,7 +83,7 @@ describe("other-ecosystem Batch 0+1 registry", () => {
 
   it("gas warning + no signer in registry surfaces", () => {
     const ui = readFileSync(new URL("../../components/vela/xchain-panel-ui.tsx", import.meta.url), "utf8");
-    assert.match(ui, /OTHER_ECOSYSTEM_GAS_WARNING/);
+    assert.match(ui, /otherEcosystemGasWarning\(targetId\)/);
     const registry = readFileSync(new URL("./other-ecosystem-registry.ts", import.meta.url), "utf8");
     assert.doesNotMatch(registry, /privateKey|mnemonic|signTransaction/i);
   });

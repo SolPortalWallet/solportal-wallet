@@ -439,7 +439,8 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             else if (action.kind === "send-spl") setSheet({ kind: "send", mint: action.mint });
             else if (action.kind === "send-gram") setSheet({ kind: "send", mint: "ton.gram" });
             else if (action.kind === "send-eth") setSheet({ kind: "send", mint: "eth.native" });
-            else if (action.kind === "send-erc20") setSheet({ kind: "send", mint: action.assetId });
+            else if (action.kind === "send-erc20" || action.kind === "send-bep20") setSheet({ kind: "send", mint: action.assetId });
+            else if (action.kind === "send-bnb") setSheet({ kind: "send", mint: "bnb.native" });
             else if (action.kind === "receive") setSheet({ kind: "receive" });
             else if (action.kind === "send-by-link") setMore("claim-links");
           }}

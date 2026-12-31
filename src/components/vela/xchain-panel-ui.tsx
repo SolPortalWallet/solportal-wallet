@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUpDown } from "lucide-react";
 import { XCHAIN_CHAIN_ICON, XCHAIN_GOLD, xchainOption2MedallionCls } from "@/components/vela/xchain-panel-format";
 import { XCHAIN_CHAINS, XCHAIN_CHAIN_IDS, destinationForTarget, targetsOnChain, type XchainChainId, type XchainDestination } from "@/lib/vela/xchain";
-import { isOtherEcosystemCoinId, OTHER_ECOSYSTEM_GAS_WARNING } from "@/lib/vela/other-ecosystem-registry";
+import { isOtherEcosystemCoinId, otherEcosystemGasWarning } from "@/lib/vela/other-ecosystem-registry";
 
 
 function mmss(ms: number): string {
@@ -151,7 +151,7 @@ export function XchainCoinChips({ chain, targetId, disabled, onPick }: { chain: 
         })}
       </div>
       {isOtherEcosystemCoinId(targetId) ? (
-        <p className="mt-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200" data-testid="other-ecosystem-gas-warning">{OTHER_ECOSYSTEM_GAS_WARNING}</p>
+        <p className="mt-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200" data-testid="other-ecosystem-gas-warning">{otherEcosystemGasWarning(targetId)}</p>
       ) : null}
     </>
   );

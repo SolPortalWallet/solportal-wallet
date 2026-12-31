@@ -14,7 +14,7 @@
  * network + symbol in Instaswap's list, so "eth.pepe" names exactly one token — and is refused.
  */
 
-import { isOtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { isXchainBuyableRegistryCoinId } from "@/lib/vela/other-ecosystem-registry";
 
 export const XCHAIN_TARGET_IDS = [
   "ton.gram",
@@ -282,7 +282,7 @@ export function parseXchainToId(v: unknown): string | null {
 export function resolveXchainTo(raw: string, allowedIds: Set<string> | null): string | null {
   // Big natives + Telegram ton.usdt + pinned registry coins (eth.usdc/eth.usdt, Batch 1:
   // Home reads their exact contracts, so a bought coin is never invisible).
-  if (!isBigXchainId(raw) && raw !== "ton.usdt" && !isOtherEcosystemCoinId(raw)) return null;
+  if (!isBigXchainId(raw) && raw !== "ton.usdt" && !isXchainBuyableRegistryCoinId(raw)) return null;
   if (allowedIds !== null) return allowedIds.has(raw) ? raw : null;
   return raw;
 }
@@ -320,7 +320,7 @@ export function targetLabel(id: unknown): string {
  */
 export function targetsOnChain(chain: XchainChainId, telegram = false): XchainTarget[] {
   return XCHAIN_TARGET_IDS.filter(
-    (id) => id !== "ton.ton" && XCHAIN_TARGETS[id].chain === chain && (telegram || isBigXchainId(id) || isOtherEcosystemCoinId(id)),
+    (id) => id !== "ton.ton" && XCHAIN_TARGETS[id].chain === chain && (telegram || isBigXchainId(id) || isXchainBuyableRegistryCoinId(id)),
   ).map((id) => XCHAIN_TARGETS[id]); // one native GRAM row, never GRAM+TON
 }
 
@@ -332,7 +332,7 @@ export function targetsOnChain(chain: XchainChainId, telegram = false): XchainTa
 export function bigXchainDestination(picked: XchainDestination): XchainDestination {
   // A stale hand-over from a removed chain (Base) has no native here: land on
   // Ethereum ETH, the same coin, never a quote for the removed chain.
-  return destinationForTarget(isBigXchainId(picked.id) || isOtherEcosystemCoinId(picked.id) ? picked.id : (BIG_NATIVE_BY_CHAIN[picked.chain] ?? "eth.eth"));
+  return destinationForTarget(isBigXchainId(picked.id) || isXchainBuyableRegistryCoinId(picked.id) ? picked.id : (BIG_NATIVE_BY_CHAIN[picked.chain] ?? "eth.eth"));
 }
 
 function matchCoins(query: string, pick: (t: XchainTarget) => boolean): XchainTarget[] {
@@ -366,5 +366,5 @@ export function matchTonCoins(query: string): XchainTarget[] {
  * ETH, "bnb" -> BNB, "btc" / "bitcoin" -> BTC. Stablecoins and Base match nothing.
  */
 export function matchOtherChainCoins(query: string): XchainTarget[] {
-  return matchCoins(query, (t) => t.chain !== "ton" && (isBigXchainId(t.id) || isOtherEcosystemCoinId(t.id)));
+  return matchCoins(query, (t) => t.chain !== "ton" && (isBigXchainId(t.id) || isXchainBuyableRegistryCoinId(t.id)));
 }

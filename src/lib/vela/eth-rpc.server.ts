@@ -10,7 +10,10 @@
  * no caller-supplied URL/contract call: eth_call forwards ONLY
  * balanceOf/transfer-simulation against the pinned USDC/USDT
  * contracts (erc20EthCallOk); eth_estimateGas stays absent — the
- * signer gas limit is fixed, never estimated.
+ * signer gas limit is fixed, never estimated. PR5 reuses the same
+ * handler for BNB Chain (handleBnbRpc, /api/bnb-rpc) with its own
+ * pinned endpoints, rate buckets and exact-shape guards — chain
+ * configs never share endpoints or budgets.
  */
 import { isFirstPartyBrowserRequest, limitPerIp } from "@/lib/api-guard.server";
 import { readBoundedBody, readBoundedResponseText } from "@/lib/vela/bounded-body.server";
@@ -22,6 +25,35 @@ export type EthRpcSource = "primary" | "secondary";
 const ENDPOINTS: Record<EthRpcSource, { env: string; fallback: string }> = {
   primary: { env: "ETH_RPC_URL", fallback: "https://ethereum-rpc.publicnode.com" },
   secondary: { env: "ETH_RPC_URL_2", fallback: "https://cloudflare-eth.com" },
+};
+
+/** PR5 BNB Chain endpoints: two independent operators, pinned fallbacks. */
+const BNB_ENDPOINTS: Record<EthRpcSource, { env: string; fallback: string }> = {
+  primary: { env: "BSC_RPC_URL", fallback: "https://bsc-dataseed.bnbchain.org" },
+  secondary: { env: "BSC_RPC_URL_2", fallback: "https://bsc-rpc.publicnode.com" },
+};
+
+export type EvmRpcChainConfig = {
+  /** Human network name for error copy. */
+  label: string;
+  endpoints: Record<EthRpcSource, { env: string; fallback: string }>;
+  /** Rate-limit bucket prefix; chains never share a budget. */
+  ratePrefix: string;
+  /** Per-IP bucket name (ETH name predates PR5; keep it stable). */
+  perIpBucket: string;
+  /** Exact eth_call shape guard from eth-send.ts (dynamic import). */
+  callGuard: "erc20EthCallOk" | "bep20EthCallOk";
+  /** Exact relay shape guards from eth-send.ts (dynamic import). */
+  relayGuards: readonly ("parsePlainEthRawTx" | "parseErc20RawTx" | "parsePlainBnbRawTx" | "parseBep20RawTx")[];
+};
+
+export const ETH_RPC_CHAIN: EvmRpcChainConfig = {
+  label: "Ethereum", endpoints: ENDPOINTS, ratePrefix: "ethrpc", perIpBucket: "eth-rpc",
+  callGuard: "erc20EthCallOk", relayGuards: ["parsePlainEthRawTx", "parseErc20RawTx"],
+};
+export const BNB_RPC_CHAIN: EvmRpcChainConfig = {
+  label: "BNB Chain", endpoints: BNB_ENDPOINTS, ratePrefix: "bnbrpc", perIpBucket: "bnb-rpc",
+  callGuard: "bep20EthCallOk", relayGuards: ["parsePlainBnbRawTx", "parseBep20RawTx"],
 };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -67,10 +99,19 @@ export function ethRpcParamsOk(method: string, params: unknown): boolean {
 export type EthRpcDeps = { fetch?: typeof fetch; env?: NodeJS.Dict<string>; now?: number };
 
 export async function handleEthRpc(request: Request, deps: EthRpcDeps = {}): Promise<Response> {
+  return handleEvmRpc(request, deps, ETH_RPC_CHAIN);
+}
+
+/** POST /api/bnb-rpc — same narrow proxy shape on BNB Chain (PR5). */
+export async function handleBnbRpc(request: Request, deps: EthRpcDeps = {}): Promise<Response> {
+  return handleEvmRpc(request, deps, BNB_RPC_CHAIN);
+}
+
+export async function handleEvmRpc(request: Request, deps: EthRpcDeps, chain: EvmRpcChainConfig): Promise<Response> {
   const json = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "no-store" } });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  const limited = await limitPerIp(request, "eth-rpc", 240, 600, deps.now ?? Date.now());
+  const limited = await limitPerIp(request, chain.perIpBucket, 240, 600, deps.now ?? Date.now());
   if (limited) return limited;
   const bounded = await readBoundedBody(request, 8_192);
   if (!bounded.ok) return json({ error: "Bad request." }, 400);
@@ -79,11 +120,11 @@ export async function handleEthRpc(request: Request, deps: EthRpcDeps = {}): Pro
   try { body = JSON.parse(text) as typeof body; } catch { return json({ error: "Bad request." }, 400); }
   const source: EthRpcSource | null = body.source === "primary" || body.source === "secondary" ? body.source : null;
   const method = typeof body.method === "string" ? body.method : "";
-  if (!source || !ethRpcParamsOk(method, body.params)) return json({ error: "Unsupported Ethereum request." }, 400);
+  if (!source || !ethRpcParamsOk(method, body.params)) return json({ error: `Unsupported ${chain.label} request.` }, 400);
   // Broadcast goes to primary only; a second broadcast path is a
   // duplicate-send surface with no upside (same signed bytes/nonce).
   if (method === "eth_sendRawTransaction" && source !== "primary")
-    return json({ error: "Unsupported Ethereum request." }, 400);
+    return json({ error: `Unsupported ${chain.label} request.` }, 400);
   // Exact-shape guards (dynamic import: eth-send is keystore-grouped).
   // eth_call: pinned balanceOf/transfer-simulation only. Relay: only
   // the exact shapes SolPortal signs — plain ETH or pinned-stable
@@ -91,23 +132,22 @@ export async function handleEthRpc(request: Request, deps: EthRpcDeps = {}): Pro
   if (method === "eth_call" || method === "eth_sendRawTransaction") {
     const guard = await import("@/lib/vela/eth-send");
     const ok = method === "eth_call"
-      ? guard.erc20EthCallOk((body.params as unknown[])[0])
-      : Boolean(guard.parsePlainEthRawTx((body.params as string[])[0]!) ||
-          guard.parseErc20RawTx((body.params as string[])[0]!));
-    if (!ok) return json({ error: "Unsupported Ethereum request." }, 400);
+      ? guard[chain.callGuard]((body.params as unknown[])[0])
+      : chain.relayGuards.some((name) => Boolean(guard[name]((body.params as string[])[0]!)));
+    if (!ok) return json({ error: `Unsupported ${chain.label} request.` }, 400);
   }
   // Global ceilings (Redis-shared when configured): IP rotation cannot
   // drain the provider quota; broadcasts get their own sub-budget.
   const now = deps.now ?? Date.now();
   const ops = method === "eth_sendRawTransaction"
-    ? [{ key: "ethrpc:send:global", limit: 30, windowMs: 60_000 },
-       { key: `ethrpc:send:${clientIp(request)}`, limit: 5, windowMs: 60_000 }]
-    : [{ key: "ethrpc:read:global", limit: 1_200, windowMs: 60_000 }];
+    ? [{ key: `${chain.ratePrefix}:send:global`, limit: 30, windowMs: 60_000 },
+       { key: `${chain.ratePrefix}:send:${clientIp(request)}`, limit: 5, windowMs: 60_000 }]
+    : [{ key: `${chain.ratePrefix}:read:global`, limit: 1_200, windowMs: 60_000 }];
   const rate = await getRateStore().consume(now, ops);
-  if (!rate.ok) return json({ error: "Too many Ethereum requests. Wait a minute." }, 429);
+  if (!rate.ok) return json({ error: `Too many ${chain.label} requests. Wait a minute.` }, 429);
   const env = deps.env ?? process.env;
-  const configured = env[ENDPOINTS[source].env]?.trim();
-  const url = configured && /^https:\/\//.test(configured) ? configured : ENDPOINTS[source].fallback;
+  const configured = env[chain.endpoints[source].env]?.trim();
+  const url = configured && /^https:\/\//.test(configured) ? configured : chain.endpoints[source].fallback;
   try {
     const res = await (deps.fetch ?? fetch)(url, {
       method: "POST",
@@ -115,17 +155,17 @@ export async function handleEthRpc(request: Request, deps: EthRpcDeps = {}): Pro
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: body.params }),
       signal: AbortSignal.timeout(8_000),
     });
-    if (!res.ok) return json({ error: "Ethereum network read failed." }, 502);
+    if (!res.ok) return json({ error: `${chain.label} network read failed.` }, 502);
     const replyText = await readBoundedResponseText(res, 65_536);
-    if (!replyText) return json({ error: "Ethereum network read failed." }, 502);
+    if (!replyText) return json({ error: `${chain.label} network read failed.` }, 502);
     const reply = JSON.parse(replyText) as { result?: unknown; error?: { message?: unknown } };
     if (reply.error) {
-      const message = typeof reply.error.message === "string" ? reply.error.message.slice(0, 200) : "Ethereum network refused.";
+      const message = typeof reply.error.message === "string" ? reply.error.message.slice(0, 200) : `${chain.label} network refused.`;
       return json({ error: message }, 502);
     }
-    if (!("result" in reply)) return json({ error: "Ethereum network read failed." }, 502);
+    if (!("result" in reply)) return json({ error: `${chain.label} network read failed.` }, 502);
     return json({ result: reply.result });
   } catch {
-    return json({ error: "Ethereum network read failed." }, 502);
+    return json({ error: `${chain.label} network read failed.` }, 502);
   }
 }

@@ -7,19 +7,25 @@
  * WETH is wrapped native (price == ETH); stables are priced, never
  * assumed $1. Pinned by contract, never symbol. A quote is never
  * authorization: the signer re-checks freshness, divergence and
- * cap at sign time. 429 = hard stop for that leg.
+ * cap at sign time. 429 = hard stop for that leg. PR5 adds the BNB
+ * Chain twin (WBNB + pinned BEP-20 stables on BSC) below.
  */
 import { fetchJupiterPrices } from "@/lib/vela/helius.server";
 import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { parseGeckoSimplePrice } from "@/lib/vela/native-prices";
 import { spendUpstream } from "@/lib/upstream-budget.server";
 import { readBoundedResponseText } from "@/lib/vela/bounded-body.server";
-import type { Erc20SendAssetId } from "@/lib/vela/eth-send"; // type-only: eth-send is keystore-grouped
+import type { Bep20SendAssetId, Erc20SendAssetId } from "@/lib/vela/eth-send"; // type-only: eth-send is keystore-grouped
 
 export const WETH_CONTRACT = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+/** Wrapped BNB on BNB Chain (pinned in native-prices.ts; price == BNB). */
+export const WBNB_CONTRACT = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c";
 export type EthSendPriceQuote = { source: "dexscreener" | "geckoterminal"; solPerEth: number; ethUsd: number; atMs: number };
 export type Erc20SendPriceQuote = { assetId: Erc20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number };
 export type EthSendPrices = { quotes: EthSendPriceQuote[]; stableQuotes: Erc20SendPriceQuote[] };
+export type BnbSendPriceQuote = { source: "dexscreener" | "geckoterminal"; solPerBnb: number; bnbUsd: number; atMs: number };
+export type Bep20SendPriceQuote = { assetId: Bep20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number };
+export type BnbSendPrices = { quotes: BnbSendPriceQuote[]; stableQuotes: Bep20SendPriceQuote[] };
 
 async function dexUsd(chain: string, address: string, exact: (a: string) => boolean): Promise<number | null> {
   try {
@@ -45,8 +51,8 @@ async function dexUsd(chain: string, address: string, exact: (a: string) => bool
   } catch { return null; }
 }
 
-async function geckoTokenUsd(contract: string): Promise<number | null> {
-  const url = `https://api.geckoterminal.com/api/v2/simple/networks/eth/token_price/${contract}`;
+async function geckoTokenUsd(contract: string, network = "eth"): Promise<number | null> {
+  const url = `https://api.geckoterminal.com/api/v2/simple/networks/${network}/token_price/${contract}`;
   try {
     if (!(await spendUpstream(url))) return null;
     const res = await fetch(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
@@ -57,45 +63,94 @@ async function geckoTokenUsd(contract: string): Promise<number | null> {
   } catch { return null; }
 }
 
-let cache: { at: number; value: EthSendPrices } | null = null;
-let inFlight: Promise<EthSendPrices> | null = null;
-let windowStart = 0; let windowCount = 0;
+type SendPriceChainConfig<A extends string> = {
+  /** DexScreener + GeckoTerminal network id ("ethereum"/"eth", "bsc"/"bsc"). */
+  dexChain: string;
+  geckoNetwork: string;
+  wrappedNative: string;
+  /** Pinned stable assets for this chain, from eth-send.ts (dynamic import). */
+  loadAssets: () => Promise<ReadonlyArray<{ id: A; contract: string }>>;
+};
+
+type SendPriceState<P> = {
+  cache: { at: number; value: P } | null;
+  inFlight: Promise<P> | null;
+  windowStart: number;
+  windowCount: number;
+};
 const GLOBAL_PER_MINUTE = 30;
 
-export async function loadEthSendPrices(nowMs = Date.now()): Promise<EthSendPrices> {
-  if (cache && nowMs - cache.at < 10_000) return cache.value;
-  if (nowMs - windowStart >= 60_000) { windowStart = nowMs; windowCount = 0; }
-  if (windowCount >= GLOBAL_PER_MINUTE) return cache?.value ?? { quotes: [], stableQuotes: [] };
-  if (inFlight) return inFlight;
-  windowCount++;
-  inFlight = (async () => {
-    const [dexEth, dexSol, geckoEth, jup, stableLegs] = await Promise.all([
-      dexUsd("ethereum", WETH_CONTRACT, (a) => a.toLowerCase() === WETH_CONTRACT.toLowerCase()),
+async function loadSendPrices<A extends string>(
+  state: SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: A; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }>,
+  cfg: SendPriceChainConfig<A>,
+  nowMs: number,
+) {
+  type P = typeof state.cache extends { value: infer V } | null ? V : never;
+  if (state.cache && nowMs - state.cache.at < 10_000) return state.cache.value;
+  if (nowMs - state.windowStart >= 60_000) { state.windowStart = nowMs; state.windowCount = 0; }
+  if (state.windowCount >= GLOBAL_PER_MINUTE) return state.cache?.value ?? { quotes: [], stableQuotes: [] };
+  if (state.inFlight) return state.inFlight;
+  state.windowCount++;
+  state.inFlight = (async (): Promise<P> => {
+    const [dexNative, dexSol, geckoNative, jup, stableLegs] = await Promise.all([
+      dexUsd(cfg.dexChain, cfg.wrappedNative, (a) => a.toLowerCase() === cfg.wrappedNative.toLowerCase()),
       dexUsd("solana", WSOL_MINT, (a) => a === WSOL_MINT),
-      geckoTokenUsd(WETH_CONTRACT),
+      geckoTokenUsd(cfg.wrappedNative, cfg.geckoNetwork),
       fetchJupiterPrices([WSOL_MINT]).catch(() => []),
-      // Dynamic import: eth-send.ts is keystore-grouped; a static
-      // server import would pull it into the startup graph.
-      import("@/lib/vela/eth-send").then(({ ERC20_SEND_ASSETS }) =>
-        Promise.all(ERC20_SEND_ASSETS.map(async (asset) => ({
+      cfg.loadAssets().then((assets) =>
+        Promise.all(assets.map(async (asset) => ({
           asset,
-          dex: await dexUsd("ethereum", asset.contract, (a) => a.toLowerCase() === asset.contract.toLowerCase()),
-          gecko: await geckoTokenUsd(asset.contract),
+          dex: await dexUsd(cfg.dexChain, asset.contract, (a) => a.toLowerCase() === asset.contract.toLowerCase()),
+          gecko: await geckoTokenUsd(asset.contract, cfg.geckoNetwork),
         })))),
     ]);
-    const quotes: EthSendPriceQuote[] = [];
-    if (dexEth && dexSol) quotes.push({ source: "dexscreener", solPerEth: dexEth / dexSol, ethUsd: dexEth, atMs: nowMs });
+    const quotes: P["quotes"] = [];
+    if (dexNative && dexSol) quotes.push({ source: "dexscreener", solPerNative: dexNative / dexSol, nativeUsd: dexNative, atMs: nowMs });
     const jupSol = jup.find((q) => q.mint === WSOL_MINT)?.priceUsd;
-    if (geckoEth && jupSol && jupSol > 0)
-      quotes.push({ source: "geckoterminal", solPerEth: geckoEth / jupSol, ethUsd: geckoEth, atMs: nowMs });
-    const stableQuotes: Erc20SendPriceQuote[] = [];
+    if (geckoNative && jupSol && jupSol > 0)
+      quotes.push({ source: "geckoterminal", solPerNative: geckoNative / jupSol, nativeUsd: geckoNative, atMs: nowMs });
+    const stableQuotes: P["stableQuotes"] = [];
     for (const leg of stableLegs) {
       if (leg.dex && dexSol) stableQuotes.push({ assetId: leg.asset.id, source: "dexscreener", solPerUnit: leg.dex / dexSol, usd: leg.dex, atMs: nowMs });
       if (leg.gecko && jupSol && jupSol > 0) stableQuotes.push({ assetId: leg.asset.id, source: "geckoterminal", solPerUnit: leg.gecko / jupSol, usd: leg.gecko, atMs: nowMs });
     }
-    const value = { quotes, stableQuotes };
-    cache = { at: nowMs, value }; // negative results cached too
+    const value = { quotes, stableQuotes } as P;
+    state.cache = { at: nowMs, value }; // negative results cached too
     return value;
   })();
-  try { return await inFlight; } finally { inFlight = null; }
+  try { return await state.inFlight; } finally { state.inFlight = null; }
+}
+
+const ethPriceState: SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: Erc20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }> =
+  { cache: null, inFlight: null, windowStart: 0, windowCount: 0 };
+const bnbPriceState: SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: Bep20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }> =
+  { cache: null, inFlight: null, windowStart: 0, windowCount: 0 };
+
+export async function loadEthSendPrices(nowMs = Date.now()): Promise<EthSendPrices> {
+  const raw = await loadSendPrices(ethPriceState, {
+    dexChain: "ethereum", geckoNetwork: "eth", wrappedNative: WETH_CONTRACT,
+    // Dynamic import: eth-send.ts is keystore-grouped; a static
+    // server import would pull it into the startup graph.
+    loadAssets: () => import("@/lib/vela/eth-send").then(({ ERC20_SEND_ASSETS }) => ERC20_SEND_ASSETS),
+  }, nowMs);
+  return {
+    quotes: raw.quotes.map((q) => ({ source: q.source, solPerEth: q.solPerNative, ethUsd: q.nativeUsd, atMs: q.atMs })),
+    stableQuotes: raw.stableQuotes,
+  };
+}
+
+/**
+ * PR5 twin: SOL-per-BNB (WBNB exact contract on BSC) + SOL-per-stable
+ * for the pinned BEP-20 contracts, same two sources, own cache/budget
+ * state so an Ethereum price drought never blanks BNB (or reverse).
+ */
+export async function loadBnbSendPrices(nowMs = Date.now()): Promise<BnbSendPrices> {
+  const raw = await loadSendPrices(bnbPriceState, {
+    dexChain: "bsc", geckoNetwork: "bsc", wrappedNative: WBNB_CONTRACT,
+    loadAssets: () => import("@/lib/vela/eth-send").then(({ BEP20_SEND_ASSETS }) => BEP20_SEND_ASSETS),
+  }, nowMs);
+  return {
+    quotes: raw.quotes.map((q) => ({ source: q.source, solPerBnb: q.solPerNative, bnbUsd: q.nativeUsd, atMs: q.atMs })),
+    stableQuotes: raw.stableQuotes,
+  };
 }

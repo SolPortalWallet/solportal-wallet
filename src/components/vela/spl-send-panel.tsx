@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
-import { prepareSplSend, signAndSendSpl, prepareEthSend, signAndSendEth, prepareErc20Send, signAndSendErc20, errText, splSendLockState, recoverSplSendLock, ethSendLockState, recoverEthSendLock, getMultichainAddresses, getTokenAccounts, type PreparedErc20Send, type PreparedEthSend, type PreparedSplSend } from "@/lib/vela/mainnet";
+import { prepareSplSend, signAndSendSpl, prepareEthSend, signAndSendEth, prepareErc20Send, signAndSendErc20, prepareBnbSend, signAndSendBnb, prepareBep20Send, signAndSendBep20, errText, splSendLockState, recoverSplSendLock, ethSendLockState, recoverEthSendLock, bnbSendLockState, recoverBnbSendLock, getMultichainAddresses, getTokenAccounts, type PreparedBep20Send, type PreparedBnbSend, type PreparedErc20Send, type PreparedEthSend, type PreparedSplSend } from "@/lib/vela/mainnet";
 import { balanceReadLabel, fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { WebGramSendPanel } from "@/components/vela/web-gram-send";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
@@ -19,15 +19,23 @@ import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other
 /** UI asset = pinned registry coin; signer re-pins contract by id (eth-send.ts, test-pinned equal). */
 type Erc20SendAsset = OtherEcosystemCoin;
 const erc20SendAsset = (id: unknown): Erc20SendAsset | null => OTHER_ECOSYSTEM_COINS.find((c) => c.id === id) ?? null;
+
+/** One EVM send selection: native ETH/BNB or a pinned registry stable. */
+type EvmSelection =
+  | { kind: "native"; chain: "eth" | "bnb" }
+  | { kind: "token"; coin: OtherEcosystemCoin };
+const evmChainOf = (sel: EvmSelection): "eth" | "bsc" => (sel.kind === "native" ? (sel.chain === "eth" ? "eth" : "bsc") : sel.coin.chain);
+const evmNetworkLabel = (sel: EvmSelection): string => (evmChainOf(sel) === "eth" ? "Ethereum" : "BNB Chain");
+const evmSymbol = (sel: EvmSelection): string => (sel.kind === "token" ? sel.coin.symbol : sel.chain === "eth" ? "ETH" : "BNB");
+type PreparedEvmSend = PreparedEthSend | PreparedErc20Send | PreparedBnbSend | PreparedBep20Send;
 import { useMarket } from "@/lib/vela/use-market";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 
 /** Gated ecosystems: visible, explain on tap, never route to a signer.
- *  Pinned USDC/USDT on Ethereum are live picker rows below (PR4);
- *  every other ERC-20 stays gated — no row, no route. */
+ *  Pinned USDC/USDT on Ethereum (PR4) and BNB Chain (PR5) are live
+ *  picker rows below; every other ERC-20/BEP-20 stays gated — no
+ *  row, no route. */
 const GATED_ITEMS: SendPickerItem[] = [
-  { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"),
-    gatedReason: "BNB sending is coming next, with its own signer and proof. Receive works today." },
   { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
     gatedReason: "BTC sending is coming last, with its own signer and proof. Receive and Sell work today." },
 ];
@@ -36,11 +44,11 @@ type Stage =
   | { kind: "pick" }
   | { kind: "sol" }
   | { kind: "gram" }
-  | { kind: "eth-form"; asset: Erc20SendAsset | null }
-  | { kind: "eth-preparing"; asset: Erc20SendAsset | null }
-  | { kind: "eth-review"; asset: Erc20SendAsset | null; prepared: PreparedEthSend | PreparedErc20Send }
-  | { kind: "eth-sending"; asset: Erc20SendAsset | null; hash: string | null }
-  | { kind: "eth-done"; asset: Erc20SendAsset | null; hash: string }
+  | { kind: "evm-form"; sel: EvmSelection }
+  | { kind: "evm-preparing"; sel: EvmSelection }
+  | { kind: "evm-review"; sel: EvmSelection; prepared: PreparedEvmSend }
+  | { kind: "evm-sending"; sel: EvmSelection; hash: string | null }
+  | { kind: "evm-done"; sel: EvmSelection; hash: string }
   | { kind: "form"; asset: SplSendAsset }
   | { kind: "preparing"; asset: SplSendAsset }
   | { kind: "review"; asset: SplSendAsset; prepared: PreparedSplSend }
@@ -59,7 +67,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
 }) {
   const initial = initialMint ? splSendAsset(initialMint) : null;
   const initialErc20 = erc20SendAsset(initialMint);
-  const [stage, setStage] = useState<Stage>(initialMint === "ton.gram" ? { kind: "gram" } : initialMint === "eth.native" ? { kind: "eth-form", asset: null } : initialErc20 ? { kind: "eth-form", asset: initialErc20 } : initial ? { kind: "form", asset: initial } : { kind: "pick" });
+  const [stage, setStage] = useState<Stage>(initialMint === "ton.gram" ? { kind: "gram" } : initialMint === "eth.native" ? { kind: "evm-form", sel: { kind: "native", chain: "eth" } } : initialMint === "bnb.native" ? { kind: "evm-form", sel: { kind: "native", chain: "bnb" } } : initialErc20 ? { kind: "evm-form", sel: { kind: "token", coin: initialErc20 } } : initial ? { kind: "form", asset: initial } : { kind: "pick" });
   // Web GRAM: phrase wallet, or private-key wallet with companion phrase. No companion = gated, never faked.
   const [ton, setTon] = useState<{ kind: "loading" } | { kind: "ok"; address: string; balance: string | null } | { kind: "no-phrase" } | { kind: "locked" }>({ kind: "loading" });
   useEffect(() => {
@@ -95,7 +103,9 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   const sendingRef = useRef(false);
   const [lock, setLock] = useState(() => splSendLockState());
   const [ethLock, setEthLock] = useState(() => ethSendLockState());
+  const [bnbLock, setBnbLock] = useState(() => bnbSendLockState());
   const [ethBalance, setEthBalance] = useState<string | null>(null);
+  const [bnbBalance, setBnbBalance] = useState<string | null>(null);
   const [erc20Balances, setErc20Balances] = useState<Record<string, string | null>>({});
   // Settled separates "still reading" from "read failed": a bare dash beside
   // a real 0 read as broken on Joe's phone (USDT dash, USDC 0, 2026-12-31).
@@ -105,6 +115,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     let live = true;
     // Wallet switch: never show the previous wallet's balance as settled.
     setEthBalance(null);
+    setBnbBalance(null);
     setErc20Balances({});
     setEthAddress(null);
     setEthBalancesSettled(false);
@@ -113,28 +124,30 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       if (result.kind !== "ok") { setEthBalancesSettled(true); return; }
       setEthAddress(result.addresses.evm);
       const evm = result.addresses.evm;
-      const [balance, firstTokens] = await Promise.all([
+      const [balance, bnbBal, firstTokens] = await Promise.all([
         fetchChainBalance("eth", evm),
+        fetchChainBalance("bsc", evm),
         Promise.all(OTHER_ECOSYSTEM_COINS.map(async (coin) =>
-          [coin.id, await fetchChainBalance("eth", evm, undefined, coin.id)] as const)),
+          [coin.id, await fetchChainBalance(coin.chain, evm, undefined, coin.id)] as const)),
       ]);
       if (!live) return;
       setEthBalance(balance);
+      setBnbBalance(bnbBal);
       const tokens: Record<string, string | null> = Object.fromEntries(firstTokens);
       setErc20Balances(tokens);
-      // One bounded retry for unread legs only, same pattern as Home other-chain
-      // balances: a transient USDT failure must not dash beside a real USDC 0.
       const unread = OTHER_ECOSYSTEM_COINS.filter((coin) => tokens[coin.id] === null);
-      if (balance === null || unread.length > 0) {
+      if (balance === null || bnbBal === null || unread.length > 0) {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         if (!live) return;
-        const [retryBalance, retryTokens] = await Promise.all([
+        const [retryBalance, retryBnb, retryTokens] = await Promise.all([
           balance === null ? fetchChainBalance("eth", evm) : Promise.resolve(balance),
+          bnbBal === null ? fetchChainBalance("bsc", evm) : Promise.resolve(bnbBal),
           Promise.all(unread.map(async (coin) =>
-            [coin.id, await fetchChainBalance("eth", evm, undefined, coin.id)] as const)),
+            [coin.id, await fetchChainBalance(coin.chain, evm, undefined, coin.id)] as const)),
         ]);
         if (!live) return;
         setEthBalance(retryBalance);
+        setBnbBalance(retryBnb);
         setErc20Balances({ ...tokens, ...Object.fromEntries(retryTokens) });
       }
       if (live) setEthBalancesSettled(true);
@@ -145,6 +158,8 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   const [duplicateAck, setDuplicateAck] = useState(false);
   const [ethActivityChecked, setEthActivityChecked] = useState(false);
   const [ethDuplicateAck, setEthDuplicateAck] = useState(false);
+  const [bnbActivityChecked, setBnbActivityChecked] = useState(false);
+  const [bnbDuplicateAck, setBnbDuplicateAck] = useState(false);
 
   const offCurve = (() => {
     try { return to.trim().length >= 32 && !PublicKey.isOnCurve(new PublicKey(to.trim()).toBuffer()); }
@@ -183,41 +198,55 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     } finally { sendingRef.current = false; onBusyChange?.(false); setLock(splSendLockState()); }
   }
 
-  async function reviewEth(asset: Erc20SendAsset | null) {
-    const units = parseUnits(amount, asset ? asset.decimals : 18);
+  async function reviewEvm(sel: EvmSelection) {
+    const coin = sel.kind === "token" ? sel.coin : null;
+    const symbol = evmSymbol(sel);
+    const units = parseUnits(amount, coin ? coin.decimals : 18);
     if (units === null || units <= 0n) {
-      setError(asset ? `Enter a ${asset.symbol} amount with at most ${asset.decimals} decimal places.` : "Enter an ETH amount with at most 18 decimal places.");
+      setError(coin ? `Enter a ${symbol} amount with at most ${coin.decimals} decimal places.` : `Enter a ${symbol} amount with at most 18 decimal places.`);
       return;
     }
     setError(null);
-    setStage({ kind: "eth-preparing", asset });
+    setStage({ kind: "evm-preparing", sel });
     try {
-      const prepared = asset
-        ? await prepareErc20Send({ assetId: asset.id, destination: to.trim(), amountUnits: units, expiresAtMs: Date.now() + 5 * 60_000 })
-        : await prepareEthSend({ destination: to.trim(), amountWei: units, expiresAtMs: Date.now() + 5 * 60_000 });
-      setStage({ kind: "eth-review", asset, prepared });
+      const expiresAtMs = Date.now() + 5 * 60_000;
+      const prepared: PreparedEvmSend = coin
+        ? coin.chain === "bsc"
+          ? await prepareBep20Send({ assetId: coin.id as "bsc.usdc" | "bsc.usdt", destination: to.trim(), amountUnits: units, expiresAtMs })
+          : await prepareErc20Send({ assetId: coin.id as "eth.usdc" | "eth.usdt", destination: to.trim(), amountUnits: units, expiresAtMs })
+        : sel.kind === "native" && sel.chain === "bnb"
+          ? await prepareBnbSend({ destination: to.trim(), amountWei: units, expiresAtMs })
+          : await prepareEthSend({ destination: to.trim(), amountWei: units, expiresAtMs });
+      setStage({ kind: "evm-review", sel, prepared });
     } catch (e) {
       setError(errText(e));
-      setStage({ kind: "eth-form", asset });
+      setStage({ kind: "evm-form", sel });
     }
   }
 
-  async function sendEth(asset: Erc20SendAsset | null, prepared: PreparedEthSend | PreparedErc20Send) {
+  async function sendEvm(sel: EvmSelection, prepared: PreparedEvmSend) {
     if (sendingRef.current) return;
     sendingRef.current = true;
     onBusyChange?.(true);
     setError(null);
-    setStage({ kind: "eth-sending", asset, hash: null });
+    setStage({ kind: "evm-sending", sel, hash: null });
     try {
-      const onHash = (h: string) => setStage({ kind: "eth-sending", asset, hash: h });
-      const hash = asset
-        ? await signAndSendErc20(prepared as PreparedErc20Send, onHash)
-        : await signAndSendEth(prepared as PreparedEthSend, onHash);
-      setStage({ kind: "eth-done", asset, hash });
+      const onHash = (h: string) => setStage({ kind: "evm-sending", sel, hash: h });
+      const hash = sel.kind === "token"
+        ? sel.coin.chain === "bsc"
+          ? await signAndSendBep20(prepared as PreparedBep20Send, onHash)
+          : await signAndSendErc20(prepared as PreparedErc20Send, onHash)
+        : sel.chain === "bnb"
+          ? await signAndSendBnb(prepared as PreparedBnbSend, onHash)
+          : await signAndSendEth(prepared as PreparedEthSend, onHash);
+      setStage({ kind: "evm-done", sel, hash });
     } catch (e) {
       setError(errText(e));
-      setStage({ kind: "eth-form", asset });
-    } finally { sendingRef.current = false; onBusyChange?.(false); setEthLock(ethSendLockState()); }
+      setStage({ kind: "evm-form", sel });
+    } finally {
+      sendingRef.current = false; onBusyChange?.(false);
+      setEthLock(ethSendLockState()); setBnbLock(bnbSendLockState());
+    }
   }
 
   if (stage.kind === "pick") {
@@ -248,12 +277,20 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
         usd: ethBalance === null || !(market.tokens.ETH?.priceUsd > 0) ? null : Number(ethBalance) * market.tokens.ETH.priceUsd,
         image: sendPickerNativeLogo("eth.native"), gatedReason: null,
       },
+      {
+        id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB",
+        balance: bnbBalance === null ? null : Number(bnbBalance),
+        usd: bnbBalance === null || !(market.tokens.BNB?.priceUsd > 0) ? null : Number(bnbBalance) * market.tokens.BNB.priceUsd,
+        image: sendPickerNativeLogo("bnb.native"), gatedReason: null,
+      },
       ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => {
         const balance = erc20Balances[coin.id] ?? null;
         return {
-          id: coin.id, symbol: coin.symbol, name: coin.name, network: "Ethereum",
+          id: coin.id, symbol: coin.symbol, name: coin.name,
+          network: coin.chain === "bsc" ? "BNB" : "Ethereum",
           balance: balance === null ? null : Number(balance), usd: null,
-          image: coin.icon, gatedReason: null, note: `Not ${coin.symbol} on Solana`,
+          image: coin.icon, gatedReason: null,
+          note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
         };
       }),
       ...GATED_ITEMS,
@@ -274,9 +311,10 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
           onPick={(item) => {
             if (item.id === "ton.gram") { setStage({ kind: "gram" }); return; }
             if (item.symbol === "SOL" && item.network === "Solana") { setStage({ kind: "sol" }); return; }
-            if (item.id === "eth.native") { setError(null); setAmount(""); setTo(""); setStage({ kind: "eth-form", asset: null }); return; }
+            if (item.id === "eth.native") { setError(null); setAmount(""); setTo(""); setStage({ kind: "evm-form", sel: { kind: "native", chain: "eth" } }); return; }
+            if (item.id === "bnb.native") { setError(null); setAmount(""); setTo(""); setStage({ kind: "evm-form", sel: { kind: "native", chain: "bnb" } }); return; }
             const erc20 = erc20SendAsset(item.id);
-            if (erc20) { setError(null); setAmount(""); setTo(""); setStage({ kind: "eth-form", asset: erc20 }); return; }
+            if (erc20) { setError(null); setAmount(""); setTo(""); setStage({ kind: "evm-form", sel: { kind: "token", coin: erc20 } }); return; }
             const asset = splSendAsset(item.id);
             if (!asset) return; // gated/copycat ids never route
             setError(null);
@@ -304,88 +342,105 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     return <WebGramSendPanel from={ton.address} gramBalance={ton.balance} onClose={onClose} onDone={onFinished} onBusyChange={onBusyChange} />;
   }
 
-  if (stage.kind === "eth-form" || stage.kind === "eth-preparing" || stage.kind === "eth-review" || stage.kind === "eth-sending" || stage.kind === "eth-done") {
-    const asset = stage.asset;
-    const symbol = asset ? asset.symbol : "ETH";
-    const registryCoin = asset ? OTHER_ECOSYSTEM_COINS.find((c) => c.id === asset.id) : undefined;
-    const ethCoin: SendTemplateCoin = asset
-      ? { symbol: asset.symbol, network: "Ethereum", mode: "Mainnet",
-          image: registryCoin?.icon ?? null, identityLabel: "Contract", identity: asset.contract }
-      : { symbol: "ETH", network: "Ethereum", mode: "Mainnet",
-          image: sendPickerNativeLogo("eth.native"), identityLabel: "Native coin", identity: null };
-    const ethPrice = market.tokens.ETH?.priceUsd > 0 ? market.tokens.ETH.priceUsd : null;
-    const ethUsd = (n: number | null) => (n === null || ethPrice === null ? null : (n * ethPrice).toLocaleString("en-US", { style: "currency", currency: "USD" }));
-    const tokenBalance = asset ? erc20Balances[asset.id] ?? null : null;
-    const ethBalanceNum = asset
+  if (stage.kind === "evm-form" || stage.kind === "evm-preparing" || stage.kind === "evm-review" || stage.kind === "evm-sending" || stage.kind === "evm-done") {
+    const sel = stage.sel;
+    const coin = sel.kind === "token" ? sel.coin : null;
+    const symbol = evmSymbol(sel);
+    const network = evmNetworkLabel(sel);
+    const isBnb = evmChainOf(sel) === "bsc";
+    const nativeSymbol = isBnb ? "BNB" : "ETH";
+    const evmCoin: SendTemplateCoin = coin
+      ? { symbol: coin.symbol, network, mode: "Mainnet",
+          image: coin.icon, identityLabel: "Contract", identity: coin.contract }
+      : { symbol, network, mode: "Mainnet",
+          image: sendPickerNativeLogo(isBnb ? "bnb.native" : "eth.native"), identityLabel: "Native coin", identity: null };
+    const nativePrice = market.tokens[nativeSymbol]?.priceUsd > 0 ? market.tokens[nativeSymbol].priceUsd : null;
+    const nativeUsd = (n: number | null) => (n === null || nativePrice === null ? null : (n * nativePrice).toLocaleString("en-US", { style: "currency", currency: "USD" }));
+    const tokenBalance = coin ? erc20Balances[coin.id] ?? null : null;
+    const nativeBalance = isBnb ? bnbBalance : ethBalance;
+    const balanceNum = coin
       ? (tokenBalance === null ? null : Number(tokenBalance))
-      : (ethBalance === null ? null : Number(ethBalance));
-    const ethLockBox = ethLock.kind !== "idle" ? (
+      : (nativeBalance === null ? null : Number(nativeBalance));
+    const chainLock = isBnb ? bnbLock : ethLock;
+    const lockChecked = isBnb ? bnbActivityChecked : ethActivityChecked;
+    const lockAck = isBnb ? bnbDuplicateAck : ethDuplicateAck;
+    const setLockChecked = isBnb ? setBnbActivityChecked : setEthActivityChecked;
+    const setLockAck = isBnb ? setBnbDuplicateAck : setEthDuplicateAck;
+    const evmLockBox = chainLock.kind !== "idle" ? (
       <div className="mt-4 rounded-control border border-[#e0b86a]/40 px-3 py-3 text-sm text-[#f3e3bd]">
-        <p>A previous Ethereum send is unconfirmed, so Ethereum sending is locked. {ethLock.hash ? <>Transaction <span className="break-all font-mono">{ethLock.hash}</span></> : "No transaction hash was stored."}</p>
-        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={ethActivityChecked} onChange={(e) => setEthActivityChecked(e.target.checked)} className="mt-1" /> I checked my Ethereum activity for that send.</label>
-        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={ethDuplicateAck} disabled={!ethActivityChecked} onChange={(e) => setEthDuplicateAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
-        <button type="button" disabled={!ethActivityChecked || !ethDuplicateAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"
-          onClick={() => { if (recoverEthSendLock()) { setEthLock({ kind: "idle" }); setEthActivityChecked(false); setEthDuplicateAck(false); setError(null); } }}>Unlock Ethereum sending</button>
+        <p>A previous {network} send is unconfirmed, so {network} sending is locked. {chainLock.hash ? <>Transaction <span className="break-all font-mono">{chainLock.hash}</span></> : "No transaction hash was stored."}</p>
+        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={lockChecked} onChange={(e) => setLockChecked(e.target.checked)} className="mt-1" /> I checked my {network} activity for that send.</label>
+        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={lockAck} disabled={!lockChecked} onChange={(e) => setLockAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
+        <button type="button" disabled={!lockChecked || !lockAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"
+          onClick={() => {
+            const recovered = isBnb ? recoverBnbSendLock() : recoverEthSendLock();
+            if (recovered) {
+              if (isBnb) setBnbLock({ kind: "idle" }); else setEthLock({ kind: "idle" });
+              setLockChecked(false); setLockAck(false); setError(null);
+            }
+          }}>Unlock {network} sending</button>
       </div>
     ) : null;
-    if (stage.kind === "eth-form" || stage.kind === "eth-preparing") {
+    if (stage.kind === "evm-form" || stage.kind === "evm-preparing") {
       return (
         <div className="mt-4">
           <SendAmountTemplate
-            coin={ethCoin}
+            coin={evmCoin}
             balanceLabel={balanceReadLabel(
-              { settled: ethBalancesSettled, value: asset ? tokenBalance : ethBalance },
+              { settled: ethBalancesSettled, value: coin ? tokenBalance : nativeBalance },
               symbol,
-              asset ? " on Ethereum" : "",
+              coin ? ` on ${network}` : "",
             )}
-            balanceUsdLabel={asset ? null : ethUsd(ethBalanceNum)}
+            balanceUsdLabel={coin ? null : nativeUsd(balanceNum)}
             amount={amount}
             onAmount={setAmount}
-            amountUsdLabel={!asset && Number(amount) > 0 ? ethUsd(Number(amount)) : null}
-            percentDisabled={ethBalanceNum === null || ethBalanceNum <= 0}
+            amountUsdLabel={!coin && Number(amount) > 0 ? nativeUsd(Number(amount)) : null}
+            percentDisabled={balanceNum === null || balanceNum <= 0}
             onPercent={(pct) => {
-              if (ethBalanceNum === null) return;
-              const target = Math.min((ethBalanceNum * pct) / 100, asset ? 50 : 0.04);
-              setAmount(target.toFixed(asset ? 6 : 9).replace(/\.?0+$/, ""));
+              if (balanceNum === null) return;
+              const target = Math.min((balanceNum * pct) / 100, coin ? 50 : isBnb ? 0.2 : 0.04);
+              setAmount(target.toFixed(coin ? 6 : 9).replace(/\.?0+$/, ""));
             }}
             recipient={to}
             onRecipient={setTo}
-            recipientPlaceholder="Destination Ethereum address (0x…)"
-            warning={asset
-              ? `Ethereum only — this is ${symbol} on Ethereum, not ${symbol} on Solana. Sending to other networks will result in permanent loss. You need ETH for gas.`
-              : "Ethereum only — sending ETH to other networks will result in permanent loss."}
-            capLine={asset
+            recipientPlaceholder={`Destination ${network} address (0x…)`}
+            warning={coin
+              ? isBnb
+                ? `BNB Chain only — this is Binance-Peg ${symbol} on BNB Chain, not ${symbol} on Solana or Ethereum. Sending to other networks will result in permanent loss. You need BNB for gas.`
+                : `Ethereum only — this is ${symbol} on Ethereum, not ${symbol} on Solana. Sending to other networks will result in permanent loss. You need ETH for gas.`
+              : `${network} only — sending ${symbol} to other networks will result in permanent loss.`}
+            capLine={coin
               ? `Beta cap: up to 50 ${symbol} and 1 SOL of value per send including the gas maximum, lower wins. SolPortal fee: $0.`
-              : "Beta cap: up to 0.04 ETH and 1 SOL of value per send, lower wins. SolPortal fee: $0."}
+              : `Beta cap: up to ${isBnb ? "0.2 BNB" : "0.04 ETH"} and 1 SOL of value per send, lower wins. SolPortal fee: $0.`}
             error={error}
-            reviewDisabled={stage.kind === "eth-preparing" || !amount || !to.trim() || !ethAddress}
-            reviewLabel={stage.kind === "eth-preparing" ? "Checking…" : "Review send"}
-            onReview={() => void reviewEth(asset)}
+            reviewDisabled={stage.kind === "evm-preparing" || !amount || !to.trim() || !ethAddress}
+            reviewLabel={stage.kind === "evm-preparing" ? "Checking…" : "Review send"}
+            onReview={() => void reviewEvm(sel)}
             onCancel={onClose}
           >
             {!ethAddress ? (
-              <p className="mt-3 text-sm text-[#f3e3bd]">No Ethereum address yet. Add companion other-chain addresses in Security first.</p>
+              <p className="mt-3 text-sm text-[#f3e3bd]">No {network} address yet. Add companion other-chain addresses in Security first.</p>
             ) : null}
-            {ethLockBox}
+            {evmLockBox}
           </SendAmountTemplate>
         </div>
       );
     }
-    if (stage.kind === "eth-review") {
+    if (stage.kind === "evm-review") {
       const ledger = stage.prepared.ledger;
       return (
         <div className="mt-4">
           <SendReviewTemplate
-            coin={ethCoin}
+            coin={evmCoin}
             amountLabel={ledger.youSend}
-            amountUsdLabel={!asset && Number(amount) > 0 ? ethUsd(Number(amount)) : null}
+            amountUsdLabel={!coin && Number(amount) > 0 ? nativeUsd(Number(amount)) : null}
             rows={[
               { label: "You send", value: ledger.youSend },
               { label: "Recipient gets", value: ledger.recipientGets },
               { label: "Network", value: ledger.network },
-              { label: asset ? "Contract" : "Asset", value: ledger.assetIdentity, mono: Boolean(asset) },
+              { label: coin ? "Contract" : "Asset", value: ledger.assetIdentity, mono: Boolean(coin) },
               { label: "Recipient wallet address", value: ledger.to, mono: true },
-              { label: "From your Ethereum address", value: stage.prepared.from, mono: true },
+              { label: `From your ${network} address`, value: stage.prepared.from, mono: true },
               { label: "Network fee estimate", value: ledger.feeEstimate },
               { label: "Fee maximum", value: ledger.feeMaximum },
               { label: "Beta cap", value: ledger.betaCap },
@@ -395,23 +450,23 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
             ]}
             finality={ledger.finality}
             error={error}
-            onBack={() => setStage({ kind: "eth-form", asset })}
-            swipe={<SwipeToConfirm label={ledger.swipeLabel} disabled={false} onConfirm={() => void sendEth(asset, stage.prepared)} />}
+            onBack={() => setStage({ kind: "evm-form", sel })}
+            swipe={<SwipeToConfirm label={ledger.swipeLabel} disabled={false} onConfirm={() => void sendEvm(sel, stage.prepared)} />}
           />
         </div>
       );
     }
     return (
       <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[#12100d] p-5">
-        <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send {symbol}{asset ? " on Ethereum" : ""}</h3>
+        <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send {symbol}{coin ? ` on ${network}` : ""}</h3>
         {error ? <p role="alert" className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
-        {ethLockBox}
-        {stage.kind === "eth-sending" && (
+        {evmLockBox}
+        {stage.kind === "evm-sending" && (
           <p role="status" className="mt-5 text-sm text-[#f3e3bd]">
             Sending…{stage.hash ? <> Transaction <span className="break-all font-mono">{stage.hash}</span>. Don&apos;t send again while this confirms.</> : null}
           </p>
         )}
-        {stage.kind === "eth-done" && (
+        {stage.kind === "evm-done" && (
           <>
             <p role="status" className="mt-5 text-sm text-[#f3e3bd]">Sent. Transaction <span className="break-all font-mono">{stage.hash}</span></p>
             <button type="button" className="mt-4 h-14 w-full rounded-2xl bg-[#e0b86a] text-[15px] font-bold text-black" onClick={onFinished}>Done</button>

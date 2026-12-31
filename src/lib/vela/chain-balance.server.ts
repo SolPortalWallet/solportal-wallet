@@ -106,7 +106,7 @@ export async function fetchTokenUnits(coin: OtherEcosystemCoin, address: string,
   const env = deps.env ?? process.env;
   try {
     const data = `0x70a08231${address.slice(2).toLowerCase().padStart(64, "0")}`;
-    const j = (await getJson(f, rpcUrl("eth", env), {
+    const j = (await getJson(f, rpcUrl(coin.chain, env), {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: coin.contract, data }, "latest"] }),

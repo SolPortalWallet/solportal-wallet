@@ -32,9 +32,12 @@ import { assertJettonSendCap, assertTonSendCap, checkTonComment, JETTON_SEND_VAL
 export type JettonPriceQuote = { solPerUnit: number; atMs: number };
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import {
-  ERC20_GAS_LIMIT, ETH_CHAIN_ID, ETH_GAS_LIMIT, bytesHex, checkErc20RawTx, checkErc20SendCap,
+  BEP20_GAS_LIMIT, BNB_CHAIN_ID, BNB_GAS_LIMIT, ERC20_GAS_LIMIT, ETH_CHAIN_ID, ETH_GAS_LIMIT,
+  bep20SendAsset, bep20TransferCalldata, bytesHex, checkBep20RawTx, checkBep20SendCap,
+  checkBnbRawTx, checkBnbSendCap, checkErc20RawTx, checkErc20SendCap,
   checkEthRawTx, checkEthSendCap, erc20SendAsset, erc20TransferCalldata, ethTxRaw,
-  ethTxSigningPayload, validateEthDestination, type Erc20SendAssetId, type EthTxFields,
+  ethTxSigningPayload, validateBnbDestination, validateEthDestination,
+  type Bep20SendAssetId, type Erc20SendAssetId, type EthTxFields,
 } from "./eth-send.ts";
 import type { PriceQuote } from "./send-contract.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
@@ -1348,36 +1351,37 @@ export type EthSendArgs = {
 };
 export type SignedEthTransfer = { rawTx: string; hash: string; from: string; to: string };
 
-/** Sign one native ETH transfer with a raw 32-byte secp256k1 key. Exported for vectors. */
-export function signEthTransferWithKey(privateKey: Uint8Array, args: EthSendArgs): SignedEthTransfer {
-  if (privateKey.length !== 32) throw new Error("Bad Ethereum key. Nothing was sent.");
+type NativeEvmSignConfig = {
+  chainId: number;
+  gasLimit: bigint;
+  network: string;
+  validate: typeof validateEthDestination;
+  checkCap: (args: EthSendArgs) => { ok: true } | { ok: false; reason: string };
+  checkRaw: (raw: Uint8Array, tx: EthTxFields) => void;
+};
+
+function signNativeEvmTransferWithKey(privateKey: Uint8Array, args: EthSendArgs, cfg: NativeEvmSignConfig): SignedEthTransfer {
+  if (privateKey.length !== 32) throw new Error(`Bad ${cfg.network} key. Nothing was sent.`);
   if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
     throw new Error("This send review expired. Review again before sending. Nothing was sent.");
-  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error("Bad Ethereum nonce. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error(`Bad ${cfg.network} nonce. Nothing was sent.`);
   const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
   if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
-    throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
-  const dest = validateEthDestination(args.destination, from);
+    throw new Error(`This wallet isn't the ${cfg.network} sender. Nothing was sent.`);
+  const dest = cfg.validate(args.destination, from);
   if (!dest.ok) throw new Error(dest.reason);
   // EIP-55: mixed case carries a checksum; verify it exactly here.
   const to = toChecksumAddress(dest.value.address);
   if (dest.value.mixedCase && to !== dest.value.address)
-    throw new Error("That Ethereum address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.");
-  const cap = checkEthSendCap({
-    amountWei: args.amountWei,
-    maxFeePerGas: args.maxFeePerGas,
-    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
-    gasLimit: ETH_GAS_LIMIT,
-    prices: args.prices,
-    nowMs: args.nowMs,
-  });
+    throw new Error(`That ${cfg.network} address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.`);
+  const cap = cfg.checkCap(args);
   if (!cap.ok) throw new Error(cap.reason);
   const tx: EthTxFields = {
-    chainId: BigInt(ETH_CHAIN_ID),
+    chainId: BigInt(cfg.chainId),
     nonce: args.nonce,
     maxPriorityFeePerGas: args.maxPriorityFeePerGas,
     maxFeePerGas: args.maxFeePerGas,
-    gasLimit: ETH_GAS_LIMIT,
+    gasLimit: cfg.gasLimit,
     to,
     value: args.amountWei,
     data: new Uint8Array(0),
@@ -1389,12 +1393,26 @@ export function signEthTransferWithKey(privateKey: Uint8Array, args: EthSendArgs
   const r = BigInt(bytesHex(sig.subarray(1, 33)));
   const s = BigInt(bytesHex(sig.subarray(33, 65)));
   const raw = ethTxRaw(tx, yParity, r, s);
-  checkEthRawTx(raw, tx); // decode-check exact bytes before they can broadcast
+  cfg.checkRaw(raw, tx); // decode-check exact bytes before they can broadcast
   return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), from, to };
 }
 
+/** Sign one native ETH transfer with a raw 32-byte secp256k1 key. Exported for vectors. */
+export function signEthTransferWithKey(privateKey: Uint8Array, args: EthSendArgs): SignedEthTransfer {
+  return signNativeEvmTransferWithKey(privateKey, args, {
+    chainId: ETH_CHAIN_ID, gasLimit: ETH_GAS_LIMIT, network: "Ethereum",
+    validate: validateEthDestination,
+    checkCap: (a) => checkEthSendCap({
+      amountWei: a.amountWei, maxFeePerGas: a.maxFeePerGas,
+      maxPriorityFeePerGas: a.maxPriorityFeePerGas, gasLimit: ETH_GAS_LIMIT,
+      prices: a.prices, nowMs: a.nowMs,
+    }),
+    checkRaw: checkEthRawTx,
+  });
+}
+
 /** Derive the EVM key from the phrase (m/44'/60'/0'/0/0), sign once, wipe. */
-export function signEthTransferFromPhrase(phrase: string, args: EthSendArgs): SignedEthTransfer {
+function signWithEvmPhrase<T>(phrase: string, fn: (privateKey: Uint8Array) => T): T {
   const normalized = normalizePhrase(phrase);
   if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
   const seed = mnemonicToSeedSync(normalized, "");
@@ -1403,12 +1421,16 @@ export function signEthTransferFromPhrase(phrase: string, args: EthSendArgs): Si
     const node = root.derive(EVM_PATH);
     try {
       if (!node.privateKey) throw new Error("Bad Ethereum key. Nothing was sent.");
-      return signEthTransferWithKey(node.privateKey, args);
+      return fn(node.privateKey);
     } finally { node.wipePrivateData(); }
   } finally {
     root.wipePrivateData();
     seed.fill(0);
   }
+}
+
+export function signEthTransferFromPhrase(phrase: string, args: EthSendArgs): SignedEthTransfer {
+  return signWithEvmPhrase(phrase, (key) => signEthTransferWithKey(key, args));
 }
 
 /* ---------------- Ethereum ERC-20 stable sending (PR4) ---------------- */
@@ -1442,44 +1464,50 @@ export type Erc20SendArgs = {
 };
 export type SignedErc20Transfer = { rawTx: string; hash: string; from: string; to: string; contract: string; assetId: Erc20SendAssetId };
 
-/** Sign one pinned ERC-20 transfer with a raw 32-byte secp256k1 key. Exported for vectors. */
-export function signErc20TransferWithKey(privateKey: Uint8Array, args: Erc20SendArgs): SignedErc20Transfer {
-  if (privateKey.length !== 32) throw new Error("Bad Ethereum key. Nothing was sent.");
-  const asset = erc20SendAsset(args.assetId);
-  if (!asset) throw new Error("Only USDC and USDT on Ethereum can be sent here. Nothing was sent.");
+type TokenEvmSignConfig<A extends { id: string; symbol: string; contract: string }> = {
+  chainId: number;
+  gasLimit: bigint;
+  network: string;
+  onlyMessage: string;
+  asset: A | null;
+  validate: typeof validateEthDestination;
+  checkCap: () => { ok: true } | { ok: false; reason: string };
+  calldata: (destination: string, amountUnits: bigint) => Uint8Array;
+  checkRaw: (raw: Uint8Array, tx: EthTxFields, asset: A, destination: string, amountUnits: bigint) => void;
+};
+
+function signTokenEvmTransferWithKey<A extends { id: string; symbol: string; contract: string }>(
+  privateKey: Uint8Array,
+  args: { destination: string; amountUnits: bigint; nonce: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; expectedFrom: string; nowMs: number; expiresAtMs: number },
+  cfg: TokenEvmSignConfig<A>,
+): { rawTx: string; hash: string; from: string; to: string; contract: string; assetId: A["id"] } {
+  if (privateKey.length !== 32) throw new Error(`Bad ${cfg.network} key. Nothing was sent.`);
+  const asset = cfg.asset;
+  if (!asset) throw new Error(cfg.onlyMessage);
   if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
     throw new Error("This send review expired. Review again before sending. Nothing was sent.");
-  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error("Bad Ethereum nonce. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error(`Bad ${cfg.network} nonce. Nothing was sent.`);
   const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
   if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
-    throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
-  const dest = validateEthDestination(args.destination, from);
+    throw new Error(`This wallet isn't the ${cfg.network} sender. Nothing was sent.`);
+  const dest = cfg.validate(args.destination, from);
   if (!dest.ok) throw new Error(dest.reason);
   if (dest.value.address.toLowerCase() === asset.contract.toLowerCase())
     throw new Error(`That's the ${asset.symbol} contract itself, not a wallet. Nothing was sent.`);
   const to = toChecksumAddress(dest.value.address);
   if (dest.value.mixedCase && to !== dest.value.address)
-    throw new Error("That Ethereum address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.");
-  const cap = checkErc20SendCap({
-    asset,
-    amountUnits: args.amountUnits,
-    maxFeePerGas: args.maxFeePerGas,
-    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
-    gasLimit: ERC20_GAS_LIMIT,
-    tokenPrices: args.tokenPrices,
-    ethPrices: args.ethPrices,
-    nowMs: args.nowMs,
-  });
+    throw new Error(`That ${cfg.network} address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.`);
+  const cap = cfg.checkCap();
   if (!cap.ok) throw new Error(cap.reason);
   const tx: EthTxFields = {
-    chainId: BigInt(ETH_CHAIN_ID),
+    chainId: BigInt(cfg.chainId),
     nonce: args.nonce,
     maxPriorityFeePerGas: args.maxPriorityFeePerGas,
     maxFeePerGas: args.maxFeePerGas,
-    gasLimit: ERC20_GAS_LIMIT,
+    gasLimit: cfg.gasLimit,
     to: asset.contract,
     value: 0n,
-    data: erc20TransferCalldata(to, args.amountUnits),
+    data: cfg.calldata(to, args.amountUnits),
     accessList: [],
   };
   const digest = keccak_256(ethTxSigningPayload(tx));
@@ -1488,24 +1516,94 @@ export function signErc20TransferWithKey(privateKey: Uint8Array, args: Erc20Send
   const r = BigInt(bytesHex(sig.subarray(1, 33)));
   const s = BigInt(bytesHex(sig.subarray(33, 65)));
   const raw = ethTxRaw(tx, yParity, r, s);
-  checkErc20RawTx(raw, tx, asset, to, args.amountUnits); // decode-check exact bytes before broadcast
+  cfg.checkRaw(raw, tx, asset, to, args.amountUnits); // decode-check exact bytes before broadcast
   return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), from, to, contract: asset.contract, assetId: asset.id };
+}
+
+/** Sign one pinned ERC-20 transfer with a raw 32-byte secp256k1 key. Exported for vectors. */
+export function signErc20TransferWithKey(privateKey: Uint8Array, args: Erc20SendArgs): SignedErc20Transfer {
+  const asset = erc20SendAsset(args.assetId);
+  return signTokenEvmTransferWithKey(privateKey, args, {
+    chainId: ETH_CHAIN_ID, gasLimit: ERC20_GAS_LIMIT, network: "Ethereum",
+    onlyMessage: "Only USDC and USDT on Ethereum can be sent here. Nothing was sent.",
+    asset, validate: validateEthDestination,
+    checkCap: () => asset ? checkErc20SendCap({
+      asset, amountUnits: args.amountUnits, maxFeePerGas: args.maxFeePerGas,
+      maxPriorityFeePerGas: args.maxPriorityFeePerGas, gasLimit: ERC20_GAS_LIMIT,
+      tokenPrices: args.tokenPrices, ethPrices: args.ethPrices, nowMs: args.nowMs,
+    }) : { ok: false as const, reason: "Only USDC and USDT on Ethereum can be sent here. Nothing was sent." },
+    calldata: erc20TransferCalldata, checkRaw: checkErc20RawTx,
+  });
 }
 
 /** Derive the EVM key from the phrase (m/44'/60'/0'/0/0), sign once, wipe. */
 export function signErc20TransferFromPhrase(phrase: string, args: Erc20SendArgs): SignedErc20Transfer {
-  const normalized = normalizePhrase(phrase);
-  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
-  const seed = mnemonicToSeedSync(normalized, "");
-  const root = Bip32.fromMasterSeed(seed);
-  try {
-    const node = root.derive(EVM_PATH);
-    try {
-      if (!node.privateKey) throw new Error("Bad Ethereum key. Nothing was sent.");
-      return signErc20TransferWithKey(node.privateKey, args);
-    } finally { node.wipePrivateData(); }
-  } finally {
-    root.wipePrivateData();
-    seed.fill(0);
-  }
+  return signWithEvmPhrase(phrase, (key) => signErc20TransferWithKey(key, args));
+}
+
+/* ---------------- BNB Chain native + BEP-20 stable sending (PR5) ---------------- */
+
+/**
+ * Same structured-intent signer shape as PR3/PR4 on chainId 56:
+ * the signer builds the exact type-2 bytes itself (empty data
+ * native / signer-built transfer calldata for pinned BEP-20,
+ * value 0 for tokens, empty access list, fixed gas) and enforces
+ * dual caps (0.2 BNB / 50 units AND 1 SOL-equivalent including the
+ * gas maximum) with fresh two-source prices fetched by the caller
+ * at sign time. BSC base fee is pinned at 0 (BEP-226), so the
+ * reader sets maxFee == maxPriority; the signer ceilings here are
+ * the hard bound either way. Only the signed public tx leaves.
+ */
+export type BnbSendArgs = EthSendArgs;
+export type SignedBnbTransfer = SignedEthTransfer;
+
+export function signBnbTransferWithKey(privateKey: Uint8Array, args: BnbSendArgs): SignedBnbTransfer {
+  return signNativeEvmTransferWithKey(privateKey, args, {
+    chainId: BNB_CHAIN_ID, gasLimit: BNB_GAS_LIMIT, network: "BNB Chain",
+    validate: validateBnbDestination,
+    checkCap: (a) => checkBnbSendCap({
+      amountWei: a.amountWei, maxFeePerGas: a.maxFeePerGas,
+      maxPriorityFeePerGas: a.maxPriorityFeePerGas, gasLimit: BNB_GAS_LIMIT,
+      prices: a.prices, nowMs: a.nowMs,
+    }),
+    checkRaw: checkBnbRawTx,
+  });
+}
+
+export function signBnbTransferFromPhrase(phrase: string, args: BnbSendArgs): SignedBnbTransfer {
+  return signWithEvmPhrase(phrase, (key) => signBnbTransferWithKey(key, args));
+}
+
+export type Bep20SendArgs = {
+  assetId: Bep20SendAssetId;
+  destination: string;
+  amountUnits: bigint;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  expectedFrom: string;
+  tokenPrices: readonly [PriceQuote | null, PriceQuote | null];
+  bnbPrices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+  expiresAtMs: number;
+};
+export type SignedBep20Transfer = { rawTx: string; hash: string; from: string; to: string; contract: string; assetId: Bep20SendAssetId };
+
+export function signBep20TransferWithKey(privateKey: Uint8Array, args: Bep20SendArgs): SignedBep20Transfer {
+  const asset = bep20SendAsset(args.assetId);
+  return signTokenEvmTransferWithKey(privateKey, args, {
+    chainId: BNB_CHAIN_ID, gasLimit: BEP20_GAS_LIMIT, network: "BNB Chain",
+    onlyMessage: "Only USDC and USDT on BNB Chain can be sent here. Nothing was sent.",
+    asset, validate: validateBnbDestination,
+    checkCap: () => asset ? checkBep20SendCap({
+      asset, amountUnits: args.amountUnits, maxFeePerGas: args.maxFeePerGas,
+      maxPriorityFeePerGas: args.maxPriorityFeePerGas, gasLimit: BEP20_GAS_LIMIT,
+      tokenPrices: args.tokenPrices, bnbPrices: args.bnbPrices, nowMs: args.nowMs,
+    }) : { ok: false as const, reason: "Only USDC and USDT on BNB Chain can be sent here. Nothing was sent." },
+    calldata: bep20TransferCalldata, checkRaw: checkBep20RawTx,
+  });
+}
+
+export function signBep20TransferFromPhrase(phrase: string, args: Bep20SendArgs): SignedBep20Transfer {
+  return signWithEvmPhrase(phrase, (key) => signBep20TransferWithKey(key, args));
 }

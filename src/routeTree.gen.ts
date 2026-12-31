@@ -26,6 +26,8 @@ import { Route as TonXrayRouteImport } from './routes/ton-xray'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiBigFourChartRouteImport } from './routes/api/big-four-chart'
+import { Route as ApiBnbRpcRouteImport } from './routes/api/bnb-rpc'
+import { Route as ApiBnbSendPriceRouteImport } from './routes/api/bnb-send-price'
 import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiCoinbaseSessionRouteImport } from './routes/api/coinbase-session'
@@ -202,6 +204,16 @@ const XrayRoute = XrayRouteImport.update({
 const ApiBigFourChartRoute = ApiBigFourChartRouteImport.update({
   id: '/api/big-four-chart',
   path: '/api/big-four-chart',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBnbRpcRoute = ApiBnbRpcRouteImport.update({
+  id: '/api/bnb-rpc',
+  path: '/api/bnb-rpc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBnbSendPriceRoute = ApiBnbSendPriceRouteImport.update({
+  id: '/api/bnb-send-price',
+  path: '/api/bnb-send-price',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiChainBalanceRoute = ApiChainBalanceRouteImport.update({
@@ -685,6 +697,8 @@ export interface FileRoutesByFullPath {
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/big-four-chart': typeof ApiBigFourChartRoute
+  '/api/bnb-rpc': typeof ApiBnbRpcRoute
+  '/api/bnb-send-price': typeof ApiBnbSendPriceRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
@@ -796,6 +810,8 @@ export interface FileRoutesByTo {
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/big-four-chart': typeof ApiBigFourChartRoute
+  '/api/bnb-rpc': typeof ApiBnbRpcRoute
+  '/api/bnb-send-price': typeof ApiBnbSendPriceRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
@@ -908,6 +924,8 @@ export interface FileRoutesById {
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/big-four-chart': typeof ApiBigFourChartRoute
+  '/api/bnb-rpc': typeof ApiBnbRpcRoute
+  '/api/bnb-send-price': typeof ApiBnbSendPriceRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
@@ -1021,6 +1039,8 @@ export interface FileRouteTypes {
     | '/wrapped'
     | '/xray'
     | '/api/big-four-chart'
+    | '/api/bnb-rpc'
+    | '/api/bnb-send-price'
     | '/api/chain-balance'
     | '/api/client-error'
     | '/api/coinbase-session'
@@ -1132,6 +1152,8 @@ export interface FileRouteTypes {
     | '/wrapped'
     | '/xray'
     | '/api/big-four-chart'
+    | '/api/bnb-rpc'
+    | '/api/bnb-send-price'
     | '/api/chain-balance'
     | '/api/client-error'
     | '/api/coinbase-session'
@@ -1243,6 +1265,8 @@ export interface FileRouteTypes {
     | '/wrapped'
     | '/xray'
     | '/api/big-four-chart'
+    | '/api/bnb-rpc'
+    | '/api/bnb-send-price'
     | '/api/chain-balance'
     | '/api/client-error'
     | '/api/coinbase-session'
@@ -1355,6 +1379,8 @@ export interface RootRouteChildren {
   WrappedRoute: typeof WrappedRoute
   XrayRoute: typeof XrayRoute
   ApiBigFourChartRoute: typeof ApiBigFourChartRoute
+  ApiBnbRpcRoute: typeof ApiBnbRpcRoute
+  ApiBnbSendPriceRoute: typeof ApiBnbSendPriceRoute
   ApiChainBalanceRoute: typeof ApiChainBalanceRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiCoinbaseSessionRoute: typeof ApiCoinbaseSessionRoute
@@ -1568,6 +1594,20 @@ declare module '@tanstack/react-router' {
       path: '/api/big-four-chart'
       fullPath: '/api/big-four-chart'
       preLoaderRoute: typeof ApiBigFourChartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/bnb-rpc': {
+      id: '/api/bnb-rpc'
+      path: '/api/bnb-rpc'
+      fullPath: '/api/bnb-rpc'
+      preLoaderRoute: typeof ApiBnbRpcRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/bnb-send-price': {
+      id: '/api/bnb-send-price'
+      path: '/api/bnb-send-price'
+      fullPath: '/api/bnb-send-price'
+      preLoaderRoute: typeof ApiBnbSendPriceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/chain-balance': {
@@ -2235,6 +2275,8 @@ const rootRouteChildren: RootRouteChildren = {
   WrappedRoute: WrappedRoute,
   XrayRoute: XrayRoute,
   ApiBigFourChartRoute: ApiBigFourChartRoute,
+  ApiBnbRpcRoute: ApiBnbRpcRoute,
+  ApiBnbSendPriceRoute: ApiBnbSendPriceRoute,
   ApiChainBalanceRoute: ApiChainBalanceRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiCoinbaseSessionRoute: ApiCoinbaseSessionRoute,

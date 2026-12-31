@@ -141,8 +141,10 @@ export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = Object.freeze(([
   { key: "ton.jetton", chain: "ton", label: "TON jetton", unitCeiling: 0n, decimals: 0, valueCapSol: null, enabled: true }, // PR2: per-jetton ceilings in mainnet-core, 25 GRAM-equiv value cap in ton-jetton-send.ts
   { key: "ethereum.native", chain: "ethereum", label: "ETH", unitCeiling: 40_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true }, // PR3: native ETH signer in mainnet-multichain.ts
   { key: "ethereum.erc20-stable", chain: "ethereum", label: "Stablecoin on Ethereum", unitCeiling: 50_000_000n, decimals: 6, valueCapSol: 1, enabled: true }, // PR4: pinned USDC/USDT only, signer-built transfer calldata
-  { key: "bnb.native", chain: "bnb", label: "BNB", unitCeiling: 200_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: false },
-  { key: "bnb.bep20-stable", chain: "bnb", label: "Stablecoin on BNB Chain", unitCeiling: 50_000_000n, decimals: 6, valueCapSol: 1, enabled: false },
+  { key: "bnb.native", chain: "bnb", label: "BNB", unitCeiling: 200_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true }, // PR5: native BNB signer in mainnet-multichain.ts
+  // PR5: pinned Binance-Peg USDC/USDT only. 18 decimals on BSC (not 6
+  // like Ethereum) — 50 units is 50e18 base units, verified on-chain.
+  { key: "bnb.bep20-stable", chain: "bnb", label: "Stablecoin on BNB Chain", unitCeiling: 50_000_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true },
   { key: "bitcoin.native", chain: "bitcoin", label: "BTC", unitCeiling: 200_000n, decimals: 8, valueCapSol: 1, enabled: false },
 ] as SendCapRow[]).map((row) => Object.freeze(row)));
 

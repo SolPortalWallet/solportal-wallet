@@ -89,34 +89,47 @@ describe("coin detail Vault Lever doors", () => {
     assert.equal(d.stake, null);
     assert.match(d.swap.reason!, /Decimals/);
   });
-  it("companion BTC/BNB gated Send; native ETH (PR3) + pinned stables (PR4) Send live, other ERC-20 gated", () => {
+  it("companion BTC gated Send; native ETH/BNB + pinned Ethereum/BSC stables Send live, other ERC-20/BEP-20 gated", () => {
     const cases: Array<[Extract<CoinDetailCoin, { kind: "other" }>, string]> = [
       [btc, "btc"],
       [{ kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
       [{ kind: "other", targetId: "bsc.bnb", symbol: "BNB", name: "BNB", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
       [{ kind: "other", targetId: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
       [{ kind: "other", targetId: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
+      [{ kind: "other", targetId: "bsc.usdc", symbol: "USDC", name: "USD Coin on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
+      [{ kind: "other", targetId: "bsc.usdt", symbol: "USDT", name: "Tether USD on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
     ];
     for (const [coin, chain] of cases) {
       const d = coinDetailDoors(coin, false);
-      // PR3/PR4: exact eth.eth + pinned eth.usdc/eth.usdt Send live; BTC/BNB gated.
-      const live = coin.targetId === "eth.eth" || coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt";
+      // PR3/PR4/PR5: exact natives + pinned stables Send live; BTC gated.
+      const live = coin.targetId !== "btc.btc";
       assert.deepEqual(moveIds(coin, false), [["send", live], ["receive", true]], coin.symbol);
       assert.deepEqual(d.move[0]!.action,
         coin.targetId === "eth.eth" ? { kind: "send-eth" }
         : coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" ? { kind: "send-erc20", assetId: coin.targetId }
+        : coin.targetId === "bsc.bnb" ? { kind: "send-bnb" }
+        : coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt" ? { kind: "send-bep20", assetId: coin.targetId }
         : { kind: "send-gated" });
       if (live) assert.equal(d.move[0]!.reason, null);
       assert.deepEqual(d.move[1]!.action, { kind: "receive", chain, coinId: coin.targetId, symbol: coin.symbol, icon: null });
       assert.match(d.move[1]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
       assert.deepEqual(
         [d.sell.enabled, d.swap.enabled, d.buy.enabled],
-        coin.targetId === "btc.btc" ? [true, true, true] : [false, true, false],
+        coin.targetId === "btc.btc" ? [true, true, true]
+        : coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt" ? [false, false, false] // PR5 send-only; BSC stable buys gated
+        : [false, true, false],
         coin.symbol,
       );
     }
   });
-  it("copycat/other ERC-20 on Ethereum stays gated Send (exact pinned ids only)", () => {
+  it("copycat/other ERC-20/BEP-20 stays gated Send (exact pinned ids only)", () => {
+    for (const targetId of ["bsc.dai", "bsc.usdt-copycat", null]) {
+      const coin: CoinDetailCoin = { kind: "other", targetId, symbol: "USDT", name: "Tether USD", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null };
+      const d = coinDetailDoors(coin, false);
+      assert.deepEqual(d.move[0]!.action, { kind: "send-gated" }, String(targetId));
+      assert.equal(d.move[0]!.enabled, false);
+      assert.match(d.move[0]!.reason!, /only BNB and pinned USDC and USDT on BNB Chain/);
+    }
     for (const targetId of ["eth.dai", "eth.usdc-copycat", null]) {
       const coin: CoinDetailCoin = { kind: "other", targetId, symbol: "USDC", name: "USD Coin", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };
       const d = coinDetailDoors(coin, false);

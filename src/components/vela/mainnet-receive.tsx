@@ -6,6 +6,7 @@ import { useVela } from "@/lib/vela/store";
 import { OutLink } from "@/components/vela/out-link";
 import { engravedGoldButton, engravedInsetTray, TokenMark, medallionRing } from "@/components/vela/ui";
 import { SendPicker } from "@/components/vela/send-picker";
+import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { getTokenAccounts } from "@/lib/vela/mainnet";
 import { TOKENS } from "@/lib/vela/tokens";
@@ -146,8 +147,12 @@ export function ReceivePanel({
       { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null, note: "Bitcoin address" },
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
-      { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Not Solana USDC" },
-      { id: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", network: "Ethereum", balance: null, usd: null, image: "/tokens/usdt.webp", gatedReason: null, note: "Not Solana USDT" },
+      ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
+        id: coin.id, symbol: coin.symbol, name: coin.name,
+        network: coin.chain === "bsc" ? "BNB" : "Ethereum",
+        balance: null, usd: null, image: coin.icon, gatedReason: null,
+        note: coin.chain === "bsc" ? `Binance-Peg · not Solana ${coin.symbol}` : `Not Solana ${coin.symbol}`,
+      })),
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];
     const items = allItems.filter((item) => {
