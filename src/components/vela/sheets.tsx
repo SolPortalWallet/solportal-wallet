@@ -18,6 +18,7 @@ import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 import { SendPicker } from "@/components/vela/send-picker";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-amount-review";
+import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
@@ -398,8 +399,9 @@ function SendSheet({ mint }: { mint?: string }) {
   const [gram, setGram] = useState(mint === "ton.gram");
   const [gramReview, setGramReview] = useState(false);
   const [gramDone, setGramDone] = useState(false);
-  // PR3 Practice twin: native ETH simulated, no signer reachable.
-  const [ethStage, setEthStage] = useState<"form" | "review" | "done" | null>(mint === "eth.native" ? "form" : null);
+  // PR3/PR4 Practice twin: native ETH + pinned USDC/USDT simulated, no signer reachable.
+  const [erc20, setErc20] = useState<OtherEcosystemCoin | null>(() => OTHER_ECOSYSTEM_COINS.find((c) => c.id === mint) ?? null);
+  const [ethStage, setEthStage] = useState<"form" | "review" | "done" | null>(mint === "eth.native" || erc20 ? "form" : null);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const token = tokenBySymbol(symbol);
@@ -437,10 +439,12 @@ function SendSheet({ mint }: { mint?: string }) {
       }),
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: 0.25, usd: null, image: sendPickerNativeLogo("eth.native"),
         gatedReason: null },
-      { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null,
-        gatedReason: "USDC on Ethereum sending is coming next — Practice ETH is simulated, ERC-20 needs its own proof. It is a different coin from USDC on Solana." },
+      ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
+        id: coin.id, symbol: coin.symbol, name: coin.name, network: "Ethereum", balance: null, usd: null,
+        image: coin.icon, gatedReason: null, note: `Not ${coin.symbol} on Solana`,
+      })),
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"),
-        gatedReason: "BNB sending is coming after Ethereum ERC-20, with its own signer and proof." },
+        gatedReason: "BNB sending is coming next, with its own signer and proof." },
       { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
         gatedReason: "BTC sending is coming last, with its own signer and proof." },
       // TON tab: GRAM only, simulated here. Jettons stay in Telegram, no gated rows.
@@ -454,7 +458,9 @@ function SendSheet({ mint }: { mint?: string }) {
           onCancel={cancelToHome}
           onPick={(item) => {
             if (item.id === "ton.gram") { setGram(true); setPicking(false); return; }
-            if (item.id === "eth.native") { setAmount(""); setTo(""); setEthStage("form"); setPicking(false); return; }
+            if (item.id === "eth.native") { setAmount(""); setTo(""); setErc20(null); setEthStage("form"); setPicking(false); return; }
+            const coin = OTHER_ECOSYSTEM_COINS.find((c) => c.id === item.id);
+            if (coin) { setAmount(""); setTo(""); setErc20(coin); setEthStage("form"); setPicking(false); return; }
             const token = TOKENS.find((t) => t.mint === item.id);
             if (!token) return; // gated ids never route
             setSymbol(token.symbol);
@@ -500,28 +506,34 @@ function SendSheet({ mint }: { mint?: string }) {
     );
   }
   if (ethStage) {
-    const ethCoin = {
-      symbol: "ETH", network: "Ethereum", mode: "Practice" as const,
-      image: sendPickerNativeLogo("eth.native"), identityLabel: "Native coin", identity: null,
-    };
+    const symbol = erc20 ? erc20.symbol : "ETH";
+    const ethCoin = erc20
+      ? { symbol: erc20.symbol, network: "Ethereum", mode: "Practice" as const,
+          image: erc20.icon, identityLabel: "Contract", identity: erc20.contract }
+      : { symbol: "ETH", network: "Ethereum", mode: "Practice" as const,
+          image: sendPickerNativeLogo("eth.native"), identityLabel: "Native coin", identity: null };
     if (ethStage === "form") {
       return (
         <Overlay label="Send" onClose={cancelToHome}>
           <SendAmountTemplate
             coin={ethCoin}
-            balanceLabel="0.25 ETH"
+            balanceLabel={erc20 ? `Practice ${symbol} on Ethereum` : "0.25 ETH"}
             balanceUsdLabel={null}
             amount={amount}
             onAmount={setAmount}
             amountUsdLabel={null}
-            percentDisabled={false}
+            percentDisabled={Boolean(erc20)}
             onPercent={(pct) => setAmount(percentAmount(0.25, 0.25, pct))}
             recipient={to}
             onRecipient={setTo}
             recipientPlaceholder="Destination Ethereum address (0x…)"
-            warning="Practice only — simulated ETH on Ethereum. No real money moves, and never send real ETH to a Practice address."
-            capLine="Practice caps removed. Mainnet beta cap: 0.04 ETH and 1 SOL of value per send. SolPortal fee: $0."
-            reviewDisabled={!(value > 0 && value <= 0.25 && /^0x[0-9a-fA-F]{40}$/.test(to.trim()))}
+            warning={erc20
+              ? `Practice only — simulated ${symbol} on Ethereum, not ${symbol} on Solana. No real money moves, and never send real ${symbol} to a Practice address.`
+              : "Practice only — simulated ETH on Ethereum. No real money moves, and never send real ETH to a Practice address."}
+            capLine={erc20
+              ? `Practice caps removed. Mainnet beta cap: 50 ${symbol} and 1 SOL of value per send including the gas maximum. SolPortal fee: $0.`
+              : "Practice caps removed. Mainnet beta cap: 0.04 ETH and 1 SOL of value per send. SolPortal fee: $0."}
+            reviewDisabled={!(value > 0 && (erc20 || value <= 0.25) && /^0x[0-9a-fA-F]{40}$/.test(to.trim()))}
             reviewLabel="Review send"
             onReview={() => setEthStage("review")}
             onCancel={cancelToHome}
@@ -534,13 +546,13 @@ function SendSheet({ mint }: { mint?: string }) {
         <Overlay label="Review send" onClose={cancelToHome}>
           <SendReviewTemplate
             coin={ethCoin}
-            amountLabel={`${amount} ETH`}
+            amountLabel={`${amount} ${symbol}${erc20 ? " on Ethereum" : ""}`}
             amountUsdLabel={null}
             rows={[
-              { label: "You send", value: `${amount} ETH` },
-              { label: "Recipient gets", value: `${amount} ETH` },
+              { label: "You send", value: `${amount} ${symbol}${erc20 ? " on Ethereum" : ""}` },
+              { label: "Recipient gets", value: `${amount} ${symbol}` },
               { label: "Network", value: "Ethereum" },
-              { label: "Asset", value: "Native coin" },
+              { label: erc20 ? "Contract" : "Asset", value: erc20 ? erc20.contract : "Native coin", mono: Boolean(erc20) },
               { label: "Recipient wallet address", value: to.trim(), mono: true },
               { label: "Network fee", value: "Simulated" },
               { label: "SolPortal fee", value: "$0" },
@@ -550,7 +562,7 @@ function SendSheet({ mint }: { mint?: string }) {
             onBack={() => setEthStage("form")}
             swipe={(
               <button type="button" className={`h-14 w-full rounded-2xl text-[15px] ${engravedGoldButton}`} onClick={() => setEthStage("done")}>
-                Confirm Practice send {amount} ETH on Ethereum
+                Confirm Practice send {amount} {symbol} on Ethereum
               </button>
             )}
           />
@@ -560,8 +572,8 @@ function SendSheet({ mint }: { mint?: string }) {
     return (
       <Overlay label="Send" onClose={cancelToHome}>
         <div className="rounded-[28px] border border-[#e0b86a]/25 bg-[#12100d] p-5">
-          <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Practice ETH sent</h3>
-          <p role="status" className="mt-3 text-sm text-[#f3e3bd]">Simulated only — no real ETH moved and nothing broadcast.</p>
+          <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Practice {symbol} sent</h3>
+          <p role="status" className="mt-3 text-sm text-[#f3e3bd]">Simulated only — no real {symbol} moved and nothing broadcast.</p>
           <button type="button" className="mt-4 h-14 w-full rounded-2xl bg-[#e0b86a] text-[15px] font-bold text-black" onClick={cancelToHome}>Done</button>
         </div>
       </Overlay>

@@ -58,6 +58,7 @@ import {
   sealedSignTonConnect,
   sealedSignTonConnectText,
   sealedSignTonJetton,
+  sealedSignErc20Transfer,
   sealedSignEthTransfer,
   sealedSignTonProof,
   sealedTonConnectAccount,
@@ -80,7 +81,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type EthSendArgs, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signErc20TransferFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Erc20SendArgs, type EthSendArgs, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -117,7 +118,11 @@ import {
   splSendAsset, splSourceAta, splTransferFee, validateSplDestination,
   SPL_SEND_FEE_CEILING_LAMPORTS, type SplSendAsset, type SplSendIntent, type SplSendPlan,
 } from "@/lib/vela/spl-send";
-import { checkEthSendCap, ethNotLandedProof, formatEth, validateEthDestination, ETH_GAS_LIMIT, type EthSendIntent } from "@/lib/vela/eth-send";
+import {
+  ERC20_GAS_LIMIT, ETH_GAS_LIMIT, bytesHex, checkErc20SendCap, checkEthSendCap, erc20BalanceOfCalldata,
+  erc20SendAsset, erc20TransferCalldata, ethNotLandedProof, formatEth, validateEthDestination,
+  type Erc20SendAsset, type Erc20SendIntent, type EthSendIntent,
+} from "@/lib/vela/eth-send";
 import { buildSendReviewLedger, sendLockBlocks, sendLockReduce, type PriceQuote, type SendLockState, type SendReviewLedger } from "@/lib/vela/send-contract";
 import { isBlockhashExpired } from "@/lib/vela/tx-landing";
 import { clearPasswordUpgrade, notePasswordUnlock } from "@/lib/vela/password-upgrade";
@@ -1512,7 +1517,7 @@ export async function signAndSendSpl(p: PreparedSplSend, onSent?: (sig: string) 
 }
 
 
-/* ---------------- PR3 Ethereum native ETH plain send ---------------- */
+/* ---------------- PR3/PR4 Ethereum sends (native ETH + pinned ERC-20) ---------------- */
 
 export type PreparedEthSend = {
   intent: EthSendIntent;
@@ -1580,17 +1585,35 @@ function hexQuantity(value: unknown, what: string): bigint {
   return BigInt(value);
 }
 
-async function fetchEthPrices(): Promise<[PriceQuote | null, PriceQuote | null]> {
+async function fetchEthSendPrices(assetId?: string): Promise<{
+  eth: [PriceQuote | null, PriceQuote | null];
+  token: [PriceQuote | null, PriceQuote | null];
+}> {
+  const none: [PriceQuote | null, PriceQuote | null] = [null, null];
   try {
     const res = await fetch("/api/eth-send-price", { cache: "no-store" });
-    if (!res.ok) return [null, null];
-    const body = (await res.json()) as { quotes?: Array<{ source?: string; solPerEth: number; atMs: number }> };
-    const pick = (src: string) => {
+    if (!res.ok) return { eth: none, token: none };
+    const body = (await res.json()) as {
+      quotes?: Array<{ source?: string; solPerEth: number; atMs: number }>;
+      stableQuotes?: Array<{ assetId?: string; source?: string; solPerUnit: number; atMs: number }>;
+    };
+    const pickEth = (src: string) => {
       const q = (body.quotes ?? []).find((x) => x.source === src && x.solPerEth > 0);
       return q ? { solPerUnit: q.solPerEth, atMs: q.atMs } : null;
     };
-    return [pick("dexscreener"), pick("geckoterminal")];
-  } catch { return [null, null]; }
+    const pickToken = (src: string) => {
+      const q = (body.stableQuotes ?? []).find((x) => x.assetId === assetId && x.source === src && x.solPerUnit > 0);
+      return q ? { solPerUnit: q.solPerUnit, atMs: q.atMs } : null;
+    };
+    return {
+      eth: [pickEth("dexscreener"), pickEth("geckoterminal")],
+      token: [pickToken("dexscreener"), pickToken("geckoterminal")],
+    };
+  } catch { return { eth: none, token: none }; }
+}
+
+async function fetchEthPrices(): Promise<[PriceQuote | null, PriceQuote | null]> {
+  return (await fetchEthSendPrices()).eth;
 }
 
 /**
@@ -1716,7 +1739,7 @@ async function readEthReceiptBoth(hash: string, from: string, to: string): Promi
 /** Chain proof our tx cannot land (pure rule in eth-send.ts): nonce
  *  strictly advanced on both reads + explicit no-receipt each side.
  *  Error text alone never clears the lock. */
-async function ethProofNotLanded(p: PreparedEthSend, hash: string): Promise<boolean> {
+async function ethProofNotLanded(p: { from: string; nonce: bigint }, hash: string): Promise<boolean> {
   const receiptState = async (source: "primary" | "secondary"): Promise<"absent" | "present" | "unreadable"> => {
     try {
       const r = await ethRpc(source, "eth_getTransactionReceipt", [hash]);
@@ -1738,10 +1761,10 @@ function writeEthLockFor(intentId: string, state: SendLockState & { hash?: strin
   if (cur.kind !== "idle" && cur.intentId !== intentId) return false;
   return writeEthLock(state);
 }
-async function pollEthOutcome(p: PreparedEthSend, hash: string): Promise<string> {
+async function pollEthOutcome(p: { intentId: string; from: string }, hash: string, receiptTo: string): Promise<string> {
   for (let attempt = 0; attempt < 30; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 2_000));
-    const receipt = await readEthReceiptBoth(hash, p.from, p.intent.destination);
+    const receipt = await readEthReceiptBoth(hash, p.from, receiptTo);
     if (receipt?.status === "0x1") {
       writeEthLockFor(p.intentId, sendLockReduce(readEthLock(), { type: "confirmed", intentId: p.intentId }));
       return hash;
@@ -1801,7 +1824,7 @@ export async function signAndSendEth(p: PreparedEthSend, onSent?: (hash: string)
       if (/already known/i.test(text)) {
         writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash });
         onSent?.(hash);
-        return pollEthOutcome(p, hash);
+        return pollEthOutcome(p, hash, p.intent.destination);
       }
       if (/nonce too low|insufficient funds/i.test(text) && await ethProofNotLanded(p, hash)) {
         writeEthLockFor(p.intentId, { kind: "idle" });
@@ -1812,7 +1835,230 @@ export async function signAndSendEth(p: PreparedEthSend, onSent?: (hash: string)
     }
     writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash });
     onSent?.(hash);
-    return pollEthOutcome(p, hash);
+    return pollEthOutcome(p, hash, p.intent.destination);
+  } catch (error) {
+    if (!broadcast) {
+      usedEthIntents.delete(p.intentId);
+      const lock = readEthLock();
+      if (lock.kind === "armed" && lock.intentId === p.intentId) writeEthLock({ kind: "idle" });
+    }
+    throw error;
+  } finally {
+    ethNonceInFlight = null;
+  }
+}
+
+/* ---------------- PR4 Ethereum ERC-20 stable send (USDC/USDT) ---------------- */
+
+export type PreparedErc20Send = {
+  intent: Erc20SendIntent;
+  asset: Erc20SendAsset;
+  from: string;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  feeMaxWei: bigint;
+  ethBalanceWei: bigint;
+  tokenBalanceUnits: bigint;
+  ledger: SendReviewLedger;
+  intentId: string;
+};
+
+/**
+ * Sign pinned ERC-20 for the unlocked phrase/companion wallet only.
+ * Prices (token + ETH legs) fetched HERE, fresh, never caller-
+ * supplied; signer enforces dual cap + fee ceilings on exact fields.
+ */
+async function signErc20Transfer(args: Omit<Erc20SendArgs, "tokenPrices" | "ethPrices" | "nowMs">): Promise<SignedErc20Transfer> {
+  const prices = await fetchEthSendPrices(args.assetId);
+  const full: Erc20SendArgs = { ...args, tokenPrices: prices.token, ethPrices: prices.eth, nowMs: Date.now() };
+  return tonSign((mk, sealed) => sealedSignErc20Transfer(mk, sealed, full),
+    async (phrase) => signErc20TransferFromPhrase(phrase, full));
+}
+
+type Erc20ChainState = {
+  nonce: bigint; ethBalanceWei: bigint; tokenBalanceUnits: bigint;
+  maxFeePerGas: bigint; maxPriorityFeePerGas: bigint;
+  feeMaxWei: bigint; capSharePct: number; valueSol: number;
+};
+
+/** Simulation result is success only on explicit empty (USDT) or true (USDC) return. */
+function erc20SimOk(result: unknown): boolean {
+  return result === "0x" || result === `0x${"0".repeat(63)}1`;
+}
+
+/**
+ * Two-endpoint cross-checked chain read; any disagreement refuses.
+ * Both endpoints must agree on chainId 1 and pending nonce, show the
+ * pinned contract deployed (identical code), recipient as a plain
+ * wallet (no code), and simulate the exact transfer successfully.
+ * Balances take the lower read; fees take the higher.
+ */
+async function readErc20SendState(from: string, intent: Erc20SendIntent): Promise<Erc20ChainState> {
+  const asset = erc20SendAsset(intent.assetId);
+  if (!asset) throw new Error("Only USDC and USDT on Ethereum can be sent here. Nothing was sent.");
+  if (!Number.isFinite(intent.expiresAtMs) || Date.now() > intent.expiresAtMs)
+    throw new Error("This send review expired. Review again before sending. Nothing was sent.");
+  const dest = validateEthDestination(intent.destination, from);
+  if (!dest.ok) throw new Error(dest.reason);
+  if (dest.value.address.toLowerCase() === asset.contract.toLowerCase())
+    throw new Error(`That's the ${asset.symbol} contract itself, not a wallet. Nothing was sent.`);
+  const transferData = bytesHex(erc20TransferCalldata(dest.value.address, intent.amountUnits));
+  const read = async (source: "primary" | "secondary") => {
+    const [chainId, nonce, ethBalance, tokenBalance, block, priority, destCode, contractCode, sim] = await Promise.all([
+      ethRpc(source, "eth_chainId", []),
+      ethRpc(source, "eth_getTransactionCount", [from, "pending"]),
+      ethRpc(source, "eth_getBalance", [from, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.contract, data: erc20BalanceOfCalldata(from) }, "latest"]),
+      ethRpc(source, "eth_getBlockByNumber", ["latest", false]),
+      ethRpc(source, "eth_maxPriorityFeePerGas", []),
+      ethRpc(source, "eth_getCode", [dest.value.address, "latest"]),
+      ethRpc(source, "eth_getCode", [asset.contract, "latest"]),
+      ethRpc(source, "eth_call", [{ from, to: asset.contract, data: transferData, value: "0x0" }, "latest"]),
+    ]);
+    const baseFee = (block as { baseFeePerGas?: unknown } | null)?.baseFeePerGas;
+    return {
+      chainId: hexQuantity(chainId, "chain"),
+      nonce: hexQuantity(nonce, "nonce"),
+      ethBalance: hexQuantity(ethBalance, "balance"),
+      tokenBalance: hexQuantity(tokenBalance, `${asset.symbol} balance`),
+      baseFee: hexQuantity(baseFee, "base fee"),
+      priority: hexQuantity(priority, "priority fee"),
+      destCode, contractCode, sim,
+    };
+  };
+  const [a, b] = await Promise.all([read("primary"), read("secondary")]);
+  if (a.chainId !== 1n || b.chainId !== 1n)
+    throw new Error("Ethereum network check failed (wrong chain). Nothing was sent.");
+  if (a.nonce !== b.nonce)
+    throw new Error("Ethereum reads disagree on the nonce, so sending is paused. Nothing was sent.");
+  if (a.destCode !== "0x" || b.destCode !== "0x")
+    throw new Error("That's a contract address, not a wallet. Paste a wallet address. Nothing was sent.");
+  if (typeof a.contractCode !== "string" || a.contractCode === "0x" || a.contractCode !== b.contractCode)
+    throw new Error(`The ${asset.symbol} contract couldn't be verified on Ethereum. Nothing was sent.`);
+  if (!erc20SimOk(a.sim) || !erc20SimOk(b.sim))
+    throw new Error(`This ${asset.symbol} transfer would fail on Ethereum (simulation refused it). Nothing was sent.`);
+  const ethBalanceWei = a.ethBalance < b.ethBalance ? a.ethBalance : b.ethBalance;
+  const tokenBalanceUnits = a.tokenBalance < b.tokenBalance ? a.tokenBalance : b.tokenBalance;
+  const baseFee = a.baseFee > b.baseFee ? a.baseFee : b.baseFee;
+  let priority = a.priority > b.priority ? a.priority : b.priority;
+  if (priority < 1_000_000n) priority = 1_000_000n; // 0.001 gwei floor
+  const maxFeePerGas = baseFee * 2n + priority;
+  const prices = await fetchEthSendPrices(asset.id);
+  const cap = checkErc20SendCap({
+    asset, amountUnits: intent.amountUnits, maxFeePerGas, maxPriorityFeePerGas: priority,
+    gasLimit: ERC20_GAS_LIMIT, tokenPrices: prices.token, ethPrices: prices.eth, nowMs: Date.now(),
+  });
+  if (!cap.ok) throw new Error(cap.reason);
+  if (tokenBalanceUnits < intent.amountUnits)
+    throw new Error(`Not enough ${asset.symbol} on Ethereum: balance is ${formatUnits(tokenBalanceUnits, asset.decimals)} ${asset.symbol}. Nothing was sent.`);
+  if (ethBalanceWei < cap.value.feeMaxWei)
+    throw new Error(`Not enough ETH for gas: this send needs up to ${formatEth(cap.value.feeMaxWei)} ETH for the network fee. Nothing was sent.`);
+  return {
+    nonce: a.nonce, ethBalanceWei, tokenBalanceUnits, maxFeePerGas, maxPriorityFeePerGas: priority,
+    feeMaxWei: cap.value.feeMaxWei, capSharePct: cap.value.capSharePct, valueSol: cap.value.valueSol,
+  };
+}
+
+export async function prepareErc20Send(intent: Erc20SendIntent): Promise<PreparedErc20Send> {
+  const asset = erc20SendAsset(intent.assetId);
+  if (!asset) throw new Error("Only USDC and USDT on Ethereum can be sent here. Nothing was sent.");
+  if (sendLockBlocks(readEthLock()))
+    throw new Error("A previous Ethereum send is still unconfirmed. Check activity before sending again. Nothing was sent.");
+  const addresses = await getMultichainAddresses();
+  if (addresses.kind !== "ok")
+    throw new Error("Add companion other-chain addresses in Security first. Nothing was sent.");
+  const from = addresses.addresses.evm;
+  const state = await readErc20SendState(from, intent);
+  const amt = formatUnits(intent.amountUnits, asset.decimals);
+  const ledger = buildSendReviewLedger({
+    youSend: `${amt} ${asset.symbol} on Ethereum`,
+    youSendUsd: null,
+    network: "Ethereum",
+    assetIdentity: asset.contract,
+    to: intent.destination, intentDestination: intent.destination,
+    recipientGets: `${amt} ${asset.symbol}`,
+    feeEstimate: `up to ${formatEth(state.feeMaxWei)} ETH network fee (gas)`,
+    feeMaximum: `${formatEth(state.feeMaxWei)} ETH maximum`,
+    betaCap: `50 ${asset.symbol} and 1 SOL of value per send including gas maximum, lower wins (uses ${state.capSharePct.toFixed(1)}%)`,
+    capSharePct: state.capSharePct,
+    leftInWallet: `${formatUnits(state.tokenBalanceUnits - intent.amountUnits, asset.decimals)} ${asset.symbol} · ${formatEth(state.ethBalanceWei - state.feeMaxWei)} ETH after the fee maximum`,
+    checkResult: "Chain, nonce, balances, contract and transfer simulation checked on two Ethereum reads",
+    finality: "Sends on Ethereum are final. No undo.",
+    swipeLabel: `Swipe to send ${amt} ${asset.symbol} on Ethereum`,
+  });
+  if (!ledger.ok) throw new Error(ledger.reason);
+  return {
+    intent, asset, from, nonce: state.nonce, maxFeePerGas: state.maxFeePerGas,
+    maxPriorityFeePerGas: state.maxPriorityFeePerGas, feeMaxWei: state.feeMaxWei,
+    ethBalanceWei: state.ethBalanceWei, tokenBalanceUnits: state.tokenBalanceUnits,
+    ledger: ledger.value,
+    intentId: `erc20:${asset.id}:${from.toLowerCase()}:${intent.destination.toLowerCase()}:${intent.amountUnits}:${intent.expiresAtMs}`,
+  };
+}
+
+/**
+ * Signs and broadcasts one reviewed ERC-20 send. Same shared
+ * Ethereum lock/nonce lane as native ETH (one nonce space): re-reads
+ * chain state, arms the unknown-outcome lock BEFORE signing, clears
+ * it only on two-endpoint chain proof. Pre-broadcast refusals clear
+ * the armed lock (zero signatures, bytes never left the device).
+ */
+export async function signAndSendErc20(p: PreparedErc20Send, onSent?: (hash: string) => void): Promise<string> {
+  if (usedEthIntents.has(p.intentId)) throw new Error("This send was already submitted. Nothing was sent again.");
+  if (sendLockBlocks(readEthLock())) throw new Error("A previous Ethereum send is still unconfirmed. Nothing was sent.");
+  if (ethNonceInFlight !== null) throw new Error("Another Ethereum send is in flight. Nothing was sent.");
+  usedEthIntents.add(p.intentId); // synchronous claim before any await
+  ethNonceInFlight = p.intentId;
+  let broadcast = false;
+  try {
+    const addresses = await getMultichainAddresses();
+    if (addresses.kind !== "ok" || addresses.addresses.evm.toLowerCase() !== p.from.toLowerCase())
+      throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
+    const state = await readErc20SendState(p.from, p.intent);
+    if (state.nonce !== p.nonce)
+      throw new Error("Ethereum nonce changed since review. Review again. Nothing was sent.");
+    if (state.maxFeePerGas > p.maxFeePerGas || state.maxPriorityFeePerGas > p.maxPriorityFeePerGas)
+      throw new Error("Ethereum fee rose above the reviewed maximum. Review again. Nothing was sent.");
+    const armed = sendLockReduce(readEthLock(), { type: "arm", intentId: p.intentId });
+    if (armed.kind !== "armed" || armed.intentId !== p.intentId || !writeEthLock(armed))
+      throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
+    const signed = await signErc20Transfer({
+      assetId: p.asset.id,
+      destination: p.intent.destination,
+      amountUnits: p.intent.amountUnits,
+      nonce: p.nonce,
+      maxFeePerGas: p.maxFeePerGas,
+      maxPriorityFeePerGas: p.maxPriorityFeePerGas,
+      expectedFrom: p.from,
+      expiresAtMs: p.intent.expiresAtMs,
+    });
+    if (signed.contract !== p.asset.contract || signed.to.toLowerCase() !== p.intent.destination.toLowerCase())
+      throw new Error("Signed send didn't match the review. Nothing was sent.");
+    touch();
+    broadcast = true;
+    const hash = signed.hash;
+    try {
+      const result = await ethRpc("primary", "eth_sendRawTransaction", [signed.rawTx]);
+      if (typeof result !== "string" || result.toLowerCase() !== hash.toLowerCase())
+        throw new Error("Ethereum broadcast answer didn't match the signed send. Check activity before sending again.");
+    } catch (error) {
+      const text = errText(error);
+      if (/already known/i.test(text)) {
+        writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash });
+        onSent?.(hash);
+        return pollEthOutcome(p, hash, p.asset.contract);
+      }
+      if (/nonce too low|insufficient funds/i.test(text) && await ethProofNotLanded(p, hash)) {
+        writeEthLockFor(p.intentId, { kind: "idle" });
+        throw new Error(`${text} Nothing was sent again.`);
+      }
+      writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash });
+      throw error;
+    }
+    writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash });
+    onSent?.(hash);
+    return pollEthOutcome(p, hash, p.asset.contract);
   } catch (error) {
     if (!broadcast) {
       usedEthIntents.delete(p.intentId);

@@ -60,7 +60,7 @@ test("picker source: no cap spam, gated explains, exact-identity logos", () => {
   assert.ok(picker.includes("Tap why"), "gated tap-why");
   // Logo/price attach only on exact mint match in the mainnet panel.
   assert.ok(panel.includes("quote?.mint === token.mint"), "exact-mint quote gate");
-  assert.ok(panel.includes("eth.usdc") || panel.includes("OTHER_ECOSYSTEM_COINS"), "USDC-on-Ethereum separate gated row");
+  assert.ok(panel.includes("eth.usdc") || panel.includes("OTHER_ECOSYSTEM_COINS"), "USDC-on-Ethereum separate live row");
 });
 
 test("receive twin: picker+detail, exact-network QR/copy/share, no sample address", () => {

@@ -89,7 +89,7 @@ describe("coin detail Vault Lever doors", () => {
     assert.equal(d.stake, null);
     assert.match(d.swap.reason!, /Decimals/);
   });
-  it("companion BTC/BNB/eth stables gated Send; native ETH Send live (PR3), ERC-20 gated until PR4", () => {
+  it("companion BTC/BNB gated Send; native ETH (PR3) + pinned stables (PR4) Send live, other ERC-20 gated", () => {
     const cases: Array<[Extract<CoinDetailCoin, { kind: "other" }>, string]> = [
       [btc, "btc"],
       [{ kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
@@ -99,11 +99,14 @@ describe("coin detail Vault Lever doors", () => {
     ];
     for (const [coin, chain] of cases) {
       const d = coinDetailDoors(coin, false);
-      // PR3: exact eth.eth Send is live; every other companion stays gated.
-      const ethLive = coin.targetId === "eth.eth";
-      assert.deepEqual(moveIds(coin, false), [["send", ethLive], ["receive", true]], coin.symbol);
-      assert.deepEqual(d.move[0]!.action, ethLive ? { kind: "send-eth" } : { kind: "send-gated" });
-      if (coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt") assert.match(d.move[0]!.reason!, /ERC-20/);
+      // PR3/PR4: exact eth.eth + pinned eth.usdc/eth.usdt Send live; BTC/BNB gated.
+      const live = coin.targetId === "eth.eth" || coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt";
+      assert.deepEqual(moveIds(coin, false), [["send", live], ["receive", true]], coin.symbol);
+      assert.deepEqual(d.move[0]!.action,
+        coin.targetId === "eth.eth" ? { kind: "send-eth" }
+        : coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" ? { kind: "send-erc20", assetId: coin.targetId }
+        : { kind: "send-gated" });
+      if (live) assert.equal(d.move[0]!.reason, null);
       assert.deepEqual(d.move[1]!.action, { kind: "receive", chain });
       assert.match(d.move[1]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
       assert.deepEqual(
@@ -112,6 +115,19 @@ describe("coin detail Vault Lever doors", () => {
         coin.symbol,
       );
     }
+  });
+  it("copycat/other ERC-20 on Ethereum stays gated Send (exact pinned ids only)", () => {
+    for (const targetId of ["eth.dai", "eth.usdc-copycat", null]) {
+      const coin: CoinDetailCoin = { kind: "other", targetId, symbol: "USDC", name: "USD Coin", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };
+      const d = coinDetailDoors(coin, false);
+      assert.deepEqual(d.move[0]!.action, { kind: "send-gated" }, String(targetId));
+      assert.equal(d.move[0]!.enabled, false);
+      assert.match(d.move[0]!.reason!, /only pinned USDC and USDT/);
+    }
+    // Practice twins: pinned stables simulated-live, receive still gated.
+    const usdc: CoinDetailCoin = { kind: "other", targetId: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };
+    assert.deepEqual(moveIds(usdc, true), [["send", true], ["receive", false]]);
+    assert.deepEqual(coinDetailDoors(usdc, true).move[0]!.action, { kind: "send-erc20", assetId: "eth.usdc" });
   });
   it("companion Practice Receive is gated, never the simulated Solana address", () => {
     const d = coinDetailDoors(btc, true);

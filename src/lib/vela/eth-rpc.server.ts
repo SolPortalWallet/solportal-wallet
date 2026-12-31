@@ -1,14 +1,16 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * POST /api/eth-rpc — narrow Ethereum JSON-RPC proxy for PR3 native
- * ETH sending. Browser CSP stays closed; this route forwards ONLY
- * an allowlist of read methods plus eth_sendRawTransaction (signed
- * bytes the server cannot alter) to pinned endpoints. Reads are
- * untrusted quotes: the client cross-checks primary vs secondary
- * (chainId, nonce, balance) and the signer enforces caps/fees on
- * exact fields. No arbitrary RPC, no caller-supplied URL/contract
- * call: eth_call/eth_estimateGas are deliberately absent — plain
- * ETH transfer needs neither, and ERC-20 is PR4.
+ * ETH + pinned ERC-20 stable sending. Browser CSP stays closed;
+ * this route forwards ONLY an allowlist of read methods plus
+ * eth_sendRawTransaction (signed bytes the server cannot alter) to
+ * pinned endpoints. Reads are untrusted quotes: the client
+ * cross-checks primary vs secondary (chainId, nonce, balances) and
+ * the signer enforces caps/fees on exact fields. No arbitrary RPC,
+ * no caller-supplied URL/contract call: eth_call forwards ONLY
+ * balanceOf/transfer-simulation against the pinned USDC/USDT
+ * contracts (erc20EthCallOk); eth_estimateGas stays absent — the
+ * signer gas limit is fixed, never estimated.
  */
 import { isFirstPartyBrowserRequest, limitPerIp } from "@/lib/api-guard.server";
 import { readBoundedBody, readBoundedResponseText } from "@/lib/vela/bounded-body.server";
@@ -42,8 +44,19 @@ export function ethRpcParamsOk(method: string, params: unknown): boolean {
       return params.length === 2 && params[0] === "latest" && params[1] === false;
     case "eth_getTransactionReceipt":
       return params.length === 1 && typeof params[0] === "string" && HASH.test(params[0]);
+    case "eth_call": {
+      // PR4 only, structural here; the handler re-checks the exact
+      // pinned-contract shape (erc20EthCallOk) before forwarding.
+      // eth-send.ts is keystore-grouped, so the server reaches it by
+      // dynamic import only — a static import pulls it into startup.
+      if (params.length !== 2 || params[1] !== "latest") return false;
+      const call = params[0] as Record<string, unknown> | null;
+      return Boolean(call && typeof call === "object" && !Array.isArray(call) &&
+        typeof call.to === "string" && ADDRESS.test(call.to) &&
+        typeof call.data === "string" && /^0x[0-9a-f]+$/.test(call.data) && call.data.length <= 2 + 2 * 68);
+    }
     case "eth_sendRawTransaction":
-      // Type-2 only, bounded: a plain 21000-gas send is ~120 bytes.
+      // Type-2 only, bounded: plain/ERC-20 sends are ~120-190 bytes.
       return params.length === 1 && typeof params[0] === "string" && HEX.test(params[0]) &&
         params[0].startsWith("0x02") && params[0].length <= 2 + 2 * 512;
     default:
@@ -71,11 +84,18 @@ export async function handleEthRpc(request: Request, deps: EthRpcDeps = {}): Pro
   // duplicate-send surface with no upside (same signed bytes/nonce).
   if (method === "eth_sendRawTransaction" && source !== "primary")
     return json({ error: "Unsupported Ethereum request." }, 400);
-  // Relay guard: only the exact plain-send shape SolPortal signs may
-  // broadcast through here — no contract calls, approvals, or big value.
-  if (method === "eth_sendRawTransaction" &&
-      !(await import("@/lib/vela/eth-send")).parsePlainEthRawTx((body.params as string[])[0]!))
-    return json({ error: "Unsupported Ethereum request." }, 400);
+  // Exact-shape guards (dynamic import: eth-send is keystore-grouped).
+  // eth_call: pinned balanceOf/transfer-simulation only. Relay: only
+  // the exact shapes SolPortal signs — plain ETH or pinned-stable
+  // transfer. No approvals, permits, copycat contracts, or big value.
+  if (method === "eth_call" || method === "eth_sendRawTransaction") {
+    const guard = await import("@/lib/vela/eth-send");
+    const ok = method === "eth_call"
+      ? guard.erc20EthCallOk((body.params as unknown[])[0])
+      : Boolean(guard.parsePlainEthRawTx((body.params as string[])[0]!) ||
+          guard.parseErc20RawTx((body.params as string[])[0]!));
+    if (!ok) return json({ error: "Unsupported Ethereum request." }, 400);
+  }
   // Global ceilings (Redis-shared when configured): IP rotation cannot
   // drain the provider quota; broadcasts get their own sub-budget.
   const now = deps.now ?? Date.now();
