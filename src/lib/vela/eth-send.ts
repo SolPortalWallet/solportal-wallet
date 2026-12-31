@@ -849,3 +849,114 @@ export function ethNotLandedProof(input: {
 
 /** Chain-agnostic name for the same proof (BNB Chain lock clearing, PR5). */
 export const evmNotLandedProof = ethNotLandedProof;
+
+/* ---------------- ETH claim link funding intent (PR1, logic only) ---------------- */
+
+/**
+ * ETH claim link (assessment 2026-12-31): the sender signs TWO
+ * type-2 transactions in one reviewed intent — (1) amount + gas
+ * reserve to a fresh envelope address, (2) the 0.5% fee to the fee
+ * destination. Fee at funding, kept on take-back, matching Solana.
+ * Fee inside the envelope was rejected: whoever holds the bearer
+ * link could drain the envelope directly and skip it. This module
+ * is pure rules only; no route, door, or signer wiring ships in PR1,
+ * and ETH is not claimable until PR2 + tiny mainnet proof.
+ * The fee destination is bound exactly as reviewed here; pinning
+ * SolPortal's ETH fee address is a PR2 blocker (none exists in code
+ * yet), and fee == sender or fee == envelope refuses (fee-skip).
+ */
+export const ETH_CLAIM_CAP_WEI = ETH_SEND_CAP_WEI; // 0.04 ETH unit cap
+export const ETH_CLAIM_VALUE_CAP_SOL = 0.5; // 0.5 SOL-equivalent, lower wins
+export const ETH_CLAIM_MIN_WEI = 1_000_000_000_000_000n; // 0.001 ETH minimum link
+export const ETH_CLAIM_FEE_BPS = 50; // 0.5%, on top, receiver gets full amount
+
+export type EthClaimFundIntent = {
+  /** Fresh envelope address, exactly as reviewed. */
+  envelopeAddress: string;
+  /** Fee destination, exactly as reviewed; PR2 pins SolPortal's ETH fee address. */
+  feeDestination: string;
+  amountWei: bigint;
+  reviewExpiresAtMs: number;
+};
+
+/** 0.5% fee, rounded up so a tiny link never rounds the fee to zero. */
+export function ethClaimFeeWei(amountWei: bigint): bigint {
+  if (amountWei <= 0n) return 0n;
+  return (amountWei * BigInt(ETH_CLAIM_FEE_BPS) + 9_999n) / 10_000n;
+}
+
+/**
+ * Gas reserve placed inside the envelope so the receiver can claim
+ * without holding ETH: 21,000 x funding-time max fee with 2x
+ * headroom, never above the signer fee-max ceiling. Unused reserve
+ * sweeps to the receiver; if gas later spikes above the reserve,
+ * claim/take-back waits or anyone tops up the envelope.
+ */
+export function ethClaimGasReserveWei(maxFeePerGas: bigint): bigint {
+  if (maxFeePerGas <= 0n) return 0n;
+  const reserve = ETH_GAS_LIMIT * maxFeePerGas * 2n;
+  return reserve > ETH_FEE_MAX_CEILING_WEI ? ETH_FEE_MAX_CEILING_WEI : reserve;
+}
+
+export type EthClaimFundPlan = {
+  envelopeAddress: string;
+  feeDestination: string;
+  amountWei: bigint;
+  envelopeValueWei: bigint;
+  feeWei: bigint;
+  reserveWei: bigint;
+  fundingGasMaxWei: bigint;
+  totalDebitWei: bigint;
+  valueSol: number;
+  capSharePct: number;
+};
+
+/**
+ * Dual cap + fee ceilings on the exact two-leg funding plan. Caps
+ * bind TOTAL sender debit (amount + fee + reserve + both funding
+ * gas maximums): 0.04 ETH unit cap on the amount AND 0.5
+ * SOL-equivalent value cap, fresh two-source price, lower wins.
+ * The envelope leg must also fit the plain-send relay shape
+ * (value <= 0.04 ETH) or the plan could never broadcast.
+ */
+export function checkEthClaimFund(input: {
+  intent: EthClaimFundIntent;
+  senderAddress: string;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+}): SendResult<EthClaimFundPlan> {
+  const { intent } = input;
+  if (!Number.isFinite(input.nowMs) || !Number.isFinite(intent.reviewExpiresAtMs) || intent.reviewExpiresAtMs <= input.nowMs || intent.reviewExpiresAtMs > input.nowMs + 600_000)
+    return sendRefuse("unsupported", "This review expired. Review again before creating the link. Nothing was sent.");
+  const envelope = validateEthDestination(intent.envelopeAddress, input.senderAddress);
+  if (!envelope.ok) return envelope;
+  const feeDest = validateEthDestination(intent.feeDestination, input.senderAddress);
+  if (!feeDest.ok) return sendRefuse("bad-address", "The fee destination isn't valid. Nothing was sent.");
+  if (envelope.value.address.toLowerCase() === feeDest.value.address.toLowerCase())
+    return sendRefuse("bad-address", "The fee can't go to the claim envelope. Nothing was sent.");
+  if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas < 0n || input.maxPriorityFeePerGas > input.maxFeePerGas)
+    return sendRefuse("unsupported", "Gas price is invalid. Nothing was sent.");
+  if (input.maxFeePerGas > ETH_MAX_FEE_PER_GAS_CEILING || input.maxPriorityFeePerGas > ETH_MAX_PRIORITY_FEE_CEILING)
+    return sendRefuse("over-cap", "Network gas is above the beta ceiling right now. Nothing was sent.");
+  if (intent.amountWei < ETH_CLAIM_MIN_WEI)
+    return sendRefuse("over-cap", "Minimum ETH claim link is 0.001 ETH. Nothing was sent.");
+  if (intent.amountWei > ETH_CLAIM_CAP_WEI)
+    return sendRefuse("over-cap", "Beta cap: up to 0.04 ETH per claim link. Nothing was sent.");
+  const price = freshEthPrice(input.prices[0], input.prices[1], input.nowMs);
+  if (!price.ok) return price;
+  const reserveWei = ethClaimGasReserveWei(input.maxFeePerGas);
+  const envelopeValueWei = intent.amountWei + reserveWei;
+  if (envelopeValueWei > ETH_SEND_CAP_WEI)
+    return sendRefuse("over-cap", "Amount plus gas reserve is above the beta ceiling right now. Send less or wait for lower gas. Nothing was sent.");
+  const feeWei = ethClaimFeeWei(intent.amountWei);
+  const fundingGasMaxWei = 2n * ETH_GAS_LIMIT * input.maxFeePerGas;
+  const totalDebitWei = envelopeValueWei + feeWei + fundingGasMaxWei;
+  const valueSol = (Number(totalDebitWei / 10n ** 18n) + Number(totalDebitWei % 10n ** 18n) / 1e18) * price.value;
+  if (!Number.isFinite(valueSol) || valueSol > ETH_CLAIM_VALUE_CAP_SOL)
+    return sendRefuse("over-cap", "Beta cap: up to 0.5 SOL of value per claim link, including fee, reserve and gas. Nothing was sent.");
+  const capSharePct = Math.min(100, Math.max((valueSol / ETH_CLAIM_VALUE_CAP_SOL) * 100,
+    Number((intent.amountWei * 10_000n) / ETH_CLAIM_CAP_WEI) / 100));
+  return { ok: true, value: { envelopeAddress: envelope.value.address, feeDestination: feeDest.value.address, amountWei: intent.amountWei, envelopeValueWei, feeWei, reserveWei, fundingGasMaxWei, totalDebitWei, valueSol, capSharePct } };
+}
