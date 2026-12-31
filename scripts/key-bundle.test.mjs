@@ -88,6 +88,8 @@ const KEY_HELPERS = new Set([
   // StateInit hash) for the keystore signer and the one-time claim wallet; pure,
   // sha256 from sha256.ts.
   "src/lib/vela/ton-v4r2.ts",
+  // PR3: dependency-free ETH cap/RLP/decode-check read by the keystore signer.
+  "src/lib/vela/eth-send.ts",
   "src/lib/vela/sha256.ts",
 ]);
 

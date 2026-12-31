@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
-import { prepareSplSend, signAndSendSpl, errText, splSendLockState, recoverSplSendLock, getTokenAccounts, getMultichainAddresses, type PreparedSplSend } from "@/lib/vela/mainnet";
+import { prepareSplSend, signAndSendSpl, prepareEthSend, signAndSendEth, errText, splSendLockState, recoverSplSendLock, ethSendLockState, recoverEthSendLock, getMultichainAddresses, getTokenAccounts, type PreparedEthSend, type PreparedSplSend } from "@/lib/vela/mainnet";
 import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { WebGramSendPanel } from "@/components/vela/web-gram-send";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
@@ -20,15 +20,13 @@ import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picke
 
 /** Gated ecosystems: visible, explain on tap, never route to a signer. */
 const GATED_ITEMS: SendPickerItem[] = [
-  { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"),
-    gatedReason: "ETH sending is coming, with its own signer and proof. Receive works today." },
   ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
     id: coin.id, symbol: coin.symbol, name: coin.name, network: "Ethereum",
     balance: null, usd: null, image: coin.icon,
-    gatedReason: `${coin.symbol} on Ethereum sending is coming, with its own signer and proof. It is a different coin from ${coin.symbol} on Solana. Receive works today.`,
+    gatedReason: `${coin.symbol} on Ethereum sending is coming next — native ETH sending is live, ERC-20 needs its own proof. It is a different coin from ${coin.symbol} on Solana. Receive works today.`,
   })),
   { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"),
-    gatedReason: "BNB sending is coming after Ethereum, with its own signer and proof. Receive works today." },
+    gatedReason: "BNB sending is coming after Ethereum ERC-20, with its own signer and proof. Receive works today." },
   { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
     gatedReason: "BTC sending is coming last, with its own signer and proof. Receive and Sell work today." },
 ];
@@ -37,6 +35,11 @@ type Stage =
   | { kind: "pick" }
   | { kind: "sol" }
   | { kind: "gram" }
+  | { kind: "eth-form" }
+  | { kind: "eth-preparing" }
+  | { kind: "eth-review"; prepared: PreparedEthSend }
+  | { kind: "eth-sending"; hash: string | null }
+  | { kind: "eth-done"; hash: string }
   | { kind: "form"; asset: SplSendAsset }
   | { kind: "preparing"; asset: SplSendAsset }
   | { kind: "review"; asset: SplSendAsset; prepared: PreparedSplSend }
@@ -54,7 +57,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   onBusyChange?: (busy: boolean) => void;
 }) {
   const initial = initialMint ? splSendAsset(initialMint) : null;
-  const [stage, setStage] = useState<Stage>(initialMint === "ton.gram" ? { kind: "gram" } : initial ? { kind: "form", asset: initial } : { kind: "pick" });
+  const [stage, setStage] = useState<Stage>(initialMint === "ton.gram" ? { kind: "gram" } : initialMint === "eth.native" ? { kind: "eth-form" } : initial ? { kind: "form", asset: initial } : { kind: "pick" });
   // Web GRAM: phrase wallet, or private-key wallet with companion phrase. No companion = gated, never faked.
   const [ton, setTon] = useState<{ kind: "loading" } | { kind: "ok"; address: string; balance: string | null } | { kind: "no-phrase" } | { kind: "locked" }>({ kind: "loading" });
   useEffect(() => {
@@ -89,8 +92,23 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   }, [address]);
   const sendingRef = useRef(false);
   const [lock, setLock] = useState(() => splSendLockState());
+  const [ethLock, setEthLock] = useState(() => ethSendLockState());
+  const [ethBalance, setEthBalance] = useState<string | null>(null);
+  const [ethAddress, setEthAddress] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    getMultichainAddresses().then(async (result) => {
+      if (!live || result.kind !== "ok") return;
+      setEthAddress(result.addresses.evm);
+      const balance = await fetchChainBalance("eth", result.addresses.evm);
+      if (live) setEthBalance(balance);
+    }, () => { /* unread stays dash */ });
+    return () => { live = false; };
+  }, [address]);
   const [activityChecked, setActivityChecked] = useState(false);
   const [duplicateAck, setDuplicateAck] = useState(false);
+  const [ethActivityChecked, setEthActivityChecked] = useState(false);
+  const [ethDuplicateAck, setEthDuplicateAck] = useState(false);
 
   const offCurve = (() => {
     try { return to.trim().length >= 32 && !PublicKey.isOnCurve(new PublicKey(to.trim()).toBuffer()); }
@@ -129,6 +147,37 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     } finally { sendingRef.current = false; onBusyChange?.(false); setLock(splSendLockState()); }
   }
 
+  async function reviewEth() {
+    const wei = parseUnits(amount, 18);
+    if (wei === null || wei <= 0n) { setError("Enter an ETH amount with at most 18 decimal places."); return; }
+    setError(null);
+    setStage({ kind: "eth-preparing" });
+    try {
+      const prepared = await prepareEthSend({
+        destination: to.trim(), amountWei: wei, expiresAtMs: Date.now() + 5 * 60_000,
+      });
+      setStage({ kind: "eth-review", prepared });
+    } catch (e) {
+      setError(errText(e));
+      setStage({ kind: "eth-form" });
+    }
+  }
+
+  async function sendEth(prepared: PreparedEthSend) {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    onBusyChange?.(true);
+    setError(null);
+    setStage({ kind: "eth-sending", hash: null });
+    try {
+      const hash = await signAndSendEth(prepared, (h) => setStage({ kind: "eth-sending", hash: h }));
+      setStage({ kind: "eth-done", hash });
+    } catch (e) {
+      setError(errText(e));
+      setStage({ kind: "eth-form" });
+    } finally { sendingRef.current = false; onBusyChange?.(false); setEthLock(ethSendLockState()); }
+  }
+
   if (stage.kind === "pick") {
     // Exact identity only: logo/price attach when the market quote mint
     // equals the registry mint; balances read by mint, never by symbol.
@@ -151,6 +200,12 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
           pinHeld: token.symbol === "SOL" || token.symbol === "USDC",
         };
       }),
+      {
+        id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum",
+        balance: ethBalance === null ? null : Number(ethBalance),
+        usd: ethBalance === null || !(market.tokens.ETH?.priceUsd > 0) ? null : Number(ethBalance) * market.tokens.ETH.priceUsd,
+        image: sendPickerNativeLogo("eth.native"), gatedReason: null,
+      },
       ...GATED_ITEMS,
       // TON tab: GRAM only (Joe 2026-12-31). Jettons stay in Telegram, no gated rows here.
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON",
@@ -169,6 +224,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
           onPick={(item) => {
             if (item.id === "ton.gram") { setStage({ kind: "gram" }); return; }
             if (item.symbol === "SOL" && item.network === "Solana") { setStage({ kind: "sol" }); return; }
+            if (item.id === "eth.native") { setError(null); setAmount(""); setTo(""); setStage({ kind: "eth-form" }); return; }
             const asset = splSendAsset(item.id);
             if (!asset) return; // gated/copycat ids never route
             setError(null);
@@ -196,6 +252,108 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     return <WebGramSendPanel from={ton.address} gramBalance={ton.balance} onClose={onClose} onDone={onFinished} onBusyChange={onBusyChange} />;
   }
 
+  if (stage.kind === "eth-form" || stage.kind === "eth-preparing" || stage.kind === "eth-review" || stage.kind === "eth-sending" || stage.kind === "eth-done") {
+    const ethCoin: SendTemplateCoin = {
+      symbol: "ETH", network: "Ethereum", mode: "Mainnet",
+      image: sendPickerNativeLogo("eth.native"), identityLabel: "Native coin", identity: null,
+    };
+    const ethPrice = market.tokens.ETH?.priceUsd > 0 ? market.tokens.ETH.priceUsd : null;
+    const ethUsd = (n: number | null) => (n === null || ethPrice === null ? null : (n * ethPrice).toLocaleString("en-US", { style: "currency", currency: "USD" }));
+    const ethBalanceNum = ethBalance === null ? null : Number(ethBalance);
+    const ethLockBox = ethLock.kind !== "idle" ? (
+      <div className="mt-4 rounded-control border border-[#e0b86a]/40 px-3 py-3 text-sm text-[#f3e3bd]">
+        <p>A previous ETH send is unconfirmed, so ETH sending is locked. {ethLock.hash ? <>Transaction <span className="break-all font-mono">{ethLock.hash}</span></> : "No transaction hash was stored."}</p>
+        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={ethActivityChecked} onChange={(e) => setEthActivityChecked(e.target.checked)} className="mt-1" /> I checked my Ethereum activity for that send.</label>
+        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={ethDuplicateAck} disabled={!ethActivityChecked} onChange={(e) => setEthDuplicateAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
+        <button type="button" disabled={!ethActivityChecked || !ethDuplicateAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"
+          onClick={() => { if (recoverEthSendLock()) { setEthLock({ kind: "idle" }); setEthActivityChecked(false); setEthDuplicateAck(false); setError(null); } }}>Unlock ETH sending</button>
+      </div>
+    ) : null;
+    if (stage.kind === "eth-form" || stage.kind === "eth-preparing") {
+      return (
+        <div className="mt-4">
+          <SendAmountTemplate
+            coin={ethCoin}
+            balanceLabel={ethBalance === null ? "—" : `${ethBalance} ETH`}
+            balanceUsdLabel={ethUsd(ethBalanceNum)}
+            amount={amount}
+            onAmount={setAmount}
+            amountUsdLabel={Number(amount) > 0 ? ethUsd(Number(amount)) : null}
+            percentDisabled={ethBalanceNum === null || ethBalanceNum <= 0}
+            onPercent={(pct) => {
+              if (ethBalanceNum === null) return;
+              const target = Math.min((ethBalanceNum * pct) / 100, 0.04);
+              setAmount(target.toFixed(9).replace(/\.?0+$/, ""));
+            }}
+            recipient={to}
+            onRecipient={setTo}
+            recipientPlaceholder="Destination Ethereum address (0x…)"
+            warning="Ethereum only — sending ETH to other networks will result in permanent loss."
+            capLine="Beta cap: up to 0.04 ETH and 1 SOL of value per send, lower wins. SolPortal fee: $0."
+            error={error}
+            reviewDisabled={stage.kind === "eth-preparing" || !amount || !to.trim() || !ethAddress}
+            reviewLabel={stage.kind === "eth-preparing" ? "Checking…" : "Review send"}
+            onReview={() => void reviewEth()}
+            onCancel={onClose}
+          >
+            {!ethAddress ? (
+              <p className="mt-3 text-sm text-[#f3e3bd]">No Ethereum address yet. Add companion other-chain addresses in Security first.</p>
+            ) : null}
+            {ethLockBox}
+          </SendAmountTemplate>
+        </div>
+      );
+    }
+    if (stage.kind === "eth-review") {
+      const ledger = stage.prepared.ledger;
+      return (
+        <div className="mt-4">
+          <SendReviewTemplate
+            coin={ethCoin}
+            amountLabel={ledger.youSend}
+            amountUsdLabel={Number(amount) > 0 ? ethUsd(Number(amount)) : null}
+            rows={[
+              { label: "You send", value: ledger.youSend },
+              { label: "Recipient gets", value: ledger.recipientGets },
+              { label: "Network", value: ledger.network },
+              { label: "Asset", value: ledger.assetIdentity },
+              { label: "Recipient wallet address", value: ledger.to, mono: true },
+              { label: "From your Ethereum address", value: stage.prepared.from, mono: true },
+              { label: "Network fee estimate", value: ledger.feeEstimate },
+              { label: "Fee maximum", value: ledger.feeMaximum },
+              { label: "Beta cap", value: ledger.betaCap },
+              { label: "Left in wallet", value: ledger.leftInWallet },
+              { label: "SolPortal fee", value: ledger.solportalFee },
+              { label: "Check", value: ledger.checkResult },
+            ]}
+            finality={ledger.finality}
+            error={error}
+            onBack={() => setStage({ kind: "eth-form" })}
+            swipe={<SwipeToConfirm label={ledger.swipeLabel} disabled={false} onConfirm={() => void sendEth(stage.prepared)} />}
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[#12100d] p-5">
+        <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send ETH</h3>
+        {error ? <p role="alert" className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
+        {ethLockBox}
+        {stage.kind === "eth-sending" && (
+          <p role="status" className="mt-5 text-sm text-[#f3e3bd]">
+            Sending…{stage.hash ? <> Transaction <span className="break-all font-mono">{stage.hash}</span>. Don&apos;t send again while this confirms.</> : null}
+          </p>
+        )}
+        {stage.kind === "eth-done" && (
+          <>
+            <p role="status" className="mt-5 text-sm text-[#f3e3bd]">Sent. Transaction <span className="break-all font-mono">{stage.hash}</span></p>
+            <button type="button" className="mt-4 h-14 w-full rounded-2xl bg-[#e0b86a] text-[15px] font-bold text-black" onClick={onFinished}>Done</button>
+          </>
+        )}
+      </div>
+    );
+  }
+
   const asset = stage.asset;
   const token = TOKENS.find((t) => t.mint === asset.mint);
   const quote = token ? market.tokens[token.symbol] : undefined;
@@ -215,7 +373,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={activityChecked} onChange={(e) => setActivityChecked(e.target.checked)} className="mt-1" /> I checked my activity / Solscan for that send.</label>
       <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={duplicateAck} disabled={!activityChecked} onChange={(e) => setDuplicateAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
       <button type="button" disabled={!activityChecked || !duplicateAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"
-        onClick={() => { if (recoverSplSendLock()) { setLock({ kind: "idle" }); setError(null); } }}>Unlock coin sending</button>
+        onClick={() => { if (recoverSplSendLock()) { setLock({ kind: "idle" }); setActivityChecked(false); setDuplicateAck(false); setError(null); } }}>Unlock coin sending</button>
     </div>
   ) : null;
 

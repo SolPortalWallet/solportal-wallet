@@ -31,6 +31,11 @@ import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertJettonSendCap, assertTonSendCap, checkTonComment, JETTON_SEND_VALUE_CAP_GRAM, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
 export type JettonPriceQuote = { solPerUnit: number; atMs: number };
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import {
+  ETH_CHAIN_ID, ETH_GAS_LIMIT, bytesHex, checkEthRawTx, checkEthSendCap, ethTxRaw,
+  ethTxSigningPayload, validateEthDestination, type EthTxFields,
+} from "./eth-send.ts";
+import type { PriceQuote } from "./send-contract.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
 import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, type TonClaimNetwork } from "./ton-address-codec.ts";
 
@@ -1315,3 +1320,92 @@ export const signGramStakingFromPhrase = (phrase: string, args: GramStakingArgs)
   withTonKey(phrase, (key) => signGramStakingWithKey(key, args));
 export const signStonfiTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
   withTonKey(phrase, (key) => signStonfiTradeWithKey(key, args));
+
+/* ---------------- Ethereum native ETH sending (PR3) ---------------- */
+
+/**
+ * Structured intent only: the signer builds the exact type-2 bytes
+ * itself (chainId 1, empty data, empty access list, gas 21000) and
+ * enforces dual cap + fee ceilings on those fields with fresh
+ * two-source prices fetched by the caller at sign time. ERC-20
+ * calldata is impossible in this shape (PR4). Prices are quotes,
+ * never authorization: stale/divergent/unpriced refuses, zero
+ * signatures. Only the signed public transaction leaves.
+ */
+export type EthSendArgs = {
+  /** Full recipient as reviewed; mixed case must pass EIP-55 here. */
+  destination: string;
+  amountWei: bigint;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  /** Expected sender (companion/phrase EVM address); mismatch refuses. */
+  expectedFrom: string;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+  expiresAtMs: number;
+};
+export type SignedEthTransfer = { rawTx: string; hash: string; from: string; to: string };
+
+/** Sign one native ETH transfer with a raw 32-byte secp256k1 key. Exported for vectors. */
+export function signEthTransferWithKey(privateKey: Uint8Array, args: EthSendArgs): SignedEthTransfer {
+  if (privateKey.length !== 32) throw new Error("Bad Ethereum key. Nothing was sent.");
+  if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
+    throw new Error("This send review expired. Review again before sending. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error("Bad Ethereum nonce. Nothing was sent.");
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
+    throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
+  const dest = validateEthDestination(args.destination, from);
+  if (!dest.ok) throw new Error(dest.reason);
+  // EIP-55: mixed case carries a checksum; verify it exactly here.
+  const to = toChecksumAddress(dest.value.address);
+  if (dest.value.mixedCase && to !== dest.value.address)
+    throw new Error("That Ethereum address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.");
+  const cap = checkEthSendCap({
+    amountWei: args.amountWei,
+    maxFeePerGas: args.maxFeePerGas,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    gasLimit: ETH_GAS_LIMIT,
+    prices: args.prices,
+    nowMs: args.nowMs,
+  });
+  if (!cap.ok) throw new Error(cap.reason);
+  const tx: EthTxFields = {
+    chainId: BigInt(ETH_CHAIN_ID),
+    nonce: args.nonce,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    maxFeePerGas: args.maxFeePerGas,
+    gasLimit: ETH_GAS_LIMIT,
+    to,
+    value: args.amountWei,
+    data: new Uint8Array(0),
+    accessList: [],
+  };
+  const digest = keccak_256(ethTxSigningPayload(tx));
+  const sig = secp256k1.sign(digest, privateKey, { prehash: false, format: "recovered" });
+  const yParity = sig[0]!;
+  const r = BigInt(bytesHex(sig.subarray(1, 33)));
+  const s = BigInt(bytesHex(sig.subarray(33, 65)));
+  const raw = ethTxRaw(tx, yParity, r, s);
+  checkEthRawTx(raw, tx); // decode-check exact bytes before they can broadcast
+  return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), from, to };
+}
+
+/** Derive the EVM key from the phrase (m/44'/60'/0'/0/0), sign once, wipe. */
+export function signEthTransferFromPhrase(phrase: string, args: EthSendArgs): SignedEthTransfer {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  const root = Bip32.fromMasterSeed(seed);
+  try {
+    const node = root.derive(EVM_PATH);
+    try {
+      if (!node.privateKey) throw new Error("Bad Ethereum key. Nothing was sent.");
+      return signEthTransferWithKey(node.privateKey, args);
+    } finally { node.wipePrivateData(); }
+  } finally {
+    root.wipePrivateData();
+    seed.fill(0);
+  }
+}

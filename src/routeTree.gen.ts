@@ -34,6 +34,8 @@ import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
 import { Route as ApiDomainBlocklistRouteImport } from './routes/api/domain-blocklist'
 import { Route as ApiDomainRiskRouteImport } from './routes/api/domain-risk'
+import { Route as ApiEthRpcRouteImport } from './routes/api/eth-rpc'
+import { Route as ApiEthSendPriceRouteImport } from './routes/api/eth-send-price'
 import { Route as ApiExploreRouteImport } from './routes/api/explore'
 import { Route as ApiFrameCheckRouteImport } from './routes/api/frame-check'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
@@ -239,6 +241,16 @@ const ApiDomainBlocklistRoute = ApiDomainBlocklistRouteImport.update({
 const ApiDomainRiskRoute = ApiDomainRiskRouteImport.update({
   id: '/api/domain-risk',
   path: '/api/domain-risk',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEthRpcRoute = ApiEthRpcRouteImport.update({
+  id: '/api/eth-rpc',
+  path: '/api/eth-rpc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEthSendPriceRoute = ApiEthSendPriceRouteImport.update({
+  id: '/api/eth-send-price',
+  path: '/api/eth-send-price',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiExploreRoute = ApiExploreRouteImport.update({
@@ -675,6 +687,8 @@ export interface FileRoutesByFullPath {
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
   '/api/domain-risk': typeof ApiDomainRiskRoute
+  '/api/eth-rpc': typeof ApiEthRpcRoute
+  '/api/eth-send-price': typeof ApiEthSendPriceRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -783,6 +797,8 @@ export interface FileRoutesByTo {
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
   '/api/domain-risk': typeof ApiDomainRiskRoute
+  '/api/eth-rpc': typeof ApiEthRpcRoute
+  '/api/eth-send-price': typeof ApiEthSendPriceRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -892,6 +908,8 @@ export interface FileRoutesById {
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
   '/api/domain-risk': typeof ApiDomainRiskRoute
+  '/api/eth-rpc': typeof ApiEthRpcRoute
+  '/api/eth-send-price': typeof ApiEthSendPriceRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -1002,6 +1020,8 @@ export interface FileRouteTypes {
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
     | '/api/domain-risk'
+    | '/api/eth-rpc'
+    | '/api/eth-send-price'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -1110,6 +1130,8 @@ export interface FileRouteTypes {
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
     | '/api/domain-risk'
+    | '/api/eth-rpc'
+    | '/api/eth-send-price'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -1218,6 +1240,8 @@ export interface FileRouteTypes {
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
     | '/api/domain-risk'
+    | '/api/eth-rpc'
+    | '/api/eth-send-price'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -1327,6 +1351,8 @@ export interface RootRouteChildren {
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
   ApiDomainBlocklistRoute: typeof ApiDomainBlocklistRoute
   ApiDomainRiskRoute: typeof ApiDomainRiskRoute
+  ApiEthRpcRoute: typeof ApiEthRpcRoute
+  ApiEthSendPriceRoute: typeof ApiEthSendPriceRoute
   ApiExploreRoute: typeof ApiExploreRoute
   ApiFrameCheckRoute: typeof ApiFrameCheckRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
@@ -1585,6 +1611,20 @@ declare module '@tanstack/react-router' {
       path: '/api/domain-risk'
       fullPath: '/api/domain-risk'
       preLoaderRoute: typeof ApiDomainRiskRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/eth-rpc': {
+      id: '/api/eth-rpc'
+      path: '/api/eth-rpc'
+      fullPath: '/api/eth-rpc'
+      preLoaderRoute: typeof ApiEthRpcRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/eth-send-price': {
+      id: '/api/eth-send-price'
+      path: '/api/eth-send-price'
+      fullPath: '/api/eth-send-price'
+      preLoaderRoute: typeof ApiEthSendPriceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/explore': {
@@ -2183,6 +2223,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,
   ApiDomainBlocklistRoute: ApiDomainBlocklistRoute,
   ApiDomainRiskRoute: ApiDomainRiskRoute,
+  ApiEthRpcRoute: ApiEthRpcRoute,
+  ApiEthSendPriceRoute: ApiEthSendPriceRoute,
   ApiExploreRoute: ApiExploreRoute,
   ApiFrameCheckRoute: ApiFrameCheckRoute,
   ApiHistoryRoute: ApiHistoryRoute,
