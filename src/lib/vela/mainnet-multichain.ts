@@ -29,7 +29,7 @@ import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertJettonSendCap, assertTonSendCap, checkTonComment, JETTON_SEND_VALUE_CAP_GRAM, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
-import { freshSendPrice, valueOfUnits, type PriceQuote } from "./send-contract.ts";
+export type JettonPriceQuote = { solPerUnit: number; atMs: number };
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
 import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, type TonClaimNetwork } from "./ton-address-codec.ts";
@@ -379,7 +379,7 @@ export type TonJettonArgs = {
   jettonId?: TradableJettonId;
   /** Two fresh GRAM-per-whole-coin quotes; signer refuses stale/divergent/unpriced
    *  and enforces the 25 GRAM-equivalent value cap on the exact units signed. */
-  prices: readonly [PriceQuote | null, PriceQuote | null];
+  prices: readonly [JettonPriceQuote | null, JettonPriceQuote | null];
   nowMs: number;
   /** Sender's own jetton wallet (friendly form) as read by the server proxy. Not trusted:
    *  the signer re-derives it locally from the pinned code/master and refuses any other. */
@@ -404,9 +404,18 @@ export type TonJettonArgs = {
  */
 export async function signTonJettonWithKey(privateKey: Uint8Array, args: TonJettonArgs): Promise<SignedTonTransfer> {
   const entry = assertJettonSendCap(args.jettonId ?? "usdt", args.amountUnits);
-  const price = freshSendPrice(args.prices?.[0] ?? null, args.prices?.[1] ?? null, args.nowMs);
-  if (!price.ok) throw new Error(price.reason);
-  const valueGram = valueOfUnits(args.amountUnits, entry.decimals, price.value);
+  // Fresh two-source price, inline: keystore chunk loads no app modules.
+  const [qa, qb] = [args.prices?.[0] ?? null, args.prices?.[1] ?? null];
+  if (!qa || !qb || !Number.isFinite(args.nowMs)) throw new Error("No fresh price for this coin, so the beta cap can't be checked. Sending is paused for it.");
+  for (const q of [qa, qb]) {
+    if (!Number.isFinite(q.solPerUnit) || q.solPerUnit <= 0) throw new Error("Price for this coin isn't usable, so the beta cap can't be checked.");
+    if (!Number.isFinite(q.atMs) || args.nowMs - q.atMs > 120_000 || q.atMs > args.nowMs) throw new Error("Price is stale. Refresh and review again before sending.");
+  }
+  const hi = Math.max(qa.solPerUnit, qb.solPerUnit);
+  const lo = Math.min(qa.solPerUnit, qb.solPerUnit);
+  if ((hi - lo) / lo > 0.05) throw new Error("Price sources disagree, so the beta cap can't be checked safely.");
+  const scale = 10n ** BigInt(entry.decimals);
+  const valueGram = (Number(args.amountUnits / scale) + Number(args.amountUnits % scale) / Number(scale)) * hi;
   if (!Number.isFinite(valueGram) || valueGram > JETTON_SEND_VALUE_CAP_GRAM)
     throw new Error(`Beta cap: up to ${JETTON_SEND_VALUE_CAP_GRAM} GRAM of value per ${entry.symbol} send. Nothing was sent.`);
   const c = checkTonComment(args.comment);

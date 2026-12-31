@@ -170,8 +170,8 @@ describe("telegram market", () => {
     assert.match(ui, /engravedGoldButton =[\s\S]*?text-black[\s\S]*?focus-visible:outline-2/);
     // USDT Send lives in its Market sheet, handed over by Home only.
     const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
-    assert.match(market, /data-testid="ton-usdt-send-entry"/);
-    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| \(usdtWallet && BigInt\(usdtWallet\.units\) > 0n\)/);
+    assert.match(market, /data-testid="ton-jetton-send-entry"/);
+    assert.match(home, /onSendJetton=\{\(id\) => setSendOpen/);
     // Neither card is advertised on TON Home.
     assert.doesNotMatch(home, /Tools for Solana|ton-assets-entry/);
     assert.doesNotMatch(banners, /Your keys stay on your phone|ton-safety-banner|TON_SAFETY_BANNER/);
