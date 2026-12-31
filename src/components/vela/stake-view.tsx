@@ -229,13 +229,15 @@ export function StakeView() {
       <StakeMinerHero
         positions={[
           ...sandboxLstPositions.map((item) => ({
+            id: item.symbol,
             solValue: item.solPerToken ? (holdings[item.symbol] ?? 0) * item.solPerToken : null,
             apyPct: item.apyPct,
           })),
-          ...nativeStakes.map((item) => ({ solValue: item.amountSol, apyPct: null })),
+          ...nativeStakes.map((item) => ({ id: item.id, solValue: item.amountSol, apyPct: null })),
         ]}
         solPriceUsd={solPrice}
         simulated
+        counterScope={`practice:${wallet?.address ?? watchAddress ?? "anon"}`}
       />
 
       {viewOnly ? (
