@@ -89,12 +89,12 @@ test("mainnet: JUP and JitoSOL are not pinned defaults; held JUP still shows", (
 
 test("practice: fresh/reset wallet lists all four at zero; a credit fills its row only", () => {
   const fresh = practiceChainHomeRows({});
-  assert.deepEqual(fresh.map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "eth.usdt", "bsc.usdc", "bsc.usdt"]); // no USDC-Ethereum Home row (Joe 2026-12-30); PR5 BSC stables list for balance+send
+  assert.deepEqual(fresh.map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"]); // no USDC-Ethereum Home row (Joe 2026-12-30); PR5 BSC stables list for balance+send
   assert.ok(fresh.every((r) => r.amount === 0 && r.usd === 0));
   const credited = practiceChainHomeRows({
     "bsc.bnb": { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", amount: 0.297, usd: 59.4 },
   });
-  assert.deepEqual(credited.map((r) => r.symbol), ["ETH", "BNB", "BTC", "GRAM", "USDT", "USDC", "USDT"]);
+  assert.deepEqual(credited.map((r) => r.symbol), ["ETH", "BNB", "BTC", "GRAM"]);
   assert.equal(credited[1]!.amount, 0.297);
   assert.ok(credited.filter((r) => r.symbol !== "BNB").every((r) => r.amount === 0 && r.usd === 0));
 });

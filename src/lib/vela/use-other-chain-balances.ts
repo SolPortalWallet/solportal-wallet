@@ -45,9 +45,9 @@ const RETRY_DELAY_MS = 1_000;
  * balances and evidenced holds instead of showing them for the new one. A failed re-read is
  * unknown (null in state; mainnet Home displays the 0 placeholder), never a stale amount.
  */
-export function useOtherChainBalances(solAddress: string, refreshKey: number): OtherChainBalances {
-  const multi = useLazyMultichainAddresses(solAddress);
-  const addresses = multi?.kind === "ok" ? multi.addresses : null;
+export function useOtherChainBalances(solAddress: string, refreshKey: number, enabled = true): OtherChainBalances {
+  const multi = useLazyMultichainAddresses(enabled ? solAddress : "");
+  const addresses = enabled && multi?.kind === "ok" ? multi.addresses : null;
   const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.btcChange}|${addresses.ton}` : "";
   const key = `${addrKey}|${refreshKey}`;
   const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; tokenAmounts: Record<OtherEcosystemCoinId, number | null>; evidenced: EvidencedHolds; settled: boolean } | null>(null);

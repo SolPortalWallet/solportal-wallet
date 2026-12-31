@@ -259,11 +259,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
           action: { kind: "send-btc" }, ...on(),
         }]
     : bep20Id
-      ? [{
-          id: "send", label: "Send", sublabel: practice ? "Practice · simulated" : "to BNB Chain address",
-          ariaLabel: `Send ${coin.symbol} on BNB Chain to a BNB Chain address`,
-          action: { kind: "send-bep20", assetId: bep20Id }, ...on(),
-        }]
+      ? [gatedSendDoor(coin, `Sending ${coin.symbol} on BNB Chain isn't offered for now — BNB Chain sending is BNB only. Receive works today, and a held balance still shows on Home.`)]
     : [
     gram
       ? { id: "send", label: "Send", sublabel: "GRAM on TON", ariaLabel: practice ? "Send practice GRAM on TON" : "Send GRAM on TON to a TON address", action: { kind: "send-gram" }, ...on() }
@@ -272,7 +268,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       coin.networkName === "Ethereum"
             ? `Sending ${coin.symbol} on Ethereum isn't offered — only pinned USDC and USDT on Ethereum can be sent in this beta, so the cap can be checked. Receive works today.`
             : coin.networkName === "BNB Chain"
-              ? `Sending ${coin.symbol} on BNB Chain isn't offered — only BNB and pinned USDC and USDT on BNB Chain can be sent in this beta, so the cap can be checked. Receive works today.`
+              ? `Sending ${coin.symbol} on BNB Chain isn't offered — only BNB can be sent on BNB Chain for now, so the cap can be checked. Receive works today.`
             : `Sending ${coin.symbol} on ${coin.networkName} isn't built yet — Receive works today, and sending lands chain by chain with its own proof.`,
     ),
   ];
@@ -283,9 +279,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       sublabel: `${coin.networkName} address`,
       ariaLabel: `Receive ${coin.symbol} on ${coin.networkName}`,
       action: { kind: "receive", chain, coinId: coin.targetId ?? `${coin.networkName}:${coin.symbol}`, symbol: coin.symbol, icon: coin.icon },
-      ...(practice
-        ? off(`Practice Receive for ${coin.networkName} isn't built — mainnet Receive shows your ${coin.networkName} address.`)
-        : on()),
+      ...on(), // Practice opens simulated QR detail with burn warning; mainnet unchanged
     });
   } else {
     doors.push({
@@ -331,7 +325,7 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
     if (bep20SendAssetId(coin)) {
       // PR5 is sending only: Home can read the balance and Send/Receive
       // work, but cross-chain buying of BSC stables is a separate batch.
-      const gated = `Cross-chain buying of ${coin.symbol} on BNB Chain isn't offered yet — Send and Receive work today.`;
+      const gated = `Cross-chain buying of ${coin.symbol} on BNB Chain isn't offered yet — Receive works today; BNB Chain sending is BNB only for now.`;
       return { move, sell: off(gated), swap: off(gated), buy: off(gated), stake };
     }
     return {

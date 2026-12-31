@@ -169,7 +169,7 @@ export type SwapPrefill = {
 export type Sheet =
   | null
   | { kind: "send"; mint?: string }
-  | { kind: "receive" }
+  | { kind: "receive"; coinId?: string }
   | { kind: "sign"; intent: TxIntent }
   /** Practice swap approved (Joe, 2026-12-29): gold-check sheet mirroring mainnet Success, exact amounts, no fake tx. Done lands Home. */
   | { kind: "practice-swap-success"; input: string; output: string; amountIn: number; amountOut: number }
@@ -1215,7 +1215,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           const body = (await res.json()) as { prices?: Record<string, { priceUsd: number | null }> };
           const next = get().customTokens.map((token) => {
             const price = body.prices?.[token.mint]?.priceUsd;
-            return price && price > 0 ? { ...token, priceUsd: price } : token;
+            return price && price > 0 ? { ...token, priceUsd: price, priceAtMs: Date.now() } : token;
           });
           setCustomTokens(next);
           set({ customTokens: next });

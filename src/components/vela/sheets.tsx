@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BackupSheet } from "@/components/vela/backup";
 import { Check, ShieldAlert } from "lucide-react";
 import { dappByHost, dappById, normalizeHost } from "@/lib/vela/dapps";
@@ -18,7 +18,7 @@ import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 import { SendPicker } from "@/components/vela/send-picker";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-amount-review";
-import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
@@ -32,7 +32,7 @@ export function Sheets() {
   if ((sheet.kind === "send" || sheet.kind === "receive") && !hasPlayground) return <PlaygroundOnlySheet />;
   if (sheet.kind === "sign") return <SignSheet intent={sheet.intent} />;
   if (sheet.kind === "practice-swap-success") return <PracticeSwapSuccessSheet sheet={sheet} />;
-  if (sheet.kind === "receive") return <ReceiveSheet />;
+  if (sheet.kind === "receive") return <ReceiveSheet coinId={sheet.coinId} />;
   if (sheet.kind === "send") return <SendSheet mint={sheet.mint} />;
   if (sheet.kind === "url") return <UrlSheet />;
   if (sheet.kind === "connect") return <ConnectSheet dappId={sheet.dappId} next={sheet.next} />;
@@ -283,7 +283,8 @@ function PracticeSwapSuccessSheet({
   );
 }
 
-function ReceiveSheet() {
+function ReceiveSheet({ coinId }: { coinId?: string }) {
+  const practiceChainHoldings = useVela((state) => state.practiceChainHoldings);
   const wallet = useVela((state) => state.wallet);
   const holdings = useVela((state) => state.holdings);
   const receiveNft = useVela((state) => state.receiveNft);
@@ -293,6 +294,21 @@ function ReceiveSheet() {
   // Design 2 twin: picker first, then simulated QR detail. Practice only
   // ever shows the simulated Solana address — other networks explain.
   const [picked, setPicked] = useState<SendPickerItem | null>(null);
+  useEffect(() => {
+    if (!coinId || picked) return;
+    const registry = OTHER_ECOSYSTEM_COINS.find((c) => c.id === coinId);
+    if (registry) { setPicked({ id: registry.id, symbol: registry.symbol, name: registry.name, network: registry.chain === "bsc" ? "BNB" : "Ethereum", balance: null, usd: null, image: registry.icon, gatedReason: null }); return; }
+    const native: Record<string, SendPickerItem> = {
+      "eth.native": { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null },
+      "eth.eth": { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null },
+      "bnb.native": { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null },
+      "bsc.bnb": { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null },
+      "btc.native": { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null },
+      "btc.btc": { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null },
+      "ton.gram": { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null },
+    };
+    if (native[coinId]) setPicked(native[coinId]);
+  }, [coinId, picked]);
 
   if (!picked) {
     const items: SendPickerItem[] = [
@@ -302,16 +318,16 @@ function ReceiveSheet() {
           balance, usd: token.priceUsd > 0 ? balance * token.priceUsd : null,
           image: token.image ?? null, gatedReason: null, pinHeld: true };
       }),
-      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null, note: "Bitcoin address" },
+      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: practiceChainHoldings["btc.btc"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null, note: "Bitcoin address" },
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
-      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
+      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: practiceChainHoldings["bsc.bnb"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
       ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
         id: coin.id, symbol: coin.symbol, name: coin.name,
         network: coin.chain === "bsc" ? "BNB" : "Ethereum",
         balance: null, usd: null, image: coin.icon, gatedReason: null,
         note: coin.chain === "bsc" ? `Binance-Peg · not Solana ${coin.symbol}` : `Not Solana ${coin.symbol}`,
       })),
-      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: practiceChainHoldings["ton.gram"]?.amount ?? practiceChainHoldings["ton.ton"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];
     return (
       <Overlay label="Receive" onClose={cancelToHome}>
@@ -378,21 +394,42 @@ function ReceiveSheet() {
             <GhostButton onClick={receiveNft}>Simulate a friend sending you an NFT</GhostButton>
           </div>
         </>
-      ) : (
+      ) : (() => {
+        const simulated = picked.network === "Bitcoin" ? "bc1qpractice000000000000000000000000000000"
+          : picked.network === "TON" ? "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
+          : "0x0000000000000000000000000000000000000000";
+        return (
         <>
-          <div className="mt-5 flex justify-center [&>span]:size-14">
-            <TokenMark symbol={picked.symbol} src={picked.image} borderClassName="border-[#e0b86a]/60" />
+          <div className="mt-4 rounded-control border border-danger px-3 py-3 text-sm text-danger">
+            Simulated {picked.network} address. Sending real {picked.symbol} here burns it. Nobody has the key.
           </div>
-          <p className="mt-4 rounded-2xl border border-dashed border-[#e0b86a]/40 bg-black/35 px-4 py-4 text-sm leading-relaxed text-[#f3e3bd]">
-            {picked.symbol} on {picked.network} receive lives on the mainnet wallet{picked.network === "TON" ? " and in Telegram" : ""}. Practice only simulates the Solana address, so there is no {picked.network} address to show here — and never send {picked.network} assets to a Solana address.
-          </p>
+          <div className="mx-auto mt-5 w-full max-w-[320px] rounded-[24px] border border-[#e0b86a]/40 bg-[linear-gradient(180deg,#1d1710,#0e0c09)] p-4">
+            <div className="grid grid-cols-8 gap-1 rounded-[18px] bg-[#f6f0e3] p-3" aria-label={`Simulated ${picked.symbol} on ${picked.network} QR`}>
+              {Array.from({ length: 64 }, (_, index) => {
+                const code = simulated.charCodeAt(index % simulated.length) || 0;
+                const on = (code + index) % 3 !== 0;
+                return <span key={index} className={`h-4 ${on ? "bg-[#15130f]" : "bg-transparent"}`} />;
+              })}
+            </div>
+          </div>
+          <p className="mt-5 text-center font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Your simulated {picked.network} address</p>
+          <p className="mt-2 font-mono text-xs break-all text-center text-muted">{simulated}</p>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <button type="button" className={`flex h-12 items-center justify-center rounded-full px-4 text-[15px] ${engravedGoldButton}`}
+              onClick={() => { void navigator.clipboard?.writeText(simulated); setToast("Copied a simulated address. Do not fund it."); }}>Copy address</button>
+            <button type="button" className="flex h-12 items-center justify-center rounded-full border border-[#e0b86a]/45 px-4 text-[15px] font-bold text-[#f3e3bd]"
+              onClick={() => setToast("Practice address — sharing stays off so nobody funds it.")}>Share</button>
+          </div>
+          <p className="mt-4 text-center text-xs text-muted">{picked.symbol} on {picked.network} only in Practice. Real {picked.symbol} needs your mainnet {picked.network} address{picked.network === "TON" ? " or Telegram" : ""} — never send it here.</p>
         </>
-      )}
+        );
+      })()}
     </Overlay>
   );
 }
 
 function SendSheet({ mint }: { mint?: string }) {
+  const practiceChainHoldings = useVela((state) => state.practiceChainHoldings);
   const holdings = useVela((state) => state.holdings);
   const setMore = useVela((state) => state.setMore);
   const priority = useVela((state) => state.priority);
@@ -409,7 +446,7 @@ function SendSheet({ mint }: { mint?: string }) {
   const [btcDone, setBtcDone] = useState(false);
   // PR3/PR4/PR5 Practice twin: native ETH/BNB + pinned USDC/USDT on
   // Ethereum/BNB Chain simulated, no signer reachable.
-  const [erc20, setErc20] = useState<OtherEcosystemCoin | null>(() => OTHER_ECOSYSTEM_COINS.find((c) => c.id === mint) ?? null);
+  const [erc20, setErc20] = useState<OtherEcosystemCoin | null>(() => SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.find((c) => c.id === mint) ?? null);
   const [evmNative, setEvmNative] = useState<"eth" | "bnb" | null>(mint === "eth.native" ? "eth" : mint === "bnb.native" ? "bnb" : null);
   const [ethStage, setEthStage] = useState<"form" | "review" | "done" | null>(mint === "eth.native" || mint === "bnb.native" || erc20 ? "form" : null);
   const [amount, setAmount] = useState("");
@@ -449,18 +486,18 @@ function SendSheet({ mint }: { mint?: string }) {
       }),
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: 0.25, usd: null, image: sendPickerNativeLogo("eth.native"),
         gatedReason: null },
-      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"),
+      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: practiceChainHoldings["bsc.bnb"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("bnb.native"),
         gatedReason: null },
-      ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
+      ...SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
         id: coin.id, symbol: coin.symbol, name: coin.name,
         network: coin.chain === "bsc" ? "BNB" : "Ethereum", balance: null, usd: null,
         image: coin.icon, gatedReason: null,
         note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
       })),
-      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
+      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: practiceChainHoldings["btc.btc"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("btc.native"),
         gatedReason: null },
       // TON tab: GRAM only, simulated here. Jettons stay in Telegram, no gated rows.
-      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null },
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: practiceChainHoldings["ton.gram"]?.amount ?? practiceChainHoldings["ton.ton"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null },
     ];
     return (
       <Overlay label="Send" onClose={cancelToHome}>
@@ -473,7 +510,7 @@ function SendSheet({ mint }: { mint?: string }) {
             if (item.id === "eth.native") { setAmount(""); setTo(""); setErc20(null); setEvmNative("eth"); setEthStage("form"); setPicking(false); return; }
             if (item.id === "bnb.native") { setAmount(""); setTo(""); setErc20(null); setEvmNative("bnb"); setEthStage("form"); setPicking(false); return; }
             if (item.id === "btc.native") { setAmount(""); setTo(""); setBtc(true); setPicking(false); return; }
-            const coin = OTHER_ECOSYSTEM_COINS.find((c) => c.id === item.id);
+            const coin = SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.find((c) => c.id === item.id);
             if (coin) { setAmount(""); setTo(""); setErc20(coin); setEvmNative(null); setEthStage("form"); setPicking(false); return; }
             const token = TOKENS.find((t) => t.mint === item.id);
             if (!token) return; // gated ids never route

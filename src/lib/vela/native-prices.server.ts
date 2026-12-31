@@ -19,6 +19,7 @@
  * 2026-12-23). An expired in-memory quote adopts a fresher stored one —
  * memory being non-empty must never hide the shared quote.
  */
+import { readBoundedResponseText } from "@/lib/vela/bounded-body.server";
 import { spendUpstream } from "@/lib/upstream-budget.server";
 import { sharedChartKv, type ChartKv } from "@/lib/vela/chart-store.server";
 import {
@@ -48,6 +49,8 @@ const urlFor = (id: NativePriceId) => {
 
 export type NativePricesDeps = {
   fetchJson: (url: string) => Promise<unknown | null>;
+  /** DexScreener exact-contract fallback; omitted in tests = no fallback. */
+  fetchDexJson?: (url: string) => Promise<unknown | null>;
   spend: (url: string) => Promise<boolean>;
   now: () => number;
   /** Shared last-good store; omitted = the real Redis, null = memory only. */
@@ -70,7 +73,43 @@ const defaultDeps: NativePricesDeps = {
   },
   spend: (url) => spendUpstream(url),
   now: () => Date.now(),
+  fetchDexJson: async (url) => {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } });
+      if (!res.ok) return null; // 429 hard stop
+      const text = await readBoundedResponseText(res, 512_000);
+      return text ? JSON.parse(text) as unknown : null;
+    } catch { return null; }
+  },
 };
+
+/** Exact-contract DexScreener fallback identities. Wrapped native price = native; pTON price = GRAM. */
+const DEX_FALLBACK: Record<BigFourPriceId, { chain: string; address: string; minLiquidity: number }> = {
+  eth: { chain: "ethereum", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", minLiquidity: 100_000 },
+  btc: { chain: "ethereum", address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", minLiquidity: 100_000 },
+  bnb: { chain: "bsc", address: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", minLiquidity: 100_000 },
+  gram: { chain: "ton", address: "EQBnGWMCf3-FZZq1W4IWcWiGAc3PHuZ0_H-7sad2oY00o83S", minLiquidity: 10_000 },
+};
+export function parseDexExactPrice(body: unknown, address: string, minLiquidity: number, caseSensitive = false): number | null {
+  if (!Array.isArray(body)) return null;
+  let best: { price: number; liquidity: number } | null = null;
+  for (const pair of body as Array<Record<string, unknown>>) {
+    const base = pair.baseToken as Record<string, unknown> | undefined;
+    if (typeof base?.address !== "string" || (caseSensitive ? base.address !== address : base.address.toLowerCase() !== address.toLowerCase())) continue;
+    const price = typeof pair.priceUsd === "string" ? Number(pair.priceUsd) : NaN;
+    const liquidity = typeof (pair.liquidity as Record<string, unknown> | undefined)?.usd === "number" ? (pair.liquidity as Record<string, unknown>).usd as number : 0;
+    if (Number.isFinite(price) && price > 0 && price < 10_000_000 && liquidity >= minLiquidity && (!best || liquidity > best.liquidity)) best = { price, liquidity };
+  }
+  return best?.price ?? null;
+}
+async function dexFallback(id: BigFourPriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
+  if (!deps.fetchDexJson) return { ...NO_NATIVE_QUOTE, at: null };
+  const src = DEX_FALLBACK[id];
+  const url = `https://api.dexscreener.com/tokens/v1/${src.chain}/${encodeURIComponent(src.address)}`;
+  if (!(await deps.spend(url))) return { ...NO_NATIVE_QUOTE, at: null };
+  const price = parseDexExactPrice(await deps.fetchDexJson(url).catch(() => null), src.address, src.minLiquidity, src.chain === "ton");
+  return price === null ? { ...NO_NATIVE_QUOTE, at: null } : { priceUsd: price, change24hPct: null, at: deps.now() };
+}
 
 type CoinState = {
   quote: NativePriceQuote;
@@ -92,20 +131,24 @@ let coins = freshCoins();
 let mintStoredAt: Partial<Record<"eth" | "btc", number>> = {};
 /** Last shared-store read per mint leg (throttles Redis reads like the native legs). */
 let mintReadCache: Partial<Record<"eth" | "btc", { at: number; quote: NativePriceQuote }>> = {};
+let mintDexAttemptAt: Partial<Record<"eth" | "btc", number>> = {};
 
 export function clearNativePricesCache(): void {
   coins = freshCoins();
   mintStoredAt = {};
   mintReadCache = {};
+  mintDexAttemptAt = {};
 }
 
 async function attemptOne(id: NativePriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
   const url = urlFor(id);
   if (!(await deps.spend(url))) return { ...NO_NATIVE_QUOTE, at: null };
   const payload = await deps.fetchJson(url);
-  if (payload === null) return { ...NO_NATIVE_QUOTE, at: null };
-  const quote = parseGeckoSimplePrice(payload, NATIVE_PRICE_SOURCES[id].address);
-  return quote.priceUsd === null ? { ...NO_NATIVE_QUOTE, at: null } : { ...quote, at: deps.now() };
+  if (payload !== null) {
+    const quote = parseGeckoSimplePrice(payload, NATIVE_PRICE_SOURCES[id].address);
+    if (quote.priceUsd !== null) return { ...quote, at: deps.now() };
+  }
+  return dexFallback(id, deps);
 }
 
 const kvOf = (deps: NativePricesDeps): ChartKv | null => (deps.kv === undefined ? sharedChartKv : deps.kv);
@@ -199,6 +242,15 @@ async function loadMintLeg(
 ): Promise<NativePriceQuote> {
   const now = deps.now();
   const sane = mintQuote ? parseStoredNativeQuote(mintQuote, now) : null;
+  if ((!sane || now - sane.at > NATIVE_QUOTE_FRESH_MS) && !cacheOnly && (mintDexAttemptAt[id] === undefined || now - mintDexAttemptAt[id]! >= CACHE_MS)) {
+    mintDexAttemptAt[id] = now;
+    const dex = await dexFallback(id, deps).catch(() => ({ ...NO_NATIVE_QUOTE, at: null }) as NativePriceQuote);
+    if (dex.at !== null) {
+      const kv = kvOf(deps);
+      if (kv) await kv.set(storedKey(id), dex, NATIVE_QUOTE_STALE_MS).catch(() => {});
+      return dex;
+    }
+  }
   if (sane) {
     const quote: NativePriceQuote = { priceUsd: sane.priceUsd, change24hPct: sane.change24hPct, at: sane.at };
     const kv = kvOf(deps);
