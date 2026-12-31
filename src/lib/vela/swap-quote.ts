@@ -95,10 +95,15 @@ export function amountAfterTokenChange(args: {
   return rounded.toFixed(decimals).replace(/0+$/, "").replace(/\.$/, "");
 }
 
-/** Route labels from Jupiter's routePlan: "PancakeSwap" or "Perps 68% · Whirlpool 13%". */
+/**
+ * Route labels from Jupiter's routePlan. Jupiter is the Solana router; a venue
+ * whose brand is better known on another chain is named with its network so
+ * "PancakeSwap" never reads like a BNB route inside a Solana swap.
+ */
 export function routeText(plan: JupiterQuote["routePlan"]): string {
   if (!plan.length) return "—";
-  const parts = plan.map((hop) => (hop.percent >= 100 ? hop.swapInfo.label : `${hop.swapInfo.label} ${hop.percent}%`));
+  const label = (raw: string) => (/^pancakeswap\b/i.test(raw.trim()) && !/on solana/i.test(raw) ? `${raw.trim()} on Solana` : raw);
+  const parts = plan.map((hop) => (hop.percent >= 100 ? label(hop.swapInfo.label) : `${label(hop.swapInfo.label)} ${hop.percent}%`));
   return [...new Set(parts)].join(" · ");
 }
 

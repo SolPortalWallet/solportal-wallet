@@ -58,7 +58,7 @@ export function StakeView() {
     ? watchAddress
       ? "View only"
       : "Create a sandbox wallet"
-    : amountIn <= 0
+    : !Number.isFinite(amountIn) || amountIn <= 0
       ? "Enter an amount"
       : mode === "lst-unstake"
         ? amountIn > lstBalance
@@ -243,6 +243,7 @@ export function StakeView() {
             onClick={() => {
               setLstSymbol(item.symbol);
               setMode("lst-stake");
+              setAmount("");
             }}
             className={`rounded-card border px-4 py-3 text-left ${lst?.symbol === item.symbol && mode !== "native-stake" ? "border-accent" : "border-line bg-surface"}`}
           >
@@ -299,6 +300,7 @@ export function StakeView() {
               onClick={() => {
                 setVote(item.vote);
                 setMode("native-stake");
+                setAmount("");
               }}
               className={`rounded-card border px-4 py-3 text-left ${validator?.vote === item.vote && mode === "native-stake" ? "border-accent" : "border-line bg-surface"}`}
             >
@@ -323,13 +325,13 @@ export function StakeView() {
       ) : null}
 
       <div className="mt-5 flex gap-2">
-        <ModeChip active={mode === "lst-stake"} onClick={() => setMode("lst-stake")}>
+        <ModeChip active={mode === "lst-stake"} onClick={() => { setMode("lst-stake"); setAmount(""); }}>
           Stake LST
         </ModeChip>
-        <ModeChip active={mode === "lst-unstake"} onClick={() => setMode("lst-unstake")}>
+        <ModeChip active={mode === "lst-unstake"} onClick={() => { setMode("lst-unstake"); setAmount(""); }}>
           Unstake LST
         </ModeChip>
-        <ModeChip active={mode === "native-stake"} onClick={() => { setMode("native-stake"); setShowNative(true); }}>
+        <ModeChip active={mode === "native-stake"} onClick={() => { setMode("native-stake"); setShowNative(true); setAmount(""); }}>
           Native
         </ModeChip>
       </div>
@@ -343,7 +345,11 @@ export function StakeView() {
         <input
           inputMode="decimal"
           value={amount}
-          onChange={(event) => setAmount(event.target.value.replace(/[^0-9.]/g, ""))}
+          onChange={(event) => {
+            const next = event.target.value.replace(/[^0-9.]/g, "");
+            const cap = mode === "lst-unstake" ? lstBalance : solBalance;
+            setAmount(Number.isFinite(Number(next)) && Number(next) > cap ? String(cap) : next);
+          }}
           className="mt-2 w-full bg-transparent text-3xl font-semibold tabular-nums outline-none"
         />
       </label>

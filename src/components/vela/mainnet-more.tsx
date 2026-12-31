@@ -263,6 +263,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
                 aria-pressed={active}
                 onClick={() => {
                   setSymbol(r.symbol);
+                  setAmount("");
                   setError(null);
                 }}
                 className={`w-full rounded-card border px-3 py-3 text-left ${active ? "border-[#e0b86a] bg-[#e0b86a]/10" : "border-line bg-surface"}`}

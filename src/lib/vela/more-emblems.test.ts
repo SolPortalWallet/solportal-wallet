@@ -35,7 +35,7 @@ describe("More emblems Option 1 (Joe-approved still 2026-12-26)", () => {
   it("Solomon Pass card wears the new emblem, copy and destination unchanged", () => {
     assert.match(
       moreView,
-      /show\.solomonPass && !telegram \? <SolanaToolCard art="solomon-pass-emblem\.svg" icon=\{Crown\} title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick=\{\(\) => window\.location\.assign\("\/solomon-pass"\)\} \/> : null\}/,
+      /show\.solomonPass && !telegram \? <SolanaToolCard art="solomon-pass-emblem\.svg" icon=\{Crown\} title="Solomon Pass" subtitle="Bronze enabled · proof checking" onClick=\{\(\) => window\.location\.assign\("\/solomon-pass"\)\} \/> : null\}/,
     );
     assert.doesNotMatch(moreView, /artSrc="\/solomon-pass\.svg"/, "tier-card art off the More card");
   });
@@ -84,7 +84,7 @@ describe("More emblems Option 1 (Joe-approved still 2026-12-26)", () => {
     // card (Telegram twin, Joe-approved 2026-12-27); door unchanged.
     assert.match(
       telegramAssets,
-      /<SettingsRow art="solomon-pass-emblem\.svg" icon=\{Crown\} tone="gold" title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick=\{\(\) => window\.location\.assign\("\/solomon-pass"\)\} \/>/,
+      /<SettingsRow art="solomon-pass-emblem\.svg" icon=\{Crown\} tone="gold" title="Solomon Pass" subtitle="Bronze enabled · proof checking" onClick=\{\(\) => window\.location\.assign\("\/solomon-pass"\)\} \/>/,
     );
   });
 

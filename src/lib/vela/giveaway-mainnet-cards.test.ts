@@ -17,7 +17,7 @@ const moreView = read("../../components/vela/more-view.tsx");
 describe("mainnet More cards", () => {
   it("grid order: X-ray, Token Check, Solomon Pass, Claim, Giveaway, Staking, Incinerator wide", () => {
     const grid = moreView.slice(moreView.indexOf('aria-label="Solana tools"'));
-    const titles = ["Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Giveaway Links", "Staking", "Incinerator for Phantom & Solflare"];
+    const titles = ["Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Giveaway Links", "Staking", "Incinerator for outside wallets"];
     const positions = titles.map((title) => grid.indexOf(`title="${title}"`));
     assert.ok(positions.every((pos) => pos >= 0), "every card present");
     const sorted = [...positions].sort((a, b) => a - b);

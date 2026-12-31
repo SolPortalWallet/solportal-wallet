@@ -27,7 +27,7 @@ describe("staking card in the empty Practice More spot", () => {
     );
     const giveawayAt = moreView.indexOf('title="Giveaway Links"');
     const stakingAt = moreView.indexOf('title="Staking"');
-    const incineratorAt = moreView.indexOf('title="Incinerator for Phantom & Solflare"');
+    const incineratorAt = moreView.indexOf('title="Incinerator for outside wallets"');
     assert.ok(giveawayAt >= 0 && stakingAt > giveawayAt, "Staking sits right of Giveaway Links");
     assert.ok(incineratorAt > stakingAt, "wide Incinerator card stays below the filled row");
   });

@@ -63,7 +63,7 @@ describe("mapJupiterQuote", () => {
     assert.equal(view.feeSymbol, "USDC");
     assert.ok(Math.abs(view.feeUsd - 0.60632) < 1e-9);
     assert.ok(Math.abs(view.impactPct - 0.00397639) < 1e-6, "fraction becomes percent");
-    assert.equal(view.route, "PancakeSwap");
+    assert.equal(view.route, "PancakeSwap on Solana");
     assert.equal(view.rate, 70.725541);
     assert.equal(rateLine("SOL", "USDC", view.rate), "1 SOL ≈ 70.7255 USDC");
   });

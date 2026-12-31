@@ -34,10 +34,18 @@ export function cardSkinById(id: string | null | undefined): CardSkin {
   return CARD_SKINS.find((skin) => skin.id === id) ?? CARD_SKINS.find((skin) => skin.id === DEFAULT_CARD_SKIN)!;
 }
 
-/** Per-wallet skin, falling back to the last global pick, then the default. */
+/**
+ * The last explicit pick wins on every card surface. Older builds saved a
+ * per-account skin beside the global pick; letting that stale account entry
+ * win made the picker check move while Home kept the old artwork (Joe demo,
+ * 2026-12-31). Account entries remain only as a legacy fallback when no
+ * global pick exists.
+ */
 export function resolveCardSkin(map: Record<string, string> | undefined, accountId: string | null): CardSkin {
   const saved = map ?? {};
-  return cardSkinById((accountId ? saved[accountId] : undefined) ?? saved[GLOBAL_SKIN_KEY]);
+  const global = CARD_SKINS.find((skin) => skin.id === saved[GLOBAL_SKIN_KEY]);
+  if (global) return global;
+  return cardSkinById(accountId ? saved[accountId] : undefined);
 }
 
 /**

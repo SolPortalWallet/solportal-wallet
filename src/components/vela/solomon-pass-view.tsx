@@ -71,7 +71,7 @@ export function SolomonPassView() {
       <p className="mt-2 text-center text-sm text-muted">
         {bronzeActivated
           ? "Bronze Status activated for this wallet. No NFT."
-          : "Bronze Status activation coming soon — after a mainnet reclaim or swap. No NFT."}
+          : "Bronze Status is enabled after a mainnet reclaim or swap. No NFT. Earn and free-burn phone proof are still being checked."}
       </p>
 
       <div className="mt-5 grid gap-6">

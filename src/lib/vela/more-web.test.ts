@@ -17,7 +17,7 @@ describe("Solana web More lists each destination once, by job", () => {
 
   it("preserves every web row exactly once", () => {
     for (const title of [
-      "Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Incinerator for Phantom & Solflare",
+      "Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Incinerator for outside wallets",
       "Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites",
       "Stake", "Support chat", "SolPortal guide", "About SolPortal",
       "Recovery & security", "Manage wallets", "Card style", "Practice mode", "Reset demo for recording", "Erase demo wallet",
@@ -61,7 +61,7 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.ok(at.every((x) => x >= 0), order.join(", "));
     assert.deepEqual([...at].sort((a, b) => a - b), at);
     const tools = between('aria-label="Solana tools"', 'title="Wallet"');
-    for (const t of ["Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Incinerator for Phantom & Solflare"])
+    for (const t of ["Wallet X-ray", "Token Check", "Solomon Pass", "Claim Links", "Incinerator for outside wallets"])
       assert.ok(tools.includes(`title="${t}"`), t);
     assert.ok(!root.includes("Wallet Wrapped"), "Wrapped card replaced by Claim Links");
     assert.ok(tools.includes("Send SOL by DM — no address needed"));
