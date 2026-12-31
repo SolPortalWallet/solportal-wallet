@@ -17,6 +17,7 @@ import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
 import { useStakeMarket, useWatchedStake } from "@/lib/vela/use-stake";
 import { PercentChips, percentAmount, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { StakeMinerHero } from "@/components/vela/stake-miner-hero";
 
 type Mode = "lst-stake" | "lst-unstake" | "native-stake";
 
@@ -224,6 +225,18 @@ export function StakeView() {
           {market.live ? " · live" : " · fallback"}
         </p>
       ) : null}
+
+      <StakeMinerHero
+        positions={[
+          ...sandboxLstPositions.map((item) => ({
+            solValue: item.solPerToken ? (holdings[item.symbol] ?? 0) * item.solPerToken : null,
+            apyPct: item.apyPct,
+          })),
+          ...nativeStakes.map((item) => ({ solValue: item.amountSol, apyPct: null })),
+        ]}
+        solPriceUsd={solPrice}
+        simulated
+      />
 
       {viewOnly ? (
         <WatchedStakePanel address={watchAddress!} loading={watched.loading} error={watched.error} data={watched.data} />
