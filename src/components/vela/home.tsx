@@ -375,6 +375,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice: true, toast: setToast }); return; }
             setDetail(null);
             if (action.kind === "send") setSheet({ kind: "send" });
+            else if (action.kind === "send-spl") setSheet({ kind: "send", mint: action.mint });
             else if (action.kind === "receive") setSheet({ kind: "receive" });
             else if (action.kind === "send-by-link") setMore("claim-links");
           }}

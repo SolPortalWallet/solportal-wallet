@@ -134,7 +134,8 @@ export type SendCapRow = {
 export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = Object.freeze(([
 
   { key: "solana.native", chain: "solana", label: "SOL", unitCeiling: BigInt(Math.round(MAINNET_SEND_CAP_SOL * 1e9)), decimals: 9, valueCapSol: MAINNET_SEND_CAP_SOL, enabled: true },
-  { key: "solana.spl", chain: "solana", label: "Solana coin", unitCeiling: 0n, decimals: 0, valueCapSol: 1, enabled: false },
+  // PR1: enabled; per-mint unit ceilings live in spl-send.ts, value cap here.
+  { key: "solana.spl", chain: "solana", label: "Solana coin", unitCeiling: 0n, decimals: 0, valueCapSol: 1, enabled: true },
   { key: "ton.native", chain: "ton", label: "GRAM", unitCeiling: 75_000_000_000n, decimals: 9, valueCapSol: null, enabled: true },
   { key: "ton.usdt", chain: "ton", label: "USDT on TON", unitCeiling: 50_000_000n, decimals: 6, valueCapSol: null, enabled: true },
   { key: "ton.jetton", chain: "ton", label: "TON jetton", unitCeiling: 0n, decimals: 0, valueCapSol: null, enabled: false },

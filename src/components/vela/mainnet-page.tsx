@@ -108,6 +108,7 @@ import { WRONG_PASSWORD_ADD_TEXT, recoverDoneText } from "@/components/vela/main
 import { PhraseQuiz } from "@/components/vela/phrase-quiz";
 import { WalletSwitcher } from "@/components/vela/mainnet-wallet-switcher";
 import { markBackupPending } from "@/lib/vela/backup-pending";
+import { SplSendPanel } from "@/components/vela/spl-send-panel";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
 import { shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
 
@@ -1261,6 +1262,8 @@ function WalletScreen({
   // Send / Receive tapped on Home: open it as a sheet over this page; closing it goes back to Home.
   const mainnetAction = useVela((state) => state.mainnetAction);
   const mainnetReceiveChain = useVela((state) => state.mainnetReceiveChain);
+  const mainnetSendMint = useVela((state) => state.mainnetSendMint);
+  const [homeSendMint, setHomeSendMint] = useState<string | null>(null);
   const clearMainnetAction = useVela((state) => state.clearMainnetAction);
   const [homeSheet, setHomeSheet] = useState<"send" | "receive" | null>(null);
   const [homeReceiveChain, setHomeReceiveChain] = useState<"sol" | "eth" | "bsc" | "btc" | "ton" | undefined>(undefined);
@@ -1273,8 +1276,9 @@ function WalletScreen({
     // Capture the door's preselected Receive network before clearing
     // the intent, so companion/GRAM detail opens on its own network.
     setHomeReceiveChain(mainnetReceiveChain ?? undefined);
+    setHomeSendMint(mainnetSendMint);
     clearMainnetAction();
-  }, [mainnetAction, mainnetReceiveChain, clearMainnetAction]);
+  }, [mainnetAction, mainnetReceiveChain, mainnetSendMint, clearMainnetAction]);
   const closeHomeSheet = useCallback(() => {
     if (sendBusy) return;
     setHomeSheet(null);
@@ -1469,6 +1473,7 @@ function WalletScreen({
         {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} chains={solanaReceiveChains(telegram)} /> : null}
 
         {sending ? (
+          <SplSendPanel address={address} initialMint={null} onBusyChange={setSendBusy} onClose={() => { setSending(false); cancelToHome(); }} onFinished={() => { setSending(false); void refresh(); cancelToHome(); }} solPanel={(
           <SendPanel
             address={address}
             balance={balance}
@@ -1485,6 +1490,7 @@ function WalletScreen({
               window.setTimeout(() => void refresh(), 4000);
             }}
           />
+          )} />
         ) : null}
 
         {homeSheet === "receive" ? (
@@ -1502,6 +1508,7 @@ function WalletScreen({
 
         {homeSheet === "send" ? (
           <Overlay label="Send" surface="plain" onClose={closeHomeSheet}>
+            <SplSendPanel address={address} initialMint={homeSendMint} onBusyChange={setSendBusy} onClose={closeHomeSheet} onFinished={() => { closeHomeSheet(); void refresh(); }} solPanel={(
             <SendPanel
               address={address}
               balance={balance}
@@ -1517,6 +1524,7 @@ function WalletScreen({
                 window.setTimeout(() => void refresh(), 4000);
               }}
             />
+            )} />
           </Overlay>
         ) : null}
 

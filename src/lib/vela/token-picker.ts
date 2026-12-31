@@ -67,7 +67,8 @@ export function mapJupiterSearch(body: unknown, limit = SEARCH_LIMIT): PickerTok
       icon: typeof row.icon === "string" && /^https:\/\//.test(row.icon) ? row.icon : null,
       verified: row.isVerified === true || tags.includes("verified"),
       priceUsd: price,
-      token2022: tags.includes("token-2022") || row.tokenProgram === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCxEnQuP7m3",
+      // Real Token-2022 program id (spl-lite.ts); display flag only, never signer identity.
+      token2022: tags.includes("token-2022") || row.tokenProgram === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
     });
     if (out.length >= limit) break;
   }

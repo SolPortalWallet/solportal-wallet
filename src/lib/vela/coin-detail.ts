@@ -27,6 +27,7 @@
  *   or gated, and the page is PRACTICE-labelled.
  */
 import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
+import { splSendEligible } from "@/lib/vela/spl-send";
 
 export type CoinDetailCoin =
   | {
@@ -85,6 +86,8 @@ export type CoinDetailReceiveChain = "sol" | "eth" | "bsc" | "btc" | "ton";
 /** What a MOVE door opens. Callers route these to existing flows only. */
 export type CoinDetailMoveAction =
   | { kind: "send" }
+  /** PR1 registry Solana coin send, exact mint; Practice twin simulated. */
+  | { kind: "send-spl"; mint: string }
   /** PR0 gated Send: show-and-explain only, never routed to a flow. */
   | { kind: "send-gated" }
   | { kind: "receive"; chain: CoinDetailReceiveChain }
@@ -167,11 +170,10 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       ];
     }
     if (coin.mint === USDC_MINT) {
-      // No regular USDC send exists; claim link is the send door.
-      // Practice claim demo seals practice SOL only, so the door is
-      // honestly gated there instead of opening a SOL demo as USDC.
+      // PR1: regular USDC send is real (registry mint, capped);
+      // Practice twin simulated. Claim demo still seals practice SOL.
       return [
-        gatedSendDoor(coin, "Regular USDC sending isn't built yet — Send by link sends USDC by private DM today."),
+        { id: "send", label: "Send", sublabel: "to Solana address", ariaLabel: "Send USDC on Solana to a Solana address", action: { kind: "send-spl", mint: coin.mint }, ...on() },
         receive,
         {
           id: "send-by-link",
@@ -185,10 +187,16 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
         },
       ];
     }
+    if (splSendEligible(coin.mint) && coin.decimals !== null) {
+      return [
+        { id: "send", label: "Send", sublabel: "to Solana address", ariaLabel: `Send ${coin.symbol} on Solana to a Solana address`, action: { kind: "send-spl", mint: coin.mint }, ...on() },
+        receive,
+      ];
+    }
     return [
       gatedSendDoor(
         coin,
-        `Sending ${coin.symbol} isn't built yet — Solana coin sending lands first in the send-every-ecosystem plan, priced coins only. Receive and Swap work today.`,
+        `Sending ${coin.symbol} isn't offered yet — Solana coin sending is priced registry coins only in this beta, so the cap can be checked. Receive and Swap work today.`,
       ),
       receive,
     ];

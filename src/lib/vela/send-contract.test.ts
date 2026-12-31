@@ -27,8 +27,8 @@ const intent: SendIntent = {
 describe("send caps registry (PR0)", () => {
   it("enabled rows mirror live caps only; every future signer row is gated", () => {
     const enabled = SEND_CAPS_REGISTRY.filter((r) => r.enabled).map((r) => r.key);
-    assert.deepEqual(enabled, ["solana.native", "ton.native", "ton.usdt"]);
-    for (const key of ["solana.spl", "ton.jetton", "ethereum.native", "ethereum.erc20-stable", "bnb.native", "bnb.bep20-stable", "bitcoin.native"]) {
+    assert.deepEqual(enabled, ["solana.native", "solana.spl", "ton.native", "ton.usdt"]);
+    for (const key of ["ton.jetton", "ethereum.native", "ethereum.erc20-stable", "bnb.native", "bnb.bep20-stable", "bitcoin.native"]) {
       const row = sendCapRow(key)!;
       assert.equal(row.enabled, false, key);
       const check = checkSendCap({ row, amountUnits: 1n, valueSol: 0.001 });

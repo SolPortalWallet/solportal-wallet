@@ -139,11 +139,13 @@ export function MarketView() {
             setDoor(null);
             if (practice) {
               if (action.kind === "send") setSheet({ kind: "send" });
+              else if (action.kind === "send-spl") setSheet({ kind: "send", mint: action.mint });
               else if (action.kind === "receive") setSheet({ kind: "receive" });
               else if (action.kind === "send-by-link") setMore("claim-links");
               return;
             }
             if (action.kind === "send") openMainnetAction("send");
+            else if (action.kind === "send-spl") openMainnetAction("send", undefined, action.mint);
             else if (action.kind === "receive") openMainnetAction("receive", action.chain);
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}
