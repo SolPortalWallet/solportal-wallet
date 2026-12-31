@@ -116,6 +116,8 @@ export type MainnetAssetRow = {
 export type MainnetPortfolio = {
   /** null until the SOL balance is read, or when SOL is held but its price is unknown. */
   totalUsd: number | null;
+  /** Held Solana tokens with no usable price: excluded from total, named for honest partial copy. */
+  unpricedHeld: string[];
   rows: MainnetAssetRow[];
   /** Holdings for /api/portfolio-history (priced, non-zero only). */
   chartHoldings: Array<{ mint: string; amount: number; price: number }>;
@@ -137,6 +139,15 @@ export function mainnetHomeBalanceDisplay(row: Pick<MainnetAssetRow, "chain" | "
   return { amountText: "0", usdText: "$0.00" };
 }
 
+/** Exact liquid-staking mints: identity for rate valuation and naming, never symbol. */
+export const LST_BY_MINT: Record<string, { symbol: string; name: string }> = {
+  J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn: { symbol: "JitoSOL", name: "Jito Staked SOL" },
+  mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So: { symbol: "mSOL", name: "Marinade Staked SOL" },
+  bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1: { symbol: "bSOL", name: "BlazeStake Staked SOL" },
+  "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm": { symbol: "INF", name: "Sanctum Infinity" },
+  jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v: { symbol: "JupSOL", name: "Jupiter Staked SOL" },
+};
+
 function priced(price: number | null | undefined): number | null {
   return typeof price === "number" && Number.isFinite(price) && price > 0 ? price : null;
 }
@@ -152,6 +163,8 @@ export function mainnetPortfolio(input: {
   otherChains?: OtherChainInput[];
   /** Pinned registry token balances (USDC/USDT Ethereum), read-only; unknown stays null/out of total. */
   otherTokens?: Array<{ id: OtherEcosystemCoinId; amount: number | null; quote: MainnetPinnedQuote | null | undefined }>;
+  /** Live SOL-per-LST by EXACT mint only; a copycat symbol never inherits a rate. */
+  lstSolPerTokenByMint?: Record<string, number | null | undefined>;
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
   if (input.solLamports !== null) {
@@ -174,12 +187,19 @@ export function mainnetPortfolio(input: {
     .filter((t) => t.amountRaw !== "0" && t.uiAmount > 0)
     .map((t) => {
       const m = input.meta[t.mint];
-      const price = priced(m?.priceUsd);
+      const lst = LST_BY_MINT[t.mint];
+      const rate = lst ? input.lstSolPerTokenByMint?.[t.mint] : null;
+      const solPrice = priced(input.sol?.priceUsd);
+      // Staking swapped available SOL for this receipt: count the receipt once.
+      // Meta price first; exact-mint live rate x live SOL price when meta misses.
+      const price =
+        priced(m?.priceUsd) ??
+        (typeof rate === "number" && Number.isFinite(rate) && rate >= 0.5 && rate <= 3 && solPrice !== null ? rate * solPrice : null);
       return {
         key: t.account,
         mint: t.mint,
-        symbol: m?.symbol ?? `${t.mint.slice(0, 4)}…`,
-        name: m?.name ?? `${t.mint.slice(0, 4)}…${t.mint.slice(-4)}`,
+        symbol: lst?.symbol ?? m?.symbol ?? `${t.mint.slice(0, 4)}…`,
+        name: lst?.name ?? m?.name ?? `${t.mint.slice(0, 4)}…${t.mint.slice(-4)}`,
         icon: m?.icon ?? null,
         amount: t.uiAmount,
         decimals: t.decimals,
@@ -283,7 +303,12 @@ export function mainnetPortfolio(input: {
     else chartByMint.set(chartId, { mint: chartId, amount: row.amount!, price: row.priceUsd });
   }
   const chartHoldings = [...chartByMint.values()];
-  return { totalUsd, rows, chartHoldings };
+  const unpricedHeld = [
+    ...new Set(
+      tokenRows.filter((row) => (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.symbol),
+    ),
+  ];
+  return { totalUsd, rows, chartHoldings, unpricedHeld };
 }
 
 export type OtherChainAmounts = Record<OtherChainId, number | null>;

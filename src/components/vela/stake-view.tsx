@@ -246,11 +246,6 @@ export function StakeView() {
           holdings={holdings}
           native={nativeStakes}
           epoch={epoch?.epoch ?? null}
-          onUnstakeLst={(symbol) => {
-            setMode("lst-unstake");
-            setLstSymbol(symbol);
-            setAmount(String(holdings[symbol] ?? 0));
-          }}
           onUnstakeNative={unstakeNative}
         />
       )}
@@ -424,14 +419,12 @@ function SandboxPositions({
   holdings,
   native,
   epoch,
-  onUnstakeLst,
   onUnstakeNative,
 }: {
   lsts: LstStakeOption[];
   holdings: Record<string, number>;
   native: NativeStakePosition[];
   epoch: number | null;
-  onUnstakeLst: (symbol: LstStakeOption["symbol"]) => void;
   onUnstakeNative: (position: NativeStakePosition) => void;
 }) {
   if (lsts.length === 0 && native.length === 0) {
@@ -448,9 +441,7 @@ function SandboxPositions({
               <p className="font-medium">{item.symbol}</p>
               <p className="text-xs text-muted">{formatAmt(holdings[item.symbol] ?? 0, 4)} · liquid</p>
             </div>
-            <button className="text-xs text-accent" onClick={() => onUnstakeLst(item.symbol)}>
-              Unstake
-            </button>
+            <span className="text-xs text-muted">counted in wallet total</span>
           </li>
         ))}
         {native.map((item) => {

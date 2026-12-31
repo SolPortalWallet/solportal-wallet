@@ -31,19 +31,48 @@ export function practiceBalanceDisplay(input: {
   live: boolean;
   updatedAt: number;
   now?: number;
+  /** Practice native stake positions: SOL left available holdings, so value them once here. */
+  nativeStakes?: Array<{ amountSol: number }>;
+  /** Live SOL-per-LST rates only (never fallback); values an LST whose USD quote is fallback/missing. */
+  lstSolPerToken?: Record<string, number | null | undefined>;
 }): PracticeBalanceDisplay {
   const missing: string[] = [];
   let totalUsd = 0;
   let priced = 0;
 
+  const solQuote = input.quotes.SOL;
+  const solLivePrice =
+    solQuote?.source === "live" && Number.isFinite(solQuote.priceUsd) && solQuote.priceUsd > 0 ? solQuote.priceUsd : null;
   for (const [symbol, amount] of Object.entries(input.holdings)) {
     if (!(amount > 0)) continue;
     const quote = input.quotes[symbol];
     if (quote?.source === "live" && Number.isFinite(quote.priceUsd) && quote.priceUsd > 0) {
       totalUsd += amount * quote.priceUsd;
       priced += 1;
-    } else if (!missing.includes(symbol)) {
-      missing.push(symbol);
+    } else {
+      // LST receipt already sits in holdings (available SOL went down at stake).
+      // Value it once from the live SOL-per-token rate x live SOL price instead
+      // of dropping it when its own USD quote is fallback/missing.
+      const rate = input.lstSolPerToken?.[symbol];
+      if (solLivePrice !== null && typeof rate === "number" && Number.isFinite(rate) && rate >= 0.5 && rate <= 3) {
+        totalUsd += amount * rate * solLivePrice;
+        priced += 1;
+      } else if (!missing.includes(symbol)) {
+        missing.push(symbol);
+      }
+    }
+  }
+
+  const nativeSol = (input.nativeStakes ?? []).reduce(
+    (sum, item) => sum + (Number.isFinite(item.amountSol) && item.amountSol > 0 ? item.amountSol : 0),
+    0,
+  );
+  if (nativeSol > 0) {
+    if (solLivePrice !== null) {
+      totalUsd += nativeSol * solLivePrice;
+      priced += 1;
+    } else if (!missing.includes("staked SOL")) {
+      missing.push("staked SOL");
     }
   }
 
