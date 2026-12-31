@@ -30,6 +30,9 @@ test("BNB Send visible registry is Ethereum stables only; BSC stable Home held-o
   assert.deepEqual(SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((c) => c.id), ["eth.usdc", "eth.usdt"]);
   assert.equal(practiceChainHomeRows({}).some((r) => r.targetId.startsWith("bsc.")), true); // BNB native
   assert.equal(practiceChainHomeRows({}).some((r) => r.targetId === "bsc.usdt"), false);
+  assert.equal(practiceChainHomeRows({}).some((r) => r.targetId === "eth.usdt" || r.targetId === "eth.usdc"), false);
+  const heldEth = practiceChainHomeRows({ "eth.usdc": { targetId: "eth.usdc", chain: "eth", symbol: "USDC", name: "USD Coin on Ethereum", amount: 7, usd: 7 } });
+  assert.equal(heldEth.find((r) => r.targetId === "eth.usdc")?.name, "USD Coin on Ethereum");
   const held = practiceChainHomeRows({ "bsc.usdt": { targetId: "bsc.usdt", chain: "bsc", symbol: "USDT", name: "Tether USD on BNB Chain", amount: 5, usd: 5 } });
   assert.equal(held.find((r) => r.targetId === "bsc.usdt")?.amount, 5);
 });

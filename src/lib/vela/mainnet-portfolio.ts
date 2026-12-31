@@ -240,10 +240,10 @@ export function mainnetPortfolio(input: {
   }
 
   if (input.solLamports !== null && input.otherTokens) {
-    for (const coin of OTHER_ECOSYSTEM_COINS.filter((coin) => coin.id !== "eth.usdc")) { // Joe 2026-12-30: no USDC-on-Ethereum Home row; Solana USDC + USDT-on-Ethereum stay
+    for (const coin of OTHER_ECOSYSTEM_COINS) { // Other stables held/unread only, labeled network; Solana USDC stays
       const got = input.otherTokens.find((c) => c.id === coin.id);
       const amount = got && typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
-      if (coin.chain === "bsc" && amount === 0) continue; // BSC stables held/unread only; Send hidden for now
+      if (amount === 0) continue; // Other-ecosystem stables held/unread only; zero duplicates removed, held value visible + totalled
       const price = priced(got?.quote?.priceUsd);
       rows.push({
         key: `token:${coin.id}`,

@@ -87,9 +87,9 @@ export function practiceBalanceDisplay(input: {
 
   for (const [id, held] of Object.entries(input.chainHoldings)) {
     if (!(held.amount > 0)) continue;
-    // Mirror practiceChainUsd: invisible eth.usdc and non-big/non-registry
+    // Mirror practiceChainUsd: non-big/non-registry
     // credits never total, so they must not hold the display partial either.
-    if (id === "eth.usdc" || (!isBigXchainId(id) && !isOtherEcosystemCoinId(id))) continue;
+    if (!isBigXchainId(id) && !isOtherEcosystemCoinId(id)) continue;
     const price = input.chainPrices[id === "ton.ton" ? "ton.gram" : id];
     if (typeof price === "number" && Number.isFinite(price) && price > 0) {
       totalUsd += held.amount * price;

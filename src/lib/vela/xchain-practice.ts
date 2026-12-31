@@ -236,7 +236,7 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
     };
   });
   // Registry coins (USDC/USDT Ethereum) always list too, zero included — Home detection first.
-  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.filter((coin) => coin.id !== "eth.usdc" && (coin.chain !== "bsc" || (holdings[coin.id]?.amount ?? 0) > 0)).map((coin) => { // BSC stables: held-only Home truth, Send hidden for now
+  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.filter((coin) => (holdings[coin.id]?.amount ?? 0) > 0).map((coin) => { // BSC stables: held-only Home truth, Send hidden for now
     const held = holdings[coin.id];
     const amount = held && Number.isFinite(held.amount) && held.amount > 0 ? held.amount : 0;
     return { targetId: coin.id, chain: coin.chain, symbol: coin.symbol, name: coin.name, amount, usd: amount > 0 && Number.isFinite(held?.usd) && held!.usd >= 0 ? held!.usd : 0, icon: coin.icon ?? CHAIN_ICON[coin.chain], native: false };
@@ -259,7 +259,6 @@ export function practiceChainUsd(
   livePrices?: Record<string, number | null | undefined>,
 ): number {
   return Object.values(holdings).reduce((sum, held) => {
-    if (held.targetId === "eth.usdc") return sum; // Home row removed (Joe 2026-12-30): invisible value never totals
     if (!isBigXchainId(held.targetId) && !isOtherEcosystemCoinId(held.targetId)) return sum;
     if (!Number.isFinite(held.amount) || held.amount <= 0) return sum; // malformed credit counts nothing, like its zero row
     const price = livePrices?.[practiceCreditTargetId(held.targetId)];

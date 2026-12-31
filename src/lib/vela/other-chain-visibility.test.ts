@@ -24,7 +24,7 @@ const held = (targetId: string, chain: PracticeChainHoldings[string]["chain"], s
 test("Practice cross-chain rows: big four always list; zero/missing/invalid read as zero fixtures", () => {
   assert.deepEqual(
     practiceChainHomeRows({}).map((r) => [r.targetId, r.amount]),
-    [["eth.eth", 0], ["bsc.bnb", 0], ["btc.btc", 0], ["ton.gram", 0], ["eth.usdt", 0]],
+    [["eth.eth", 0], ["bsc.bnb", 0], ["btc.btc", 0], ["ton.gram", 0]],
     "fresh/reset Practice wallet: big four at zero (Joe 2026-12-22)",
   );
   assert.ok(
@@ -47,7 +47,6 @@ test("Practice cross-chain rows: big four always list; zero/missing/invalid read
       ["bsc.bnb", "BNB", 0],
       ["btc.btc", "BTC", 0],
       ["ton.gram", "GRAM", 40],
-      ["eth.usdt", "USDT", 0],
     ],
     "credited coins fill their fixture row (dust too), in Home order; an old Base holding no longer lists",
   );

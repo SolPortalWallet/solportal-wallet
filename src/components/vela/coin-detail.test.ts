@@ -53,7 +53,7 @@ describe("Option 2 coin detail page (source guards)", () => {
   it("callers route MOVE doors directly and preselected", () => {
     // Practice Home: simulated sheets / practice claim, GRAM toast door.
     assert.match(home, /action\.kind === "send"\) setSheet\(\{ kind: "send" \}\)/);
-    assert.match(home, /action\.kind === "receive"\) setSheet\(\{ kind: "receive" \}\)/);
+    assert.match(home, /action\.kind === "receive"\) setSheet\(\{ kind: "receive", coinId: action\.coinId \}\)/);
     // Mainnet Home + Market: real Send sheet, network Receive, claim token.
     for (const src of [mainnetHome, marketView]) {
       assert.match(src, /openMainnetAction\("send"\)/);
