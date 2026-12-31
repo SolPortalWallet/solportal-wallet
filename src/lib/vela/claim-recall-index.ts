@@ -16,7 +16,7 @@
  * escrow program); copy must never claim it does.
  */
 import { PublicKey } from "@solana/web3.js";
-import { claimKeypair, decodeClaimFragment, type ClaimNetwork, type ClaimToken } from "@/lib/vela/claim-link";
+import { claimKeypair, decodeClaimFragment, type ClaimNetwork } from "@/lib/vela/claim-link";
 import type { ClaimLinkRecord } from "@/lib/vela/claim-store";
 
 export const RECALL_INDEX_VERSION = 1;
@@ -52,8 +52,6 @@ export type RecallIndexEntry = {
   v: 1;
   claimAddress: string;
   network: ClaimNetwork;
-  token: ClaimToken;
-  amount: string;
   createdAt: number;
   expiresAt: number;
   iv: string;
@@ -99,7 +97,7 @@ export async function encryptRecallEntry(
     key,
     new TextEncoder().encode(JSON.stringify(payload)) as BufferSource,
   ));
-  return { v: 1, claimAddress: record.claimAddress, network: record.network, token: record.token, amount: record.amount, createdAt: record.createdAt, expiresAt, iv: b64(iv), ct: b64(ct) };
+  return { v: 1, claimAddress: record.claimAddress, network: record.network, createdAt: record.createdAt, expiresAt, iv: b64(iv), ct: b64(ct) };
 }
 
 export async function decryptRecallEntry(sender: string, entry: RecallIndexEntry, keySignature: Uint8Array): Promise<RecallPayload> {
@@ -138,8 +136,6 @@ export function validRecallEntry(x: unknown): x is RecallIndexEntry {
   if (typeof e.claimAddress !== "string") return false;
   try { if (new PublicKey(e.claimAddress).toBase58() !== e.claimAddress) return false; } catch { return false; }
   if (e.network !== "mainnet" && e.network !== "devnet") return false;
-  if (e.token !== "SOL" && e.token !== "USDC") return false;
-  if (typeof e.amount !== "string" || !/^\d+(\.\d+)?$/.test(e.amount) || e.amount.length > 32) return false;
   if (typeof e.createdAt !== "number" || !Number.isFinite(e.createdAt) || e.createdAt <= 0) return false;
   if (typeof e.expiresAt !== "number" || !Number.isFinite(e.expiresAt) || e.expiresAt <= e.createdAt) return false;
   if (typeof e.iv !== "string" || e.iv.length > 64 || !BASE64.test(e.iv)) return false;
