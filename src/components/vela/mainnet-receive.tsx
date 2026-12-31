@@ -1,10 +1,15 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useState } from "react";
 import { encode } from "uqr";
-import { AlertTriangle, Copy, ExternalLink } from "lucide-react";
+import { AlertTriangle, Copy, ExternalLink, Share2 } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { OutLink } from "@/components/vela/out-link";
-import { engravedGoldButton, engravedGoldCard, engravedInsetTray, engravedKicker, HScrollFade } from "@/components/vela/ui";
+import { engravedGoldButton, engravedInsetTray, TokenMark, medallionRing } from "@/components/vela/ui";
+import { SendPicker } from "@/components/vela/send-picker";
+import type { SendPickerItem } from "@/lib/vela/send-picker";
+import { getTokenAccounts } from "@/lib/vela/mainnet";
+import { TOKENS } from "@/lib/vela/tokens";
+import { useMarket } from "@/lib/vela/use-market";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
@@ -50,9 +55,12 @@ export function ReceivePanel({
   onCopySol,
   chains,
   initial,
+  solBalanceLamports,
 }: {
   solAddress: string;
   onCopySol: () => void;
+  /** Live SOL balance for the picker medallion; null/undefined = unread (dash). */
+  solBalanceLamports?: number | null;
   /** Networks offered (default all). Telegram passes ["ton"] on TON Home and ["sol"] in the Solana section. */
   chains?: readonly ReceiveChain[];
   /** Network shown first (default the first offered). */
@@ -62,6 +70,22 @@ export function ReceivePanel({
   const telegram = useTelegramMode();
   const offered = chains ? RECEIVE_CHAINS.filter((c) => chains.includes(c.id)) : RECEIVE_CHAINS;
   const [chain, setChain] = useState<ReceiveChain>(() => (initial && offered.some((c) => c.id === initial) ? initial : (offered[0]?.id ?? "sol")));
+  // Design 2 twin: picker first when several networks are offered and no
+  // coin door preselected one; single-network (Telegram) goes straight to QR.
+  const [picking, setPicking] = useState(() => !initial && offered.length > 1);
+  const [coin, setCoin] = useState<{ symbol: string; image: string | null }>({ symbol: "SOL", image: null });
+  const market = useMarket();
+  const [usdcBalance, setUsdcBalance] = useState<number | null>(null);
+  useEffect(() => {
+    if (!picking) return;
+    let live = true;
+    const usdcMint = TOKENS.find((t) => t.symbol === "USDC")!.mint;
+    getTokenAccounts(solAddress).then(
+      (accounts) => { if (live) setUsdcBalance(accounts.filter((a) => a.mint === usdcMint).reduce((sum, a) => sum + a.uiAmount, 0)); },
+      () => { if (live) setUsdcBalance(null); },
+    );
+    return () => { live = false; };
+  }, [picking, solAddress]);
   const multi = useMultichainAddresses(solAddress, chain !== "sol");
   const info = OTHER.find((c) => c.id === chain) ?? null;
   const address = chain === "sol" ? solAddress : info && multi?.kind === "ok" ? info.pick(multi.addresses) : null;
@@ -86,72 +110,118 @@ export function ReceivePanel({
     );
   }
 
-  // One premium skin for every network (Telegram TON first had it): the
-  // chain picker, QR value, address, balance and warnings below are the
-  // same code as before — only the frame around them changed.
   const selected = offered.find((c) => c.id === chain) ?? offered[0]!;
-  return (
-    <div className={`mt-2 p-4 ${engravedGoldCard}`}>
-      <div className="relative -mx-4 -mt-4 mb-4 overflow-hidden border-b border-[#e0b86a]/30 px-4 py-4">
-        <img src="/more-art/wallets.webp" alt="" aria-hidden draggable={false} className="absolute inset-0 size-full object-cover opacity-35" />
-        <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.96)_20%,rgba(10,8,5,0.62)_68%,rgba(10,8,5,0.3))]" />
-        <div className="relative flex items-center gap-3">
-          <img src="/solportal-mark.jpg" alt="" aria-hidden draggable={false} className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/70 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.5)]" />
-          <div className="min-w-0">
-            <p className={engravedKicker}>SolPortal · {selected.name}</p>
-            <h3 className="mt-0.5 text-2xl leading-tight font-black">{chain === "ton" ? "Receive GRAM" : `Receive on ${selected.name}`}</h3>
-            <p className="text-xs text-white/70">Your {selected.name} address</p>
-          </div>
-        </div>
+
+  if (picking) {
+    const quote = (symbol: string, mint: string) => {
+      const q = market.tokens[symbol];
+      return q?.mint === mint ? q : null;
+    };
+    const solToken = TOKENS.find((t) => t.symbol === "SOL")!;
+    const usdcToken = TOKENS.find((t) => t.symbol === "USDC")!;
+    const solBal = solBalanceLamports == null ? null : solBalanceLamports / 1e9;
+    const allItems: SendPickerItem[] = [
+      { id: solToken.mint, symbol: "SOL", name: "Solana", network: "Solana", balance: solBal,
+        usd: solBal === null || !quote("SOL", solToken.mint) ? null : solBal * quote("SOL", solToken.mint)!.priceUsd,
+        image: quote("SOL", solToken.mint)?.image ?? null, gatedReason: null, pinHeld: true },
+      { id: usdcToken.mint, symbol: "USDC", name: "USD Coin", network: "Solana", balance: usdcBalance,
+        usd: usdcBalance === null || !quote("USDC", usdcToken.mint) ? null : usdcBalance * quote("USDC", usdcToken.mint)!.priceUsd,
+        image: quote("USDC", usdcToken.mint)?.image ?? null, gatedReason: null, pinHeld: true },
+      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: null, gatedReason: null, note: "Bitcoin address" },
+      { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Ethereum address" },
+      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: null, gatedReason: null, note: "BNB Chain address" },
+      { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Not Solana USDC" },
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: null, gatedReason: null, note: "Receive in Telegram" },
+    ];
+    const items = allItems.filter((item) => {
+      const chainOf: Record<string, ReceiveChain> = { Solana: "sol", Ethereum: "eth", BNB: "bsc", Bitcoin: "btc", TON: "ton" };
+      return offered.some((c) => c.id === chainOf[item.network]);
+    });
+    return (
+      <div className="mt-2">
+        <SendPicker
+          title="Receive"
+          subtitle="Pick a coin and network. Check both before sharing."
+          actionLabel="Receive"
+          footer="Same symbol, different network = different address."
+          sendableLabel="Receive on other networks"
+          items={items}
+          onCancel={() => setPicking(false)}
+          onPick={(item) => {
+            const chainOf: Record<string, ReceiveChain> = { Solana: "sol", Ethereum: "eth", BNB: "bsc", Bitcoin: "btc", TON: "ton" };
+            setChain(chainOf[item.network]!);
+            setCoin({ symbol: item.symbol, image: item.image });
+            setPicking(false);
+          }}
+        />
       </div>
+    );
+  }
+
+  async function share() {
+    if (!address) return;
+    try {
+      if (navigator.share) await navigator.share({ title: `Receive ${coin.symbol} on ${selected.name}`, text: address });
+      else copy();
+    } catch { /* user dismissed the share sheet */ }
+  }
+
+  return (
+    <div className="relative mt-2 overflow-hidden rounded-[28px] border border-[#e0b86a]/30 bg-[radial-gradient(circle_at_50%_-10%,rgba(224,184,106,0.16),transparent_45%),linear-gradient(180deg,#17130d,#0c0a08_60%)] p-5 shadow-[inset_0_1px_0_rgba(224,184,106,0.3)]">
+      <h3 className="text-center font-serif text-[34px] leading-none font-semibold text-[#f7f1e3]">Receive {coin.symbol}</h3>
+      <p className="mt-2 text-center text-sm text-muted">{selected.name} network only</p>
       {offered.length > 1 ? (
-      <HScrollFade role="tablist" aria-label="Network" fadeFrom="#171208" className="mt-2 pb-1">
-        {offered.map((c) => {
-          const on = c.id === chain;
-          return (
-            <button
-              key={c.id}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              onClick={() => setChain(c.id)}
-              className={`h-11 shrink-0 rounded-full px-3 text-sm font-medium ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#0E0E10] text-fg"}`}
-            >
-              {c.name}
-            </button>
-          );
-        })}
-      </HScrollFade>
+        <button type="button" onClick={() => setPicking(true)} className="mx-auto mt-3 mb-10 block rounded-full border border-[#e0b86a]/35 px-4 py-1.5 text-xs font-bold text-[#f3e3bd]">
+          ← Pick another coin
+        </button>
       ) : null}
 
       {chain !== "sol" && multi?.kind === "no-phrase" ? (
-        <p className={`mt-4 px-3.5 py-3 text-sm text-muted ${engravedInsetTray}`}>
-          {NO_PHRASE_NOTE}
-        </p>
+        <p className={`mt-4 px-3.5 py-3 text-sm text-muted ${engravedInsetTray}`}>{NO_PHRASE_NOTE}</p>
       ) : chain !== "sol" && multi?.kind === "locked" ? (
         <p className={`mt-4 px-3.5 py-3 text-sm text-muted ${engravedInsetTray}`}>Lock and unlock with your SolPortal password to show this wallet's {info?.name} address.</p>
       ) : !address ? (
         <p className={`mt-4 px-3.5 py-3 text-sm text-muted ${engravedInsetTray}`}>Making your {info?.name} address on this device…</p>
       ) : (
-        <div className="mt-1 flex flex-col items-center">
-          <div className="rounded-[26px] border border-[#e0b86a]/70 bg-[linear-gradient(145deg,#f0d18a,#8a6428_45%,#e0b86a)] p-[3px] shadow-[0_14px_38px_rgba(0,0,0,0.5)]">
-            <div className="rounded-[23px] bg-[#f6f0e3] p-1.5">
+        <div className="mt-5 flex flex-col items-center">
+          <div className="relative w-full max-w-[320px] rounded-[24px] border border-[#e0b86a]/40 bg-[linear-gradient(180deg,#1d1710,#0e0c09)] px-4 pt-12 pb-5 shadow-[inset_0_1px_0_rgba(224,184,106,0.35)]">
+            <span aria-hidden className="pointer-events-none absolute inset-1.5 rounded-[20px] border border-[#e0b86a]/15" />
+            <span className={`absolute -top-9 left-1/2 grid size-[72px] -translate-x-1/2 place-items-center rounded-full border border-[#e0b86a]/60 bg-[radial-gradient(circle_at_50%_35%,#2a2113,#0d0b08_72%)] ${medallionRing} [&>span]:size-12`}>
+              <TokenMark symbol={coin.symbol} src={coin.image} borderClassName="border-transparent" />
+            </span>
+            <div className="relative mx-auto w-fit rounded-[18px] bg-[#f6f0e3] p-2">
               <QrSvg value={address} />
             </div>
           </div>
-          <p className={`mt-4 w-full px-3.5 py-3 text-center font-mono text-xs leading-relaxed break-all select-all ${engravedInsetTray}`}>{address}</p>
+          <p className="mt-5 font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Your {selected.name} address</p>
+          <p className={`mt-2 w-full px-3.5 py-3 text-center font-mono text-xs leading-relaxed break-all select-all ${engravedInsetTray}`}>{address}</p>
           {chain !== "sol" && info ? (
             <p className="mt-2.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/10 px-3 py-1 text-xs font-semibold text-[#e0b86a] tabular-nums">
               Balance: {bal ? (bal.value === null ? "—" : `${bal.value} ${info.symbol}`) : "…"}
             </p>
           ) : null}
-          <p className="mt-3 flex w-full gap-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200">
-            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+          <div className="mt-4 grid w-full grid-cols-2 gap-3">
+            <button type="button" onClick={copy} className={`flex h-12 items-center justify-center rounded-full px-3 text-sm whitespace-nowrap ${engravedGoldButton}`}>
+              <Copy className="mr-1.5 size-4" aria-hidden /> Copy address
+            </button>
+            <button type="button" onClick={() => void share()} className="flex h-12 items-center justify-center rounded-full border border-[#e0b86a]/45 px-4 text-[15px] font-bold text-[#f3e3bd]">
+              <Share2 className="mr-1.5 size-4" aria-hidden /> Share
+            </button>
+          </div>
+          <p className="mt-4 flex w-full gap-2.5 rounded-2xl border border-dashed border-amber-300/40 bg-amber-300/5 px-3.5 py-3 text-[13px] leading-relaxed text-amber-100">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>
-              {chain === "sol" ? "Only send Solana network assets (SOL and Solana tokens) to this address." : `Only send ${info!.name} network assets to this address.`}
+              {chain === "sol"
+                ? "Only send SOL and Solana tokens to this address. Ethereum, BNB, Bitcoin, and TON assets sent here may be lost."
+                : `Only send ${selected.name} network assets to this address. Assets from other networks sent here may be lost.`}
               {info?.note ? ` ${info.note}` : ""}
             </span>
           </p>
+          {coin.symbol === "USDC" ? (
+            <p className="mt-3 w-full text-center text-xs text-muted">
+              {chain === "sol" ? "USDC on Solana uses this address · USDC on Ethereum does not." : "USDC on Ethereum uses this address · USDC on Solana does not."}
+            </p>
+          ) : null}
           {chain !== "sol" && info ? <p className="mt-2 w-full text-xs text-muted">{receivePhraseNote(telegram, chain, info.name)}</p> : null}
           {chain === "ton" ? (
             <details className="mt-2 w-full rounded-control border border-line px-3 py-2 text-xs text-muted" data-testid="ton-receive-address-details">
@@ -159,13 +229,8 @@ export function ReceivePanel({
               <p className="pb-1 leading-relaxed">This TON address is SolPortal&apos;s own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive GRAM here using the address above.</p>
             </details>
           ) : null}
-          <div className="mt-3 grid w-full grid-cols-1 gap-2">
-            <button type="button" onClick={copy} className={`flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`}>
-              <Copy className="mr-1 size-4" aria-hidden /> Copy address
-            </button>
-          </div>
           {chain !== "sol" && info ? (
-            <OutLink href={info.explorer(address)} className="mt-2 inline-flex items-center gap-1 text-xs text-muted">
+            <OutLink href={info.explorer(address)} className="mt-3 inline-flex items-center gap-1 text-xs text-muted">
               View on explorer <ExternalLink className="size-3" aria-hidden />
             </OutLink>
           ) : null}

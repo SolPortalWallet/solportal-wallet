@@ -22,7 +22,7 @@ describe("Telegram Receive and SOL to GRAM visual update", () => {
     assert.match(receive, /<QrSvg value=\{address\} \/>/);
     assert.match(receive, /writeText\(address\)/);
     assert.match(receive, /https:\/\/tonviewer\.com\/\$\{x\}/);
-    assert.match(receive, /Only send \$\{info!\.name\} network assets/);
+    assert.match(receive, /Only send \$\{selected\.name\} network assets/);
     assert.match(receive, /Exchanges asking for a memo/);
     assert.match(receive, /multi\?\.kind === "no-phrase"/);
     assert.match(receive, /multi\?\.kind === "locked"/);
@@ -47,7 +47,7 @@ describe("Telegram Receive and SOL to GRAM visual update", () => {
   });
 
   it("uses only bundled SolPortal artwork", () => {
-    assert.match(receive, /\/more-art\/wallets\.webp/);
+    assert.ok(!/https?:\/\/[^"']+\.(?:png|jpe?g|webp|svg)/.test(receive), "receive uses no remote artwork"); // Design 2: medallion + QR card, no banner art
     assert.match(swap, /\/more-art\/sol-to-ton\.webp/);
     assert.ok(!/https?:\/\/[^"']+\.(?:png|jpe?g|webp|svg)/.test(receive + swap), "no remote artwork or image IP leak");
   });
