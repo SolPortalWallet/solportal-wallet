@@ -48,7 +48,7 @@ describe("Solomon Pass tiers", () => {
     assert.match(SOLOMON_PASS_FOOTER, /No profit promised/);
     // Joe 2026-12-25: Bronze is a badge record for the earning address,
     // no NFT mint; Gold + Diamond coming soon.
-    assert.match(SOLOMON_PASS_FOOTER, /Bronze Status activation is coming soon: after a mainnet reclaim or swap \(normal fee applies\), it activates for the earning address — no NFT/);
+    assert.match(SOLOMON_PASS_FOOTER, /Bronze Status is enabled: after a mainnet reclaim or swap paying the normal fee, it activates for the earning address — no NFT\. Earn and free-burn phone proof are still being checked/);
     assert.match(SOLOMON_PASS_FOOTER, /1 free burn\/reclaim transaction every month, up to 10 accounts, fee waived up to 0\.0005 SOL/);
     assert.match(SOLOMON_PASS_FOOTER, /Gold \+ Diamond coming soon/);
     assert.doesNotMatch(passView, /Perks only in the wallet holding the NFT/);
@@ -114,7 +114,7 @@ describe("Solomon Pass tiers", () => {
     assert.match(passView, /SOLOMON_PASS_BRONZE_ACTIVATED_LABEL/);
     assert.doesNotMatch(passView, /localStorage.*bronze|setBronzeState\(\{[^}]*activated: true|setBronzeActivated/i);
     // Inactive/gated copy stays honest until the server read proves Bronze.
-    assert.match(passView, /Bronze Status activation coming soon — after a mainnet reclaim or swap\. No NFT\./);
+    assert.match(passView, /Bronze Status is enabled after a mainnet reclaim or swap\. No NFT\. Earn and free-burn phone proof are still being checked\./);
     assert.match(passView, /Bronze first\. Gold \+ Diamond coming soon\. No mint or sale yet\./);
   });
 

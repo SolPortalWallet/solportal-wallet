@@ -73,7 +73,7 @@ export function TelegramAssetsPage() {
             <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} />
           ) : null}
           {show.solomonPass ? (
-            <SettingsRow art="solomon-pass-emblem.svg" icon={Crown} tone="gold" title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick={() => window.location.assign("/solomon-pass")} />
+            <SettingsRow art="solomon-pass-emblem.svg" icon={Crown} tone="gold" title="Solomon Pass" subtitle="Bronze enabled · proof checking" onClick={() => window.location.assign("/solomon-pass")} />
           ) : null}
         </SettingsGroup>
       </div>

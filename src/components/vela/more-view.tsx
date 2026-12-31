@@ -95,7 +95,7 @@ import { CoinbaseMark } from "@/components/vela/coinbase-mark";
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
-const APP_VERSION = "0.2.2 beta";
+const APP_VERSION = "Open beta";
 
 /** Footer of More: SolPortal's public pages, as logos. */
 const SOCIAL_LINKS: Array<{ label: string; url: string; path: string }> = [
@@ -357,13 +357,13 @@ function MoreRoot() {
             <div className="grid grid-cols-2 gap-3">
               {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign(onMainnet ? "/xray" : PRACTICE_XRAY)} /> : null}
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign(onMainnet ? "/token-check" : PRACTICE_TOKEN_CHECK_USDC)} /> : null}
-              {show.solomonPass && !telegram ? <SolanaToolCard art="solomon-pass-emblem.svg" icon={Crown} title="Solomon Pass" subtitle="NFT tiers with fee perks — coming soon" onClick={() => window.location.assign("/solomon-pass")} /> : null}
+              {show.solomonPass && !telegram ? <SolanaToolCard art="solomon-pass-emblem.svg" icon={Crown} title="Solomon Pass" subtitle="Bronze enabled · proof checking" onClick={() => window.location.assign("/solomon-pass")} /> : null}
               {show.solanaExtras ? <SolanaToolCard art="claim-links-emblem.svg" icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {ready && !onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Seal a SOL prize when live, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && !onMainnet && show.solanaStake && wallet ? <SolanaToolCard art="stake-emblem.svg" icon={Layers} title="Staking" subtitle="Practice: simulated SOL staking" onClick={() => setMore("stake")} /> : null}
               {ready && onMainnet && show.solanaStake && mainnetVault ? <SolanaToolCard art="stake-emblem.svg" icon={Layers} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick={() => setMore("stake")} /> : null}
-              {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
+              {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for outside wallets" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>
         ) : null}
@@ -552,7 +552,7 @@ function MoreRoot() {
             <Mark className="size-12" />
             <div>
               <h2 className="text-xl font-semibold tracking-tight">SolPortal</h2>
-              <p className="font-mono text-xs text-muted">Version {APP_VERSION}</p>
+              <p className="font-mono text-xs text-muted">{APP_VERSION}</p>
             </div>
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
@@ -859,7 +859,7 @@ function SubPage({ title, children, backdrop }: { title: string; children: React
 
 /** Mainnet Incinerator as its own page. Back lands Home like every flow cancel (Joe, 2026-12-22), never the Solana wallet screen. */
 function IncineratorPage() {
-  // Telegram mode: no "Using Phantom or Solflare?" (it connects an outside wallet).
+  // Telegram mode: no outside-wallet Incinerator row (it connects an outside wallet).
   const show = useVisibility();
   return (
     <div>
@@ -869,7 +869,7 @@ function IncineratorPage() {
         {show.externalIncinerator ? (
         <a href="/burn" className="mt-4 flex items-center justify-between gap-3 rounded-card border border-[#e0b86a]/40 bg-surface px-4 py-3">
           <span>
-            <span className="block text-base font-bold">Using Phantom or Solflare?</span>
+            <span className="block text-base font-bold">Using an outside wallet?</span>
             <span className="block text-sm font-medium text-fg/85">Run the Incinerator with your outside wallet. Currently in beta.</span>
           </span>
           <Flame className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />

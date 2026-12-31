@@ -56,9 +56,10 @@ describe("balance-card skin: the pick every balance card shares", () => {
     }
   });
 
-  it("a wallet's own pick wins, then the last global pick, then the default", () => {
-    const map = { account1: "rooftop-moon", [GLOBAL_SKIN_KEY]: "mountain-flight" };
-    assert.equal(resolveCardSkin(map, "account1").id, "rooftop-moon");
+  it("the last explicit pick wins over a stale per-account entry, then legacy account, then default", () => {
+    const map = { account1: "temple-coin", [GLOBAL_SKIN_KEY]: "mountain-flight" };
+    assert.equal(resolveCardSkin(map, "account1").id, "mountain-flight");
+    assert.equal(resolveCardSkin({ account1: "rooftop-moon" }, "account1").id, "rooftop-moon");
     assert.equal(resolveCardSkin(map, "account2").id, "mountain-flight");
     assert.equal(resolveCardSkin(map, null).id, "mountain-flight");
     assert.equal(resolveCardSkin({}, null).id, "cathedral-guard");

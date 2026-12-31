@@ -10,6 +10,7 @@ import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
 import { customTokenLookup, holdingsUsd, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
+import { capPriceFresh } from "@/lib/vela/market";
 import { engravedGhostButton, engravedSerifTitle, HairlineLabel, medallionRing, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { BalanceCard } from "@/components/vela/balance-card";
@@ -150,6 +151,15 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   }, [refreshCustomPrices, customTokens.length]);
   const prices = Object.fromEntries(Object.entries(market.tokens).map(([symbol, quote]) => [symbol, quote.priceUsd]));
   const total = holdingsUsd(holdings, prices) + practiceChainUsd(practiceChainHoldings, chainLivePrices);
+  // A snapshot can be "live" from one logo/change leg while held coins still
+  // carry fallback table prices. The card total is shown only when every held
+  // Solana coin has a fresh live quote and every held Practice chain coin has
+  // a live price; otherwise it dashes instead of jumping between price tables.
+  const pricesReady =
+    market.live &&
+    capPriceFresh(market.updatedAt) &&
+    Object.entries(holdings).every(([symbol, amount]) => amount <= 0 || market.tokens[symbol]?.source === "live") &&
+    Object.entries(practiceChainHoldings).every(([id, held]) => held.amount <= 0 || chainLivePrices[id] != null);
   const chartHoldings = useMemo(
     () =>
       Object.entries(holdings)
@@ -204,9 +214,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           setToast("Demo address copied. Do not send real funds to it.");
         }}
         badge={<CardNetworkBadge network="demo" />}
-        amount={formatUsd(total)}
-        change={total > 0 ? describeChange(history, range) : null}
-        chart={total > 0 ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
+        amount={pricesReady ? formatUsd(total) : "—"}
+        change={pricesReady && total > 0 ? describeChange(history, range) : { text: "Loading live prices…", up: null }}
+        chart={pricesReady && total > 0 ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
         footer={
           <div className="mt-1 flex items-center gap-2 text-xs tabular-nums opacity-80">
             <span>{formatAmt(sol, 4)} SOL · practice</span>
