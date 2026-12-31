@@ -10,15 +10,15 @@
  * registry existed. NOT/DOGS identity is triangulated (TonAPI whitelist +
  * on-chain content on the projects' own domains + factory-derived DeDust
  * pools) — no project page naming the contract and no ton-assets commit were
- * found, and those gaps are recorded, not backfilled. They are "read-only"
- * here: trading them in the Telegram trade panel (the id-keyed table in
- * mainnet-core.ts) is NOT sending, and it must not make them plain-sendable
- * or TON Connect-signable. A "read-only" entry has no send cap and therefore
- * no sending path; generic/arbitrary jetton sending does not exist.
+ * found, and those gaps are recorded, not backfilled. PR2 (2026-12-31,
+ * Joe-approved every-ecosystem plan) makes every pinned entry plain-sendable
+ * in Telegram under dual signer caps (unit ceiling + 25 GRAM-equivalent
+ * fresh value); that does NOT make them TON Connect-signable. Generic or
+ * arbitrary jetton sending still does not exist: no registry row, no send.
  */
 import { USDT_DECIMALS, USDT_MASTER, USDT_SEND_CAP_UNITS, USDT_WALLET_CODE_HASH } from "./ton-jetton.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
-import { TRADABLE_JETTONS, type TradableJettonId } from "./mainnet-core.ts";
+import { TRADABLE_JETTONS, jettonSendCapUnits, type TradableJettonId } from "./mainnet-core.ts";
 
 export type PinnedJetton = {
   /** Stable local id; server code accepts this, never an arbitrary master. */
@@ -128,15 +128,17 @@ export const PINNED_JETTONS: readonly PinnedJetton[] = [
     codeHash: USDT_WALLET_CODE_HASH,
   },
   // Built from the tradable table so master/decimals/code can never drift
-  // from what the signer pins; status stays read-only (no send cap).
+  // from what the signer pins. PR2 (2026-12-31): every pinned entry is
+  // plain-sendable in Telegram; sendCapUnits is the signer unit ceiling
+  // from mainnet-core (dual-capped by 25 GRAM-equivalent fresh value).
   ...TRADABLE_JETTONS.filter((e) => e.id !== "usdt").map((e) => ({
     id: e.id,
     master: e.master,
     decimals: e.decimals,
     symbol: e.symbol,
     name: e.name,
-    status: "read-only" as const,
-    sendCapUnits: null,
+    status: "sendable" as const,
+    sendCapUnits: jettonSendCapUnits(e.id),
     sources: TRADABLE_PROVENANCE[e.id as Exclude<TradableJettonId, "usdt">].sources,
     tonAssetsCommit: TRADABLE_PROVENANCE[e.id as Exclude<TradableJettonId, "usdt">].tonAssetsCommit,
     onChainCheckDate: e.id === "volya" ? "2026-12-15" : "2026-12-13",

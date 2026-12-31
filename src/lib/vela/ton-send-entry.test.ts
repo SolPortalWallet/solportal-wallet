@@ -47,16 +47,16 @@ describe("TON Send entries open TonSendScreen on the right coin", () => {
     const h = home();
     assert.match(h, /import \{ TonSendScreen \} from "@\/components\/vela\/ton-send-screen";/);
     assert.match(h, /<TonPrimaryButton onClick=\{\(\) => setSendOpen\(TON_SEND_FROM_HOME\)\} data-testid="ton-send-entry">/);
-    assert.match(h, /onSendUsdt=\{usdtWallet === null \|\| \(usdtWallet && BigInt\(usdtWallet\.units\) > 0n\) \? \(\) => setSendOpen\(TON_SEND_FROM_MARKET_USDT\) : undefined\}/);
+    assert.match(h, /onSendJetton=\{\(id\) => setSendOpen\(\{ asset: id === "usdt" \? "USDT" : id, origin: "market" \}\)\}/);
     assert.match(h, /<TonSendScreen\s+\{\.\.\.tonSendScreenInput\(sendOpen, \{ from: ton, walletState: state, unlocked: net\.unlocked, gramBalance: bal, usdtWallet \}\)\}\s+onDone=\{refreshHome\}\s+onClose=\{\(\) => \{ setSendOpen\(null\); cancelToHome\(\); \}\}/);
     assert.equal(h.match(/<TonSendScreen\b/g)?.length, 1);
     assert.doesNotMatch(h, /Overlay label="Send (GRAM|USDT)"/);
     assert.equal(h.match(/setSendOpen\(/g)?.length, 3, "two entries + one close");
   });
 
-  it("the Market tab's USDT coin sheet is not given a Send entry (GRAM actions own their gated Send)", () => {
+  it("the Market tab coin sheet Send entry forwards only through TonHomeMarket", () => {
     const m = market();
-    assert.equal(m.match(/onSendUsdt=\{onSendUsdt\}/g)?.length, 1, "only TonHomeMarket forwards onSendUsdt");
+    assert.equal(m.match(/onSendJetton=\{onSendJetton\}/g)?.length, 1, "only TonHomeMarket forwards onSendJetton");
     assert.match(m, /<JettonSheet coin=\{readOnly\} onClose=\{\(\) => \{ setReadOnly\(null\); cancelToHome\(\); \}\} holdings=\{proven\?\.holdings\} gramBalance/);
   });
 });
@@ -85,9 +85,9 @@ describe("old Send panels are gone and unreachable", () => {
 });
 
 describe("cancel/back lands Home (Joe, 2026-12-22)", () => {
-  it("Market: the coin sheet stays open beneath (Send USDT does not close it); Send draws above it", () => {
+  it("Market: the coin sheet stays open beneath (Send jetton does not close it); Send draws above it", () => {
     const m = market();
-    assert.match(m, /data-testid="ton-usdt-send-entry" onClick=\{sendUsdt\}/);
+    assert.match(m, /data-testid="ton-jetton-send-entry" onClick=\{sendJetton\}/);
     assert.doesNotMatch(m, /onClose\(\); sendUsdt\(\);/);
     const h = home();
     // Same stacking level (fixed z-50), later in the DOM → above the sheet.
@@ -102,18 +102,18 @@ describe("cancel/back lands Home (Joe, 2026-12-22)", () => {
     // The screen's first step and its result's Close call onClose; Back steps within the flow.
     const screen = src("../../components/vela/ton-send-screen.tsx");
     assert.match(screen, /<Frame title="Send" onBack=\{onClose\} backLabel="Close" backDisabled=\{!leave\}/);
-    assert.match(screen, /<Frame title=\{`Send \$\{asset\}`\} onBack=\{back\} backLabel="Back"/);
+    assert.match(screen, /<Frame title=\{`Send \$\{symbol\}`\} onBack=\{back\} backLabel="Back"/);
   });
 });
 
 describe("locked and private-key wallets get no Send entry", () => {
-  it("Home entries live only in its ready branch; the locked / private-key Market gets no onSendUsdt", () => {
+  it("Home entries live only in its ready branch; the locked / private-key Market gets no onSendJetton", () => {
     const h = home();
     const readyStart = h.indexOf(") : (\n        <>\n          <BalanceCard");
     const readyEnd = h.indexOf('{state === "locked" || state === "no-phrase" ? (');
     assert.ok(readyStart > h.indexOf('state === "locked" ? ('), "ready branch follows locked");
     assert.ok(readyStart > 0 && readyEnd > readyStart);
-    for (const needle of ['data-testid="ton-send-entry"', "setSendOpen(TON_SEND_FROM_MARKET_USDT)", "<TonSendScreen"]) {
+    for (const needle of ['data-testid="ton-send-entry"', "onSendJetton={(id) => setSendOpen", "<TonSendScreen"]) {
       const i = h.indexOf(needle);
       assert.ok(i > readyStart && i < readyEnd, `${needle} only in the ready branch`);
     }
@@ -164,9 +164,9 @@ describe("a persisted unknown-send lock refuses GRAM and USDT prepare from the w
     const calls = { ton: 0, usdt: 0 };
     const deps: SendDeps = {
       prepareTon: async () => { calls.ton++; throw new Error("must not prepare"); },
-      prepareUsdt: async () => { calls.usdt++; throw new Error("must not prepare"); },
+      prepareJetton: async () => { calls.usdt++; throw new Error("must not prepare"); },
       executeTon: async () => { throw new Error("must not execute"); },
-      executeUsdt: async () => { throw new Error("must not execute"); },
+      executeJetton: async () => { throw new Error("must not execute"); },
       inFlight: () => false,
       errText: async () => "error",
       lock,

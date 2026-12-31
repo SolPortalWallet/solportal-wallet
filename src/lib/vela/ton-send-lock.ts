@@ -3,7 +3,7 @@
  * Wallet-scoped lock for a TON send that was (or is about to be) broadcast and is not yet
  * resolved. Same pattern as backup-pending.ts: public, per-wallet data in localStorage on this
  * device only, behind an injectable Store so tests never touch a browser. While a wallet holds
- * a lock, the Send screen refuses to prepare or execute GRAM and USDT for that wallet; other
+ * a lock, the Send screen refuses to prepare or execute TON sends for that wallet; other
  * wallets are not affected. It survives remount, lock/unlock, reload and wallet switches.
  *
  * The Send screen writes it BEFORE the one broadcast (execute clients' beforeBroadcast hook),
@@ -27,7 +27,7 @@
  * proof (sendLockResolved: a seqno advance, or two agreeing expiry reads) clears it.
  */
 import { tonAddressIdentity } from "./ton-parse.ts";
-import type { SendAsset } from "./ton-send-rules.ts";
+import { SEND_ASSETS, type SendAsset } from "./ton-send-rules.ts";
 
 export const TON_SEND_LOCK_PREFIX = "solportal.ton.send-unknown.v1:";
 /** Chain seconds past validUntil before an unchanged seqno proves the message can no longer land (same grace as tonConfirmation). */
@@ -95,11 +95,11 @@ export function parseSendLock(raw: string, id: string): UnknownSendLock | null {
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
   const r = d as Record<string, unknown>;
   if ((r.v !== 1 && r.v !== 2) || typeof r.from !== "string" || tonAddressIdentity(r.from) !== id) return null;
-  if (r.asset !== "GRAM" && r.asset !== "USDT") return null;
+  if (typeof r.asset !== "string" || !(SEND_ASSETS as readonly string[]).includes(r.asset)) return null;
   if (!safeUint(r.seqno)) return null;
-  if (r.v === 1) return "validUntil" in r ? null : { v: 1, from: r.from, asset: r.asset, seqno: r.seqno };
+  if (r.v === 1) return "validUntil" in r ? null : { v: 1, from: r.from, asset: r.asset as SendAsset, seqno: r.seqno };
   if (!safeUint(r.validUntil) || r.validUntil === 0) return null;
-  return { v: 2, from: r.from, asset: r.asset, seqno: r.seqno, validUntil: r.validUntil };
+  return { v: 2, from: r.from, asset: r.asset as SendAsset, seqno: r.seqno, validUntil: r.validUntil };
 }
 
 /** This read's seqno is past the signed seqno: that seqno is consumed, so the locked message can never land later. */

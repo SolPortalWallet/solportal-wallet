@@ -138,7 +138,7 @@ export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = Object.freeze(([
   { key: "solana.spl", chain: "solana", label: "Solana coin", unitCeiling: 0n, decimals: 0, valueCapSol: 1, enabled: true },
   { key: "ton.native", chain: "ton", label: "GRAM", unitCeiling: 75_000_000_000n, decimals: 9, valueCapSol: null, enabled: true },
   { key: "ton.usdt", chain: "ton", label: "USDT on TON", unitCeiling: 50_000_000n, decimals: 6, valueCapSol: null, enabled: true },
-  { key: "ton.jetton", chain: "ton", label: "TON jetton", unitCeiling: 0n, decimals: 0, valueCapSol: null, enabled: false },
+  { key: "ton.jetton", chain: "ton", label: "TON jetton", unitCeiling: 0n, decimals: 0, valueCapSol: null, enabled: true }, // PR2: per-jetton ceilings in mainnet-core, 25 GRAM-equiv value cap in ton-jetton-send.ts
   { key: "ethereum.native", chain: "ethereum", label: "ETH", unitCeiling: 40_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: false },
   { key: "ethereum.erc20-stable", chain: "ethereum", label: "Stablecoin on Ethereum", unitCeiling: 50_000_000n, decimals: 6, valueCapSol: 1, enabled: false },
   { key: "bnb.native", chain: "bnb", label: "BNB", unitCeiling: 200_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: false },
@@ -158,6 +158,15 @@ export const SEND_PRICE_MAX_DIVERGENCE = 0.05;
  * Fresh two-source price or refuse: both quotes ≤120s old, positive,
  * divergence ≤5%; the HIGHER price wins so value is never understated.
  */
+/** Value of exact units at a per-whole-coin price, split whole/frac so
+ *  huge unit counts (e.g. 8e18) never lose precision in Number(bigint). */
+export function valueOfUnits(amountUnits: bigint, decimals: number, pricePerWhole: number): number {
+  const scale = 10n ** BigInt(decimals);
+  const whole = amountUnits / scale;
+  const frac = amountUnits % scale;
+  return (Number(whole) + Number(frac) / Number(scale)) * pricePerWhole;
+}
+
 export function freshSendPrice(a: PriceQuote | null, b: PriceQuote | null, nowMs: number): SendResult<number> {
   if (!a || !b) return sendRefuse("unpriced", "No fresh price for this coin, so the beta cap can't be checked. Sending is paused for it.");
   if (!Number.isFinite(nowMs)) return sendRefuse("stale-price", "Price time can't be checked, so sending is paused.");

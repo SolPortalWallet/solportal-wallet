@@ -1,3 +1,4 @@
+import { jettonSendAsset } from "./ton-jetton-send.ts";
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 // The pre-broadcast wallet lock end to end: the REAL Send controller (ton-send-flow.ts), the
 // REAL lock book (ton-send-lock.ts) and the REAL GRAM / USDT prepare + execute clients, with a
@@ -11,7 +12,7 @@ import {
 } from "./ton-send-flow.ts";
 import { TON_SEND_LOCK_PREFIX, createSendLocks } from "./ton-send-lock.ts";
 import { TON_NOT_SENT_MESSAGE, TON_REJECTED_MESSAGE, executeTonTransfer, prepareTonTransfer, tonTransferInFlight, type TonWalletState } from "./ton-send-client.ts";
-import { executeUsdtTransfer, prepareUsdtTransfer } from "./ton-jetton-client.ts";
+import { executeJettonTransfer, prepareJettonTransfer } from "./ton-jetton-client.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 import type { SendBalances } from "./ton-send-rules.ts";
 
@@ -41,7 +42,7 @@ function realScreen(o: { store: MemStore; replies?: Partial<Record<string, Reply
   const waits: number[] = [];
   const replies: Record<string, Reply> = {
     state: () => STATE,
-    usdt: (n) => ({ jettonWallet: JW, units: n <= 2 ? "40000000" : "39000000", deployed: true }),
+    jetton: (n) => ({ id: "usdt", jettonWallet: JW, units: n <= 2 ? "40000000" : "39000000", deployed: true }),
     fee: () => ({ feeNano: "5000000" }),
     broadcast: () => ({ outcome: "accepted" }),
     confirm: () => ({ seqno: 4, windowComplete: true, txs: [{ lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: TO, valueNano: "1000000000" }, { destination: JW, valueNano: "100000000" }] }] }),
@@ -57,14 +58,14 @@ function realScreen(o: { store: MemStore; replies?: Partial<Record<string, Reply
     signed.push({ seqno: args.seqno, validUntil: args.validUntil });
     return { boc: "BOC", estimateBody: "UNSIGNED", bodyHash: "c".repeat(64), initCode: null, initData: null, from: FROM };
   };
-  const cdeps = { api, sign, sleep: async (ms: number) => { now += ms / 1000; }, nowSeconds: () => now };
+  const cdeps = { api, sign, sleep: async (ms: number) => { now += ms / 1000; }, nowSeconds: () => now, fetchPrices: async () => [{ solPerUnit: 0.1, atMs: now * 1000 }, { solPerUnit: 0.1, atMs: now * 1000 }] as const, nowMs: () => now * 1000 };
   const locks = createSendLocks(() => o.store);
   let state: SendState = initialSendState(FROM, "GRAM", lockOpen(locks.read(FROM)));
   const deps: SendDeps = {
     prepareTon: (i) => prepareTonTransfer(i, cdeps),
-    prepareUsdt: (i) => prepareUsdtTransfer(i, cdeps),
+    prepareJetton: (i) => prepareJettonTransfer(i, cdeps),
     executeTon: (i) => executeTonTransfer(i, cdeps),
-    executeUsdt: (i) => executeUsdtTransfer(i, { ...cdeps, queryId: () => 7n }),
+    executeJetton: (i) => executeJettonTransfer(i, { ...cdeps, queryId: () => 7n }),
     inFlight: tonTransferInFlight,
     errText: (e) => (e instanceof Error ? e.message : "error"),
     lock: locks,
@@ -229,7 +230,7 @@ describe("pre-broadcast lock with the real GRAM and USDT clients", () => {
       // Straight to execute with a review for our own address (the controller's own recipient check is bypassed on purpose).
       const p = asset === "GRAM"
         ? { asset, p: { from: FROM, to: EQ, bounceable: true, amountNano: 1n, comment: null, state: STATE } }
-        : { asset, p: { from: FROM, to: EQ, amountUnits: 1n, comment: null, state: STATE, wallet: { jettonWallet: JW, units: "40000000", deployed: true } } };
+        : { asset, p: { from: FROM, to: EQ, amountUnits: 1n, comment: null, state: STATE, asset: jettonSendAsset("usdt")!, wallet: { jettonWallet: JW, units: "40000000", deployed: true } } };
       const reviewed = { ...initialSendState(FROM, asset), step: "review" as const, review: p as SendState["review"] };
       const dispatched: SendAction[] = [];
       await runSend(reviewed, FROM, sc.deps, (a) => dispatched.push(a), () => {});

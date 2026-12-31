@@ -74,7 +74,7 @@ describe("telegram coin screen wiring", () => {
     assert.match(gate, /telegramSigningAllowed\(r\.state\)/);
     assert.match(gate, /state === "locked"/);
     assert.match(market, /Jetton Check/);
-    assert.match(market, /data-testid="ton-usdt-send-entry"/, "USDT Send preserved");
+    assert.match(market, /data-testid="ton-jetton-send-entry"/, "jetton Send preserved");
     // No extra automatic Toncenter read to open a coin: no balance or
     // contract fetch in the Market component at all.
     assert.doesNotMatch(market, /fetchPinnedJettonWallet|fetchUsdtWallet|fetchChainBalance|tonSendApi|dedust-quote/);

@@ -20,7 +20,7 @@ describe("premium Telegram TON Send skin", () => {
       "runSend(s, from, REAL_DEPS, dispatch, onDone)",
       "runRefresh(s, from, REAL_DEPS, dispatch, onDone)",
       "runRecover(s, from, REAL_DEPS, dispatch, onDone)",
-      "TON_SEND_CAP_TON", "USDT_SEND_CAP", "tonSendGate", "AmountKeypad",
+      "TON_SEND_CAP_TON", "SEND_ASSET_CAP_LABEL", "tonSendGate", "AmountKeypad",
       "Balance unavailable here — checked fresh at review",
       "Sends on TON are final", "DUPLICATE_ACK_TEXT",
     ]) assert.ok(screen.includes(kept), kept);

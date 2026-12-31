@@ -741,6 +741,33 @@ export function stonfiJetton(id: unknown): StonfiJetton | null {
 }
 
 /**
+ * PR2 plain jetton send caps (Joe-approved every-ecosystem plan). Every pinned
+ * registry jetton is plain-sendable in Telegram with TWO signer-enforced caps,
+ * lower wins: a hard per-jetton unit ceiling (this table; USDT keeps its live
+ * 50, the others start at their dated Market sell unit caps, re-dated as send
+ * caps 2026-12-31) AND a 25 GRAM-equivalent value cap checked against two
+ * fresh price sources at sign time (ton-jetton-send.ts). Market trade caps
+ * above are separate and unchanged. Unpinned/copycat jettons have no cap row
+ * and therefore no send path.
+ */
+export const JETTON_SEND_VALUE_CAP_GRAM = 25;
+export const JETTON_SEND_CAP_REVIEW_DATE = "2026-12-31";
+export function jettonSendCapUnits(id: unknown): bigint | null {
+  const e = tradableJetton(id);
+  if (!e) return null;
+  return e.id === "usdt" ? USDT_SEND_CAP_UNITS : e.jettonCapUnits;
+}
+/** Unit-ceiling check the signer runs on exact units. Throws, never clamps. */
+export function assertJettonSendCap(id: unknown, amountUnits: bigint): TradableJetton {
+  const e = tradableJetton(id);
+  const cap = jettonSendCapUnits(id);
+  if (!e || cap === null) throw new Error("This jetton isn't in the pinned send registry, so sending is paused for it. Nothing was sent.");
+  if (amountUnits <= 0n) throw new Error("Enter an amount above zero.");
+  if (amountUnits > cap) throw new Error(`Beta cap: up to ${e.id === "usdt" ? USDT_SEND_CAP : e.jettonCapText} ${e.symbol} per send.`);
+  return e;
+}
+
+/**
  * SolPortal's STON.fi referral fee, pinned here and nowhere caller-chosen:
  * 50 bps (0.5%) of the OUTPUT (contract: ceil(base_out*50/10000), min_out
  * checked after it), to this public workchain-0 fee address. It accrues in

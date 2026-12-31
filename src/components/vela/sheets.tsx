@@ -17,6 +17,7 @@ import { DangerButton, engravedGoldButton, GhostButton, Overlay, percentAmount, 
 import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 import { SendPicker } from "@/components/vela/send-picker";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
+import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { SendAmountTemplate } from "@/components/vela/send-amount-review";
 
 export function Sheets() {
@@ -440,6 +441,11 @@ function SendSheet({ mint }: { mint?: string }) {
         gatedReason: "BTC sending is coming last, with its own signer and proof." },
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"),
         gatedReason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
+      ...TRADABLE_JETTONS.map((e): SendPickerItem => ({
+        id: `ton.jetton.${e.id}`, symbol: e.symbol, name: `${e.name} on TON`, network: "TON",
+        balance: null, usd: null, image: null,
+        gatedReason: `${e.symbol} sending lives in Telegram today, under the pinned beta caps. Open SolPortal in Telegram to send ${e.symbol}. Practice never signs a real TON send.`,
+      })),
     ];
     return (
       <Overlay label="Send" onClose={cancelToHome}>
