@@ -337,10 +337,10 @@ test("otherChainHomeNote: always-listed states are honest and zero/not-held need
   assert.equal(otherChainHomeNote({ status: "no-phrase", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS }), NO_PHRASE_NOTE);
   assert.equal(otherChainHomeNote({ status: null, loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS }), null, "loading invents no wall of text");
   assert.equal(otherChainHomeNote({ status: "ok", loading: true, amounts: NO_OTHER_CHAIN_AMOUNTS }), null);
-  assert.equal(
-    otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, btc: null } }),
-    null,
-    "unknown with no evidenced hold: display reads 0, no note, state stays unknown",
+  assert.match(
+    otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, btc: null } })!,
+    /Couldn't read your ETH, BTC balances just now\. Tap refresh/,
+    "any settled failed read is named, even with no evidenced hold (fresh session, Joe 2026-12-31)",
   );
   assert.match(
     otherChainHomeNote({
@@ -349,7 +349,7 @@ test("otherChainHomeNote: always-listed states are honest and zero/not-held need
       amounts: { ...all, eth: null, btc: null },
       evidenced: { ...NO_EVIDENCED_HOLDS, eth: true, btc: true },
     })!,
-    /Couldn't read your ETH, BTC balances.*shown as 0 until/,
+    /Couldn't read your ETH, BTC balances just now\. Tap refresh/,
   );
   assert.match(
     otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: [] })!,
@@ -363,7 +363,7 @@ test("otherChainHomeNote: always-listed states are honest and zero/not-held need
   assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: all, quotedChains: [] }), null, "all zero: rows list at zero, no note");
 });
 
-test("locked/unknown big-four rows display 0 / $0.00 on mainnet Home while state stays unknown (Joe 2026-12-23)", () => {
+test("locked/unknown big-four rows name Locked / dash / Couldn't read on mainnet Home, never fake 0 (Joe 2026-12-31)", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
@@ -378,24 +378,28 @@ test("locked/unknown big-four rows display 0 / $0.00 on mainnet Home while state
     ],
   });
   const byChain = Object.fromEntries(p.rows.filter((r) => r.chain).map((r) => [r.chain, r]));
-  // Unknown (locked/unread): display 0 / $0.00, but amount/usd stay null and out of the total.
-  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.eth!), { amountText: "0", usdText: "$0.00" });
+  // Unknown: the row names why, USD dashes, amount/usd stay null and out of the total.
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.eth!, { status: "locked", loading: false }), { amountText: "Locked", usdText: "—" });
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.eth!, { status: null, loading: false }), { amountText: "—", usdText: "—" }, "deriving dashes");
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.eth!, { status: "ok", loading: true }), { amountText: "—", usdText: "—" }, "loading dashes, never Couldn't read early");
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.eth!, { status: "no-phrase", loading: false }), { amountText: "—", usdText: "—" }, "private-key wallet dashes, note explains");
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.eth!, { status: "ok", loading: false }), { amountText: "Couldn't read", usdText: "—" }, "settled failed read named");
   assert.equal(byChain.eth!.amount, null);
   assert.equal(byChain.eth!.usd, null);
   assert.equal(p.totalUsd, 100 + 0.5 * 90000, "unknown ETH and unpriced GRAM never total as known zero/value");
   assert.deepEqual(p.chartHoldings.map((h) => h.mint), [SOL_MINT, byChain.btc!.mint], "unknown/unpriced rows stay out of the chart");
   // Known zero and known nonzero render from their real amounts: no display override.
-  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.bsc!), {});
-  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.btc!), {});
-  // Held amount with no price keeps its amount and a dashed value: only the balance placeholder is 0.
-  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.ton!), {});
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.bsc!, { status: "locked", loading: false }), {}, "known real 0 stays 0 even locked-state");
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.btc!, { status: "ok", loading: false }), {});
+  // Held amount with no price keeps its amount and a dashed value.
+  assert.deepEqual(mainnetHomeBalanceDisplay(byChain.ton!, { status: "ok", loading: false }), {});
   assert.equal(byChain.ton!.usd, null);
   // Non-chain rows never get the placeholder, even if a future row is unknown.
-  assert.deepEqual(mainnetHomeBalanceDisplay({ amount: null, usd: null }), {});
-  assert.deepEqual(mainnetHomeBalanceDisplay(p.rows.find((r) => r.pinned)!), {});
+  assert.deepEqual(mainnetHomeBalanceDisplay({ amount: null, usd: null }, { status: "locked", loading: false }), {});
+  assert.deepEqual(mainnetHomeBalanceDisplay(p.rows.find((r) => r.pinned)!, { status: "locked", loading: false }), {});
   // Wiring: mainnet Home passes the display override; Practice Home never imports it.
   const mainnetHome = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
-  assert.match(mainnetHome, /mainnetHomeBalanceDisplay\(row\)/);
+  assert.match(mainnetHome, /mainnetHomeBalanceDisplay\(row, \{ status: otherChains\.status, loading: otherChains\.loading \}\)/);
   assert.match(mainnetHome, /usdText=\{display\.usdText\}/);
   const practiceHome = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(practiceHome, /mainnetHomeBalanceDisplay/);
