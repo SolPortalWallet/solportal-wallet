@@ -26,7 +26,7 @@ import { AssetRow, AssetSearch, HeroFrame, HomeTokenSearchResults, matchesQuery,
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import { isGramCoin, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
@@ -61,6 +61,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const setMore = useVela((state) => state.setMore);
   const openSwap = useVela((state) => state.openSwap);
   const openMainnetAction = useVela((state) => state.openMainnetAction);
+  const openClaimLinks = useVela((state) => state.openClaimLinks);
   const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
@@ -401,9 +402,12 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           coin={detail.coin}
           balance={{ amount: detail.amount, usd: detail.usd }}
           onClose={() => setDetail(null)}
-          onEnvelope={() => {
-            if (isGramCoin(detail.coin)) { openGramClaimEnvelope({ practice: false, toast: setToast }); return; }
-            setDetail(null); setMore("claim-links");
+          onMove={(action) => {
+            if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice: false, toast: setToast }); return; }
+            setDetail(null);
+            if (action.kind === "send") openMainnetAction("send");
+            else if (action.kind === "receive") openMainnetAction("receive", action.chain);
+            else openClaimLinks(action.token);
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {

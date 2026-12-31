@@ -1260,16 +1260,21 @@ function WalletScreen({
   }, [gramBusy, cancelToHome]);
   // Send / Receive tapped on Home: open it as a sheet over this page; closing it goes back to Home.
   const mainnetAction = useVela((state) => state.mainnetAction);
+  const mainnetReceiveChain = useVela((state) => state.mainnetReceiveChain);
   const clearMainnetAction = useVela((state) => state.clearMainnetAction);
   const [homeSheet, setHomeSheet] = useState<"send" | "receive" | null>(null);
+  const [homeReceiveChain, setHomeReceiveChain] = useState<"sol" | "eth" | "bsc" | "btc" | "ton" | undefined>(undefined);
   useEffect(() => {
     if (!mainnetAction) return;
     setGram(false);
     setSending(false);
     setShowQr(false);
     setHomeSheet(mainnetAction);
+    // Capture the door's preselected Receive network before clearing
+    // the intent, so companion/GRAM detail opens on its own network.
+    setHomeReceiveChain(mainnetReceiveChain ?? undefined);
     clearMainnetAction();
-  }, [mainnetAction, clearMainnetAction]);
+  }, [mainnetAction, mainnetReceiveChain, clearMainnetAction]);
   const closeHomeSheet = useCallback(() => {
     if (sendBusy) return;
     setHomeSheet(null);
@@ -1484,7 +1489,14 @@ function WalletScreen({
 
         {homeSheet === "receive" ? (
           <Overlay label="Receive" surface="plain" onClose={closeHomeSheet}>
-            <ReceivePanel solAddress={address} onCopySol={copy} chains={solanaReceiveChains(telegram)} />
+            {/* A coin-detail door's network wins over the Telegram Solana-only
+                list, or Receive GRAM would land on the Solana address. */}
+            <ReceivePanel
+              solAddress={address}
+              onCopySol={copy}
+              chains={homeReceiveChain && homeReceiveChain !== "sol" ? undefined : solanaReceiveChains(telegram)}
+              initial={homeReceiveChain}
+            />
           </Overlay>
         ) : null}
 

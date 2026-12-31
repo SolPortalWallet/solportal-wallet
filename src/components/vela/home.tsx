@@ -31,7 +31,7 @@ import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { mergeHomeSearchResults, parseHomeTop30Coins, shouldSearchHomeTokens, shouldShowHomeSearch, type HomeSearchCoin } from "@/lib/vela/home-token-search";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import { isGramCoin, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
 import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
@@ -371,9 +371,12 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           coin={detail.coin}
           balance={{ amount: detail.amount, usd: detail.usd }}
           onClose={() => setDetail(null)}
-          onEnvelope={() => {
-            if (isGramCoin(detail.coin)) { openGramClaimEnvelope({ practice: true, toast: setToast }); return; }
-            setDetail(null); setMore("claim-links");
+          onMove={(action) => {
+            if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice: true, toast: setToast }); return; }
+            setDetail(null);
+            if (action.kind === "send") setSheet({ kind: "send" });
+            else if (action.kind === "receive") setSheet({ kind: "receive" });
+            else setMore("claim-links");
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {

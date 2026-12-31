@@ -9,8 +9,12 @@
  * candles via /api/big-four-chart; never fabricated),
  * Balance, SOL-only Jito stake row, Stats/Transactions/Token Check/
  * About from real fields only (dash/unavailable otherwise, PnL always
- * unavailable — no cost basis is tracked), sticky envelope/Sell/Swap/
- * Buy with honest gated states from lib/vela/coin-detail.
+ * unavailable — no cost basis is tracked), and the Vault Lever
+ * (Joe Design 1, 2026-12-30) below the balance: MOVE doors
+ * (Send/Receive/Send by link, exact-identity gated) flip against
+ * TRADE doors (Sell/Swap/Buy), both sides naming their actions in
+ * words, first visit MOVE, per-coin last side remembered locally.
+ * No icon-only envelope.
  *
  * This page moves no money itself: every door routes to an existing
  * flow (claim links, Swap prefill, cross-chain Instaswap panel,
@@ -19,20 +23,24 @@
  * a late price/chart/Token Check for a coin already left is dropped.
  */
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeftRight, Info, Mail, X } from "lucide-react";
+import { ArrowDown, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Info, Mail, Plus, X } from "lucide-react";
 import type { CoinTimeframe } from "@/lib/telegram/coin-chart";
 import {
   coinDetailAbout,
   coinDetailDoors,
   coinDetailKey,
+  coinDetailLeverKey,
+  parseCoinDetailLeverSide,
   coinDetailSmallPrint,
   coinDetailStatExplain,
   coinDetailStats,
   coinDetailTxns,
-  isGramCoin,
   isSolCoin,
   txnBarSplit,
   type CoinDetailCoin,
+  type CoinDetailLeverSide,
+  type CoinDetailMoveAction,
+  type CoinDetailMoveDoor,
   type CoinDetailStat,
 } from "@/lib/vela/coin-detail";
 import { BIG_FOUR_CHART_SOURCE, bigFourChartId, parseBigFourChart } from "@/lib/vela/big-four-chart";
@@ -64,7 +72,8 @@ export type CoinDetailBalance = {
 
 export type CoinDetailCallbacks = {
   onClose: () => void;
-  onEnvelope: () => void;
+  /** MOVE door tap; action identity comes from lib gating, never symbol. */
+  onMove: (action: CoinDetailMoveAction) => void;
   onSell: () => void;
   onSwap: () => void;
   onBuy: () => void;
@@ -259,7 +268,7 @@ export function CoinDetailView({
   otherStats = NO_OTHER_COIN_STATS,
   onRetryCheck,
   onClose,
-  onEnvelope,
+  onMove,
   onSell,
   onSwap,
   onBuy,
@@ -331,7 +340,7 @@ export function CoinDetailView({
   });
   const about = coinDetailAbout(coin);
   const note = coin.kind === "solana" ? coinSheetUnverifiedNote(unverified) : null;
-  const gatedReasons = [doors.envelope, doors.sell, doors.swap, doors.buy]
+  const gatedReasons = [...doors.move, doors.sell, doors.swap, doors.buy]
     .filter((d) => !d.enabled && d.reason)
     .map((d) => d.reason!);
   const smallPrint = coinDetailSmallPrint({
@@ -345,7 +354,7 @@ export function CoinDetailView({
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={`${coin.name} ${coin.symbol}`} onClick={onClose}>
       <div
-        className="mx-auto h-[96dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-3"
+        className="mx-auto h-[96dvh] w-full max-w-lg overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         onClick={(event) => event.stopPropagation()}
         data-testid="coin-detail"
         data-coin={coinDetailKey(coin)}
@@ -445,6 +454,8 @@ export function CoinDetailView({
             <p className="text-xs text-muted">Not tracked yet</p>
           </div>
         </div>
+
+        <VaultLever coin={coin} practice={practice} doors={doors} onMove={onMove} onSell={onSell} onSwap={onSwap} onBuy={onBuy} />
 
         {doors.stake ? (
           <div className="mt-4" data-testid="coin-detail-stake">
@@ -596,54 +607,6 @@ export function CoinDetailView({
         ) : null}
         {sol && practice ? <p className="mt-1 text-[11px] text-muted">Practice Buy never reaches Coinbase.</p> : null}
 
-        <div
-          className="sticky bottom-0 -mx-4 mt-3 flex items-center gap-2 border-t border-[#e0b86a]/25 bg-bg px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]"
-          data-testid="coin-detail-sticky"
-        >
-          <button
-            type="button"
-            data-testid="coin-detail-envelope"
-            aria-label={isGramCoin(coin) ? (practice ? "Practice GRAM claim link in Telegram" : "Send GRAM by DM claim link in Telegram") : practice ? "Send practice SOL by DM claim link" : "Send by DM claim link"}
-            title={doors.envelope.reason ?? (isGramCoin(coin) ? "Send GRAM by DM claim link in Telegram" : "Send by DM claim link")}
-            onClick={onEnvelope}
-            disabled={!doors.envelope.enabled}
-            className="relative grid size-14 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 bg-surface text-[#e0b86a] disabled:opacity-35"
-          >
-            <Mail className="size-6" aria-hidden />
-            <span aria-hidden className="absolute right-2.5 bottom-2.5 size-2 rounded-full bg-[#e0b86a]" />
-          </button>
-          <button
-            type="button"
-            data-testid="coin-detail-sell"
-            title={doors.sell.reason ?? undefined}
-            onClick={onSell}
-            disabled={!doors.sell.enabled}
-            className="h-14 min-w-0 flex-1 rounded-full border border-line bg-surface text-base font-black disabled:opacity-35"
-          >
-            Sell
-          </button>
-          <button
-            type="button"
-            data-testid="coin-detail-swap"
-            title={doors.swap.reason ?? undefined}
-            onClick={onSwap}
-            disabled={!doors.swap.enabled}
-            className="flex h-14 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full border-2 border-[#e0b86a] bg-surface text-base font-black text-[#f3e3bd] shadow-[0_0_0_1px_rgba(0,0,0,0.7),0_4px_24px_rgba(224,184,106,0.25)] disabled:opacity-35"
-          >
-            <ArrowLeftRight className="size-4 shrink-0" aria-hidden />
-            Swap
-          </button>
-          <button
-            type="button"
-            data-testid="coin-detail-buy"
-            title={doors.buy.reason ?? undefined}
-            onClick={onBuy}
-            disabled={!doors.buy.enabled}
-            className="h-14 min-w-0 flex-1 rounded-full bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-base font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.35)] disabled:opacity-35"
-          >
-            Buy
-          </button>
-        </div>
         {detailsOpen && check.kind === "done" ? <TokenCheckSheet result={check.result} onClose={() => setDetailsOpen(false)} /> : null}
         {explainStat ? (
           <StatExplainSheet
@@ -660,6 +623,203 @@ export function CoinDetailView({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * Vault Lever (Joe Design 1): a brass bolt plate below the balance.
+ * MOVE and TRADE chambers both name their doors in words, so the
+ * unselected side never hides what it holds. First visit opens MOVE;
+ * each coin remembers its last side by exact identity, local only.
+ */
+function VaultLever({
+  coin,
+  practice,
+  doors,
+  onMove,
+  onSell,
+  onSwap,
+  onBuy,
+}: {
+  coin: CoinDetailCoin;
+  practice: boolean;
+  doors: ReturnType<typeof coinDetailDoors>;
+  onMove: (action: CoinDetailMoveAction) => void;
+  onSell: () => void;
+  onSwap: () => void;
+  onBuy: () => void;
+}) {
+  const leverKey = coinDetailLeverKey(coin);
+  const [side, setSide] = useState<CoinDetailLeverSide>(() => {
+    try {
+      return parseCoinDetailLeverSide(window.localStorage.getItem(leverKey));
+    } catch {
+      return "move";
+    }
+  });
+  const flip = (next: CoinDetailLeverSide) => {
+    setSide(next);
+    try {
+      window.localStorage.setItem(leverKey, next);
+    } catch {
+      // Private mode / storage full: the lever still flips this visit.
+    }
+  };
+  const moveNames = doors.move.map((door) => door.label).join(" · ");
+  const tradeDoors = [
+    {
+      id: "sell" as const,
+      label: "Sell",
+      sublabel: coin.kind === "other" ? "not on web" : isSolCoin(coin) ? "for USDC" : "for SOL",
+      icon: <ArrowDown className="size-5" aria-hidden />,
+      door: doors.sell,
+      onClick: onSell,
+      gold: false,
+    },
+    {
+      id: "swap" as const,
+      label: "Swap",
+      sublabel: coin.kind === "other" ? `SOL → ${coin.symbol}` : "coin to coin",
+      icon: <ArrowLeftRight className="size-5" aria-hidden />,
+      door: doors.swap,
+      onClick: onSwap,
+      gold: false,
+    },
+    {
+      id: "buy" as const,
+      label: "Buy",
+      sublabel: practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "not on web",
+      icon: <Plus className="size-5" aria-hidden />,
+      door: doors.buy,
+      onClick: onBuy,
+      gold: true,
+    },
+  ];
+  const chamber = (value: CoinDetailLeverSide, title: string, names: string) => {
+    const active = side === value;
+    return (
+      <button
+        type="button"
+        data-testid={`coin-detail-lever-${value}`}
+        aria-pressed={active}
+        aria-label={`${title}: ${names}`}
+        onClick={() => flip(value)}
+        className={`min-h-14 min-w-0 flex-1 rounded-[14px] border px-2 py-2 text-center motion-safe:transition-colors ${
+          active
+            ? "border-[#f0cd84] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_45%,#c99b45_100%)] text-black shadow-[0_2px_14px_rgba(224,184,106,0.35)]"
+            : "border-[#e0b86a]/35 bg-black/50 text-[#f3e3bd] active:bg-[#e0b86a]/10"
+        }`}
+      >
+        <span className="block truncate text-[15px] font-black tracking-[0.14em]">{title}</span>
+        <span className={`block truncate text-[11px] font-semibold ${active ? "text-black/70" : "text-muted"}`}>{names}</span>
+      </button>
+    );
+  };
+  return (
+    <section
+      data-testid="coin-detail-vault-lever"
+      aria-label={`${coin.symbol} move or trade`}
+      className="mt-3 rounded-[20px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,#1a1409_0%,#100d08_55%,#0b0906_100%)] p-2.5 shadow-[inset_0_1px_0_rgba(240,205,132,0.22)]"
+    >
+      {/* Bolt channel: grip slides toward the lit chamber. Decorative; chambers are the controls. */}
+      <div aria-hidden className="relative mx-1 mb-2 h-6 rounded-full border border-[#e0b86a]/30 bg-black/70 shadow-[inset_0_2px_6px_rgba(0,0,0,0.8)]">
+        <span className="absolute top-1/2 left-2 size-1.5 -translate-y-1/2 rounded-full bg-[#e0b86a]/60" />
+        <span className="absolute top-1/2 right-2 size-1.5 -translate-y-1/2 rounded-full bg-[#e0b86a]/60" />
+        <span
+          className={`absolute top-1/2 flex h-5 w-16 -translate-y-1/2 items-center justify-center gap-1 rounded-full border border-[#f0cd84]/80 bg-[linear-gradient(180deg,#f6dc9f_0%,#d9ae5f_55%,#a97e35_100%)] shadow-[0_1px_6px_rgba(0,0,0,0.6)] motion-safe:transition-[left] motion-safe:duration-300 ${
+            side === "move" ? "left-[12%]" : "left-[calc(88%-4rem)]"
+          }`}
+        >
+          {[0, 1, 2, 3].map((groove) => (
+            <span key={groove} className="h-3 w-0.5 rounded bg-black/45" />
+          ))}
+        </span>
+        <span className={`absolute top-1/2 -translate-y-1/2 text-[10px] font-black tracking-[0.3em] text-[#e0b86a]/70 ${side === "move" ? "right-[16%]" : "left-[16%]"}`}>
+          {side === "move" ? "›››" : "‹‹‹"}
+        </span>
+      </div>
+      <div className="flex gap-2" role="group" aria-label="Move or trade">
+        {chamber("move", `MOVE ${coin.symbol}`, moveNames)}
+        {chamber("trade", "TRADE", "Sell · Swap · Buy")}
+      </div>
+      {side === "move" ? (
+        <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max(1, doors.move.length)}, minmax(0, 1fr))` }}>
+          {doors.move.map((door) => (
+            <MoveDoorButton key={door.id} door={door} onMove={onMove} />
+          ))}
+        </div>
+      ) : (
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {tradeDoors.map((door) => (
+            <button
+              key={door.id}
+              type="button"
+              data-testid={`coin-detail-${door.id}`}
+              aria-label={`${door.label} ${coin.symbol}`}
+              title={door.door.reason ?? undefined}
+              disabled={!door.door.enabled}
+              onClick={door.onClick}
+              className={`flex min-h-[84px] min-w-0 flex-col items-center justify-center gap-1 rounded-[16px] border px-1 py-2.5 disabled:opacity-35 ${
+                door.gold
+                  ? "border-[#f0cd84] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_45%,#c99b45_100%)] text-black shadow-[0_2px_14px_rgba(224,184,106,0.3)]"
+                  : "border-[#e0b86a]/35 bg-surface text-[#f7efdd] active:bg-[#e0b86a]/5"
+              }`}
+            >
+              <span
+                aria-hidden
+                className={`grid size-9 shrink-0 place-items-center rounded-full border ${
+                  door.gold ? "border-black/50 text-black" : "border-[#e0b86a]/60 text-[#e0b86a]"
+                }`}
+              >
+                {door.icon}
+              </span>
+              <span className="max-w-full truncate text-[15px] font-black">{door.label}</span>
+              <span className={`max-w-full truncate text-[11px] font-semibold ${door.gold ? "text-black/65" : "text-muted"}`}>{door.sublabel}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-2 text-center text-[11px] text-muted">
+        {practice ? "Practice — no real money. " : ""}
+        {side === "move" ? "Tap TRADE for Sell · Swap · Buy." : `Tap MOVE ${coin.symbol} for ${moveNames}.`} Each coin remembers your last side.
+      </p>
+    </section>
+  );
+}
+
+function MoveDoorButton({ door, onMove }: { door: CoinDetailMoveDoor; onMove: (action: CoinDetailMoveAction) => void }) {
+  const gold = door.id === "send-by-link";
+  const icon =
+    door.id === "send" ? (
+      <ArrowUpRight className="size-5" aria-hidden />
+    ) : door.id === "receive" ? (
+      <ArrowDownLeft className="size-5" aria-hidden />
+    ) : (
+      <Mail className="size-5" aria-hidden />
+    );
+  return (
+    <button
+      type="button"
+      data-testid={`coin-detail-${door.id}`}
+      aria-label={door.ariaLabel}
+      title={door.reason ?? undefined}
+      disabled={!door.enabled}
+      onClick={() => onMove(door.action)}
+      className={`flex min-h-[84px] min-w-0 flex-col items-center justify-center gap-1 rounded-[16px] border px-1 py-2.5 disabled:opacity-35 ${
+        gold
+          ? "border-[#f0cd84] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_45%,#c99b45_100%)] text-black shadow-[0_2px_14px_rgba(224,184,106,0.3)]"
+          : "border-[#e0b86a]/35 bg-surface text-[#f7efdd] active:bg-[#e0b86a]/5"
+      }`}
+    >
+      <span
+        aria-hidden
+        className={`grid size-9 shrink-0 place-items-center rounded-full border ${gold ? "border-black/50 text-black" : "border-[#e0b86a]/60 text-[#e0b86a]"}`}
+      >
+        {icon}
+      </span>
+      <span className="max-w-full truncate text-[15px] font-black">{door.label}</span>
+      <span className={`max-w-full truncate text-[11px] font-semibold ${gold ? "text-black/65" : "text-muted"}`}>{door.sublabel}</span>
+    </button>
   );
 }
 
