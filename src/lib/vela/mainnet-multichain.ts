@@ -39,6 +39,11 @@ import {
   ethTxSigningPayload, validateBnbDestination, validateEthDestination,
   type Bep20SendAssetId, type Erc20SendAssetId, type EthTxFields,
 } from "./eth-send.ts";
+import {
+  BTC_DUST_SATS, BTC_MAX_INPUTS, BTC_MIN_INPUT_SATS, btcSighashPreimage, bytesToHex,
+  checkBtcRawTx, checkBtcSendCap, p2wpkhScript, p2wpkhScriptCode, selectBtcUtxos,
+  serializeBtcTx, validateBtcDestination, type BtcTxPlan, type BtcUtxo,
+} from "./btc-send.ts";
 import type { PriceQuote } from "./send-contract.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
 import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, type TonClaimNetwork } from "./ton-address-codec.ts";
@@ -53,6 +58,7 @@ import {
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
 export const BTC_PATH = "m/84'/0'/0'/0/0";
+export const BTC_CHANGE_PATH = "m/84'/0'/0'/1/0";
 export const TON_PATH = "m/44'/607'/0'";
 
 /** Public receive addresses for one recovery phrase. */
@@ -61,6 +67,8 @@ export type MultichainAddresses = {
   evm: string;
   /** Native segwit bc1q… address. */
   btc: string;
+  /** Own BTC change bc1q… (m/84'/0'/0'/1/0); PR6 change returns here only. */
+  btcChange: string;
   /** TON wallet v4R2, user-friendly non-bounceable (UQ…), mainnet. */
   ton: string;
 };
@@ -119,17 +127,20 @@ export function deriveMultichainAddresses(phrase: string): MultichainAddresses {
   try {
     const evmNode = root.derive(EVM_PATH);
     const btcNode = root.derive(BTC_PATH);
+    const btcChangeNode = root.derive(BTC_CHANGE_PATH);
     const evm = evmAddressFromPublicKey(evmNode.publicKey!);
     const btc = btcP2wpkhAddress(btcNode.publicKey!);
+    const btcChange = btcP2wpkhAddress(btcChangeNode.publicKey!);
     evmNode.wipePrivateData();
     btcNode.wipePrivateData();
+    btcChangeNode.wipePrivateData();
 
     const tonNode = Slip10.fromMasterSeed(hex(seed)).derive(TON_PATH);
     const tonPriv = tonNode.privateKey;
     const tonPub = ed25519.getPublicKey(tonPriv);
     tonPriv.fill(0);
     const ton = tonFriendlyAddress(tonV4R2AccountId(tonPub));
-    return { evm, btc, ton };
+    return { evm, btc, btcChange, ton };
   } finally {
     root.wipePrivateData();
     seed.fill(0);
@@ -1606,4 +1617,156 @@ export function signBep20TransferWithKey(privateKey: Uint8Array, args: Bep20Send
 
 export function signBep20TransferFromPhrase(phrase: string, args: Bep20SendArgs): SignedBep20Transfer {
   return signWithEvmPhrase(phrase, (key) => signBep20TransferWithKey(key, args));
+}
+
+/* ---------------- Bitcoin native BTC sending (PR6) ---------------- */
+
+/**
+ * Structured intent only: caller names destination, amount, the
+ * reviewed own-UTXO selection, exact fee/change and fee rate.
+ * Signer re-derives from/change identity from the keys, re-checks
+ * selection arithmetic, dual cap + fee ceilings with fresh
+ * two-source prices, builds outputs [destination, change?] itself,
+ * signs BIP143 SIGHASH_ALL per input, decode-checks exact bytes.
+ * OP_RETURN/extra outputs/other sighash are impossible in shape.
+ */
+export type BtcSendArgs = {
+  destination: string;
+  amountSats: bigint;
+  inputs: BtcUtxo[];
+  feeSats: bigint;
+  changeSats: bigint;
+  feeRateSatVb: number;
+  expectedFrom: string;
+  expectedChange: string;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+  expiresAtMs: number;
+};
+export type SignedBtcTransfer = { rawTx: string; txid: string; from: string; to: string; change: string };
+
+function derEcdsa(compact: Uint8Array): Uint8Array {
+  const enc = (b: Uint8Array) => {
+    let v = b;
+    while (v.length > 1 && v[0] === 0 && !(v[1]! & 0x80)) v = v.subarray(1);
+    return v[0]! & 0x80 ? concat(new Uint8Array([0]), v) : v;
+  };
+  const r = enc(compact.subarray(0, 32));
+  const s = enc(compact.subarray(32, 64));
+  return concat(new Uint8Array([0x30, 4 + r.length + s.length, 0x02, r.length]), r,
+    new Uint8Array([0x02, s.length]), s);
+}
+
+/** Sign one native BTC transfer with raw external+change keys. Exported for vectors. */
+export function signBtcTransferWithKeys(
+  keys: { external: Uint8Array; change: Uint8Array },
+  args: BtcSendArgs,
+): SignedBtcTransfer {
+  if (keys.external.length !== 32 || keys.change.length !== 32)
+    throw new Error("Bad Bitcoin key. Nothing was sent.");
+  if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
+    throw new Error("This send review expired. Review again before sending. Nothing was sent.");
+  const fromPub = secp256k1.getPublicKey(keys.external);
+  const changePub = secp256k1.getPublicKey(keys.change);
+  const from = btcP2wpkhAddress(fromPub);
+  const change = btcP2wpkhAddress(changePub);
+  if (from !== args.expectedFrom || change !== args.expectedChange)
+    throw new Error("This wallet isn't the Bitcoin sender. Nothing was sent.");
+  const dest = validateBtcDestination(args.destination, { from, change });
+  if (!dest.ok) throw new Error(dest.reason);
+  if (!Array.isArray(args.inputs) || args.inputs.length === 0 || args.inputs.length > BTC_MAX_INPUTS)
+    throw new Error("Bitcoin inputs changed since review. Nothing was sent.");
+  const seen = new Set<string>();
+  let totalIn = 0n;
+  for (const u of args.inputs) {
+    const key = `${u.txid}:${u.vout}`;
+    if (!u.confirmed || u.valueSats <= BTC_MIN_INPUT_SATS || seen.has(key) ||
+        !/^[0-9a-f]{64}$/.test(u.txid) || !Number.isSafeInteger(u.vout) || u.vout < 0)
+      throw new Error("Bitcoin inputs changed since review. Nothing was sent.");
+    seen.add(key);
+    totalIn += u.valueSats;
+  }
+  if (args.changeSats !== 0n && args.changeSats < BTC_DUST_SATS)
+    throw new Error("Bitcoin change is below dust. Review again. Nothing was sent.");
+  if (totalIn !== args.amountSats + args.feeSats + args.changeSats)
+    throw new Error("Bitcoin amounts changed since review. Nothing was sent.");
+  // Selection must be exactly what the deterministic rule picks from
+  // these inputs at the reviewed rate — a mutated caller cannot
+  // substitute inputs or inflate the fee beyond the reviewed shape.
+  const reselected = selectBtcUtxos(args.inputs, args.amountSats, dest.value.script.length, args.feeRateSatVb);
+  if (!reselected.ok) throw new Error(reselected.reason);
+  if (reselected.value.inputs.length !== args.inputs.length ||
+      reselected.value.feeSats !== args.feeSats || reselected.value.changeSats !== args.changeSats)
+    throw new Error("Bitcoin fee or inputs changed since review. Review again. Nothing was sent.");
+  const cap = checkBtcSendCap({
+    amountSats: args.amountSats, feeSats: args.feeSats,
+    feeRateSatVb: args.feeRateSatVb, prices: args.prices, nowMs: args.nowMs,
+  });
+  if (!cap.ok) throw new Error(cap.reason);
+  const changeScript = p2wpkhScript(change);
+  if (!changeScript) throw new Error("Bad Bitcoin change address. Nothing was sent.");
+  const plan: BtcTxPlan = {
+    inputs: args.inputs,
+    outputs: [
+      { valueSats: args.amountSats, script: dest.value.script },
+      ...(args.changeSats > 0n ? [{ valueSats: args.changeSats, script: changeScript }] : []),
+    ],
+  };
+  const fromScript = p2wpkhScript(from)!;
+  const scriptCode = p2wpkhScriptCode(fromScript);
+  const witnesses = args.inputs.map((_, i) => {
+    const digest = sha256(sha256(btcSighashPreimage(plan, i, scriptCode)));
+    const compact = secp256k1.sign(digest, keys.external, { prehash: false });
+    const sig = concat(derEcdsa(compact), new Uint8Array([0x01])); // SIGHASH_ALL
+    return [sig, fromPub] as const;
+  });
+  const raw = serializeBtcTx(plan, witnesses);
+  checkBtcRawTx(raw, plan); // decode-check exact bytes before broadcast
+  // txid = reversed double-SHA256 of the stripped (non-witness) tx.
+  const stripped = concat(
+    raw.subarray(0, 4),
+    raw.subarray(6, raw.length - witnesses.reduce((n, [s, p]) => n + 1 + 1 + s.length + 1 + p.length, 0) - 4),
+    raw.subarray(raw.length - 4),
+  );
+  const txid = bytesToHex(new Uint8Array(sha256(sha256(stripped))).reverse());
+  return { rawTx: bytesToHex(raw), txid, from, to: dest.value.address, change };
+}
+
+
+/** Derive BTC external+change keys from the phrase, sign once, wipe. */
+export function signBtcTransferFromPhrase(phrase: string, args: BtcSendArgs): SignedBtcTransfer {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  const root = Bip32.fromMasterSeed(seed);
+  try {
+    const external = root.derive(BTC_PATH);
+    const change = root.derive(BTC_CHANGE_PATH);
+    try {
+      if (!external.privateKey || !change.privateKey) throw new Error("Bad Bitcoin key. Nothing was sent.");
+      return signBtcTransferWithKeys({ external: external.privateKey, change: change.privateKey }, args);
+    } finally {
+      external.wipePrivateData();
+      change.wipePrivateData();
+    }
+  } finally {
+    root.wipePrivateData();
+    seed.fill(0);
+  }
+}
+
+/** Own BTC change address for a phrase (public; review identity). */
+export function btcChangeAddressFromPhrase(phrase: string): string {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  const root = Bip32.fromMasterSeed(seed);
+  try {
+    const node = root.derive(BTC_CHANGE_PATH);
+    try { return btcP2wpkhAddress(node.publicKey!); }
+    finally { node.wipePrivateData(); }
+  } finally {
+    root.wipePrivateData();
+    seed.fill(0);
+  }
 }

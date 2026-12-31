@@ -5,7 +5,7 @@
  * under the existing master key in a sidecar store. Old builds ignore the sidecar
  * and still unlock the Solana wallet. Phase 1: receive/balance/external-deposit
  * for EVM/BTC; native ETH (PR3) and pinned USDC/USDT ERC-20 (PR4) sending sign
- * with this companion key under beta caps; BNB/BTC not built yet.
+ * with this companion key under beta caps; BNB (PR5) and BTC (PR6) sending sign with this companion key under beta caps.
  */
 import { openBlob, sealBlob } from "@/lib/vela/mainnet-keyring";
 import { deriveMultichainAddresses, type MultichainAddresses } from "@/lib/vela/mainnet-multichain";

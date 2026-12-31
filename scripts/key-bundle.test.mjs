@@ -90,6 +90,7 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/ton-v4r2.ts",
   // PR3: dependency-free ETH cap/RLP/decode-check read by the keystore signer.
   "src/lib/vela/eth-send.ts",
+  "src/lib/vela/btc-send.ts",
   "src/lib/vela/sha256.ts",
 ]);
 

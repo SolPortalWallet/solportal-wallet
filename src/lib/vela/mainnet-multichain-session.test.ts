@@ -16,7 +16,7 @@ const m = await import("@/lib/vela/mainnet");
 
 /** Standard public BIP39 test vector only. */
 const ABANDON = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
-const WANT = { evm: "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", btc: "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu", ton: "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY" };
+const WANT = { evm: "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", btc: "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu", btcChange: "bc1q8c6fshw2dlwun7ekn9qwf37cu2rn755upcp6el", ton: "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY" };
 
 test("sealed phrase wallet -> public addresses only; private-key wallet -> null", async () => {
   const mk = newMasterKey();
