@@ -24,7 +24,7 @@ import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, mark
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import { isGramCoin, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import type { CoinDetailCoin, CoinDetailMoveAction } from "@/lib/vela/coin-detail";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { xchainDestinationForCoin, type MarketCoin } from "@/lib/vela/market-coins";
 import { practiceChartAllowed, practiceCoinSheetBalances } from "@/lib/vela/practice-pitch";
@@ -42,6 +42,9 @@ export function MarketView() {
   const openXchain = useVela((state) => state.openXchain);
   const openPracticeXchain = useVela((state) => state.openPracticeXchain);
   const setMore = useVela((state) => state.setMore);
+  const setSheet = useVela((state) => state.setSheet);
+  const openMainnetAction = useVela((state) => state.openMainnetAction);
+  const openClaimLinks = useVela((state) => state.openClaimLinks);
   const cancelToHome = useVela((state) => state.cancelToHome);
   const [door, setDoor] = useState<MarketDoorToken | null>(null);
   const [otherDoor, setOtherDoor] = useState<MarketCoin | null>(null);
@@ -131,10 +134,18 @@ export function MarketView() {
             setDoor(null);
             openSwap(marketDoorSellPlan(trade));
           }}
-          onEnvelope={() => {
+          onMove={(action) => {
             setToast(null);
             setDoor(null);
-            setMore("claim-links");
+            if (practice) {
+              if (action.kind === "send") setSheet({ kind: "send" });
+              else if (action.kind === "receive") setSheet({ kind: "receive" });
+              else if (action.kind === "send-by-link") setMore("claim-links");
+              return;
+            }
+            if (action.kind === "send") openMainnetAction("send");
+            else if (action.kind === "receive") openMainnetAction("receive", action.chain);
+            else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}
           onBuySol={() => {
             setToast(null);
@@ -156,9 +167,12 @@ export function MarketView() {
           coin={otherCoinDetail(otherDoor)}
           balance={{ amount: null, usd: null }}
           onClose={() => { setToast(null); setOtherDoor(null); cancelToHome(); }}
-          onEnvelope={() => {
-            if (!isGramCoin(otherCoinDetail(otherDoor))) return;
-            openGramClaimEnvelope({ practice, toast: setToast });
+          onMove={(action) => {
+            if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice, toast: setToast }); return; }
+            if (practice || action.kind !== "receive") return;
+            setToast(null);
+            setOtherDoor(null);
+            openMainnetAction("receive", action.chain);
           }}
           onSell={() => {}}
           onBuy={() => {}}
@@ -195,7 +209,7 @@ function MarketCoinDoor({
   onClose,
   onBuy,
   onSell,
-  onEnvelope,
+  onMove,
   onBuySol,
   onStake,
 }: {
@@ -208,7 +222,7 @@ function MarketCoinDoor({
   onClose: () => void;
   onBuy: (trade: MarketDoorTradeToken) => void;
   onSell: (trade: MarketDoorTradeToken) => void;
-  onEnvelope: () => void;
+  onMove: (action: CoinDetailMoveAction) => void;
   onBuySol: () => void;
   onStake: () => void;
 }) {
@@ -247,7 +261,7 @@ function MarketCoinDoor({
       }}
       balance={{ amount: balances.coin, usd: null }}
       onClose={onClose}
-      onEnvelope={onEnvelope}
+      onMove={onMove}
       onSell={() => { if (trade) onSell(trade); }}
       onSwap={() => { if (trade) onBuy(trade); }}
       onBuy={() => { if (sol) onBuySol(); else if (trade) onBuy(trade); }}

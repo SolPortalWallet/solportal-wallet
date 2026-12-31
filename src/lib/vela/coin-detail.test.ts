@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  claimEnvelopeAllowed,
+  claimLinkAllowed,
   coinDetailAbout,
   coinDetailDoors,
   coinDetailKey,
+  coinDetailLeverKey,
+  parseCoinDetailLeverSide,
   coinDetailSmallPrint,
   coinDetailStats,
   coinDetailTxns,
@@ -28,14 +30,14 @@ describe("coin detail identity", () => {
   it("SOL is the exact wSOL mint, never the symbol", () => {
     assert.equal(isSolCoin(sol), true);
     assert.equal(isSolCoin(fakeSol), false);
-    assert.equal(claimEnvelopeAllowed(fakeSol), false);
+    assert.equal(claimLinkAllowed(fakeSol), false);
   });
-  it("envelope only for exact SOL/USDC mints", () => {
-    assert.equal(claimEnvelopeAllowed(sol), true);
-    assert.equal(claimEnvelopeAllowed(usdc), true);
-    assert.equal(claimEnvelopeAllowed(meme), false);
-    assert.equal(claimEnvelopeAllowed(btc), false);
-    assert.equal(claimEnvelopeAllowed(gram), false);
+  it("Send by link only for exact SOL/USDC mints", () => {
+    assert.equal(claimLinkAllowed(sol), true);
+    assert.equal(claimLinkAllowed(usdc), true);
+    assert.equal(claimLinkAllowed(meme), false);
+    assert.equal(claimLinkAllowed(btc), false);
+    assert.equal(claimLinkAllowed(gram), false);
   });
   it("keys separate coins and networks (race identity)", () => {
     assert.notEqual(coinDetailKey(sol), coinDetailKey(fakeSol));
@@ -43,37 +45,92 @@ describe("coin detail identity", () => {
   });
 });
 
-describe("coin detail doors", () => {
-  it("SOL mainnet: every door open, Jito stake row present", () => {
-    const d = coinDetailDoors(sol, false);
-    assert.deepEqual([d.envelope.enabled, d.sell.enabled, d.swap.enabled, d.buy.enabled, d.stake?.enabled], [true, true, true, true, true]);
+describe("coin detail Vault Lever doors", () => {
+  const moveIds = (coin: CoinDetailCoin, practice: boolean) => coinDetailDoors(coin, practice).move.map((d) => [d.id, d.enabled]);
+  it("SOL mainnet + Practice: Send, Receive, Send by link labeled, trade open, stake present", () => {
+    for (const practice of [false, true]) {
+      const d = coinDetailDoors(sol, practice);
+      assert.deepEqual(moveIds(sol, practice), [["send", true], ["receive", true], ["send-by-link", true]]);
+      assert.deepEqual(d.move.map((door) => door.label), ["Send", "Receive", "Send by link"]);
+      assert.deepEqual(d.move.map((door) => door.action), [
+        { kind: "send" },
+        { kind: "receive", chain: "sol" },
+        { kind: "send-by-link", token: "SOL" },
+      ]);
+      assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled, d.stake?.enabled], [true, true, true, true]);
+    }
   });
-  it("ecosystem coin with unproven decimals views only", () => {
+  it("USDC mainnet: Receive + Send by link preselecting USDC, never a regular Send", () => {
+    const d = coinDetailDoors(usdc, false);
+    assert.deepEqual(moveIds(usdc, false), [["receive", true], ["send-by-link", true]]);
+    assert.deepEqual(d.move[1]!.action, { kind: "send-by-link", token: "USDC" });
+    assert.equal(d.move.some((door) => door.id === "send"), false);
+  });
+  it("USDC Practice: Send by link honestly gated, no SOL demo wearing USDC words", () => {
+    const d = coinDetailDoors(usdc, true);
+    assert.deepEqual(moveIds(usdc, true), [["receive", true], ["send-by-link", false]]);
+    assert.match(d.move[1]!.reason!, /practice SOL only/);
+  });
+  it("copycat SOL/USDC symbols get Receive only — identity is the mint", () => {
+    const fakeUsdc: CoinDetailCoin = { ...usdc, mint: fakeSol.mint };
+    for (const coin of [fakeSol, fakeUsdc]) {
+      assert.deepEqual(moveIds(coin, false), [["receive", true]]);
+      assert.equal(claimLinkAllowed(coin), false);
+    }
+  });
+  it("other Solana coin: Receive only on MOVE; unproven decimals view only on TRADE", () => {
     const d = coinDetailDoors(meme, false);
-    assert.equal(d.sell.enabled, false);
-    assert.equal(d.swap.enabled, false);
-    assert.equal(d.buy.enabled, false);
-    assert.equal(d.envelope.enabled, false);
+    assert.deepEqual(moveIds(meme, false), [["receive", true]]);
+    assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled], [false, false, false]);
     assert.equal(d.stake, null);
     assert.match(d.swap.reason!, /Decimals/);
   });
-  it("BTC: Swap is the only door, no fake native Buy/Sell/envelope", () => {
-    const d = coinDetailDoors(btc, false);
-    assert.deepEqual([d.envelope.enabled, d.sell.enabled, d.swap.enabled, d.buy.enabled], [false, false, true, false]);
-    assert.equal(d.stake, null);
+  it("companion BTC/ETH/BNB/eth stables: network Receive only, no own-balance Send or claim", () => {
+    const cases: Array<[Extract<CoinDetailCoin, { kind: "other" }>, string]> = [
+      [btc, "btc"],
+      [{ kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
+      [{ kind: "other", targetId: "bsc.bnb", symbol: "BNB", name: "BNB", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
+      [{ kind: "other", targetId: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
+      [{ kind: "other", targetId: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
+    ];
+    for (const [coin, chain] of cases) {
+      const d = coinDetailDoors(coin, false);
+      assert.deepEqual(moveIds(coin, false), [["receive", true]], coin.symbol);
+      assert.deepEqual(d.move[0]!.action, { kind: "receive", chain });
+      assert.match(d.move[0]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+      assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled], [false, true, false]);
+    }
   });
-  it("GRAM envelope opens Telegram Claim GRAM door", () => {
-    assert.equal(coinDetailDoors(gram, false).envelope.enabled, true);
-    assert.equal(coinDetailDoors(gram, true).envelope.enabled, true);
-    assert.match(coinDetailSmallPrint({ coin: gram, practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5 }), /Envelope:.*Telegram.*Claim GRAM/);
-  });
-  it("unlisted other-chain coin: Swap gated too", () => {
-    assert.equal(coinDetailDoors(unlisted, false).swap.enabled, false);
-  });
-  it("Practice keeps the same gating shape (doors stay in Practice)", () => {
+  it("companion Practice Receive is gated, never the simulated Solana address", () => {
     const d = coinDetailDoors(btc, true);
-    assert.deepEqual([d.envelope.enabled, d.sell.enabled, d.swap.enabled, d.buy.enabled], [false, false, true, false]);
-    assert.equal(coinDetailDoors(sol, true).stake?.enabled, true);
+    assert.deepEqual(moveIds(btc, true), [["receive", false]]);
+    assert.match(d.move[0]!.reason!, /Practice Receive for Bitcoin isn't built/);
+  });
+  it("GRAM: TON Receive + Send by link in Telegram words, both twins", () => {
+    const mainnet = coinDetailDoors(gram, false);
+    assert.deepEqual(moveIds(gram, false), [["receive", true], ["send-by-link", true]]);
+    assert.deepEqual(mainnet.move.map((door) => door.action), [
+      { kind: "receive", chain: "ton" },
+      { kind: "send-by-link-gram" },
+    ]);
+    assert.match(mainnet.move[1]!.ariaLabel, /in Telegram/);
+    assert.deepEqual(moveIds(gram, true), [["receive", false], ["send-by-link", true]]);
+    assert.match(coinDetailSmallPrint({ coin: gram, practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5 }), /Send by link:.*Telegram.*Claim GRAM/);
+  });
+  it("unlisted other-chain coin: Receive gated with reason, Swap gated too", () => {
+    const d = coinDetailDoors(unlisted, false);
+    assert.deepEqual(moveIds(unlisted, false), [["receive", false]]);
+    assert.match(d.move[0]!.reason!, /isn't offered/);
+    assert.equal(d.swap.enabled, false);
+  });
+  it("lever memory: first visit MOVE, junk MOVE, exact-identity keys", () => {
+    assert.equal(parseCoinDetailLeverSide(null), "move");
+    assert.equal(parseCoinDetailLeverSide(undefined), "move");
+    assert.equal(parseCoinDetailLeverSide("junk"), "move");
+    assert.equal(parseCoinDetailLeverSide("trade"), "trade");
+    assert.equal(parseCoinDetailLeverSide("move"), "move");
+    assert.notEqual(coinDetailLeverKey(sol), coinDetailLeverKey(fakeSol));
+    assert.match(coinDetailLeverKey(sol), new RegExp(WSOL_MINT));
   });
 });
 

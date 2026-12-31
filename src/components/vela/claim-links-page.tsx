@@ -408,7 +408,16 @@ function ClaimLinksSender() {
   const [directPaid, setDirectPaid] = useState<string | null>(null);
   const [directAmbiguous, setDirectAmbiguous] = useState<string | null>(null);
   const [copyChecked, setCopyChecked] = useState<null | boolean>(null);
-  const [token, setToken] = useState<ClaimToken>("SOL");
+  // Coin-detail Send by link preselects its exact token (USDC door
+  // must not default to SOL); consumed once so a later plain visit
+  // starts at SOL again.
+  const claimLinkToken = useVela((state) => state.claimLinkToken);
+  const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
+  const [token, setToken] = useState<ClaimToken>(() => claimLinkToken ?? "SOL");
+  useEffect(() => {
+    if (claimLinkToken) clearClaimLinkToken();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [amount, setAmount] = useState("");
   const [custom, setCustom] = useState(false);
   const [handle, setHandle] = useState("");

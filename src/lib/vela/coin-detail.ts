@@ -6,11 +6,15 @@
  * Swap button is the door between coins.
  *
  * Honesty rules live here so they are unit-tested without a DOM:
- * - Doors are gated by exact identity, never by symbol. Claim-link
- *   envelope only for the exact SOL/USDC mints claim links support;
- *   GRAM envelope opens the existing Telegram Claim GRAM flow;
- *   BTC/ETH/BNB/GRAM have no native
+ * - Doors are gated by exact identity, never by symbol. The Vault
+ *   Lever (Joe Design 1, 2026-12-30) flips MOVE / TRADE below the
+ *   balance: Send only for exact SOL (mainnet regular Send is
+ *   SOL-only), Send by link only for the exact SOL/USDC mints claim
+ *   links support, GRAM Send by link opens the existing Telegram
+ *   Claim GRAM flow, companion coins get network-named Receive only
+ *   (no EVM/BTC signer), and BTC/ETH/BNB/GRAM have no native
  *   Buy/Sell on web — Swap (SOL -> coin, Instaswap beta) is the door.
+ *   No icon-only envelope anywhere.
  * - Stake row is SOL-only and Jito-labelled because current staking
  *   code defaults to JitoSOL (protocol "Jito", mainnet-stake.ts) with
  *   other liquid-staking options inside. No APY is ever invented here.
@@ -64,13 +68,34 @@ export const isGramCoin = (coin: CoinDetailCoin): boolean =>
 export const isSolCoin = (coin: CoinDetailCoin): boolean => coin.kind === "solana" && coin.mint === WSOL_MINT;
 
 /** Claim links place SOL or USDC only (claim-link.ts ClaimToken). Exact mint, never symbol. */
-export function claimEnvelopeAllowed(coin: CoinDetailCoin): boolean {
+export function claimLinkAllowed(coin: CoinDetailCoin): boolean {
   return coin.kind === "solana" && (coin.mint === WSOL_MINT || coin.mint === USDC_MINT);
 }
 
 export type CoinDetailDoor = { enabled: boolean; /** Why gated, shown in small print; null when enabled. */ reason: string | null };
+
+/** Receive networks the existing ReceivePanel can preselect. */
+export type CoinDetailReceiveChain = "sol" | "eth" | "bsc" | "btc" | "ton";
+
+/** What a MOVE door opens. Callers route these to existing flows only. */
+export type CoinDetailMoveAction =
+  | { kind: "send" }
+  | { kind: "receive"; chain: CoinDetailReceiveChain }
+  | { kind: "send-by-link"; token: "SOL" | "USDC" }
+  | { kind: "send-by-link-gram" };
+
+export type CoinDetailMoveDoor = CoinDetailDoor & {
+  id: "send" | "receive" | "send-by-link";
+  label: string;
+  sublabel: string;
+  /** Full spoken label when the visible words need the network/token named. */
+  ariaLabel: string;
+  action: CoinDetailMoveAction;
+};
+
 export type CoinDetailDoors = {
-  envelope: CoinDetailDoor;
+  /** Vault Lever MOVE side, in display order. Absent = not offered for this coin. */
+  move: CoinDetailMoveDoor[];
   sell: CoinDetailDoor;
   swap: CoinDetailDoor;
   buy: CoinDetailDoor;
@@ -82,19 +107,114 @@ const on = (): CoinDetailDoor => ({ enabled: true, reason: null });
 const off = (reason: string): CoinDetailDoor => ({ enabled: false, reason });
 
 /**
- * Which sticky doors open for this exact coin. Practice doors stay
- * inside Practice (practice swap / practice claim / practice stake /
- * practice buy screen — never Coinbase, never a mainnet quote).
+ * Exact other-chain identities whose Receive network is proven: the
+ * big four plus the pinned Ethereum stables. A feed target outside
+ * this set gets no Receive door — an address on the wrong network,
+ * or for an unproven token, is worse than no door.
  */
-export function coinDetailDoors(coin: CoinDetailCoin, _practice: boolean): CoinDetailDoors {
-  // Practice gating shape is identical; the caller's callbacks keep
-  // every door inside Practice (see coinDetailSmallPrint).
+const RECEIVE_CHAIN_BY_TARGET: Record<string, CoinDetailReceiveChain> = {
+  "eth.eth": "eth",
+  "eth.usdc": "eth",
+  "eth.usdt": "eth",
+  "bsc.bnb": "bsc",
+  "btc.btc": "btc",
+  "ton.gram": "ton",
+  "ton.ton": "ton",
+};
+
+function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[] {
+  if (coin.kind === "solana") {
+    const receive: CoinDetailMoveDoor = {
+      id: "receive",
+      label: "Receive",
+      sublabel: "QR + address",
+      ariaLabel: `Receive ${coin.symbol} on Solana`,
+      action: { kind: "receive", chain: "sol" },
+      ...on(),
+    };
+    if (isSolCoin(coin)) {
+      return [
+        { id: "send", label: "Send", sublabel: "to address", ariaLabel: "Send SOL to address", action: { kind: "send" }, ...on() },
+        receive,
+        {
+          id: "send-by-link",
+          label: "Send by link",
+          sublabel: "private DM",
+          ariaLabel: practice ? "Send practice SOL by link, private DM" : "Send SOL by link, private DM",
+          action: { kind: "send-by-link", token: "SOL" },
+          ...on(),
+        },
+      ];
+    }
+    if (coin.mint === USDC_MINT) {
+      // No regular USDC send exists; claim link is the send door.
+      // Practice claim demo seals practice SOL only, so the door is
+      // honestly gated there instead of opening a SOL demo as USDC.
+      return [
+        receive,
+        {
+          id: "send-by-link",
+          label: "Send by link",
+          sublabel: practice ? "Practice SOL demo only" : "private DM",
+          ariaLabel: "Send USDC by link, private DM",
+          action: { kind: "send-by-link", token: "USDC" },
+          ...(practice
+            ? off("Practice claim demo seals practice SOL only — mainnet Send by link supports USDC.")
+            : on()),
+        },
+      ];
+    }
+    return [receive];
+  }
+  const chain = coin.targetId ? RECEIVE_CHAIN_BY_TARGET[coin.targetId] : undefined;
+  const gram = isGramCoin(coin);
+  const doors: CoinDetailMoveDoor[] = [];
+  if (chain) {
+    doors.push({
+      id: "receive",
+      label: "Receive",
+      sublabel: `${coin.networkName} address`,
+      ariaLabel: `Receive ${coin.symbol} on ${coin.networkName}`,
+      action: { kind: "receive", chain },
+      ...(practice
+        ? off(`Practice Receive for ${coin.networkName} isn't built — mainnet Receive shows your ${coin.networkName} address.`)
+        : on()),
+    });
+  } else {
+    doors.push({
+      id: "receive",
+      label: "Receive",
+      sublabel: `${coin.networkName} address`,
+      ariaLabel: `Receive ${coin.symbol} on ${coin.networkName}`,
+      action: { kind: "receive", chain: "sol" },
+      ...off(`Receive isn't offered for ${coin.symbol} on ${coin.networkName} here yet.`),
+    });
+  }
+  if (gram) {
+    doors.push({
+      id: "send-by-link",
+      label: "Send by link",
+      sublabel: practice ? "in Telegram · Practice" : "in Telegram",
+      ariaLabel: "Send GRAM by link in Telegram",
+      action: { kind: "send-by-link-gram" },
+      ...on(),
+    });
+  }
+  return doors;
+}
+
+/**
+ * Which Vault Lever doors open for this exact coin. Practice doors
+ * stay inside Practice (simulated send/receive/claim/stake/buy —
+ * never Coinbase, never a mainnet quote or address).
+ */
+export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailDoors {
   const sol = isSolCoin(coin);
   const stake = sol ? on() : null;
+  const move = moveDoors(coin, practice);
   if (coin.kind === "other") {
-    const gram = coin.targetId === "ton.gram" || coin.targetId === "ton.ton";
     return {
-      envelope: gram ? on() : off(`Claim links send SOL or USDC by DM — not ${coin.symbol}.`),
+      move,
       sell: off(`No native ${coin.symbol} sell on web yet. Swap buys ${coin.symbol} with SOL.`),
       swap: coin.targetId ? on() : off(`Swap to other chains doesn't offer ${coin.symbol} yet.`),
       buy: off(`No card buy for ${coin.symbol} — use Swap (SOL → ${coin.symbol}).`),
@@ -104,9 +224,7 @@ export function coinDetailDoors(coin: CoinDetailCoin, _practice: boolean): CoinD
   const tradeBlocked = coin.decimals === null;
   const blocked = off("Decimals couldn't be proven yet, so Swap is blocked. Viewing only.");
   return {
-    envelope: claimEnvelopeAllowed(coin)
-      ? on()
-      : off(`Claim links send SOL or USDC by DM — not ${coin.symbol}.`),
+    move,
     sell: tradeBlocked ? blocked : on(),
     swap: tradeBlocked ? blocked : on(),
     // SOL Buy is the Coinbase door on mainnet (practice buy screen in
@@ -116,7 +234,17 @@ export function coinDetailDoors(coin: CoinDetailCoin, _practice: boolean): CoinD
   };
 }
 
-/** Small print under the sticky bar. Caps/fees are the live constants' values, passed in. */
+/** Vault Lever side memory: local only, keyed by exact coin identity. */
+export type CoinDetailLeverSide = "move" | "trade";
+export function coinDetailLeverKey(coin: CoinDetailCoin): string {
+  return `solportal:coin-detail-lever:${coinDetailKey(coin)}`;
+}
+/** First visit opens MOVE (the wallet words were the missing ones); junk reads MOVE. */
+export function parseCoinDetailLeverSide(value: string | null | undefined): CoinDetailLeverSide {
+  return value === "trade" ? "trade" : "move";
+}
+
+/** Small print under the lever doors. Caps/fees are the live constants' values, passed in. */
 export function coinDetailSmallPrint(input: {
   coin: CoinDetailCoin;
   practice: boolean;
@@ -129,15 +257,15 @@ export function coinDetailSmallPrint(input: {
     return "PRACTICE — practice funds only, nothing broadcasts. No Coinbase, no mainnet claim link, no real cross-chain swap from here.";
   }
   if (coin.kind === "other") {
-    const envelope = isGramCoin(coin)
-      ? "Envelope: opens Telegram Claim GRAM — seal GRAM in a link, DM it private, take it back until claimed. "
+    const link = isGramCoin(coin)
+      ? "Send by link: opens Telegram Claim GRAM — seal GRAM in a link, DM it private, take it back until claimed. "
       : "";
-    return `${envelope}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. No fake native Buy/Sell.`;
+    return `${link}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. No fake native Buy/Sell.`;
   }
   if (isSolCoin(coin)) {
-    return `Envelope: send SOL by DM claim link, ${input.claimCapSol} SOL beta cap, 0.5% fee on top, private DM only. Swap beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Buy opens Coinbase checkout.`;
+    return `Send by link: send SOL by DM claim link, ${input.claimCapSol} SOL beta cap, 0.5% fee on top, private DM only. Swap beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Buy opens Coinbase checkout.`;
   }
-  return `Swap in-wallet on Solana, beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Envelope claim links send SOL or USDC only.`;
+  return `Swap in-wallet on Solana, beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Send by link claim links send SOL or USDC only.`;
 }
 
 export type CoinDetailStatId = "market-cap" | "pool-liquidity" | "volume-24h" | "holders" | "transactions-24h";

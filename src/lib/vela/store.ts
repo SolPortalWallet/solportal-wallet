@@ -129,6 +129,8 @@ export function cancelHomeState(homeResetSeq: number) {
     xchainDirection: null,
     practiceXchainTarget: null,
     mainnetAction: null,
+    mainnetReceiveChain: null,
+    claimLinkToken: null,
     swapPrefill: null,
     homeResetSeq,
   };
@@ -281,6 +283,10 @@ type Ephemeral = {
   practiceXchainTarget: XchainDestination | null;
   /** Home's Send / Receive: open that sheet on the Mainnet Wallet, then go back to Home when it closes. */
   mainnetAction: "send" | "receive" | null;
+  /** Receive network preselected by the door that opened it (coin detail companion/GRAM); session only. */
+  mainnetReceiveChain: "sol" | "eth" | "bsc" | "btc" | "ton" | null;
+  /** Claim Links token preselected by the door that opened it (coin detail USDC); session only, consumed on open. */
+  claimLinkToken: "SOL" | "USDC" | null;
   /** Simulated Practice claim phase; session only, reset with the demo. */
   practiceClaimPhase: PracticeClaimPhase;
   /** Bumped by every cancelToHome so the shell scrolls Home to the top. Never persisted. */
@@ -332,8 +338,11 @@ type Actions = {
   /** Open the simulated Practice panel (no order, no signer, no server quote). */
   openPracticeXchain: (target: XchainDestination) => void;
   clearPracticeXchain: () => void;
-  openMainnetAction: (action: "send" | "receive") => void;
+  openMainnetAction: (action: "send" | "receive", receiveChain?: "sol" | "eth" | "bsc" | "btc" | "ton") => void;
   clearMainnetAction: () => void;
+  /** Open Claim Links with this token preselected (exact-identity doors only). */
+  openClaimLinks: (token: "SOL" | "USDC") => void;
+  clearClaimLinkToken: () => void;
   toggleWatch: (item: Omit<WatchItem, "addedAt">) => void;
   /** Refresh USD prices of runtime tokens from /api/prices. */
   refreshCustomPrices: () => Promise<void>;
@@ -525,6 +534,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       xchainDirection: null,
       practiceXchainTarget: null,
       mainnetAction: null,
+      mainnetReceiveChain: null,
+      claimLinkToken: null,
       practiceClaimPhase: "ready",
       homeResetSeq: 0,
       swapAmountResetSeq: 0,
@@ -1161,8 +1172,11 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       clearXchainTarget: () => set({ xchainTarget: null, xchainReturn: null, xchainDirection: null }),
       openPracticeXchain: (target) => set({ sheet: null, practiceXchainTarget: target }),
       clearPracticeXchain: () => set({ practiceXchainTarget: null }),
-      openMainnetAction: (action) => set({ tab: "more", more: "mainnet", sheet: null, mainnetAction: action }),
-      clearMainnetAction: () => set({ mainnetAction: null }),
+      openMainnetAction: (action, receiveChain) =>
+        set({ tab: "more", more: "mainnet", sheet: null, mainnetAction: action, mainnetReceiveChain: receiveChain ?? null }),
+      clearMainnetAction: () => set({ mainnetAction: null, mainnetReceiveChain: null }),
+      openClaimLinks: (token) => set({ tab: "more", more: "claim-links", sheet: null, claimLinkToken: token }),
+      clearClaimLinkToken: () => set({ claimLinkToken: null }),
 
       refreshCustomPrices: async () => {
         const list = get().customTokens;

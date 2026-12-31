@@ -9,6 +9,9 @@ const home = read("./home.tsx");
 const mainnetHome = read("./mainnet-home.tsx");
 const marketView = read("./market-view.tsx");
 const marketBoard = read("./market-board.tsx");
+const store = read("../../lib/vela/store.ts");
+const claimPage = read("./claim-links-page.tsx");
+const mainnetPage = read("./mainnet-page.tsx");
 
 describe("Option 2 coin detail page (source guards)", () => {
   it("no top coin selector chips anywhere on the page", () => {
@@ -24,13 +27,52 @@ describe("Option 2 coin detail page (source guards)", () => {
     assert.match(detail, /JitoSOL liquid staking/);
     assert.doesNotMatch(detail, /APY|apy/);
   });
-  it("sticky order is envelope, Sell, Swap (gold-ringed middle), Buy", () => {
-    const order = ["coin-detail-envelope", "coin-detail-sell", "coin-detail-swap", "coin-detail-buy"].map((id) =>
-      detail.indexOf(id),
-    );
-    assert.ok(order.every((i) => i >= 0));
-    assert.deepEqual([...order].sort((a, b) => a - b), order);
-    assert.match(detail, /border-2 border-\[#e0b86a\][^"]*shadow/);
+  it("Vault Lever replaces the sticky envelope bar below the balance", () => {
+    assert.match(detail, /coin-detail-vault-lever/);
+    assert.doesNotMatch(detail, /coin-detail-envelope|onEnvelope|sticky bottom-0/);
+    const balanceAt = detail.indexOf('data-testid="coin-detail-balance"');
+    const leverAt = detail.indexOf("<VaultLever");
+    const stakeAt = detail.indexOf('data-testid="coin-detail-stake"');
+    assert.ok(balanceAt >= 0 && leverAt > balanceAt && stakeAt > leverAt);
+  });
+  it("lever chambers name both sides, press state, 44px+, reduced motion", () => {
+    assert.match(detail, /MOVE \$\{coin\.symbol\}/);
+    assert.match(detail, /"TRADE", "Sell · Swap · Buy"/);
+    assert.match(detail, /aria-pressed=\{active\}/);
+    assert.match(detail, /min-h-14/);
+    assert.match(detail, /min-h-\[84px\]/);
+    assert.match(detail, /motion-safe:transition-\[left\]/);
+    assert.match(detail, /parseCoinDetailLeverSide\(window\.localStorage\.getItem\(leverKey\)\)/);
+    assert.match(detail, /window\.localStorage\.setItem\(leverKey, next\)/);
+  });
+  it("MOVE doors are labeled words with direct actions, never icon-only", () => {
+    for (const id of ["coin-detail-${door.id}", "door.label", "door.sublabel", "door.ariaLabel", "onMove(door.action)"]) {
+      assert.ok(detail.includes(id), id);
+    }
+  });
+  it("callers route MOVE doors directly and preselected", () => {
+    // Practice Home: simulated sheets / practice claim, GRAM toast door.
+    assert.match(home, /action\.kind === "send"\) setSheet\(\{ kind: "send" \}\)/);
+    assert.match(home, /action\.kind === "receive"\) setSheet\(\{ kind: "receive" \}\)/);
+    // Mainnet Home + Market: real Send sheet, network Receive, claim token.
+    for (const src of [mainnetHome, marketView]) {
+      assert.match(src, /openMainnetAction\("send"\)/);
+      assert.match(src, /openMainnetAction\("receive", action\.chain\)/);
+      assert.match(src, /openClaimLinks\(action\.token\)/);
+    }
+    assert.match(marketView, /openGramClaimEnvelope\(\{ practice, toast: setToast \}\)/);
+  });
+  it("preselects are session-only and consumed, never persisted", () => {
+    assert.match(store, /mainnetReceiveChain: "sol" \| "eth" \| "bsc" \| "btc" \| "ton" \| null/);
+    assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| null/);
+    const partialize = store.slice(store.indexOf("partialize:"));
+    assert.doesNotMatch(partialize, /mainnetReceiveChain|claimLinkToken/);
+    assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken \?\? "SOL"\)/);
+    assert.match(claimPage, /clearClaimLinkToken\(\)/);
+    assert.match(mainnetPage, /initial=\{homeReceiveChain\}/);
+    assert.match(mainnetPage, /setHomeReceiveChain\(mainnetReceiveChain \?\? undefined\)/);
+    // Telegram Solana-only list must not swallow a GRAM/companion door.
+    assert.match(mainnetPage, /homeReceiveChain && homeReceiveChain !== "sol" \? undefined : solanaReceiveChains\(telegram\)/);
   });
   it("PnL is unavailable, never a sample number from the still", () => {
     assert.match(detail, /Not tracked yet/);
