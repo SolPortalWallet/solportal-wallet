@@ -136,7 +136,7 @@ export function MainnetBanner({ detail }: { detail?: string }) {
 export function Engraved({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div
-      className={`relative overflow-hidden rounded-card border border-[#e0b86a]/25 p-4 ${className ?? ""}`}
+      className={`relative isolate overflow-hidden rounded-card border border-[#e0b86a]/25 p-4 [contain:paint] ${className ?? ""}`}
       style={{ background: "linear-gradient(135deg, #1d1a14 0%, #15130f 55%, #262014 100%)" }}
     >
       <span

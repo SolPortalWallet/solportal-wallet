@@ -75,7 +75,7 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.match(card, /cardSkinAfterArtError\(picked, failedSrc\)/);
     assert.match(card, /onError=\{\(\) => setFailedSrc\(skin\.src\)\}/);
     assert.match(card, /data-profile-card-art[\s\S]*?overflow-hidden[\s\S]*?\[contain:paint\]/);
-    assert.match(card, /object-cover object-\[72%_18%\] opacity-55/);
+    assert.match(card, /object-cover object-\[72%_18%\] opacity-40/);
     assert.match(card, /data-skin=\{skin\?\.id\}/);
     // Decoration only: art never takes taps, and copy/taps are the ones already there.
     assert.match(card, /pointer-events-none absolute inset-0 overflow-hidden/);

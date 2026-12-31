@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { prepareSplSend, signAndSendSpl, prepareEthSend, signAndSendEth, prepareErc20Send, signAndSendErc20, errText, splSendLockState, recoverSplSendLock, ethSendLockState, recoverEthSendLock, getMultichainAddresses, getTokenAccounts, type PreparedErc20Send, type PreparedEthSend, type PreparedSplSend } from "@/lib/vela/mainnet";
-import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
+import { balanceReadLabel, fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { WebGramSendPanel } from "@/components/vela/web-gram-send";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { SendPicker } from "@/components/vela/send-picker";
@@ -97,18 +97,48 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   const [ethLock, setEthLock] = useState(() => ethSendLockState());
   const [ethBalance, setEthBalance] = useState<string | null>(null);
   const [erc20Balances, setErc20Balances] = useState<Record<string, string | null>>({});
+  // Settled separates "still reading" from "read failed": a bare dash beside
+  // a real 0 read as broken on Joe's phone (USDT dash, USDC 0, 2026-12-31).
+  const [ethBalancesSettled, setEthBalancesSettled] = useState(false);
   const [ethAddress, setEthAddress] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
+    // Wallet switch: never show the previous wallet's balance as settled.
+    setEthBalance(null);
+    setErc20Balances({});
+    setEthAddress(null);
+    setEthBalancesSettled(false);
     getMultichainAddresses().then(async (result) => {
-      if (!live || result.kind !== "ok") return;
+      if (!live) return;
+      if (result.kind !== "ok") { setEthBalancesSettled(true); return; }
       setEthAddress(result.addresses.evm);
-      const balance = await fetchChainBalance("eth", result.addresses.evm);
-      if (live) setEthBalance(balance);
-      const tokenBalances = await Promise.all(OTHER_ECOSYSTEM_COINS.map(async (coin) =>
-        [coin.id, await fetchChainBalance("eth", result.addresses.evm, undefined, coin.id)] as const));
-      if (live) setErc20Balances(Object.fromEntries(tokenBalances));
-    }, () => { /* unread stays dash */ });
+      const evm = result.addresses.evm;
+      const [balance, firstTokens] = await Promise.all([
+        fetchChainBalance("eth", evm),
+        Promise.all(OTHER_ECOSYSTEM_COINS.map(async (coin) =>
+          [coin.id, await fetchChainBalance("eth", evm, undefined, coin.id)] as const)),
+      ]);
+      if (!live) return;
+      setEthBalance(balance);
+      const tokens: Record<string, string | null> = Object.fromEntries(firstTokens);
+      setErc20Balances(tokens);
+      // One bounded retry for unread legs only, same pattern as Home other-chain
+      // balances: a transient USDT failure must not dash beside a real USDC 0.
+      const unread = OTHER_ECOSYSTEM_COINS.filter((coin) => tokens[coin.id] === null);
+      if (balance === null || unread.length > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+        if (!live) return;
+        const [retryBalance, retryTokens] = await Promise.all([
+          balance === null ? fetchChainBalance("eth", evm) : Promise.resolve(balance),
+          Promise.all(unread.map(async (coin) =>
+            [coin.id, await fetchChainBalance("eth", evm, undefined, coin.id)] as const)),
+        ]);
+        if (!live) return;
+        setEthBalance(retryBalance);
+        setErc20Balances({ ...tokens, ...Object.fromEntries(retryTokens) });
+      }
+      if (live) setEthBalancesSettled(true);
+    }, () => { if (live) setEthBalancesSettled(true); /* unread, honestly labeled */ });
     return () => { live = false; };
   }, [address]);
   const [activityChecked, setActivityChecked] = useState(false);
@@ -303,7 +333,11 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
         <div className="mt-4">
           <SendAmountTemplate
             coin={ethCoin}
-            balanceLabel={asset ? (tokenBalance === null ? "—" : `${tokenBalance} ${symbol} on Ethereum`) : (ethBalance === null ? "—" : `${ethBalance} ETH`)}
+            balanceLabel={balanceReadLabel(
+              { settled: ethBalancesSettled, value: asset ? tokenBalance : ethBalance },
+              symbol,
+              asset ? " on Ethereum" : "",
+            )}
             balanceUsdLabel={asset ? null : ethUsd(ethBalanceNum)}
             amount={amount}
             onAmount={setAmount}

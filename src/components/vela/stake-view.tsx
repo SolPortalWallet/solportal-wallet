@@ -212,7 +212,7 @@ export function StakeView() {
   );
 
   return (
-    <div className="px-5 pt-4 pb-8">
+    <div className="overflow-x-clip px-5 pt-4 pb-8">
       <p className="text-sm text-pretty text-muted">
         Live APYs and TVL come from public stake APIs. Every stake or unstake in this app is <span className="text-fg">simulated</span> — no keys, nothing broadcasts, nothing is collected.
       </p>
@@ -529,8 +529,8 @@ function ValidatorMark({ name, src: rawSrc }: { name: string; src: string | null
   const [failed, setFailed] = useState(false);
   if (src && !failed) {
     return (
-      <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2">
-        <img src={src} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
+      <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2 [contain:paint]">
+        <img src={src} alt="" referrerPolicy="no-referrer" className="block size-full max-w-full object-cover" onError={() => setFailed(true)} />
       </span>
     );
   }

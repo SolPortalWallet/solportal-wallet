@@ -163,7 +163,7 @@ export function BalanceCard({
     <section
       aria-label="Balance"
       data-skin={skin.id}
-      className={`relative isolate overflow-hidden rounded-[28px] border ${
+      className={`relative isolate overflow-hidden rounded-[28px] border [contain:paint] ${
         skin.src ? "border-white/10" : "border-line bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.22),transparent_60%),linear-gradient(160deg,#1a1814,#0f0f11)]"
       }`}
       style={{ color: colors.fg }}
@@ -182,7 +182,7 @@ export function BalanceCard({
               // A load that already failed before hydration attached onError.
               if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedSrc(skin.src);
             }}
-            className="block size-full max-w-none object-cover object-right"
+            className="block size-full max-w-full object-cover object-right"
           />
           <div className="absolute inset-0" style={{ background: colors.scrim }} />
         </div>
@@ -296,12 +296,12 @@ export function CardSkinSheet() {
                 className="block w-full text-left"
               >
                 <span
-                  className={`relative block aspect-[16/10] overflow-hidden rounded-2xl border-2 ${
+                  className={`relative isolate block aspect-[16/10] overflow-hidden rounded-2xl border-2 [contain:paint] ${
                     selected ? "border-accent" : "border-line"
                   }`}
                 >
                   {skin.src ? (
-                    <img src={skin.src} alt="" loading="lazy" decoding="async" className="size-full object-cover object-right" />
+                    <img src={skin.src} alt="" loading="lazy" decoding="async" className="block size-full max-w-full object-cover object-right" />
                   ) : (
                     <span className="block size-full bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#1a1814,#0f0f11)]" />
                   )}

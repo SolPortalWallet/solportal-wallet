@@ -57,6 +57,7 @@ describe("cancel returns Home", () => {
       practiceXchainReverse: false,
       mainnetAction: null,
       mainnetReceiveChain: null,
+      mainnetReceiveCoin: null,
       claimLinkToken: null,
       mainnetSendMint: null,
       swapPrefill: null,

@@ -57,7 +57,7 @@ describe("Option 2 coin detail page (source guards)", () => {
     // Mainnet Home + Market: real Send sheet, network Receive, claim token.
     for (const src of [mainnetHome, marketView]) {
       assert.match(src, /openMainnetAction\("send"\)/);
-      assert.match(src, /openMainnetAction\("receive", action\.chain\)/);
+      assert.match(src, /openMainnetAction\("receive", action\.chain, undefined, \{ id: action\.coinId, symbol: action\.symbol, icon: action\.icon \}\)/);
       assert.match(src, /openClaimLinks\(action\.token\)/);
     }
     assert.match(marketView, /openGramClaimEnvelope\(\{ practice, toast: setToast \}\)/);
@@ -66,7 +66,7 @@ describe("Option 2 coin detail page (source guards)", () => {
     assert.match(store, /mainnetReceiveChain: "sol" \| "eth" \| "bsc" \| "btc" \| "ton" \| null/);
     assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| null/);
     const partialize = store.slice(store.indexOf("partialize:"));
-    assert.doesNotMatch(partialize, /mainnetReceiveChain|claimLinkToken/);
+    assert.doesNotMatch(partialize, /mainnetReceiveChain|mainnetReceiveCoin|claimLinkToken/);
     assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken \?\? "SOL"\)/);
     assert.match(claimPage, /clearClaimLinkToken\(\)/);
     assert.match(mainnetPage, /initial=\{homeReceiveChain\}/);

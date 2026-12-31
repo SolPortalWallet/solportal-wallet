@@ -152,7 +152,7 @@ export function MarketView() {
             else if (action.kind === "send-gram") openMainnetAction("send", undefined, "ton.gram");
             else if (action.kind === "send-eth") openMainnetAction("send", undefined, "eth.native");
             else if (action.kind === "send-erc20") openMainnetAction("send", undefined, action.assetId);
-            else if (action.kind === "receive") openMainnetAction("receive", action.chain);
+            else if (action.kind === "receive") openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}
           onBuySol={() => {
@@ -186,7 +186,7 @@ export function MarketView() {
             if (practice || action.kind !== "receive") return;
             setToast(null);
             setOtherDoor(null);
-            openMainnetAction("receive", action.chain);
+            openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
           }}
           onSell={() => {
             // Exact BTC Sell only: BTC -> SOL reverse (Practice simulated).

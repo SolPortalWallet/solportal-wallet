@@ -101,7 +101,8 @@ export type CoinDetailMoveAction =
   | { kind: "send-erc20"; assetId: "eth.usdc" | "eth.usdt" }
   /** PR0 gated Send: show-and-explain only, never routed to a flow. */
   | { kind: "send-gated" }
-  | { kind: "receive"; chain: CoinDetailReceiveChain }
+  /** Receive preselects the exact coin, never symbol alone (USDC-on-Ethereum door must not land on "Receive SOL"). */
+  | { kind: "receive"; chain: CoinDetailReceiveChain; coinId: string; symbol: string; icon: string | null }
   | { kind: "send-by-link"; token: "SOL" | "USDC" }
   | { kind: "send-by-link-gram" }
   /** Web/Practice GRAM plain send, exact ton.gram only. */
@@ -165,7 +166,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       label: "Receive",
       sublabel: "QR + address",
       ariaLabel: `Receive ${coin.symbol} on Solana`,
-      action: { kind: "receive", chain: "sol" },
+      action: { kind: "receive", chain: "sol", coinId: coin.mint, symbol: coin.symbol, icon: coin.icon },
       ...on(),
     };
     if (isSolCoin(coin)) {
@@ -247,7 +248,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       label: "Receive",
       sublabel: `${coin.networkName} address`,
       ariaLabel: `Receive ${coin.symbol} on ${coin.networkName}`,
-      action: { kind: "receive", chain },
+      action: { kind: "receive", chain, coinId: coin.targetId ?? `${coin.networkName}:${coin.symbol}`, symbol: coin.symbol, icon: coin.icon },
       ...(practice
         ? off(`Practice Receive for ${coin.networkName} isn't built — mainnet Receive shows your ${coin.networkName} address.`)
         : on()),
@@ -258,7 +259,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       label: "Receive",
       sublabel: `${coin.networkName} address`,
       ariaLabel: `Receive ${coin.symbol} on ${coin.networkName}`,
-      action: { kind: "receive", chain: "sol" },
+      action: { kind: "receive", chain: "sol", coinId: coin.targetId ?? `${coin.networkName}:${coin.symbol}`, symbol: coin.symbol, icon: coin.icon },
       ...off(`Receive isn't offered for ${coin.symbol} on ${coin.networkName} here yet.`),
     });
   }
