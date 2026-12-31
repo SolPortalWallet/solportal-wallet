@@ -1950,7 +1950,6 @@ function SendPanel({
   const [exists, setExists] = useState<boolean | null>(null);
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const [error, setError] = useState<string | null>(null);
-  const [fullTo, setFullTo] = useState(false);
   /** Set by "Send all"; cleared when the amount is edited. Review then re-reads the balance and the real fee. */
   const [sendAll, setSendAll] = useState(false);
   /** Which % chip filled the amount; cleared when the amount is edited. */
@@ -2184,15 +2183,17 @@ function SendPanel({
             <div className="flex justify-between gap-3">
               <dt className="shrink-0 text-muted">To</dt>
               <dd className="min-w-0 text-right">
-                <button type="button" onClick={() => setFullTo((v) => !v)} className="font-mono text-xs break-all text-fg">
-                  {fullTo ? stage.to : shortAddr(stage.to)}
-                </button>
-                {!fullTo ? <span className="block text-[10px] text-muted">Tap to see the full address</span> : null}
+                {/* PR0 review ledger: full recipient always, never truncated. */}
+                <span className="font-mono text-xs break-all text-fg" data-testid="send-review-full-recipient">{stage.to}</span>
               </dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-muted">Network fee</dt>
               <dd className="tabular-nums">{formatSol(stage.p.feeLamports)} SOL</dd>
+            </div>
+            <div className="flex justify-between gap-3">
+              <dt className="text-muted">SolPortal fee</dt>
+              <dd className="tabular-nums">$0</dd>
             </div>
             <div className="flex justify-between gap-3">
               <dt className="text-muted">Left in this wallet</dt>
