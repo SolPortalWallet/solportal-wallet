@@ -41,7 +41,6 @@ import { Route as ApiDomainBlocklistRouteImport } from './routes/api/domain-bloc
 import { Route as ApiDomainRiskRouteImport } from './routes/api/domain-risk'
 import { Route as ApiEthRpcRouteImport } from './routes/api/eth-rpc'
 import { Route as ApiEthSendPriceRouteImport } from './routes/api/eth-send-price'
-import { Route as ApiExploreRouteImport } from './routes/api/explore'
 import { Route as ApiFrameCheckRouteImport } from './routes/api/frame-check'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
 import { Route as ApiImageRouteImport } from './routes/api/image'
@@ -61,7 +60,6 @@ import { Route as ApiSendPriceRouteImport } from './routes/api/send-price'
 import { Route as ApiSolanaCoinChartRouteImport } from './routes/api/solana-coin-chart'
 import { Route as ApiSolomonPassBronzeRouteImport } from './routes/api/solomon-pass-bronze'
 import { Route as ApiSparklinesRouteImport } from './routes/api/sparklines'
-import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiStonfiQuoteRouteImport } from './routes/api/stonfi-quote'
@@ -284,11 +282,6 @@ const ApiEthSendPriceRoute = ApiEthSendPriceRouteImport.update({
   path: '/api/eth-send-price',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiExploreRoute = ApiExploreRouteImport.update({
-  id: '/api/explore',
-  path: '/api/explore',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiFrameCheckRoute = ApiFrameCheckRouteImport.update({
   id: '/api/frame-check',
   path: '/api/frame-check',
@@ -382,11 +375,6 @@ const ApiSolomonPassBronzeRoute = ApiSolomonPassBronzeRouteImport.update({
 const ApiSparklinesRoute = ApiSparklinesRouteImport.update({
   id: '/api/sparklines',
   path: '/api/sparklines',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiSparksRoute = ApiSparksRouteImport.update({
-  id: '/api/sparks',
-  path: '/api/sparks',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiStakeRoute = ApiStakeRouteImport.update({
@@ -730,7 +718,6 @@ export interface FileRoutesByFullPath {
   '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/eth-rpc': typeof ApiEthRpcRoute
   '/api/eth-send-price': typeof ApiEthSendPriceRoute
-  '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/image': typeof ApiImageRoute
@@ -750,7 +737,6 @@ export interface FileRoutesByFullPath {
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
-  '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
@@ -846,7 +832,6 @@ export interface FileRoutesByTo {
   '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/eth-rpc': typeof ApiEthRpcRoute
   '/api/eth-send-price': typeof ApiEthSendPriceRoute
-  '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/image': typeof ApiImageRoute
@@ -866,7 +851,6 @@ export interface FileRoutesByTo {
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
-  '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
@@ -963,7 +947,6 @@ export interface FileRoutesById {
   '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/eth-rpc': typeof ApiEthRpcRoute
   '/api/eth-send-price': typeof ApiEthSendPriceRoute
-  '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/image': typeof ApiImageRoute
@@ -983,7 +966,6 @@ export interface FileRoutesById {
   '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/solomon-pass-bronze': typeof ApiSolomonPassBronzeRoute
   '/api/sparklines': typeof ApiSparklinesRoute
-  '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
@@ -1081,7 +1063,6 @@ export interface FileRouteTypes {
     | '/api/domain-risk'
     | '/api/eth-rpc'
     | '/api/eth-send-price'
-    | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
     | '/api/image'
@@ -1101,7 +1082,6 @@ export interface FileRouteTypes {
     | '/api/solana-coin-chart'
     | '/api/solomon-pass-bronze'
     | '/api/sparklines'
-    | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/stonfi-quote'
@@ -1197,7 +1177,6 @@ export interface FileRouteTypes {
     | '/api/domain-risk'
     | '/api/eth-rpc'
     | '/api/eth-send-price'
-    | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
     | '/api/image'
@@ -1217,7 +1196,6 @@ export interface FileRouteTypes {
     | '/api/solana-coin-chart'
     | '/api/solomon-pass-bronze'
     | '/api/sparklines'
-    | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/stonfi-quote'
@@ -1313,7 +1291,6 @@ export interface FileRouteTypes {
     | '/api/domain-risk'
     | '/api/eth-rpc'
     | '/api/eth-send-price'
-    | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
     | '/api/image'
@@ -1333,7 +1310,6 @@ export interface FileRouteTypes {
     | '/api/solana-coin-chart'
     | '/api/solomon-pass-bronze'
     | '/api/sparklines'
-    | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/stonfi-quote'
@@ -1430,7 +1406,6 @@ export interface RootRouteChildren {
   ApiDomainRiskRoute: typeof ApiDomainRiskRoute
   ApiEthRpcRoute: typeof ApiEthRpcRoute
   ApiEthSendPriceRoute: typeof ApiEthSendPriceRoute
-  ApiExploreRoute: typeof ApiExploreRoute
   ApiFrameCheckRoute: typeof ApiFrameCheckRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
   ApiImageRoute: typeof ApiImageRoute
@@ -1450,7 +1425,6 @@ export interface RootRouteChildren {
   ApiSolanaCoinChartRoute: typeof ApiSolanaCoinChartRoute
   ApiSolomonPassBronzeRoute: typeof ApiSolomonPassBronzeRoute
   ApiSparklinesRoute: typeof ApiSparklinesRoute
-  ApiSparksRoute: typeof ApiSparksRoute
   ApiStakeRoute: typeof ApiStakeRoute
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
   ApiStonfiQuoteRoute: typeof ApiStonfiQuoteRoute
@@ -1740,13 +1714,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiEthSendPriceRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/explore': {
-      id: '/api/explore'
-      path: '/api/explore'
-      fullPath: '/api/explore'
-      preLoaderRoute: typeof ApiExploreRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/frame-check': {
       id: '/api/frame-check'
       path: '/api/frame-check'
@@ -1878,13 +1845,6 @@ declare module '@tanstack/react-router' {
       path: '/api/sparklines'
       fullPath: '/api/sparklines'
       preLoaderRoute: typeof ApiSparklinesRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/sparks': {
-      id: '/api/sparks'
-      path: '/api/sparks'
-      fullPath: '/api/sparks'
-      preLoaderRoute: typeof ApiSparksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/stake': {
@@ -2350,7 +2310,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDomainRiskRoute: ApiDomainRiskRoute,
   ApiEthRpcRoute: ApiEthRpcRoute,
   ApiEthSendPriceRoute: ApiEthSendPriceRoute,
-  ApiExploreRoute: ApiExploreRoute,
   ApiFrameCheckRoute: ApiFrameCheckRoute,
   ApiHistoryRoute: ApiHistoryRoute,
   ApiImageRoute: ApiImageRoute,
@@ -2370,7 +2329,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSolanaCoinChartRoute: ApiSolanaCoinChartRoute,
   ApiSolomonPassBronzeRoute: ApiSolomonPassBronzeRoute,
   ApiSparklinesRoute: ApiSparklinesRoute,
-  ApiSparksRoute: ApiSparksRoute,
   ApiStakeRoute: ApiStakeRoute,
   ApiStakeWalletRoute: ApiStakeWalletRoute,
   ApiStonfiQuoteRoute: ApiStonfiQuoteRoute,
