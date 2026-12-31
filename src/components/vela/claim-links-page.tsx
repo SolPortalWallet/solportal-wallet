@@ -75,6 +75,7 @@ import {
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
 import { buildClaimRequestUrl, claimRequestMessage, claimRequestPostOnXUrl, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
+import { claimRequestCardFromRequest, encodeClaimRequestCard, parseClaimRequestCard } from "@/lib/vela/claim-request-og";
 import { claimAskHeadline, claimBrowserRoom } from "@/lib/vela/claim-presentation";
 import { claimProofText, classifyClaimTxs, solscanTxUrl, type ClaimAccountTx } from "@/lib/vela/claim-proof";
 import { formatFollowers, normalizeXSearchQuery, type XUserSuggestion } from "@/lib/vela/x-user-search";
@@ -397,6 +398,7 @@ function ClaimLinksSender() {
   const network: ClaimNetwork = "mainnet";
   const [tab, setTab] = useState<"send" | "request">("send");
   const [requestFrom, setRequestFrom] = useState<ClaimRequest | null>(null);
+  const [requestPreviewMismatch, setRequestPreviewMismatch] = useState(false);
   const [reqToken, setReqToken] = useState<ClaimToken>("SOL");
   const [reqAmount, setReqAmount] = useState("");
   const [reqHandle, setReqHandle] = useState("");
@@ -512,6 +514,8 @@ function ClaimLinksSender() {
     if (window.location.hash === "#request") setTab("request");
     const decoded = window.location.hash === "#request" ? { kind: "none" as const } : decodeClaimRequestHash(window.location.hash);
     if (decoded.kind === "ok") {
+      const preview = parseClaimRequestCard(new URLSearchParams({ v: "1", card: new URLSearchParams(window.location.search).get("card") ?? "" }));
+      setRequestPreviewMismatch(Boolean(preview && encodeClaimRequestCard(preview) !== encodeClaimRequestCard(claimRequestCardFromRequest(decoded.request))));
       setRequestFrom(decoded.request);
       setToken(decoded.request.token);
       setAmount(decoded.request.amount);
@@ -1059,6 +1063,7 @@ function ClaimLinksSender() {
           <section className="pt-2 text-center" data-testid="claim-request-from">
             <p className="font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Open request</p>
             <h2 style={SERIF} className="mt-3 text-[36px] leading-[1.1] font-normal text-balance text-[#f3ead8]">{claimAskHeadline(requestFrom.handle, requestFrom.amount, requestFrom.token)}</h2>
+            {requestPreviewMismatch ? <p className="mx-auto mt-3 max-w-80 rounded-control border border-danger/60 p-3 text-sm text-pretty" role="alert">The link preview didn't match this request. Trust this screen, not the preview.</p> : null}
             {requestFrom.note ? <p className="mt-2 text-sm text-pretty text-muted">“{requestFrom.note}”</p> : null}
             <EnvelopePhoto request amountLabel={`${requestFrom.amount} ${requestFrom.token}`} className="mx-auto mt-1 w-full max-w-[248px]" />
             {requestFrom.address ? (<>
