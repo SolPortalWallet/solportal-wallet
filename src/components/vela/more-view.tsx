@@ -596,14 +596,14 @@ function SolanaToolCard({ art, artSrc, icon: Icon, title, subtitle, onClick, wid
       ref={(node) => {
         if (node?.complete && node.currentSrc && node.naturalWidth === 0) image.onError();
       }}
-      className="size-[4.5rem] shrink-0 rounded-2xl border border-[#e0b86a]/45 object-cover shadow-[0_6px_18px_rgb(0_0_0/0.5),0_0_18px_rgb(224_184_106/0.14)]"
+      className="size-[4.5rem] max-w-full shrink-0 rounded-2xl border border-[#e0b86a]/45 object-cover shadow-[0_6px_18px_rgb(0_0_0/0.5),0_0_18px_rgb(224_184_106/0.14)]"
     />
   );
   return (
     <button
       type="button"
       onClick={onClick}
-      className={`relative w-full overflow-hidden rounded-card border border-[#e0b86a]/45 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98] ${wide ? "col-span-2" : "min-h-52"}`}
+      className={`relative isolate w-full overflow-hidden rounded-card border border-[#e0b86a]/45 [contain:paint] text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98] ${wide ? "col-span-2" : "min-h-52"}`}
       style={{ background: "radial-gradient(120% 90% at 50% 0%, #2c2313 0%, #171410 58%, #1d1a14 100%)" }}
     >
       <span aria-hidden className="pointer-events-none absolute inset-1.5 rounded-[calc(var(--radius-card)-6px)] border border-[#e0b86a]/15" />
@@ -638,7 +638,7 @@ function TonToolCard({ art, artSrc, icon: Icon, title, subtitle, onClick }: { ar
     <button
       type="button"
       onClick={onClick}
-      className="relative aspect-[5/6] w-full overflow-hidden rounded-card border border-[#e0b86a]/45 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98]"
+      className="relative isolate aspect-[5/6] w-full overflow-hidden rounded-card [contain:paint] border border-[#e0b86a]/45 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98]"
       style={{ background: "linear-gradient(145deg, #262014 0%, #171410 58%, #1d1a14 100%)" }}
     >
       {image.failed ? (
@@ -658,7 +658,7 @@ function TonToolCard({ art, artSrc, icon: Icon, title, subtitle, onClick }: { ar
           ref={(node) => {
             if (node?.complete && node.currentSrc && node.naturalWidth === 0) image.onError();
           }}
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          className="pointer-events-none absolute inset-0 block h-full w-full max-w-full object-cover"
         />
       )}
       <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5" style={{ background: "linear-gradient(to top, rgb(10 8 5 / 0.96) 42%, rgb(10 8 5 / 0.55) 72%, transparent 100%)" }} />
@@ -717,7 +717,7 @@ function ProfileCard({
 
   return (
     <div
-      className="relative mt-1 overflow-hidden rounded-card border border-[#e0b86a]/25 p-4"
+      className="relative isolate mt-1 overflow-hidden rounded-card border border-[#e0b86a]/25 p-4 [contain:paint]"
       style={{ background: "linear-gradient(135deg, #1d1a14 0%, #15130f 55%, #262014 100%)" }}
       data-skin={skin?.id}
     >
@@ -733,7 +733,7 @@ function ProfileCard({
             ref={(node) => {
               if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedSrc(skin.src);
             }}
-            className="block size-full max-w-none object-cover object-[72%_18%] opacity-55"
+            className="block size-full max-w-full object-cover object-[72%_18%] opacity-40"
           />
           {/* Heavier than the balance card's scrim: this card is small and every line is text,
               and the light Cathedral Guard must stay readable under light type too. Art shows right. */}
@@ -741,7 +741,7 @@ function ProfileCard({
             className="absolute inset-0"
             style={{
               background:
-                "linear-gradient(90deg, rgb(9 9 11 / 0.96) 0%, rgb(9 9 11 / 0.9) 52%, rgb(9 9 11 / 0.62) 82%, rgb(9 9 11 / 0.42) 100%), linear-gradient(0deg, rgb(9 9 11 / 0.86) 0%, rgb(9 9 11 / 0.38) 55%, rgb(9 9 11 / 0.18) 100%)",
+                "linear-gradient(90deg, rgb(9 9 11 / 0.97) 0%, rgb(9 9 11 / 0.94) 52%, rgb(9 9 11 / 0.78) 82%, rgb(9 9 11 / 0.62) 100%), linear-gradient(0deg, rgb(9 9 11 / 0.9) 0%, rgb(9 9 11 / 0.55) 55%, rgb(9 9 11 / 0.3) 100%)",
             }}
           />
         </div>

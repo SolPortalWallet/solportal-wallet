@@ -989,7 +989,7 @@ export function Quick({ icon, label, onClick, medallion = false }: { icon: React
  */
 export function HeroFrame({ children }: { children: ReactNode }) {
   return (
-    <div className="relative overflow-hidden rounded-[32px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(224,184,106,0.14),rgba(224,184,106,0.03)_45%)] p-1.5 shadow-[inset_0_1px_0_rgba(255,248,220,0.25),0_18px_44px_rgba(0,0,0,0.45)] [contain:paint]">
+    <div className="relative isolate overflow-hidden rounded-[32px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(224,184,106,0.14),rgba(224,184,106,0.03)_45%)] p-1.5 shadow-[inset_0_1px_0_rgba(255,248,220,0.25),0_18px_44px_rgba(0,0,0,0.45)] [contain:paint]">
       <span aria-hidden className="pointer-events-none absolute inset-1.5 z-10 rounded-[26px] border border-[#e0b86a]/25" />
       {["top-2.5 left-2.5", "top-2.5 right-2.5", "bottom-2.5 left-2.5", "bottom-2.5 right-2.5"].map((pos) => (
         <span key={pos} aria-hidden className={`pointer-events-none absolute z-10 size-1.5 rounded-full bg-[#e0b86a]/80 shadow-[inset_0_1px_1px_rgba(255,248,220,0.8)] ${pos}`} />

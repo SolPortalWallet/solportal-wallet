@@ -117,8 +117,8 @@ describe("demo live regressions 2026-12-31", () => {
     assert.match(balance, /overflow-hidden rounded-\[inherit\] \[contain:paint\]/);
     assert.match(balance, /relative z-10 flex flex-col/);
     assert.match(more, /data-profile-card-art/);
-    assert.match(more, /object-\[72%_18%\] opacity-55/);
-    assert.match(home, /relative overflow-hidden rounded-\[32px\]/);
+    assert.match(more, /object-\[72%_18%\] opacity-40/);
+    assert.match(home, /relative isolate overflow-hidden rounded-\[32px\]/);
   });
 
   it("Practice stake success clears the amount behind the result", () => {
