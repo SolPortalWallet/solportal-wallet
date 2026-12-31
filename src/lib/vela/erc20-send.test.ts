@@ -40,7 +40,7 @@ describe("PR4 pinned ERC-20 identity", () => {
     assert.equal(USDC.contract, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48");
     assert.equal(USDT.contract, "0xdAC17F958D2ee523a2206206994597C13D831ec7");
     assert.deepEqual(ERC20_SEND_ASSETS.map((a) => [a.id, a.contract, a.decimals]),
-      OTHER_ECOSYSTEM_COINS.map((c) => [c.id, c.contract, c.decimals]));
+      OTHER_ECOSYSTEM_COINS.filter((c) => c.chain === "eth").map((c) => [c.id, c.contract, c.decimals]));
     const row = sendCapRow("ethereum.erc20-stable")!;
     assert.equal(row.enabled, true);
     assert.equal(row.unitCeiling, ERC20_SEND_CAP_UNITS);

@@ -6,7 +6,7 @@
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
-import { OTHER_ECOSYSTEM_COINS, isOtherEcosystemCoinId, isPinnedOtherEcosystemRow } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId } from "@/lib/vela/other-ecosystem-registry";
 import { geckoPoolDisplayStats } from "@/lib/vela/token-check";
 import type { WatchItem } from "@/lib/vela/store";
 
@@ -209,7 +209,7 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     const decorated = decorate(coin, hit);
     if (!decorated.xchainTarget) continue;
     // Big natives pass; registry coins pass ONLY on exact pinned contract (copycat symbol refused).
-    if (!isBigXchainId(decorated.xchainTarget) && !(isOtherEcosystemCoinId(decorated.xchainTarget) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
+    if (!isBigXchainId(decorated.xchainTarget) && !(isXchainBuyableRegistryCoinId(decorated.xchainTarget) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
     out.push(decorated);
   }
   return out;
@@ -263,7 +263,7 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
 export function pinnedOtherEcosystemCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 600;
-  for (const pin of OTHER_ECOSYSTEM_COINS) {
+  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id))) { // PR5: BSC stables are Home/send only, no Market buy row yet
     if (pin.chain !== network) continue;
     const hit = index.byContract.get(`${network}:${pin.contract.toLowerCase()}`);
     if (!hit || hit.id !== pin.id) continue;
@@ -386,5 +386,5 @@ export function coinFromWatchItem(item: WatchItem, live?: { priceUsd: number | n
  */
 export function isBigWatchItem(item: WatchItem): boolean {
   if (!item.network || item.network === "sol") return true;
-  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isOtherEcosystemCoinId(item.xchain.id)));
+  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isXchainBuyableRegistryCoinId(item.xchain.id)));
 }

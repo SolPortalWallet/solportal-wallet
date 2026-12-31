@@ -409,7 +409,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             else if (action.kind === "send-spl") openMainnetAction("send", undefined, action.mint);
             else if (action.kind === "send-gram") openMainnetAction("send", undefined, "ton.gram");
             else if (action.kind === "send-eth") openMainnetAction("send", undefined, "eth.native");
-            else if (action.kind === "send-erc20") openMainnetAction("send", undefined, action.assetId);
+            else if (action.kind === "send-erc20" || action.kind === "send-bep20") openMainnetAction("send", undefined, action.assetId);
+            else if (action.kind === "send-bnb") openMainnetAction("send", undefined, "bnb.native");
             else if (action.kind === "receive") openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}

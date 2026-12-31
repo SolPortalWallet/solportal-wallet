@@ -110,7 +110,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
   return {
     status: multi?.kind ?? null,
     amounts: current ? current.amounts : NO_OTHER_CHAIN_AMOUNTS,
-    tokenAmounts: current ? current.tokenAmounts : { "eth.usdc": null, "eth.usdt": null },
+    tokenAmounts: current ? current.tokenAmounts : Object.fromEntries(OTHER_ECOSYSTEM_COINS.map((coin) => [coin.id, null])) as Record<OtherEcosystemCoinId, number | null>,
     evidenced: current ? current.evidenced : NO_EVIDENCED_HOLDS,
     loading: multi?.kind === "ok" && (!current || current.key !== key || !current.settled),
   };

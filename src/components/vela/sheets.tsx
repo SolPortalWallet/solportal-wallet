@@ -305,7 +305,12 @@ function ReceiveSheet() {
       { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null, note: "Bitcoin address" },
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
-      { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Not Solana USDC" },
+      ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
+        id: coin.id, symbol: coin.symbol, name: coin.name,
+        network: coin.chain === "bsc" ? "BNB" : "Ethereum",
+        balance: null, usd: null, image: coin.icon, gatedReason: null,
+        note: coin.chain === "bsc" ? `Binance-Peg · not Solana ${coin.symbol}` : `Not Solana ${coin.symbol}`,
+      })),
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];
     return (
@@ -399,9 +404,11 @@ function SendSheet({ mint }: { mint?: string }) {
   const [gram, setGram] = useState(mint === "ton.gram");
   const [gramReview, setGramReview] = useState(false);
   const [gramDone, setGramDone] = useState(false);
-  // PR3/PR4 Practice twin: native ETH + pinned USDC/USDT simulated, no signer reachable.
+  // PR3/PR4/PR5 Practice twin: native ETH/BNB + pinned USDC/USDT on
+  // Ethereum/BNB Chain simulated, no signer reachable.
   const [erc20, setErc20] = useState<OtherEcosystemCoin | null>(() => OTHER_ECOSYSTEM_COINS.find((c) => c.id === mint) ?? null);
-  const [ethStage, setEthStage] = useState<"form" | "review" | "done" | null>(mint === "eth.native" || erc20 ? "form" : null);
+  const [evmNative, setEvmNative] = useState<"eth" | "bnb" | null>(mint === "eth.native" ? "eth" : mint === "bnb.native" ? "bnb" : null);
+  const [ethStage, setEthStage] = useState<"form" | "review" | "done" | null>(mint === "eth.native" || mint === "bnb.native" || erc20 ? "form" : null);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const token = tokenBySymbol(symbol);
@@ -439,12 +446,14 @@ function SendSheet({ mint }: { mint?: string }) {
       }),
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: 0.25, usd: null, image: sendPickerNativeLogo("eth.native"),
         gatedReason: null },
-      ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
-        id: coin.id, symbol: coin.symbol, name: coin.name, network: "Ethereum", balance: null, usd: null,
-        image: coin.icon, gatedReason: null, note: `Not ${coin.symbol} on Solana`,
-      })),
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"),
-        gatedReason: "BNB sending is coming next, with its own signer and proof." },
+        gatedReason: null },
+      ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
+        id: coin.id, symbol: coin.symbol, name: coin.name,
+        network: coin.chain === "bsc" ? "BNB" : "Ethereum", balance: null, usd: null,
+        image: coin.icon, gatedReason: null,
+        note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
+      })),
       { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
         gatedReason: "BTC sending is coming last, with its own signer and proof." },
       // TON tab: GRAM only, simulated here. Jettons stay in Telegram, no gated rows.
@@ -458,9 +467,10 @@ function SendSheet({ mint }: { mint?: string }) {
           onCancel={cancelToHome}
           onPick={(item) => {
             if (item.id === "ton.gram") { setGram(true); setPicking(false); return; }
-            if (item.id === "eth.native") { setAmount(""); setTo(""); setErc20(null); setEthStage("form"); setPicking(false); return; }
+            if (item.id === "eth.native") { setAmount(""); setTo(""); setErc20(null); setEvmNative("eth"); setEthStage("form"); setPicking(false); return; }
+            if (item.id === "bnb.native") { setAmount(""); setTo(""); setErc20(null); setEvmNative("bnb"); setEthStage("form"); setPicking(false); return; }
             const coin = OTHER_ECOSYSTEM_COINS.find((c) => c.id === item.id);
-            if (coin) { setAmount(""); setTo(""); setErc20(coin); setEthStage("form"); setPicking(false); return; }
+            if (coin) { setAmount(""); setTo(""); setErc20(coin); setEvmNative(null); setEthStage("form"); setPicking(false); return; }
             const token = TOKENS.find((t) => t.mint === item.id);
             if (!token) return; // gated ids never route
             setSymbol(token.symbol);
@@ -506,34 +516,38 @@ function SendSheet({ mint }: { mint?: string }) {
     );
   }
   if (ethStage) {
-    const symbol = erc20 ? erc20.symbol : "ETH";
+    const isBnb = erc20 ? erc20.chain === "bsc" : evmNative === "bnb";
+    const network = isBnb ? "BNB Chain" : "Ethereum";
+    const symbol = erc20 ? erc20.symbol : isBnb ? "BNB" : "ETH";
     const ethCoin = erc20
-      ? { symbol: erc20.symbol, network: "Ethereum", mode: "Practice" as const,
+      ? { symbol: erc20.symbol, network, mode: "Practice" as const,
           image: erc20.icon, identityLabel: "Contract", identity: erc20.contract }
-      : { symbol: "ETH", network: "Ethereum", mode: "Practice" as const,
-          image: sendPickerNativeLogo("eth.native"), identityLabel: "Native coin", identity: null };
+      : { symbol, network, mode: "Practice" as const,
+          image: sendPickerNativeLogo(isBnb ? "bnb.native" : "eth.native"), identityLabel: "Native coin", identity: null };
     if (ethStage === "form") {
       return (
         <Overlay label="Send" onClose={cancelToHome}>
           <SendAmountTemplate
             coin={ethCoin}
-            balanceLabel={erc20 ? `Practice ${symbol} on Ethereum` : "0.25 ETH"}
+            balanceLabel={erc20 ? `Practice ${symbol} on ${network}` : isBnb ? "Practice BNB" : "0.25 ETH"}
             balanceUsdLabel={null}
             amount={amount}
             onAmount={setAmount}
             amountUsdLabel={null}
-            percentDisabled={Boolean(erc20)}
+            percentDisabled={Boolean(erc20) || isBnb}
             onPercent={(pct) => setAmount(percentAmount(0.25, 0.25, pct))}
             recipient={to}
             onRecipient={setTo}
-            recipientPlaceholder="Destination Ethereum address (0x…)"
+            recipientPlaceholder={`Destination ${network} address (0x…)`}
             warning={erc20
-              ? `Practice only — simulated ${symbol} on Ethereum, not ${symbol} on Solana. No real money moves, and never send real ${symbol} to a Practice address.`
-              : "Practice only — simulated ETH on Ethereum. No real money moves, and never send real ETH to a Practice address."}
+              ? isBnb
+                ? `Practice only — simulated Binance-Peg ${symbol} on BNB Chain, not ${symbol} on Solana or Ethereum. No real money moves, and never send real ${symbol} to a Practice address.`
+                : `Practice only — simulated ${symbol} on Ethereum, not ${symbol} on Solana. No real money moves, and never send real ${symbol} to a Practice address.`
+              : `Practice only — simulated ${symbol} on ${network}. No real money moves, and never send real ${symbol} to a Practice address.`}
             capLine={erc20
               ? `Practice caps removed. Mainnet beta cap: 50 ${symbol} and 1 SOL of value per send including the gas maximum. SolPortal fee: $0.`
-              : "Practice caps removed. Mainnet beta cap: 0.04 ETH and 1 SOL of value per send. SolPortal fee: $0."}
-            reviewDisabled={!(value > 0 && (erc20 || value <= 0.25) && /^0x[0-9a-fA-F]{40}$/.test(to.trim()))}
+              : `Practice caps removed. Mainnet beta cap: ${isBnb ? "0.2 BNB" : "0.04 ETH"} and 1 SOL of value per send. SolPortal fee: $0.`}
+            reviewDisabled={!(value > 0 && (erc20 || isBnb || value <= 0.25) && /^0x[0-9a-fA-F]{40}$/.test(to.trim()))}
             reviewLabel="Review send"
             onReview={() => setEthStage("review")}
             onCancel={cancelToHome}
@@ -546,12 +560,12 @@ function SendSheet({ mint }: { mint?: string }) {
         <Overlay label="Review send" onClose={cancelToHome}>
           <SendReviewTemplate
             coin={ethCoin}
-            amountLabel={`${amount} ${symbol}${erc20 ? " on Ethereum" : ""}`}
+            amountLabel={`${amount} ${symbol}${erc20 ? ` on ${network}` : ""}`}
             amountUsdLabel={null}
             rows={[
-              { label: "You send", value: `${amount} ${symbol}${erc20 ? " on Ethereum" : ""}` },
+              { label: "You send", value: `${amount} ${symbol}${erc20 ? ` on ${network}` : ""}` },
               { label: "Recipient gets", value: `${amount} ${symbol}` },
-              { label: "Network", value: "Ethereum" },
+              { label: "Network", value: network },
               { label: erc20 ? "Contract" : "Asset", value: erc20 ? erc20.contract : "Native coin", mono: Boolean(erc20) },
               { label: "Recipient wallet address", value: to.trim(), mono: true },
               { label: "Network fee", value: "Simulated" },
@@ -562,7 +576,7 @@ function SendSheet({ mint }: { mint?: string }) {
             onBack={() => setEthStage("form")}
             swipe={(
               <button type="button" className={`h-14 w-full rounded-2xl text-[15px] ${engravedGoldButton}`} onClick={() => setEthStage("done")}>
-                Confirm Practice send {amount} {symbol} on Ethereum
+                Confirm Practice send {amount} {symbol} on {network}
               </button>
             )}
           />
