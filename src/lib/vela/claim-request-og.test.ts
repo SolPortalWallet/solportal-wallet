@@ -24,6 +24,8 @@ test("adversarial OG fields reject whole", () => {
   for (const query of [
     "?v=1&card=sol.99.-.seal",
     "?v=1&card=btc.1.-.seal",
+    "?v=1&card=eth.0_041.-.seal",
+    "?v=1&card=eth.0_0009.-.direct",
     "?v=1&card=sol.0_25.a%2Fb.direct",
     "?v=1&card=sol.0_25.-.seal&card=sol.0_5.-.seal",
     "?v=1&card=sol.0_25.-.seal&note=secret",
@@ -47,4 +49,11 @@ test("request card says request and direct; bearer claim card stays generic", ()
   const api = read("../../routes/api/claim-request_.og.ts");
   assert.match(api, /parseClaimRequestCard/);
   assert.match(api, /renderClaimLinksOg\(\)/);
+});
+
+test("eth request card parses with eth caps, no address", () => {
+  const card = parseClaimRequestCard("?v=1&card=eth.0_001.solportalwallet.direct");
+  assert.deepEqual(card, { token: "ETH", amount: "0.001", handle: "@solportalwallet", direct: true });
+  assert.match(claimRequestCardDescription(card!), /on Ethereum directly.*1 SOL of value/);
+  assert.match(JSON.stringify(claimRequestCardElement(card!)), /0\.001 ETH/);
 });

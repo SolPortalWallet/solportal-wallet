@@ -82,6 +82,7 @@ export function PracticeClaimPage() {
   useEffect(() => { if (claimLinkToken) clearClaimLinkToken(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [network, setNetwork] = useState<"solana" | "ethereum">(() => claimLinkToken === "ETH" ? "ethereum" : "solana");
   const [ethPhase, setEthPhase] = useState<PracticeClaimPhase>("ready");
+  const [ethReqPhase, setEthReqPhase] = useState<"none" | "asked" | "paid">("none");
   const [copied, setCopied] = useState(false);
   const link = practiceClaimLink(typeof window === "undefined" ? "" : window.location.origin);
 
@@ -137,6 +138,19 @@ export function PracticeClaimPage() {
                     <GhostButton onClick={() => setEthPhase("taken-back")}>Take it back</GhostButton>
                   </>)
                 : <PrimaryButton onClick={() => setEthPhase("ready")}>Seal another practice ETH link</PrimaryButton>}
+            </div>
+            <div className="mt-5 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4">
+              <p className="text-sm font-semibold">Request practice ETH</p>
+              <p className="mt-1 text-sm text-pretty text-muted">
+                {ethReqPhase === "none" ? "Ask for ETH by link. They seal it and DM it back, or pay your address directly. Mainnet caps: 0.001–0.04 ETH; seal 0.5 SOL of value, direct 1 SOL of value."
+                : ethReqPhase === "asked" ? "Practice request made — no secret in it, safe to post. Simulated payer next."
+                : "Practice request paid, simulated. Nothing broadcast."}
+              </p>
+              <div className="mt-3 flex flex-col gap-2">
+                {ethReqPhase === "none" ? <PrimaryButton onClick={() => setEthReqPhase("asked")}>Request {PRACTICE_CLAIM_ETH} practice ETH</PrimaryButton>
+                : ethReqPhase === "asked" ? <PrimaryButton onClick={() => setEthReqPhase("paid")}>Simulate payer sealing it back</PrimaryButton>
+                : <GhostButton onClick={() => setEthReqPhase("none")}>Request again</GhostButton>}
+              </div>
             </div>
             <p className="mt-3 text-xs text-pretty text-muted">Simulated on this device: no signer, no server, nothing broadcasts. The real ETH Claim Links page is on mainnet.</p>
           </div>
