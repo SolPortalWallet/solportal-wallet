@@ -31,6 +31,7 @@ import { Route as ApiBnbSendPriceRouteImport } from './routes/api/bnb-send-price
 import { Route as ApiBtcSendRouteImport } from './routes/api/btc-send'
 import { Route as ApiBtcSendPriceRouteImport } from './routes/api/btc-send-price'
 import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
+import { Route as ApiClaimRecallRouteImport } from './routes/api/claim-recall'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiCoinbaseSessionRouteImport } from './routes/api/coinbase-session'
 import { Route as ApiDedustQuoteRouteImport } from './routes/api/dedust-quote'
@@ -231,6 +232,11 @@ const ApiBtcSendPriceRoute = ApiBtcSendPriceRouteImport.update({
 const ApiChainBalanceRoute = ApiChainBalanceRouteImport.update({
   id: '/api/chain-balance',
   path: '/api/chain-balance',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiClaimRecallRoute = ApiClaimRecallRouteImport.update({
+  id: '/api/claim-recall',
+  path: '/api/claim-recall',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
@@ -714,6 +720,7 @@ export interface FileRoutesByFullPath {
   '/api/btc-send': typeof ApiBtcSendRoute
   '/api/btc-send-price': typeof ApiBtcSendPriceRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
+  '/api/claim-recall': typeof ApiClaimRecallRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
@@ -829,6 +836,7 @@ export interface FileRoutesByTo {
   '/api/btc-send': typeof ApiBtcSendRoute
   '/api/btc-send-price': typeof ApiBtcSendPriceRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
+  '/api/claim-recall': typeof ApiClaimRecallRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
@@ -945,6 +953,7 @@ export interface FileRoutesById {
   '/api/btc-send': typeof ApiBtcSendRoute
   '/api/btc-send-price': typeof ApiBtcSendPriceRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
+  '/api/claim-recall': typeof ApiClaimRecallRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
@@ -1062,6 +1071,7 @@ export interface FileRouteTypes {
     | '/api/btc-send'
     | '/api/btc-send-price'
     | '/api/chain-balance'
+    | '/api/claim-recall'
     | '/api/client-error'
     | '/api/coinbase-session'
     | '/api/dedust-quote'
@@ -1177,6 +1187,7 @@ export interface FileRouteTypes {
     | '/api/btc-send'
     | '/api/btc-send-price'
     | '/api/chain-balance'
+    | '/api/claim-recall'
     | '/api/client-error'
     | '/api/coinbase-session'
     | '/api/dedust-quote'
@@ -1292,6 +1303,7 @@ export interface FileRouteTypes {
     | '/api/btc-send'
     | '/api/btc-send-price'
     | '/api/chain-balance'
+    | '/api/claim-recall'
     | '/api/client-error'
     | '/api/coinbase-session'
     | '/api/dedust-quote'
@@ -1408,6 +1420,7 @@ export interface RootRouteChildren {
   ApiBtcSendRoute: typeof ApiBtcSendRoute
   ApiBtcSendPriceRoute: typeof ApiBtcSendPriceRoute
   ApiChainBalanceRoute: typeof ApiChainBalanceRoute
+  ApiClaimRecallRoute: typeof ApiClaimRecallRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiCoinbaseSessionRoute: typeof ApiCoinbaseSessionRoute
   ApiDedustQuoteRoute: typeof ApiDedustQuoteRoute
@@ -1655,6 +1668,13 @@ declare module '@tanstack/react-router' {
       path: '/api/chain-balance'
       fullPath: '/api/chain-balance'
       preLoaderRoute: typeof ApiChainBalanceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/claim-recall': {
+      id: '/api/claim-recall'
+      path: '/api/claim-recall'
+      fullPath: '/api/claim-recall'
+      preLoaderRoute: typeof ApiClaimRecallRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/client-error': {
@@ -2320,6 +2340,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiBtcSendRoute: ApiBtcSendRoute,
   ApiBtcSendPriceRoute: ApiBtcSendPriceRoute,
   ApiChainBalanceRoute: ApiChainBalanceRoute,
+  ApiClaimRecallRoute: ApiClaimRecallRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiCoinbaseSessionRoute: ApiCoinbaseSessionRoute,
   ApiDedustQuoteRoute: ApiDedustQuoteRoute,

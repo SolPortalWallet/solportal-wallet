@@ -9,8 +9,9 @@
  * 0.5 SOL of value per link, simulation before signing, and the
  * funding guard in claim-link.ts re-checks the exact bytes before the key signs. Already-saved
  * devnet rows and already-shared devnet receiver links keep working; nothing stored is deleted.
- * The link secret stays in this tab's memory and,
- * sealed, in this device's storage. It is never sent to a server.
+ * The link secret stays in this tab's memory and, sealed, in this device's storage.
+ * Optional wallet-save sends only AES-GCM ciphertext to the recall index; the
+ * key-derivation signature never leaves the device (claim-recall-index.ts).
  *
  * The bearer URL is never rendered — no text, attribute, toast, Share sheet or reveal. The
  * per-claim take-back backup code is the one deliberate exception: bearer-equivalent, shown
@@ -92,6 +93,8 @@ import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/cla
 import { decryptRecallBackup, encryptRecallBackup, requestStoragePersist } from "@/lib/vela/claim-recall-backup";
 import { claimBackupCodeFromFragment, encodeClaimBackupCode, parseClaimBackupCode, restoredClaimRecord } from "@/lib/vela/claim-backup-code";
 import { base58Encode } from "@/lib/vela/crypto";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { RECALL_DEFAULT_EXPIRY_DAYS, RECALL_EXPIRY_DAYS, decryptRecallEntry, encryptRecallEntry, recallAuthMessage, recallB64, recallKeyMessage, sortRecallFirst, validRecallEntry } from "@/lib/vela/claim-recall-index";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
@@ -321,7 +324,7 @@ type Review = {
 };
 
 /** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
-type Made = { url: string; backupCode: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string };
+type Made = { url: string; backupCode: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string; record: ClaimLinkRecord; fragment: string };
 
 
 /** Search X name: live suggestions (house account), shared by Send + Request.
@@ -448,6 +451,8 @@ function ClaimLinksSender() {
   const [backupPass2, setBackupPass2] = useState("");
   const [backupMsg, setBackupMsg] = useState<string | null>(null);
   const [showAdvancedBackup, setShowAdvancedBackup] = useState(false);
+  const [expiryDays, setExpiryDays] = useState<number>(RECALL_DEFAULT_EXPIRY_DAYS);
+  const [walletSaveMsg, setWalletSaveMsg] = useState<string | null>(null);
   const [restoreCode, setRestoreCode] = useState("");
   const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
   const [detailCode, setDetailCode] = useState<string | null>(null);
@@ -662,6 +667,7 @@ function ClaimLinksSender() {
         handle: review.handle,
         note: note.trim().slice(0, 80) || null,
         createdAt: Date.now(),
+        expiresAt: Date.now() + expiryDays * 86_400_000,
         claimAddress: plan.claimAddress,
         ref,
         takenBack: false,
@@ -721,7 +727,8 @@ function ClaimLinksSender() {
           /* device-only convenience; failing to remember never blocks the link */
         }
       }
-      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), backupCode: encodeClaimBackupCode({ network: plan.network, seed, claimAddress: plan.claimAddress }), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature });
+      setWalletSaveMsg(null);
+      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), backupCode: encodeClaimBackupCode({ network: plan.network, seed, claimAddress: plan.claimAddress }), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature, record: { ...rec, funding: "confirmed", fundingSignature: signature }, fragment });
       setReview(null);
       setAmount("");
       setHandle("");
@@ -746,6 +753,76 @@ function ClaimLinksSender() {
       return;
     }
     void copyLater(async () => buildClaimUrl(await openSecret(r.secret, r.claimAddress), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
+  }
+
+
+  /** Signs a recall message with the SolPortal keypair, or the connected wallet's signMessage. */
+  async function signRecallMessage(message: string): Promise<Uint8Array> {
+    const bytes = new TextEncoder().encode(message);
+    if (keypair) return ed25519.sign(bytes, keypair.secretKey.slice(0, 32));
+    const feature = external?.wallet.features["solana:signMessage"] as
+      | { signMessage: (input: { account: unknown; message: Uint8Array }) => Promise<readonly { signature: Uint8Array }[]> }
+      | undefined;
+    const account = external?.wallet.accounts.find((a) => a.address === external.address);
+    if (!feature || !account) throw new Error("This wallet can't sign messages here. Save your take-back code instead.");
+    const [signed] = await feature.signMessage({ account, message: bytes });
+    if (!signed || signed.signature.length !== 64) throw new Error("That wallet signature could not be used. Nothing was saved or restored.");
+    return signed.signature;
+  }
+
+  async function recallApi(action: "save" | "list", entry?: unknown): Promise<{ entries?: unknown[] }> {
+    if (!sender) throw new Error("Unlock or connect the wallet that made the link first.");
+    const issuedAt = Date.now();
+    const signature = await signRecallMessage(recallAuthMessage(sender, action, issuedAt));
+    const res = await fetch("/api/claim-recall", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ sender, action, issuedAt, signature: recallB64(signature), ...(entry ? { entry } : {}) }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { error?: string; entries?: unknown[] };
+    if (!res.ok) throw new Error(body.error ?? "Wallet restore is not available right now. Save your take-back code instead.");
+    return body;
+  }
+
+  /** Obvious at creation: save an encrypted take-back copy only this wallet can unlock. */
+  async function saveMadeToWallet() {
+    if (!made || !sender) return;
+    setBusy("wallet-save"); setWalletSaveMsg(null);
+    try {
+      const { secret: _secret, ...record } = made.record;
+      const keySignature = await signRecallMessage(recallKeyMessage(sender));
+      const entry = await encryptRecallEntry(sender, record, made.fragment, keySignature);
+      await recallApi("save", entry);
+      setWalletSaveMsg("Saved to your wallet. On a new phone, unlock this same wallet and tap Restore with my wallet. SolPortal only holds the encrypted copy — it cannot open it.");
+    } catch (e) {
+      setWalletSaveMsg(e instanceof Error ? e.message : "That save failed. Save your take-back code instead.");
+    } finally { setBusy(null); }
+  }
+
+  /** Wallet-signed restore: same wallet on a new phone re-derives the key locally. */
+  async function restoreWithWallet() {
+    setRestoreMsg(null);
+    try {
+      assertClaimStoreWritable(localStorage);
+      if (!sender) return setRestoreMsg("Unlock or connect the wallet that made your links first.");
+      const { entries } = await recallApi("list");
+      const valid = (entries ?? []).filter(validRecallEntry);
+      if (!valid.length) return setRestoreMsg("No saved take-back copies for this wallet yet. Links saved with Save to my wallet will show here.");
+      const keySignature = await signRecallMessage(recallKeyMessage(sender));
+      const sealed: ClaimLinkRecord[] = [];
+      for (const entry of valid) {
+        const payload = await decryptRecallEntry(sender, entry, keySignature);
+        const { fragment, ...rest } = payload;
+        const rec = { ...rest, secret: await sealSecret(payload.network, fragment, payload.claimAddress) };
+        if (!validClaimLink(rec)) throw new Error("A saved take-back copy could not be read. Nothing was restored.");
+        sealed.push(rec);
+      }
+      const added = addClaimLinksBatch(localStorage, sealed);
+      loadLinks();
+      setRestoreMsg(added ? `Take-back restored for ${added} link${added === 1 ? "" : "s"} and re-sealed on this device.` : "Those links are already saved here. Nothing changed.");
+    } catch (e) {
+      setRestoreMsg(e instanceof Error ? e.message : "Restore failed. Nothing was restored.");
+    }
   }
 
   /**
@@ -1141,6 +1218,14 @@ function ClaimLinksSender() {
             <button type="button" className="mt-2 block w-full text-center text-sm text-accent underline" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
               Copy link only
             </button>
+            <div className="mt-5 border border-[#e0b86a]/50 p-4" data-testid="claim-wallet-save">
+              <h3 className="text-base font-semibold text-[#f3ead8]">Save take-back to your wallet</h3>
+              <p className="mt-1 text-sm text-pretty text-muted">Best option. SolPortal holds only an encrypted copy. On a new phone, unlock this same wallet to restore take-back. Signing does not move money.</p>
+              <button type="button" disabled={busy !== null} onClick={() => void saveMadeToWallet()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>
+                {busy === "wallet-save" ? "Saving…" : "Save to my wallet"}
+              </button>
+              {walletSaveMsg ? <p className="mt-2 text-xs text-pretty text-muted" aria-live="polite">{walletSaveMsg}</p> : null}
+            </div>
             <div className="mt-5 border border-[#e0b86a]/50 p-4" data-testid="claim-backup-code">
               <h3 className="text-base font-semibold text-[#f3ead8]">Save your take-back code</h3>
               <p className="mt-1 text-sm text-pretty text-muted">Keep this code private. Anyone with it can take back or claim this link. If you lose it and clear browser data, take-back is gone.</p>
@@ -1365,6 +1450,14 @@ function ClaimLinksSender() {
                   </button>
                 </div>
               ) : null}
+              <LedgerRule left="Take-back reminder" />
+              <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Take-back reminder">
+                {RECALL_EXPIRY_DAYS.map((d) => (
+                  <button key={d} type="button" role="radio" aria-checked={expiryDays === d} onClick={() => setExpiryDays(d)}
+                    className={`h-11 rounded-control text-sm ${expiryDays === d ? engravedGoldButton : engravedGhostButton}`}>{d} day{d === 1 ? "" : "s"}</button>
+                ))}
+              </div>
+              <p className="mt-2 text-xs text-pretty text-muted">After that, the link shows Take back now first when you open SolPortal. It does not return by itself — you tap take-back.</p>
               <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
               <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
@@ -1395,7 +1488,7 @@ function ClaimLinksSender() {
             </div>
           ) : (
             <ul className={`${engravedGoldCard} overflow-hidden`}>
-              {links.map((r) => {
+              {sortRecallFirst(links).map((r) => {
                 const s = status[r.id];
                 const label = claimRowLabel(s, r.takenBack);
                 const actions = claimRowActions(s);
@@ -1419,7 +1512,7 @@ function ClaimLinksSender() {
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
-                      {reminder ? <span className="mt-0.5 block text-xs font-medium text-[#e0b86a]">{reminder}</span> : null}
+                      {r.expiresAt !== undefined && Date.now() >= r.expiresAt && !r.takenBack ? <span className="mt-0.5 block text-xs font-semibold text-[#e0b86a]">Expired — take back now. It does not return by itself.</span> : reminder ? <span className="mt-0.5 block text-xs font-medium text-[#e0b86a]">{reminder}</span> : null}
                     </span>
                     <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
                     </button>
@@ -1459,11 +1552,22 @@ function ClaimLinksSender() {
         {tab === "send" ? (<section className="mt-6">
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Restore take-back</h2>
           <div className={`${engravedGoldCard} p-5`}>
-            <p className="text-sm text-pretty text-muted">Switched devices or cleared browser data? Paste that link&apos;s take-back code to get take-back back here. Keep it private — anyone with it can take back or claim the link. Lose it and clear data, and take-back is gone.</p>
+            <p className="text-sm text-pretty text-muted">Switched devices or cleared browser data? Unlock the same wallet you made the links with, then restore. Signing does not move money.</p>
+            <button type="button" disabled={storeCorrupt || !sender} onClick={() => void restoreWithWallet()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Restore with my wallet</button>
+            <p className="mt-4 text-sm text-pretty text-muted">No wallet save? Paste that link&apos;s take-back code instead. Keep it private — anyone with it can take back or claim the link.</p>
             <label className="mt-3 block text-xs text-muted" htmlFor="claim-restore-code">Take-back code</label>
             <textarea id="claim-restore-code" value={restoreCode} onChange={(e) => setRestoreCode(e.target.value)} placeholder="SPB1-XXXX-XXXX-…" autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} rows={3} className={`${engravedInsetTray} mt-1 w-full px-3 py-2 font-mono text-sm break-all`} />
             <button type="button" disabled={!restoreCode.trim() || storeCorrupt} onClick={() => void restoreBackupCode()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Restore take-back</button>
             {restoreMsg ? <p className="mt-3 text-sm text-pretty text-muted" aria-live="polite">{restoreMsg}</p> : null}
+            <div className="mt-5 border-t border-line/60 pt-4" data-testid="claim-delivery-doors">
+              <p className="text-sm font-semibold text-[#f3ead8]">Other ways to get your encrypted copy back</p>
+              <p className="mt-1 text-xs text-pretty text-muted">Coming later. These only deliver the encrypted copy — a code or message alone can never take back or claim a link. Your wallet signature is still required.</p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {["Passkey", "Email", "Telegram", "Text message"].map((door) => (
+                  <button key={door} type="button" disabled aria-disabled="true" className="h-11 rounded-control border border-line text-sm text-muted opacity-60">{door} · coming</button>
+                ))}
+              </div>
+            </div>
           </div>
         </section>) : null}
 
