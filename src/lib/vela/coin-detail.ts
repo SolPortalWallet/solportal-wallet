@@ -12,8 +12,10 @@
  *   SOL-only), Send by link only for the exact SOL/USDC mints claim
  *   links support, GRAM Send by link opens the existing Telegram
  *   Claim GRAM flow, companion coins get network-named Receive only
- *   (no EVM/BTC signer), and BTC/ETH/BNB/GRAM have no native
- *   Buy/Sell on web — Swap (SOL -> coin, Instaswap beta) is the door.
+ *   (no EVM/BTC signer; BTC also names its missing Send honestly),
+ *   exact BTC Sell opens the existing BTC -> SOL external-deposit
+ *   reverse flow and Buy/Swap open SOL -> BTC, and ETH/BNB/GRAM
+ *   have no native Buy/Sell on web — Swap is the door there.
  *   No icon-only envelope anywhere.
  * - Stake row is SOL-only and Jito-labelled because current staking
  *   code defaults to JitoSOL (protocol "Jito", mainnet-stake.ts) with
@@ -66,6 +68,9 @@ export const isGramCoin = (coin: CoinDetailCoin): boolean =>
   coin.kind === "other" && (coin.targetId === "ton.gram" || coin.targetId === "ton.ton");
 
 export const isSolCoin = (coin: CoinDetailCoin): boolean => coin.kind === "solana" && coin.mint === WSOL_MINT;
+
+/** Exact native BTC identity; a copycat wearing the BTC symbol gets no BTC doors. */
+export const isBtcCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "btc.btc";
 
 /** Claim links place SOL or USDC only (claim-link.ts ClaimToken). Exact mint, never symbol. */
 export function claimLinkAllowed(coin: CoinDetailCoin): boolean {
@@ -200,6 +205,18 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       ...on(),
     });
   }
+  if (isBtcCoin(coin)) {
+    // No BTC signer yet (companion Phase 1 is receive/balance only):
+    // name the missing door honestly instead of hiding it or faking it.
+    doors.push({
+      id: "send",
+      label: "Send",
+      sublabel: "coming · receive only",
+      ariaLabel: "Send BTC — coming, receive only for now",
+      action: { kind: "send" },
+      ...off("Sending BTC from your own balance isn't built yet — BTC here is receive only for now. Sell opens the BTC → SOL external-deposit flow."),
+    });
+  }
   return doors;
 }
 
@@ -213,6 +230,14 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
   const stake = sol ? on() : null;
   const move = moveDoors(coin, practice);
   if (coin.kind === "other") {
+    if (isBtcCoin(coin)) {
+      // Existing routes only: Sell opens the BTC → SOL reverse
+      // external-deposit flow preselected BTC (SolPortal signs
+      // nothing on Bitcoin; delivery unproven, stated in that flow),
+      // Buy and Swap both open SOL → BTC preselected. Practice
+      // twins are simulated. No own-balance BTC send exists.
+      return { move, sell: on(), swap: on(), buy: on(), stake };
+    }
     return {
       move,
       sell: off(`No native ${coin.symbol} sell on web yet. Swap buys ${coin.symbol} with SOL.`),
@@ -244,6 +269,31 @@ export function parseCoinDetailLeverSide(value: string | null | undefined): Coin
   return value === "trade" ? "trade" : "move";
 }
 
+/**
+ * Lever drag snap (Joe: "the lever doesn't move"): the brass grip
+ * really slides. A drag past the threshold toward the other chamber
+ * snaps there; a short drag springs back to the starting side.
+ * Pure so the snap rule is unit-tested without a DOM.
+ */
+export const LEVER_DRAG_SNAP_PX = 36;
+export function leverSideAfterDrag(start: CoinDetailLeverSide, dxPx: number): CoinDetailLeverSide {
+  if (!Number.isFinite(dxPx)) return start;
+  if (start === "move" && dxPx >= LEVER_DRAG_SNAP_PX) return "trade";
+  if (start === "trade" && dxPx <= -LEVER_DRAG_SNAP_PX) return "move";
+  return start;
+}
+/** Grip travel while dragging, clamped so it never leaves the bolt channel. */
+export function leverGripOffsetPx(start: CoinDetailLeverSide, dxPx: number, trackWidthPx: number): number {
+  if (!Number.isFinite(dxPx) || !Number.isFinite(trackWidthPx) || trackWidthPx <= 0) return 0;
+  const travel = Math.max(0, trackWidthPx * 0.76 - 64);
+  return start === "move" ? Math.min(travel, Math.max(0, dxPx)) : Math.max(-travel, Math.min(0, dxPx));
+}
+/** Tap on the bolt track: left half is MOVE, right half is TRADE. */
+export function leverSideForTrackTap(xPx: number, trackWidthPx: number): CoinDetailLeverSide | null {
+  if (!Number.isFinite(xPx) || !Number.isFinite(trackWidthPx) || trackWidthPx <= 0) return null;
+  return xPx < trackWidthPx / 2 ? "move" : "trade";
+}
+
 /** Small print under the lever doors. Caps/fees are the live constants' values, passed in. */
 export function coinDetailSmallPrint(input: {
   coin: CoinDetailCoin;
@@ -257,6 +307,9 @@ export function coinDetailSmallPrint(input: {
     return "PRACTICE — practice funds only, nothing broadcasts. No Coinbase, no mainnet claim link, no real cross-chain swap from here.";
   }
   if (coin.kind === "other") {
+    if (isBtcCoin(coin)) {
+      return `Sell: BTC → SOL by external deposit — you send BTC from another wallet to a one-time deposit address; SolPortal signs nothing on Bitcoin and delivery is not proven or guaranteed, start small. Buy and Swap: SOL → BTC cross-chain beta via Instaswap, live quote, ${input.xchainCapSol} SOL cap. Sending BTC from your own balance isn't built yet — receive only.`;
+    }
     const link = isGramCoin(coin)
       ? "Send by link: opens Telegram Claim GRAM — seal GRAM in a link, DM it private, take it back until claimed. "
       : "";
