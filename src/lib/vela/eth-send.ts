@@ -7,7 +7,14 @@
  * access list, gasLimit exactly 21000, signer fee ceilings, dual
  * beta cap (0.04 ETH unit ceiling AND 1 SOL-equivalent value cap on
  * amount + fee maximum, fresh two-source price, lower wins).
- * ERC-20 stays gated until PR4: this module cannot encode calldata.
+ * PR4 adds pinned Ethereum USDC/USDT ERC-20 transfer only: signer
+ * builds exact transfer(address,uint256) calldata (0xa9059cbb) to
+ * the pinned contract, value 0, chainId 1, type-2, fixed gas limit,
+ * dual cap 50 units AND 1 SOL-equivalent on token value + gas fee
+ * maximum (fresh two-source prices for BOTH legs, lower wins).
+ * approve/permit/transferFrom/copycat contracts are impossible in
+ * this shape: the caller names an asset id, never a contract or
+ * calldata, and decode-check + relay guard re-derive every field.
  */
 import type { PriceQuote, SendResult } from "@/lib/vela/send-contract";
 
@@ -23,12 +30,12 @@ export const ETH_VALUE_CAP_SOL = 1;
 const PRICE_MAX_AGE_MS = 120_000;
 const PRICE_MAX_DIVERGENCE = 0.05;
 
-function freshEthPrice(a: PriceQuote | null, b: PriceQuote | null, nowMs: number): SendResult<number> {
-  if (!a || !b) return sendRefuse("unpriced", "No fresh price for ETH, so the beta cap can't be checked. Sending is paused.");
+function freshEthPrice(a: PriceQuote | null, b: PriceQuote | null, nowMs: number, label = "ETH"): SendResult<number> {
+  if (!a || !b) return sendRefuse("unpriced", `No fresh price for ${label}, so the beta cap can't be checked. Sending is paused.`);
   if (!Number.isFinite(nowMs)) return sendRefuse("stale-price", "Price time can't be checked, so sending is paused.");
   for (const q of [a, b]) {
     if (!Number.isFinite(q.atMs)) return sendRefuse("stale-price", "Price time can't be checked, so sending is paused.");
-    if (!Number.isFinite(q.solPerUnit) || q.solPerUnit <= 0) return sendRefuse("unpriced", "Price for ETH isn't usable, so the beta cap can't be checked.");
+    if (!Number.isFinite(q.solPerUnit) || q.solPerUnit <= 0) return sendRefuse("unpriced", `Price for ${label} isn't usable, so the beta cap can't be checked.`);
     if (nowMs - q.atMs > PRICE_MAX_AGE_MS || q.atMs > nowMs + 30_000) return sendRefuse("stale-price", "Price is stale. Refresh and review again before sending.");
   }
   const hi = Math.max(a.solPerUnit, b.solPerUnit);
@@ -136,6 +143,151 @@ export function checkEthSendCap(input: {
   const capSharePct = Math.min(100, Math.max((valueSol / ETH_VALUE_CAP_SOL) * 100,
     Number((input.amountWei * 10_000n) / ETH_SEND_CAP_WEI) / 100));
   return { ok: true, value: { capSharePct, valueSol, solPerEth: price.value, feeMaxWei } };
+}
+
+/* ---------------- PR4 pinned ERC-20 stables (USDC/USDT) ---------------- */
+
+/**
+ * The ONLY ERC-20 assets this signer can move, pinned by exact
+ * contract (EIP-55 form). Callers pass an asset id; a copycat
+ * contract, another ERC-20, or a same-symbol token on another
+ * chain has no id here and can never be signed. Decimals pinned 6.
+ */
+export const ERC20_SEND_ASSETS = Object.freeze([
+  Object.freeze({ id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", contract: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", decimals: 6 }),
+  Object.freeze({ id: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", contract: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6 }),
+] as const);
+export type Erc20SendAsset = (typeof ERC20_SEND_ASSETS)[number];
+export type Erc20SendAssetId = Erc20SendAsset["id"];
+
+/** Resolve by exact asset id only. Unknown/copycat ids refuse. */
+export function erc20SendAsset(id: unknown): Erc20SendAsset | null {
+  return ERC20_SEND_ASSETS.find((a) => a.id === id) ?? null;
+}
+/** Resolve by exact pinned contract (case-insensitive hex). Copycats refuse. */
+export function erc20AssetByContract(contract: unknown): Erc20SendAsset | null {
+  if (typeof contract !== "string") return null;
+  return ERC20_SEND_ASSETS.find((a) => a.contract.toLowerCase() === contract.toLowerCase()) ?? null;
+}
+
+export const ERC20_TRANSFER_SELECTOR = "0xa9059cbb"; // transfer(address,uint256)
+export const ERC20_BALANCE_OF_SELECTOR = "0x70a08231"; // balanceOf(address)
+/** Fixed signer gas limit: plain USDC/USDT transfer uses ~46-65k; 100k
+ *  leaves headroom for a fresh recipient slot, unused gas refunds, and
+ *  the fee maximum in the cap is computed on this exact limit. */
+export const ERC20_GAS_LIMIT = 100_000n;
+export const ERC20_SEND_CAP_UNITS = 50_000_000n; // 50 units, mirrors registry
+export const ERC20_VALUE_CAP_SOL = 1;
+export const ERC20_FEE_MAX_CEILING_WEI = ERC20_GAS_LIMIT * ETH_MAX_FEE_PER_GAS_CEILING;
+
+export type Erc20SendIntent = {
+  assetId: Erc20SendAssetId;
+  /** Full recipient, exactly as reviewed (EIP-55 checked by signer). */
+  destination: string;
+  amountUnits: bigint;
+  expiresAtMs: number;
+};
+
+const pad32 = (hexBody: string): string => hexBody.toLowerCase().padStart(64, "0");
+
+/** Signer-built transfer calldata: selector + padded recipient + amount. Nothing else exists. */
+export function erc20TransferCalldata(destination: string, amountUnits: bigint): Uint8Array {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(destination)) throw new Error("That isn't a valid Ethereum address. Nothing was sent.");
+  if (amountUnits <= 0n || amountUnits > ERC20_SEND_CAP_UNITS)
+    throw new Error("Beta cap: up to 50 per send. Nothing was sent.");
+  return hexBytes(`${ERC20_TRANSFER_SELECTOR}${pad32(destination.slice(2))}${pad32(amountUnits.toString(16))}`);
+}
+
+/** balanceOf(owner) calldata for the pinned-contract balance read. */
+export function erc20BalanceOfCalldata(owner: string): string {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(owner)) throw new Error("That isn't a valid Ethereum address. Nothing was sent.");
+  return `${ERC20_BALANCE_OF_SELECTOR}${pad32(owner.slice(2))}`;
+}
+
+/** Parse exact transfer calldata; null on any other selector/shape/padding. */
+export function parseErc20TransferCalldata(data: Uint8Array): { destination: string; amountUnits: bigint } | null {
+  if (data.length !== 68) return null;
+  if (bytesHex(data.subarray(0, 4)) !== ERC20_TRANSFER_SELECTOR) return null;
+  if (data.subarray(4, 16).some((b) => b !== 0)) return null; // address padding must be zero
+  const destination = bytesHex(data.subarray(16, 36));
+  let amountUnits = 0n;
+  for (const b of data.subarray(36, 68)) amountUnits = amountUnits * 256n + BigInt(b);
+  return { destination, amountUnits };
+}
+
+/**
+ * Dual cap for ERC-20: 50-unit ceiling AND 1 SOL-equivalent value
+ * cap on token value + gas fee maximum, lower wins. Both legs are
+ * priced fresh from two sources at sign time; the higher quote of
+ * each pair wins so value is never understated. Gas is native ETH
+ * leaving the wallet, so it counts even though value:0 on the tx.
+ */
+export function checkErc20SendCap(input: {
+  asset: Erc20SendAsset;
+  amountUnits: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  gasLimit: bigint;
+  tokenPrices: readonly [PriceQuote | null, PriceQuote | null];
+  ethPrices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+}): SendResult<{ capSharePct: number; valueSol: number; tokenValueSol: number; gasValueSol: number; feeMaxWei: bigint }> {
+  if (input.gasLimit !== ERC20_GAS_LIMIT)
+    return sendRefuse("unsupported", `Only a plain ${input.asset.symbol} transfer (${ERC20_GAS_LIMIT} gas) can be signed here. Nothing was sent.`);
+  if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas < 0n || input.maxPriorityFeePerGas > input.maxFeePerGas)
+    return sendRefuse("unsupported", "Gas price is invalid. Nothing was sent.");
+  if (input.maxFeePerGas > ETH_MAX_FEE_PER_GAS_CEILING || input.maxPriorityFeePerGas > ETH_MAX_PRIORITY_FEE_CEILING)
+    return sendRefuse("over-cap", "Network gas is above the beta ceiling right now. Nothing was sent.");
+  const feeMaxWei = input.gasLimit * input.maxFeePerGas;
+  if (feeMaxWei > ERC20_FEE_MAX_CEILING_WEI)
+    return sendRefuse("over-cap", "Fee maximum is above the beta ceiling. Nothing was sent.");
+  if (input.amountUnits <= 0n) return sendRefuse("over-cap", "Enter an amount above zero.");
+  if (input.amountUnits > ERC20_SEND_CAP_UNITS)
+    return sendRefuse("over-cap", `Beta cap: up to 50 ${input.asset.symbol} per send. Nothing was sent.`);
+  const tokenPrice = freshEthPrice(input.tokenPrices[0], input.tokenPrices[1], input.nowMs, `${input.asset.symbol} on Ethereum`);
+  if (!tokenPrice.ok) return tokenPrice;
+  const ethPrice = freshEthPrice(input.ethPrices[0], input.ethPrices[1], input.nowMs, "ETH");
+  if (!ethPrice.ok) return ethPrice;
+  const tokenValueSol = (Number(input.amountUnits) / 1e6) * tokenPrice.value;
+  const gasValueSol = (Number(feeMaxWei / 10n ** 18n) + Number(feeMaxWei % 10n ** 18n) / 1e18) * ethPrice.value;
+  const valueSol = tokenValueSol + gasValueSol;
+  if (!Number.isFinite(valueSol) || valueSol > ERC20_VALUE_CAP_SOL)
+    return sendRefuse("over-cap", "Beta cap: up to 1 SOL of value per send, including the gas fee maximum. Nothing was sent.");
+  const capSharePct = Math.min(100, Math.max(valueSol * 100,
+    Number((input.amountUnits * 10_000n) / ERC20_SEND_CAP_UNITS) / 100));
+  return { ok: true, value: { capSharePct, valueSol, tokenValueSol, gasValueSol, feeMaxWei } };
+}
+
+/**
+ * Server eth_call guard (PR4): ONLY balanceOf(owner) and a transfer
+ * simulation against a pinned contract, exact key sets, value 0.
+ * approve/permit/transferFrom/copycat/arbitrary calls refuse here
+ * before anything reaches an endpoint.
+ */
+export function erc20EthCallOk(call: unknown): boolean {
+  if (!call || typeof call !== "object" || Array.isArray(call)) return false;
+  const c = call as Record<string, unknown>;
+  const keys = Object.keys(c).sort().join(",");
+  if (typeof c.to !== "string" || typeof c.data !== "string") return false;
+  const asset = erc20AssetByContract(c.to);
+  if (!asset || c.to !== asset.contract) return false; // exact pinned form only
+  if (!/^0x[0-9a-f]+$/.test(c.data)) return false;
+  if (keys === "data,to") {
+    // balanceOf(owner): selector + zero-padded owner, nothing else.
+    return c.data.length === 2 + 8 + 64 && c.data.startsWith(ERC20_BALANCE_OF_SELECTOR) &&
+      /^0{24}[0-9a-f]{40}$/.test(c.data.slice(10)) && !/^0+$/.test(c.data.slice(34));
+  }
+  if (keys === "data,from,to" || keys === "data,from,to,value") {
+    if (keys.endsWith(",value") && c.value !== "0x0") return false;
+    if (typeof c.from !== "string" || !validateEthDestination(c.from).ok) return false;
+    let parsed: { destination: string; amountUnits: bigint } | null;
+    try { parsed = parseErc20TransferCalldata(hexBytes(c.data)); } catch { return false; }
+    if (!parsed || parsed.amountUnits <= 0n || parsed.amountUnits > ERC20_SEND_CAP_UNITS) return false;
+    if (!validateEthDestination(parsed.destination, c.from).ok) return false;
+    if (parsed.destination.toLowerCase() === asset.contract.toLowerCase()) return false;
+    return true;
+  }
+  return false;
 }
 
 /* ---------------- RLP (closed shape only) ---------------- */
@@ -268,6 +420,37 @@ const itemBigint = (item: RlpItem): bigint => {
   return value;
 };
 
+type DecodedType2 = {
+  chainId: bigint; nonce: bigint; priority: bigint; maxFee: bigint; gas: bigint;
+  to: string; value: bigint; data: Uint8Array; accessListLength: number;
+  yParity: bigint; r: bigint; s: bigint;
+};
+
+function decodeType2(raw: Uint8Array): DecodedType2 {
+  if (raw[0] !== 0x02) throw new Error("Only type-2 Ethereum transactions can be sent. Nothing was sent.");
+  const { item, next } = rlpDecode(raw, 1);
+  if (next !== raw.length || !Array.isArray(item) || item.length !== 12)
+    throw new Error("Ethereum transaction shape isn't the reviewed send. Nothing was sent.");
+  const [chainId, nonce, priority, maxFee, gas, to, value, data, accessList, yParity, r, s] = item as RlpItem[];
+  if (Array.isArray(to) || (to as Uint8Array).length !== 20)
+    throw new Error("Ethereum transaction shape isn't the reviewed send. Nothing was sent.");
+  if (Array.isArray(data)) throw new Error("Ethereum transaction shape isn't the reviewed send. Nothing was sent.");
+  if (!Array.isArray(accessList)) throw new Error("Ethereum transaction shape isn't the reviewed send. Nothing was sent.");
+  return {
+    chainId: itemBigint(chainId!), nonce: itemBigint(nonce!), priority: itemBigint(priority!),
+    maxFee: itemBigint(maxFee!), gas: itemBigint(gas!), to: bytesHex(to as Uint8Array),
+    value: itemBigint(value!), data: data as Uint8Array, accessListLength: accessList.length,
+    yParity: itemBigint(yParity!), r: itemBigint(r!), s: itemBigint(s!),
+  };
+}
+
+function checkSignatureRange(d: DecodedType2): void {
+  if (d.yParity !== 0n && d.yParity !== 1n) throw new Error("Bad signature parity. Nothing was sent.");
+  const order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+  if (d.r <= 0n || d.r >= order || d.s <= 0n || d.s > order / 2n)
+    throw new Error("Signature isn't in the accepted range. Nothing was sent.");
+}
+
 /**
  * Decode-check a signed raw type-2 transaction against the reviewed
  * intent: exactly 12 fields, chainId 1, empty data, empty access
@@ -276,29 +459,42 @@ const itemBigint = (item: RlpItem): bigint => {
  * impossible in this shape and tampering fails here.
  */
 export function checkEthRawTx(raw: Uint8Array, expected: EthTxFields): void {
-  if (raw[0] !== 0x02) throw new Error("Only type-2 Ethereum transactions can be sent. Nothing was sent.");
-  const { item, next } = rlpDecode(raw, 1);
-  if (next !== raw.length || !Array.isArray(item) || item.length !== 12)
-    throw new Error("Ethereum transaction shape isn't the reviewed send. Nothing was sent.");
-  const [chainId, nonce, priority, maxFee, gas, to, value, data, accessList, yParity, r, s] = item as RlpItem[];
-  if (itemBigint(chainId!) !== BigInt(ETH_CHAIN_ID)) throw new Error("Wrong Ethereum chain. Nothing was sent.");
-  if (itemBigint(nonce!) !== expected.nonce) throw new Error("Nonce changed since review. Nothing was sent.");
-  if (itemBigint(priority!) !== expected.maxPriorityFeePerGas || itemBigint(maxFee!) !== expected.maxFeePerGas)
+  const d = decodeType2(raw);
+  if (d.chainId !== BigInt(ETH_CHAIN_ID)) throw new Error("Wrong Ethereum chain. Nothing was sent.");
+  if (d.nonce !== expected.nonce) throw new Error("Nonce changed since review. Nothing was sent.");
+  if (d.priority !== expected.maxPriorityFeePerGas || d.maxFee !== expected.maxFeePerGas)
     throw new Error("Fee changed since review. Nothing was sent.");
-  if (itemBigint(gas!) !== ETH_GAS_LIMIT) throw new Error("Gas limit isn't the reviewed 21000. Nothing was sent.");
-  if (Array.isArray(to) || bytesHex(to as Uint8Array) !== expected.to.toLowerCase())
-    throw new Error("Recipient changed since review. Nothing was sent.");
-  if (itemBigint(value!) !== expected.value) throw new Error("Amount changed since review. Nothing was sent.");
-  if (Array.isArray(data) || (data as Uint8Array).length !== 0)
-    throw new Error("ETH plain send carries no contract data. Nothing was sent.");
-  if (!Array.isArray(accessList) || accessList.length !== 0)
-    throw new Error("ETH plain send carries no access list. Nothing was sent.");
-  const parity = itemBigint(yParity!);
-  if (parity !== 0n && parity !== 1n) throw new Error("Bad signature parity. Nothing was sent.");
-  const order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-  const rv = itemBigint(r!); const sv = itemBigint(s!);
-  if (rv <= 0n || rv >= order || sv <= 0n || sv > order / 2n)
-    throw new Error("Signature isn't in the accepted range. Nothing was sent.");
+  if (d.gas !== ETH_GAS_LIMIT) throw new Error("Gas limit isn't the reviewed 21000. Nothing was sent.");
+  if (d.to !== expected.to.toLowerCase()) throw new Error("Recipient changed since review. Nothing was sent.");
+  if (d.value !== expected.value) throw new Error("Amount changed since review. Nothing was sent.");
+  if (d.data.length !== 0) throw new Error("ETH plain send carries no contract data. Nothing was sent.");
+  if (d.accessListLength !== 0) throw new Error("ETH plain send carries no access list. Nothing was sent.");
+  checkSignatureRange(d);
+}
+
+/**
+ * Decode-check a signed ERC-20 raw tx against the reviewed intent:
+ * chainId 1, to = pinned contract exactly, value 0, gas exactly
+ * ERC20_GAS_LIMIT, empty access list, data byte-equal to the
+ * signer-built transfer(recipient, amount) calldata. approve
+ * (0x095ea7b3), permit, transferFrom, a copycat contract, a wrong
+ * chain, or any tampered field refuses.
+ */
+export function checkErc20RawTx(raw: Uint8Array, expected: EthTxFields, asset: Erc20SendAsset, destination: string, amountUnits: bigint): void {
+  const d = decodeType2(raw);
+  if (d.chainId !== BigInt(ETH_CHAIN_ID)) throw new Error("Wrong Ethereum chain. Nothing was sent.");
+  if (d.nonce !== expected.nonce) throw new Error("Nonce changed since review. Nothing was sent.");
+  if (d.priority !== expected.maxPriorityFeePerGas || d.maxFee !== expected.maxFeePerGas)
+    throw new Error("Fee changed since review. Nothing was sent.");
+  if (d.gas !== ERC20_GAS_LIMIT) throw new Error(`Gas limit isn't the reviewed ${ERC20_GAS_LIMIT}. Nothing was sent.`);
+  if (d.to !== asset.contract.toLowerCase()) throw new Error("Contract changed since review. Nothing was sent.");
+  if (expected.to.toLowerCase() !== asset.contract.toLowerCase()) throw new Error("Contract changed since review. Nothing was sent.");
+  if (d.value !== 0n || expected.value !== 0n) throw new Error("ERC-20 send carries no ETH value. Nothing was sent.");
+  const want = erc20TransferCalldata(destination, amountUnits);
+  if (d.data.length !== want.length || d.data.some((b, i) => b !== want[i]))
+    throw new Error("Transfer data changed since review. Nothing was sent.");
+  if (d.accessListLength !== 0) throw new Error("ERC-20 send carries no access list. Nothing was sent.");
+  checkSignatureRange(d);
 }
 
 /**
@@ -310,21 +506,37 @@ export function checkEthRawTx(raw: Uint8Array, expected: EthTxFields): void {
 export function parsePlainEthRawTx(rawHex: string): { to: string; value: bigint } | null {
   try {
     if (!/^0x02[0-9a-fA-F]+$/.test(rawHex) || rawHex.length % 2) return null;
-    const raw = hexBytes(rawHex);
-    const { item, next } = rlpDecode(raw, 1);
-    if (next !== raw.length || !Array.isArray(item) || item.length !== 12) return null;
-    const [chainId, , priority, maxFee, gas, to, value, data, accessList] = item as RlpItem[];
-    if (itemBigint(chainId!) !== 1n) return null;
-    if (itemBigint(gas!) !== ETH_GAS_LIMIT) return null;
-    if (itemBigint(maxFee!) > ETH_MAX_FEE_PER_GAS_CEILING || itemBigint(priority!) > ETH_MAX_PRIORITY_FEE_CEILING) return null;
-    if (Array.isArray(to) || (to as Uint8Array).length !== 20) return null;
-    const v = itemBigint(value!);
-    if (v <= 0n || v > ETH_SEND_CAP_WEI) return null;
-    if (Array.isArray(data) || (data as Uint8Array).length !== 0) return null;
-    if (!Array.isArray(accessList) || accessList.length !== 0) return null;
-    const dest = bytesHex(to as Uint8Array);
-    if (!validateEthDestination(dest).ok) return null;
-    return { to: dest, value: v };
+    const d = decodeType2(hexBytes(rawHex));
+    if (d.chainId !== 1n || d.gas !== ETH_GAS_LIMIT) return null;
+    if (d.maxFee > ETH_MAX_FEE_PER_GAS_CEILING || d.priority > ETH_MAX_PRIORITY_FEE_CEILING) return null;
+    if (d.value <= 0n || d.value > ETH_SEND_CAP_WEI) return null;
+    if (d.data.length !== 0 || d.accessListLength !== 0) return null;
+    if (!validateEthDestination(d.to).ok) return null;
+    return { to: d.to, value: d.value };
+  } catch { return null; }
+}
+
+/**
+ * Server relay guard for PR4: only the exact pinned-stable transfer
+ * shape may broadcast — chainId 1, to pinned contract, value 0, gas
+ * exactly ERC20_GAS_LIMIT, fees inside ceilings, data exactly
+ * transfer(recipient, amount<=50 units), empty access list.
+ * approve/permit/copycat/wrong-chain all return null.
+ */
+export function parseErc20RawTx(rawHex: string): { assetId: Erc20SendAssetId; contract: string; destination: string; amountUnits: bigint } | null {
+  try {
+    if (!/^0x02[0-9a-fA-F]+$/.test(rawHex) || rawHex.length % 2) return null;
+    const d = decodeType2(hexBytes(rawHex));
+    const asset = erc20AssetByContract(d.to);
+    if (!asset) return null;
+    if (d.chainId !== 1n || d.gas !== ERC20_GAS_LIMIT || d.value !== 0n) return null;
+    if (d.maxFee <= 0n || d.maxFee > ETH_MAX_FEE_PER_GAS_CEILING || d.priority > ETH_MAX_PRIORITY_FEE_CEILING || d.priority > d.maxFee) return null;
+    if (d.accessListLength !== 0) return null;
+    const parsed = parseErc20TransferCalldata(d.data);
+    if (!parsed || parsed.amountUnits <= 0n || parsed.amountUnits > ERC20_SEND_CAP_UNITS) return null;
+    if (!validateEthDestination(parsed.destination).ok) return null;
+    if (parsed.destination.toLowerCase() === asset.contract.toLowerCase()) return null;
+    return { assetId: asset.id, contract: asset.contract, destination: parsed.destination, amountUnits: parsed.amountUnits };
   } catch { return null; }
 }
 
