@@ -5,6 +5,7 @@
  * can never enter the image.
  */
 import { OG_ENVELOPE_DATA_URL } from "@/lib/vela/claim-og-assets";
+import { ETH_CLAIM_OG_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-og-asset";
 import type { ClaimRequestCard } from "@/lib/vela/claim-request-og";
 import { CLAIM_LINKS_SOLOMON_DATA_URL } from "@/lib/vela/claim-solomon-asset";
 import { OG_CACHE_SIGNED, OG_H, OG_W, ogElement as h, ogText as text, renderCardPng, type OgElement } from "@/lib/vela/xray-og.server";
@@ -35,6 +36,26 @@ export async function renderClaimOg(): Promise<Response> {
   return pngResponse(claimCardElement(), "claim");
 }
 
+/** Generic ETH claim preview: stamp envelope art, no input — amount,
+ * address, handle and bearer secret can never ride the banner. */
+export function ethClaimCardElement(): OgElement {
+  return h("div", { style: { position: "relative", width: OG_W, height: OG_H, display: "flex", background: "#090705", border: `3px solid ${GOLD}` } },
+    h("img", { src: ETH_CLAIM_OG_ENVELOPE_DATA_URL, width: 560, height: 574, style: { position: "absolute", right: 36, top: 28, borderRadius: 18, border: `2px solid ${GOLD}` } }),
+    h("div", { style: { position: "absolute", left: 0, top: 0, width: 760, height: OG_H, display: "flex", background: "linear-gradient(90deg, #090705 72%, rgba(9,7,5,0))" } }),
+    text("SOLPORTAL DISPATCH", { x: 56, cy: 78, size: 26, weight: 700, color: GOLD, letterSpacing: 4 }),
+    text("Seal ETH", { x: 54, cy: 186, size: 92, weight: 700, color: CREAM }),
+    text("in a link.", { x: 54, cy: 292, size: 92, weight: 700, color: GOLD }),
+    text("DM it to one person. Anyone with", { x: 56, cy: 392, size: 36, weight: 500, color: CREAM, width: 640 }),
+    text("the link can claim it. Take it back", { x: 56, cy: 442, size: 36, weight: 500, color: CREAM, width: 640 }),
+    text("until it lands.", { x: 56, cy: 492, size: 36, weight: 500, color: CREAM, width: 640 }),
+    text("Beta cap 0.04 ETH + 0.5 SOL value \u00b7 0.5% fee \u00b7 Private DM only", { x: 56, cy: 574, size: 24, weight: 400, color: MUTED, width: 680 }),
+  );
+}
+
+export async function renderEthClaimOg(): Promise<Response> {
+  return pngResponse(ethClaimCardElement(), "claim-eth-v2");
+}
+
 export async function renderClaimLinksOg(): Promise<Response> {
   return pngResponse(claimLinksCardElement(), "claim-links");
 }
@@ -48,7 +69,9 @@ export function claimRequestCardElement(card: ClaimRequestCard): OgElement {
   const amount = `${card.amount} ${card.token}`;
   const amountSize = amount.length <= 10 ? 104 : amount.length <= 14 ? 88 : 72;
   return h("div", { style: { position: "relative", width: OG_W, height: OG_H, display: "flex", background: "#090705", border: `3px solid ${GOLD}` } },
-    h("img", { src: CLAIM_LINKS_SOLOMON_DATA_URL, width: 470, height: 630, style: { position: "absolute", right: 0, top: 0 } }),
+    card.token === "ETH"
+      ? h("img", { src: ETH_CLAIM_OG_ENVELOPE_DATA_URL, width: 470, height: 482, style: { position: "absolute", right: 24, top: 74, borderRadius: 18, border: `2px solid ${GOLD}` } })
+      : h("img", { src: CLAIM_LINKS_SOLOMON_DATA_URL, width: 470, height: 630, style: { position: "absolute", right: 0, top: 0 } }),
     h("div", { style: { position: "absolute", left: 0, top: 0, width: 760, height: OG_H, display: "flex", background: "linear-gradient(90deg, #090705 78%, rgba(9,7,5,0))" } }),
     text("SOLPORTAL · REQUEST", { x: 56, cy: 72, size: 26, weight: 700, color: GOLD, letterSpacing: 4 }),
     text("Request", { x: 54, cy: 176, size: 88, weight: 700, color: CREAM }),

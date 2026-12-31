@@ -29,7 +29,9 @@ export function encodeClaimRequestCard(card: ClaimRequestCard): string {
 export function parseClaimRequestCard(search: string | URLSearchParams): ClaimRequestCard | null {
   const params = typeof search === "string" ? new URLSearchParams(search.replace(/^\?/, "")) : search;
   for (const key of params.keys()) if (!CARD_KEYS.has(key) || params.getAll(key).length !== 1) return null;
-  if (params.get("v") !== "1") return null;
+  // v2 = ETH stamp-envelope art cache-bust; v1 links already shared keep
+  // parsing and serve current art on cache miss (v1 never guarantees old art).
+  if (params.get("v") !== "1" && params.get("v") !== "2") return null;
   const parts = (params.get("card") ?? "").split(".");
   if (parts.length !== 4) return null;
   const [tokenRaw, amountRaw, handleRaw, mode] = parts;
@@ -54,7 +56,7 @@ export function parseClaimRequestCard(search: string | URLSearchParams): ClaimRe
 }
 
 export function claimRequestOgPath(card: ClaimRequestCard): string {
-  return `/api/claim-request/og?v=1&card=${encodeClaimRequestCard(card)}`;
+  return `/api/claim-request/og?v=2&card=${encodeClaimRequestCard(card)}`;
 }
 
 export function claimRequestCardTitle(card: ClaimRequestCard): string {
@@ -71,5 +73,5 @@ export function claimRequestCardDescription(card: ClaimRequestCard): string {
 }
 
 export function claimRequestCardAlt(card: ClaimRequestCard): string {
-  return `Solomon the SolPortal mail carrier beside the words Request ${card.amount} ${card.token}. ${card.direct ? "Tap to pay directly." : "Seal it in a claim link and DM it back."}`;
+  return `${card.token === "ETH" ? "Black envelope with a gold ETH stamp" : "Solomon the SolPortal mail carrier"} beside the words Request ${card.amount} ${card.token}. ${card.direct ? "Tap to pay directly." : "Seal it in a claim link and DM it back."}`;
 }

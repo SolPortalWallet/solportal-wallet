@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ETH_CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-envelope-asset";
+import { ETH_CLAIM_OG_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-og-asset";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
@@ -80,8 +81,12 @@ describe("ETH claim skin parity", () => {
     const bytes = Buffer.from(ETH_CLAIM_ENVELOPE_DATA_URL.split(",")[1], "base64");
     assert.equal(
       createHash("sha256").update(bytes).digest("hex"),
-      "a2ef39ca06a9711288189c77173c9e192127a89e8fd4e95d22e5d43120a65ad6",
+      "a6562929019577357e1499520a71e2abe398a471f396567cee8d81541b2cb0e7",
     );
+    assert.ok(!sender.includes("top-[5%] right-[4%]"), "DOM ETH stamp is gone, stamp is baked in");
+    const ogBytes = Buffer.from(ETH_CLAIM_OG_ENVELOPE_DATA_URL.split(",")[1], "base64");
+    assert.equal(createHash("sha256").update(ogBytes).digest("hex"),
+      "d5c7c740f768a6b890d48f667e55a8b18f03d2ea5bebd0b39599946da1749d33");
   });
 
   it("money logic call sites untouched by the skin", () => {

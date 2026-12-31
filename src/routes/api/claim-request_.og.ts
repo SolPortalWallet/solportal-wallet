@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { renderClaimLinksOg, renderClaimRequestOg } from "@/lib/vela/claim-og.server";
 import { parseClaimRequestCard } from "@/lib/vela/claim-request-og";
 
-/** GET /api/claim-request/og?v=1&card=sol.0_25.name.direct */
+/** GET /api/claim-request/og?v=2&card=sol.0_25.name.direct */
 export async function handleClaimRequestOg(request: Request): Promise<Response> {
   const card = parseClaimRequestCard(new URL(request.url).searchParams);
   if (card) return renderClaimRequestOg(card);
