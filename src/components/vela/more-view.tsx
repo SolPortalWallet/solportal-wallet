@@ -722,31 +722,29 @@ function ProfileCard({
       data-skin={skin?.id}
     >
       {skin?.src ? (
-        <>
+        <div data-profile-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint]">
           <img
             key={skin.id}
             src={skin.src}
             alt=""
-            aria-hidden
             loading="eager"
             decoding="async"
             onError={() => setFailedSrc(skin.src)}
             ref={(node) => {
               if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedSrc(skin.src);
             }}
-            className="pointer-events-none absolute inset-0 size-full object-cover object-right"
+            className="block size-full max-w-none object-cover object-[72%_18%] opacity-55"
           />
           {/* Heavier than the balance card's scrim: this card is small and every line is text,
               and the light Cathedral Guard must stay readable under light type too. Art shows right. */}
           <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0"
+            className="absolute inset-0"
             style={{
               background:
-                "linear-gradient(90deg, rgb(9 9 11 / 0.92) 0%, rgb(9 9 11 / 0.82) 48%, rgb(9 9 11 / 0.45) 78%, rgb(9 9 11 / 0.28) 100%), linear-gradient(0deg, rgb(9 9 11 / 0.78) 0%, rgb(9 9 11 / 0.25) 55%, rgb(9 9 11 / 0.1) 100%)",
+                "linear-gradient(90deg, rgb(9 9 11 / 0.96) 0%, rgb(9 9 11 / 0.9) 52%, rgb(9 9 11 / 0.62) 82%, rgb(9 9 11 / 0.42) 100%), linear-gradient(0deg, rgb(9 9 11 / 0.86) 0%, rgb(9 9 11 / 0.38) 55%, rgb(9 9 11 / 0.18) 100%)",
             }}
           />
-        </>
+        </div>
       ) : null}
       <span
         aria-hidden

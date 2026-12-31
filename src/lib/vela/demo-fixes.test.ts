@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
 describe("Joe demo fixes 2026-12-31", () => {
-  it("Practice balance dashes until live prices, never totals fallback prices", () => {
+  it("Practice balance never totals fallback prices and names a partial live total", () => {
     const home = read("../../components/vela/home.tsx");
-    assert.match(home, /amount=\{pricesReady \? formatUsd\(total\) : "—"\}/);
-    assert.match(home, /capPriceFresh\(market\.updatedAt\)/);
-    assert.match(home, /market\.tokens\[symbol\]\?\.source === "live"/);
+    assert.match(home, /practiceBalanceDisplay\(/);
+    assert.match(home, /balanceDisplay\.totalUsd === null \? "—" : formatUsd\(balanceDisplay\.totalUsd\)/);
+    assert.match(home, /Partial live total/);
     assert.match(home, /Loading live prices/);
   });
   it("More has no stale version and Incinerator naming is neutral", () => {

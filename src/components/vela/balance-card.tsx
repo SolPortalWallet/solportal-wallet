@@ -28,7 +28,7 @@ const LIGHT: SkinColors = {
   chip: "rgb(255 255 255 / 0.55)",
   chipBorder: "rgb(18 18 18 / 0.14)",
   scrim:
-    "linear-gradient(0deg, rgb(236 236 232 / 0.72) 0%, rgb(236 236 232 / 0.45) 38%, rgb(236 236 232 / 0) 60%), linear-gradient(90deg, rgb(236 236 232 / 0.95) 0%, rgb(236 236 232 / 0.85) 42%, rgb(236 236 232 / 0.3) 70%, rgb(236 236 232 / 0) 88%)",
+    "linear-gradient(0deg, rgb(236 236 232 / 0.78) 0%, rgb(236 236 232 / 0.5) 38%, rgb(236 236 232 / 0) 60%), linear-gradient(90deg, rgb(236 236 232 / 0.98) 0%, rgb(236 236 232 / 0.92) 48%, rgb(236 236 232 / 0.42) 72%, rgb(236 236 232 / 0) 90%)",
   halo: "0 0 14px rgb(236 236 232 / 0.9), 0 0 4px rgb(236 236 232 / 0.9)",
   chart: {
     line: "#6b4a0c",
@@ -169,12 +169,11 @@ export function BalanceCard({
       style={{ color: colors.fg }}
     >
       {skin.src ? (
-        <>
+        <div data-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint]">
           <img
             key={skin.id}
             src={skin.src}
             alt=""
-            aria-hidden
             loading="eager"
             fetchPriority="high"
             decoding="async"
@@ -183,13 +182,13 @@ export function BalanceCard({
               // A load that already failed before hydration attached onError.
               if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedSrc(skin.src);
             }}
-            className="absolute inset-0 -z-10 size-full object-cover object-right"
+            className="block size-full max-w-none object-cover object-right"
           />
-          <div aria-hidden className="absolute inset-0 -z-10" style={{ background: colors.scrim }} />
-        </>
+          <div className="absolute inset-0" style={{ background: colors.scrim }} />
+        </div>
       ) : null}
 
-      <div className={`flex flex-col px-5 pt-3.5 pb-3 ${chart ? "" : "h-[244px]"}`}>
+      <div className={`relative z-10 flex flex-col px-5 pt-3.5 pb-3 ${chart ? "" : "h-[244px]"}`}>
         <div className="flex items-start justify-between gap-2">
           {openIdentity ? (
             <button
@@ -238,12 +237,12 @@ export function BalanceCard({
           </p>
           {/* No truncate: a balance is never cut off with an ellipsis. Long coin balances step
               down in size (balanceCardAmountClass) and wrap if they still have to. */}
-          <div className="mt-0.5 max-w-[78%] text-[38px] leading-[1.08] font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]" style={{ textShadow: colors.halo }}>
+          <div className="mt-0.5 max-w-[72%] text-[38px] leading-[1.08] font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]" style={{ textShadow: colors.halo }}>
             {amount}
           </div>
           {change ? (
             <p
-              className="mt-1 text-sm font-medium tabular-nums"
+              className="mt-1 max-w-[72%] text-sm font-medium tabular-nums [overflow-wrap:anywhere]"
               style={{ color: change.up === null ? colors.muted : change.up ? colors.up : colors.down }}
             >
               {change.text}
