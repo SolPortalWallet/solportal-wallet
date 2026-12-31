@@ -169,8 +169,11 @@ export function SendPicker({ items, practice, title = "Send", subtitle = "Pick a
               aria-label={`${item.symbol} on ${item.network}, sending coming, tap why`}
               className="flex min-h-14 w-full items-center gap-3 px-3.5 text-left [&+&]:border-t [&+&]:border-white/5"
             >
-              <span className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 text-[#e0b86a]">
-                <Lock className="size-4" aria-hidden />
+              <span className="relative shrink-0">
+                <Medallion item={item} />
+                <span aria-hidden className="absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full border border-[#e0b86a]/60 bg-[#17130d] text-[#e0b86a]">
+                  <Lock className="size-2.5" aria-hidden />
+                </span>
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-bold text-[#f7f1e3]">{item.symbol} · {item.network}</span>
