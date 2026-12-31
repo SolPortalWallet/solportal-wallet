@@ -1010,3 +1010,129 @@ export function ethClaimSweep(input: {
   const valueWei = sweepableWei > ETH_SEND_CAP_WEI ? ETH_SEND_CAP_WEI : sweepableWei;
   return { ok: true, value: { destination: dest.value.address, valueWei, gasMaxWei, remainderWei: sweepableWei - valueWei } };
 }
+
+/* ---------------- BNB claim link funding intent (PR1 logic, fee pin confirmed) ---------------- */
+
+/**
+ * BNB claim link (assessment 2026-12-31, Joe confirmed same address
+ * as ETH fee wallet for BNB Chain): sender signs TWO type-2 chain56
+ * transactions in one reviewed intent — (1) 0.5% fee to pinned fee
+ * wallet, (2) amount + gas reserve to fresh envelope (PR2 order:
+ * fee nonce N, envelope N+1). Fee at funding, kept on take-back.
+ * Fee destination pinned below; mutated UI/env cannot redirect/skip.
+ * No production caller in PR1; BNB not claimable until PR2 + proof.
+ */
+export const BNB_CLAIM_CAP_WEI = BNB_SEND_CAP_WEI; // 0.2 BNB unit cap
+export const BNB_CLAIM_VALUE_CAP_SOL = 0.5;
+export const BNB_CLAIM_MIN_WEI = 1_000_000_000_000_000n; // 0.001 BNB
+export const BNB_CLAIM_FEE_BPS = 50;
+/** Same address Joe confirmed for ETH, confirmed for BNB Chain 2026-12-31. */
+export const BNB_CLAIM_FEE_WALLET = "0x7b9Eb81F9aD8b0E29333183d69e0500fF9BC0995";
+
+export type BnbClaimFundIntent = {
+  envelopeAddress: string;
+  feeDestination: string;
+  amountWei: bigint;
+  reviewExpiresAtMs: number;
+};
+
+export function bnbClaimFeeWei(amountWei: bigint): bigint {
+  if (amountWei <= 0n) return 0n;
+  return (amountWei * BigInt(BNB_CLAIM_FEE_BPS) + 9_999n) / 10_000n;
+}
+
+/** Reserve: 21,000 x funding maxFee x2, ceiling 0.00042 BNB. */
+export function bnbClaimGasReserveWei(maxFeePerGas: bigint): bigint {
+  if (maxFeePerGas <= 0n) return 0n;
+  const reserve = BNB_GAS_LIMIT * maxFeePerGas * 2n;
+  const ceiling = 2n * BNB_FEE_MAX_CEILING_WEI;
+  return reserve > ceiling ? ceiling : reserve;
+}
+
+export type BnbClaimFundPlan = {
+  envelopeAddress: string;
+  feeDestination: string;
+  amountWei: bigint;
+  envelopeValueWei: bigint;
+  feeWei: bigint;
+  reserveWei: bigint;
+  fundingGasMaxWei: bigint;
+  totalDebitWei: bigint;
+  valueSol: number;
+  capSharePct: number;
+};
+
+export function checkBnbClaimFund(input: {
+  intent: BnbClaimFundIntent;
+  senderAddress: string;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+}): SendResult<BnbClaimFundPlan> {
+  const { intent } = input;
+  if (!Number.isFinite(input.nowMs) || !Number.isFinite(intent.reviewExpiresAtMs) || intent.reviewExpiresAtMs <= input.nowMs || intent.reviewExpiresAtMs > input.nowMs + 600_000)
+    return sendRefuse("unsupported", "This review expired. Review again before creating the link. Nothing was sent.");
+  const sender = validateBnbDestination(input.senderAddress);
+  if (!sender.ok) return sendRefuse("bad-address", "The sender address isn't valid. Nothing was sent.");
+  const envelope = validateBnbDestination(intent.envelopeAddress, input.senderAddress);
+  if (!envelope.ok) return envelope;
+  const feeDest = intent.feeDestination === BNB_CLAIM_FEE_WALLET &&
+      input.senderAddress.toLowerCase() === BNB_CLAIM_FEE_WALLET.toLowerCase()
+    ? validateBnbDestination(intent.feeDestination, intent.envelopeAddress)
+    : validateBnbDestination(intent.feeDestination, input.senderAddress);
+  if (!feeDest.ok) return sendRefuse("bad-address", "The fee destination isn't valid. Nothing was sent.");
+  if (feeDest.value.address !== BNB_CLAIM_FEE_WALLET)
+    return sendRefuse("bad-address", "The fee destination isn't SolPortal's pinned BNB Chain fee wallet. Nothing was sent.");
+  if (envelope.value.address.toLowerCase() === feeDest.value.address.toLowerCase())
+    return sendRefuse("bad-address", "The fee can't go to the claim envelope. Nothing was sent.");
+  if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas !== input.maxFeePerGas || input.maxPriorityFeePerGas < BNB_PRIORITY_FEE_FLOOR)
+    return sendRefuse("unsupported", "Gas price is invalid for BNB Chain. Nothing was sent.");
+  if (input.maxFeePerGas > BNB_MAX_FEE_PER_GAS_CEILING || input.maxPriorityFeePerGas > BNB_MAX_PRIORITY_FEE_CEILING)
+    return sendRefuse("over-cap", "Network gas is above the beta ceiling right now. Nothing was sent.");
+  if (intent.amountWei < BNB_CLAIM_MIN_WEI)
+    return sendRefuse("over-cap", "Minimum BNB claim link is 0.001 BNB. Nothing was sent.");
+  if (intent.amountWei > BNB_CLAIM_CAP_WEI)
+    return sendRefuse("over-cap", "Beta cap: up to 0.2 BNB per claim link. Nothing was sent.");
+  const price = freshEthPrice(input.prices[0], input.prices[1], input.nowMs, "BNB");
+  if (!price.ok) return price;
+  const reserveWei = bnbClaimGasReserveWei(input.maxFeePerGas);
+  const envelopeValueWei = intent.amountWei + reserveWei;
+  if (envelopeValueWei > BNB_SEND_CAP_WEI)
+    return sendRefuse("over-cap", "Amount plus gas reserve is above the beta ceiling right now. Send less or wait for lower gas. Nothing was sent.");
+  const feeWei = bnbClaimFeeWei(intent.amountWei);
+  const fundingGasMaxWei = 2n * BNB_GAS_LIMIT * input.maxFeePerGas;
+  const totalDebitWei = envelopeValueWei + feeWei + fundingGasMaxWei;
+  const valueSol = (Number(totalDebitWei / 10n ** 18n) + Number(totalDebitWei % 10n ** 18n) / 1e18) * price.value;
+  if (!Number.isFinite(valueSol) || valueSol > BNB_CLAIM_VALUE_CAP_SOL)
+    return sendRefuse("over-cap", "Beta cap: up to 0.5 SOL of value per claim link, including fee, reserve and gas. Nothing was sent.");
+  const capSharePct = Math.min(100, Math.max((valueSol / BNB_CLAIM_VALUE_CAP_SOL) * 100,
+    Number((intent.amountWei * 10_000n) / BNB_CLAIM_CAP_WEI) / 100));
+  return { ok: true, value: { envelopeAddress: envelope.value.address, feeDestination: feeDest.value.address, amountWei: intent.amountWei, envelopeValueWei, feeWei, reserveWei, fundingGasMaxWei, totalDebitWei, valueSol, capSharePct } };
+}
+
+export function isBnbClaimKey(key: Uint8Array): boolean {
+  return isEthClaimKey(key);
+}
+
+/** Sweep chunked at 0.2 BNB relay cap; remainder next nonce. */
+export function bnbClaimSweep(input: {
+  balanceWei: bigint;
+  destination: string;
+  envelopeAddress: string;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+}): SendResult<{ destination: string; valueWei: bigint; gasMaxWei: bigint; remainderWei: bigint }> {
+  const dest = validateBnbDestination(input.destination, input.envelopeAddress);
+  if (!dest.ok) return dest;
+  if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas !== input.maxFeePerGas || input.maxPriorityFeePerGas < BNB_PRIORITY_FEE_FLOOR)
+    return sendRefuse("unsupported", "Gas price is invalid for BNB Chain. Nothing was sent.");
+  if (input.maxFeePerGas > BNB_MAX_FEE_PER_GAS_CEILING || input.maxPriorityFeePerGas > BNB_MAX_PRIORITY_FEE_CEILING)
+    return sendRefuse("over-cap", "Network gas is above the beta ceiling right now. Nothing was sent.");
+  const gasMaxWei = BNB_GAS_LIMIT * input.maxFeePerGas;
+  if (input.balanceWei <= gasMaxWei)
+    return sendRefuse("over-cap", "Gas would eat the whole link right now. Wait for lower gas, or top up the envelope address. Nothing was sent.");
+  const sweepableWei = input.balanceWei - gasMaxWei;
+  const valueWei = sweepableWei > BNB_SEND_CAP_WEI ? BNB_SEND_CAP_WEI : sweepableWei;
+  return { ok: true, value: { destination: dest.value.address, valueWei, gasMaxWei, remainderWei: sweepableWei - valueWei } };
+}
