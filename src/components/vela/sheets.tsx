@@ -17,8 +17,7 @@ import { DangerButton, engravedGoldButton, GhostButton, Overlay, percentAmount, 
 import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 import { SendPicker } from "@/components/vela/send-picker";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
-import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
-import { SendAmountTemplate } from "@/components/vela/send-amount-review";
+import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-amount-review";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
@@ -396,6 +395,9 @@ function SendSheet({ mint }: { mint?: string }) {
   const [symbol, setSymbol] = useState(() => TOKENS.find((t) => t.mint === mint)?.symbol ?? "SOL");
   // Design 2 Vault Treasury twin: no preselected mint = picker first.
   const [picking, setPicking] = useState(!mint);
+  const [gram, setGram] = useState(mint === "ton.gram");
+  const [gramReview, setGramReview] = useState(false);
+  const [gramDone, setGramDone] = useState(false);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const token = tokenBySymbol(symbol);
@@ -439,13 +441,8 @@ function SendSheet({ mint }: { mint?: string }) {
         gatedReason: "BNB sending is coming after Ethereum, with its own signer and proof." },
       { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
         gatedReason: "BTC sending is coming last, with its own signer and proof." },
-      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"),
-        gatedReason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
-      ...TRADABLE_JETTONS.map((e): SendPickerItem => ({
-        id: `ton.jetton.${e.id}`, symbol: e.symbol, name: `${e.name} on TON`, network: "TON",
-        balance: null, usd: null, image: null,
-        gatedReason: `${e.symbol} sending lives in Telegram today, under the pinned beta caps. Open SolPortal in Telegram to send ${e.symbol}. Practice never signs a real TON send.`,
-      })),
+      // TON tab: GRAM only, simulated here. Jettons stay in Telegram, no gated rows.
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null },
     ];
     return (
       <Overlay label="Send" onClose={cancelToHome}>
@@ -454,12 +451,48 @@ function SendSheet({ mint }: { mint?: string }) {
           items={items}
           onCancel={cancelToHome}
           onPick={(item) => {
+            if (item.id === "ton.gram") { setGram(true); setPicking(false); return; }
             const token = TOKENS.find((t) => t.mint === item.id);
             if (!token) return; // gated ids never route
             setSymbol(token.symbol);
             setPicking(false);
           }}
         />
+      </Overlay>
+    );
+  }
+
+  if (gram) {
+    const coin = { symbol: "GRAM", network: "TON", mode: "Practice", image: sendPickerNativeLogo("ton.gram"), identityLabel: "Native coin", identity: null };
+    if (gramDone) return (
+      <Overlay label="Send GRAM" onClose={cancelToHome}>
+        <div className="rounded-[28px] border border-[#e0b86a]/30 bg-[#12100d] p-5" data-testid="practice-gram-done">
+          <p className="text-lg font-black text-[#f7f1e3]">Practice GRAM send simulated. No real money moved.</p>
+          <button type="button" onClick={cancelToHome} className="mt-4 h-12 w-full rounded-2xl border border-white/10 text-sm font-bold">Close</button>
+        </div>
+      </Overlay>
+    );
+    if (gramReview) return (
+      <Overlay label="Review GRAM send" onClose={cancelToHome}>
+        <SendReviewTemplate coin={coin} amountLabel={`${amount} GRAM`} amountUsdLabel={null}
+          rows={[{ label: "Network", value: "TON" }, { label: "Recipient (full)", value: to.trim(), mono: true },
+            { label: "Recipient gets", value: `${amount} GRAM` }, { label: "Beta cap", value: "75 GRAM mainnet · Practice caps removed" },
+            { label: "SolPortal fee", value: "$0" }]}
+          finality="Practice only — simulated GRAM on TON. No real money moves, and never send real GRAM to a Practice address."
+          onBack={() => setGramReview(false)}
+          swipe={<button type="button" onClick={() => setGramDone(true)} className={`h-14 w-full rounded-2xl text-[16px] ${engravedGoldButton}`}>Simulate send {amount} GRAM on TON</button>} />
+      </Overlay>
+    );
+    return (
+      <Overlay label="Send GRAM" onClose={cancelToHome}>
+        <SendAmountTemplate coin={coin} balanceLabel="Practice GRAM" balanceUsdLabel={null}
+          amount={amount} onAmount={setAmount} amountUsdLabel={null}
+          percentDisabled onPercent={() => undefined}
+          recipient={to} onRecipient={setTo} recipientPlaceholder="Destination TON address (UQ… or EQ…)"
+          warning="Practice only — simulated GRAM on TON. No real money moves."
+          capLine="Practice caps removed. Mainnet beta cap: 75 GRAM per send. SolPortal fee: $0."
+          reviewDisabled={!(value > 0 && to.trim().length >= 48)} reviewLabel="Review send"
+          onReview={() => setGramReview(true)} onCancel={cancelToHome} />
       </Overlay>
     );
   }

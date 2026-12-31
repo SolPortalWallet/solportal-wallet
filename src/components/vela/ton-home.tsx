@@ -283,7 +283,7 @@ export function TonHome() {
           {/* Rendered after the Market section, so it draws above a coin sheet left open there. */}
           {sendOpen ? (
             <TonSendScreen
-              {...tonSendScreenInput(sendOpen, { from: ton, walletState: state, unlocked: net.unlocked, gramBalance: bal, usdtWallet })}
+              {...tonSendScreenInput(sendOpen, { from: ton, walletState: state, unlocked: net.unlocked, gramBalance: bal, usdtWallet, jettonUnits: holdings })}
               onDone={refreshHome}
               onClose={() => { setSendOpen(null); cancelToHome(); }}
             />

@@ -116,17 +116,17 @@ describe("coin detail Vault Lever doors", () => {
     assert.deepEqual(moveIds(btc, true), [["send", false], ["receive", false]]);
     assert.match(d.move[1]!.reason!, /Practice Receive for Bitcoin isn't built/);
   });
-  it("GRAM: gated web Send + TON Receive + Send by link in Telegram words, both twins", () => {
+  it("GRAM: web Send + TON Receive + Send by link in Telegram words, both twins", () => {
     const mainnet = coinDetailDoors(gram, false);
-    assert.deepEqual(moveIds(gram, false), [["send", false], ["receive", true], ["send-by-link", true]]);
+    assert.deepEqual(moveIds(gram, false), [["send", true], ["receive", true], ["send-by-link", true]]);
     assert.deepEqual(mainnet.move.map((door) => door.action), [
-      { kind: "send-gated" },
+      { kind: "send-gram" },
       { kind: "receive", chain: "ton" },
       { kind: "send-by-link-gram" },
     ]);
     assert.match(mainnet.move[2]!.ariaLabel, /in Telegram/);
-    assert.match(mainnet.move[0]!.reason!, /Telegram/);
-    assert.deepEqual(moveIds(gram, true), [["send", false], ["receive", false], ["send-by-link", true]]);
+    assert.equal(mainnet.move[0]!.reason, null);
+    assert.deepEqual(moveIds(gram, true), [["send", true], ["receive", false], ["send-by-link", true]]);
     assert.match(coinDetailSmallPrint({ coin: gram, practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5 }), /Send by link:.*Telegram.*Claim GRAM/);
   });
   it("unlisted other-chain coin: Send + Receive gated with reasons, Swap gated too", () => {

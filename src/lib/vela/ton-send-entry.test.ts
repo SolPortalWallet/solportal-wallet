@@ -48,7 +48,7 @@ describe("TON Send entries open TonSendScreen on the right coin", () => {
     assert.match(h, /import \{ TonSendScreen \} from "@\/components\/vela\/ton-send-screen";/);
     assert.match(h, /<TonPrimaryButton onClick=\{\(\) => setSendOpen\(TON_SEND_FROM_HOME\)\} data-testid="ton-send-entry">/);
     assert.match(h, /onSendJetton=\{\(id\) => setSendOpen\(\{ asset: id === "usdt" \? "USDT" : id, origin: "market" \}\)\}/);
-    assert.match(h, /<TonSendScreen\s+\{\.\.\.tonSendScreenInput\(sendOpen, \{ from: ton, walletState: state, unlocked: net\.unlocked, gramBalance: bal, usdtWallet \}\)\}\s+onDone=\{refreshHome\}\s+onClose=\{\(\) => \{ setSendOpen\(null\); cancelToHome\(\); \}\}/);
+    assert.match(h, /<TonSendScreen\s+\{\.\.\.tonSendScreenInput\(sendOpen, \{ from: ton, walletState: state, unlocked: net\.unlocked, gramBalance: bal, usdtWallet, jettonUnits: holdings \}\)\}\s+onDone=\{refreshHome\}\s+onClose=\{\(\) => \{ setSendOpen\(null\); cancelToHome\(\); \}\}/);
     assert.equal(h.match(/<TonSendScreen\b/g)?.length, 1);
     assert.doesNotMatch(h, /Overlay label="Send (GRAM|USDT)"/);
     assert.equal(h.match(/setSendOpen\(/g)?.length, 3, "two entries + one close");

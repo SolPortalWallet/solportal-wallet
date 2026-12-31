@@ -34,6 +34,7 @@ export type TonSendScreenInput = {
   initialAsset: SendAsset;
   gramBalance: string | null;
   usdtUnits: string | null;
+  jettonUnits?: Partial<Record<SendAsset, string | null>>;
 };
 
 /**
@@ -48,6 +49,7 @@ export function tonSendScreenInput(
     unlocked: boolean;
     gramBalance: string | null | undefined;
     usdtWallet: { units: string } | null | undefined;
+    jettonUnits?: Partial<Record<SendAsset, string | null>>;
   },
 ): TonSendScreenInput {
   return {
@@ -57,5 +59,6 @@ export function tonSendScreenInput(
     initialAsset: open.asset,
     gramBalance: typeof home.gramBalance === "string" ? home.gramBalance : null,
     usdtUnits: home.usdtWallet && typeof home.usdtWallet.units === "string" ? home.usdtWallet.units : null,
+    jettonUnits: home.jettonUnits,
   };
 }

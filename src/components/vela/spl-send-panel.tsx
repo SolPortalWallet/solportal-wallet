@@ -6,14 +6,15 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
-import { prepareSplSend, signAndSendSpl, errText, splSendLockState, recoverSplSendLock, getTokenAccounts, type PreparedSplSend } from "@/lib/vela/mainnet";
+import { prepareSplSend, signAndSendSpl, errText, splSendLockState, recoverSplSendLock, getTokenAccounts, getMultichainAddresses, type PreparedSplSend } from "@/lib/vela/mainnet";
+import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
+import { WebGramSendPanel } from "@/components/vela/web-gram-send";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { SendPicker } from "@/components/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { formatUnits, parseUnits, splSendAsset, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
 import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
-import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { useMarket } from "@/lib/vela/use-market";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 
@@ -30,18 +31,12 @@ const GATED_ITEMS: SendPickerItem[] = [
     gatedReason: "BNB sending is coming after Ethereum, with its own signer and proof. Receive works today." },
   { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
     gatedReason: "BTC sending is coming last, with its own signer and proof. Receive and Sell work today." },
-  { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"),
-    gatedReason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
-  ...TRADABLE_JETTONS.map((e): SendPickerItem => ({
-    id: `ton.jetton.${e.id}`, symbol: e.symbol, name: `${e.name} on TON`, network: "TON",
-    balance: null, usd: null, image: null,
-    gatedReason: `${e.symbol} sending lives in Telegram today, under the pinned beta caps. Open SolPortal in Telegram to send ${e.symbol}.`,
-  })),
 ];
 
 type Stage =
   | { kind: "pick" }
   | { kind: "sol" }
+  | { kind: "gram" }
   | { kind: "form"; asset: SplSendAsset }
   | { kind: "preparing"; asset: SplSendAsset }
   | { kind: "review"; asset: SplSendAsset; prepared: PreparedSplSend }
@@ -59,7 +54,19 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   onBusyChange?: (busy: boolean) => void;
 }) {
   const initial = initialMint ? splSendAsset(initialMint) : null;
-  const [stage, setStage] = useState<Stage>(initial ? { kind: "form", asset: initial } : { kind: "pick" });
+  const [stage, setStage] = useState<Stage>(initialMint === "ton.gram" ? { kind: "gram" } : initial ? { kind: "form", asset: initial } : { kind: "pick" });
+  // Web GRAM: phrase wallet, or private-key wallet with companion phrase. No companion = gated, never faked.
+  const [ton, setTon] = useState<{ kind: "loading" } | { kind: "ok"; address: string; balance: string | null } | { kind: "no-phrase" } | { kind: "locked" }>({ kind: "loading" });
+  useEffect(() => {
+    let live = true;
+    getMultichainAddresses().then(async (r) => {
+      if (!live) return;
+      if (r.kind !== "ok") { setTon({ kind: r.kind }); return; }
+      const balance = await fetchChainBalance("ton", r.addresses.ton).catch(() => null);
+      if (live) setTon({ kind: "ok", address: r.addresses.ton, balance });
+    }).catch(() => { if (live) setTon({ kind: "locked" }); });
+    return () => { live = false; };
+  }, [address]);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const [offCurveAck, setOffCurveAck] = useState(false);
@@ -145,6 +152,14 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
         };
       }),
       ...GATED_ITEMS,
+      // TON tab: GRAM only (Joe 2026-12-31). Jettons stay in Telegram, no gated rows here.
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON",
+        balance: ton.kind === "ok" && ton.balance !== null ? Number(ton.balance) : null, usd: null,
+        image: sendPickerNativeLogo("ton.gram"),
+        gatedReason: ton.kind === "ok" ? null
+          : ton.kind === "no-phrase" ? "This wallet was imported from a private key, so it has no TON address yet. Add companion addresses in Security (back up the companion phrase first), then GRAM sending opens here."
+          : ton.kind === "locked" ? "Unlock your wallet first, then GRAM sending opens here."
+          : "Checking your TON address…" },
     ];
     return (
       <div className="mt-4">
@@ -152,6 +167,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
           items={items}
           onCancel={onClose}
           onPick={(item) => {
+            if (item.id === "ton.gram") { setStage({ kind: "gram" }); return; }
             if (item.symbol === "SOL" && item.network === "Solana") { setStage({ kind: "sol" }); return; }
             const asset = splSendAsset(item.id);
             if (!asset) return; // gated/copycat ids never route
@@ -165,6 +181,20 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
 
   // SOL picked from the picker: existing SOL panel, untouched.
   if (stage.kind === "sol") return <>{solPanel}</>;
+
+  if (stage.kind === "gram") {
+    if (ton.kind !== "ok") return (
+      <div className="mt-4 rounded-[28px] border border-[#e0b86a]/30 bg-[#12100d] p-5" data-testid="web-gram-gated">
+        <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send GRAM</h3>
+        <p className="mt-3 text-sm leading-relaxed text-[#f3e3bd]">{ton.kind === "no-phrase"
+          ? "This wallet was imported from a private key, so it has no TON address yet. Add companion addresses in Security (back up the companion phrase first), then GRAM sending opens here. Nothing was sent."
+          : ton.kind === "locked" ? "Unlock your wallet first, then GRAM sending opens here. Nothing was sent."
+          : "Checking your TON address…"}</p>
+        <button type="button" onClick={onClose} className="mt-4 h-12 w-full rounded-2xl border border-white/10 text-sm font-bold">Close</button>
+      </div>
+    );
+    return <WebGramSendPanel from={ton.address} gramBalance={ton.balance} onClose={onClose} onDone={onFinished} onBusyChange={onBusyChange} />;
+  }
 
   const asset = stage.asset;
   const token = TOKENS.find((t) => t.mint === asset.mint);

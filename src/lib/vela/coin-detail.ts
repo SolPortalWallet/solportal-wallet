@@ -92,7 +92,9 @@ export type CoinDetailMoveAction =
   | { kind: "send-gated" }
   | { kind: "receive"; chain: CoinDetailReceiveChain }
   | { kind: "send-by-link"; token: "SOL" | "USDC" }
-  | { kind: "send-by-link-gram" };
+  | { kind: "send-by-link-gram" }
+  /** Web/Practice GRAM plain send, exact ton.gram only. */
+  | { kind: "send-gram" };
 
 export type CoinDetailMoveDoor = CoinDetailDoor & {
   id: "send" | "receive" | "send-by-link";
@@ -204,11 +206,11 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
   const chain = coin.targetId ? RECEIVE_CHAIN_BY_TARGET[coin.targetId] : undefined;
   const gram = isGramCoin(coin);
   const doors: CoinDetailMoveDoor[] = [
-    gatedSendDoor(
+    gram
+      ? { id: "send", label: "Send", sublabel: "GRAM on TON", ariaLabel: practice ? "Send practice GRAM on TON" : "Send GRAM on TON to a TON address", action: { kind: "send-gram" }, ...on() }
+      : gatedSendDoor(
       coin,
-      gram
-        ? "GRAM and pinned TON jetton sending live in Telegram today — open SolPortal in Telegram to send GRAM."
-        : isBtcCoin(coin)
+      isBtcCoin(coin)
           ? "Sending BTC from your own balance isn't built yet — BTC here is receive only for now. Sell opens the BTC → SOL external-deposit flow."
           : `Sending ${coin.symbol} on ${coin.networkName} isn't built yet — Receive works today, and sending lands chain by chain with its own proof.`,
     ),
