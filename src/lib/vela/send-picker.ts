@@ -36,8 +36,8 @@ export type SendPickerItem = {
  * a same-symbol coin on another network never inherits these.
  */
 const PICKER_NATIVE_LOGOS: Record<string, string> = {
-  "btc.native": "/tokens/btc.svg",
-  "eth.native": "/tokens/eth.svg",
+  "btc.native": "/tokens/btc.webp",
+  "eth.native": "/tokens/eth.webp",
   "bnb.native": "/tokens/bnb-v2.svg",
   "ton.gram": "/tokens/gram-v2.svg",
 };
