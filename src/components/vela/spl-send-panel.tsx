@@ -12,7 +12,7 @@ import { WebGramSendPanel } from "@/components/vela/web-gram-send";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { SendPicker } from "@/components/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
-import { formatUnits, parseUnits, splSendAsset, type SplSendAsset } from "@/lib/vela/spl-send";
+import { formatUnits, parseUnits, splSendAsset, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
 import { SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
@@ -309,6 +309,19 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
           image: token.image ?? exactQuote?.image ?? null,
           gatedReason: null,
           pinHeld: token.symbol === "SOL" || token.symbol === "USDC",
+        };
+      }),
+      // Market send groups: pinned registry rows (exact mint; balance by
+      // mint; USD/logo only when the market quote mint matches exactly).
+      ...SPL_SEND_REGISTRY.filter((row) => !TOKENS.some((token) => token.mint === row.mint)).map((row): SendPickerItem => {
+        const quote = market.tokens[row.symbol];
+        const exactQuote = quote?.mint === row.mint ? quote : null;
+        const balance = tokenBalances === null ? null : tokenBalances.get(row.mint) ?? 0;
+        return {
+          id: row.mint, symbol: row.symbol, name: row.name, network: "Solana",
+          balance,
+          usd: balance === null || !exactQuote || exactQuote.priceUsd <= 0 ? null : balance * exactQuote.priceUsd,
+          image: exactQuote?.image ?? null, gatedReason: null,
         };
       }),
       {

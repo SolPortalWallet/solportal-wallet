@@ -43,8 +43,31 @@ const UNIT_CEILINGS: Record<string, bigint> = {
 
 export type SplSendAsset = { mint: string; symbol: string; name: string; decimals: number; programId: string; unitCeiling: bigint };
 
+/**
+ * Market send groups (Joe, 2026-12-31): Solana Market coins join Send
+ * in pinned batches in code — never runtime auto-enable from a feed,
+ * so feed/liquidity manipulation cannot open a signer door. Batch 1 =
+ * top liquid majors (census 2026-12-31: USDT/RAY/PYTH/KMNO/JTO/ORCA
+ * all >$60M mcap, Jupiter-verified, exact mints cross-checked in two
+ * sources). Ceilings sized near 1 SOL of value; the signer still
+ * enforces fresh two-source price + 1 SOL-equivalent value cap
+ * (incl. ATA rent) at sign, lower wins. Copycat/unpriced/low-liquidity
+ * mints stay gated. Registry lives apart from Practice TOKENS so
+ * adding a send door never seeds Practice/Home rows.
+ */
+export const SPL_SEND_REGISTRY: readonly (SplSendAsset & { batch: number })[] = Object.freeze([
+  { batch: 1, mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
+  { batch: 1, mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", symbol: "RAY", name: "Raydium", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
+  { batch: 1, mint: "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", symbol: "PYTH", name: "Pyth Network", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 1_500_000_000n },
+  { batch: 1, mint: "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS", symbol: "KMNO", name: "Kamino", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 3_000_000_000n },
+  { batch: 1, mint: "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", symbol: "JTO", name: "Jito", decimals: 9, programId: SPL_TOKEN_PROGRAM, unitCeiling: 350_000_000_000n },
+  { batch: 1, mint: "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", symbol: "ORCA", name: "Orca", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 60_000_000n },
+]);
+
 /** Exact-identity eligibility: pinned registry mint only. Copycats/unpriced get no door. */
 export function splSendAsset(mint: string): SplSendAsset | null {
+  const pinned = SPL_SEND_REGISTRY.find((row) => row.mint === mint);
+  if (pinned) return pinned;
   const token: Token | undefined = TOKENS.find((t) => t.mint === mint);
   if (!token || token.standard === "native" || !(token.priceUsd > 0)) return null;
   const unitCeiling = UNIT_CEILINGS[mint];
