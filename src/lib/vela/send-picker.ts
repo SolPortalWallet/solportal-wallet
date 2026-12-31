@@ -29,6 +29,23 @@ export type SendPickerItem = {
   pinHeld?: boolean;
 };
 
+/**
+ * Real logos for the other-network natives, keyed by exact picker id only
+ * (Joe phone screenshot 2026-12-31: B/E/B/G letter fallback). Existing
+ * same-origin assets, same files Home/Market already use. A copycat id or
+ * a same-symbol coin on another network never inherits these.
+ */
+const PICKER_NATIVE_LOGOS: Record<string, string> = {
+  "btc.native": "/tokens/btc.webp",
+  "eth.native": "/tokens/eth.webp",
+  "bnb.native": "/tokens/bnb-v2.svg",
+  "ton.gram": "/tokens/gram-v2.svg",
+};
+
+export function sendPickerNativeLogo(id: string): string | null {
+  return Object.hasOwn(PICKER_NATIVE_LOGOS, id) ? PICKER_NATIVE_LOGOS[id]! : null;
+}
+
 export type SendPickerGroups = {
   /** Held sendable coins (balance > 0), richest first — treasury medallions. */
   held: SendPickerItem[];

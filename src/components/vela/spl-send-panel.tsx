@@ -9,27 +9,28 @@ import { PublicKey } from "@solana/web3.js";
 import { prepareSplSend, signAndSendSpl, errText, splSendLockState, recoverSplSendLock, getTokenAccounts, type PreparedSplSend } from "@/lib/vela/mainnet";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { SendPicker } from "@/components/vela/send-picker";
+import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { formatUnits, parseUnits, splSendAsset, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
 import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { useMarket } from "@/lib/vela/use-market";
-import type { SendPickerItem } from "@/lib/vela/send-picker";
+import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 
 /** Gated ecosystems: visible, explain on tap, never route to a signer. */
 const GATED_ITEMS: SendPickerItem[] = [
-  { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: null,
+  { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"),
     gatedReason: "ETH sending is coming, with its own signer and proof. Receive works today." },
   ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
     id: coin.id, symbol: coin.symbol, name: coin.name, network: "Ethereum",
     balance: null, usd: null, image: coin.icon,
     gatedReason: `${coin.symbol} on Ethereum sending is coming, with its own signer and proof. It is a different coin from ${coin.symbol} on Solana. Receive works today.`,
   })),
-  { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: null,
+  { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"),
     gatedReason: "BNB sending is coming after Ethereum, with its own signer and proof. Receive works today." },
-  { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: null,
+  { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
     gatedReason: "BTC sending is coming last, with its own signer and proof. Receive and Sell work today." },
-  { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: null,
+  { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"),
     gatedReason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
   ...TRADABLE_JETTONS.map((e): SendPickerItem => ({
     id: `ton.jetton.${e.id}`, symbol: e.symbol, name: `${e.name} on TON`, network: "TON",
@@ -166,83 +167,103 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   if (stage.kind === "sol") return <>{solPanel}</>;
 
   const asset = stage.asset;
-  return (
-    <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[#12100d] p-5">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send {asset.symbol}</h3>
-        <span className="rounded-full border border-[#e0b86a]/55 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Solana · Mainnet</span>
-      </div>
-      <p className="mt-1 break-all font-mono text-[11px] text-muted">Mint {asset.mint}</p>
-      {error ? <p role="alert" className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
-      {lock.kind !== "idle" ? (
-        <div className="mt-3 rounded-control border border-[#e0b86a]/40 px-3 py-3 text-sm text-[#f3e3bd]">
-          <p>A previous coin send is unconfirmed, so coin sending is locked. {lock.sig ? <>Signature <span className="break-all font-mono">{lock.sig}</span></> : "No signature was stored."}</p>
-          <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={activityChecked} onChange={(e) => setActivityChecked(e.target.checked)} className="mt-1" /> I checked my activity / Solscan for that send.</label>
-          <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={duplicateAck} disabled={!activityChecked} onChange={(e) => setDuplicateAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
-          <button type="button" disabled={!activityChecked || !duplicateAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"
-            onClick={() => { if (recoverSplSendLock()) { setLock({ kind: "idle" }); setError(null); } }}>Unlock coin sending</button>
-        </div>
-      ) : null}
+  const token = TOKENS.find((t) => t.mint === asset.mint);
+  const quote = token ? market.tokens[token.symbol] : undefined;
+  const exactQuote = quote?.mint === asset.mint ? quote : null;
+  const coin: SendTemplateCoin = {
+    symbol: asset.symbol, network: "Solana", mode: "Mainnet",
+    image: token?.image ?? exactQuote?.image ?? null,
+    identityLabel: "Mint", identity: asset.mint,
+  };
+  const balanceUnits = tokenBalances === null ? null : tokenBalances.get(asset.mint) ?? 0;
+  const priceUsd = exactQuote && exactQuote.priceUsd > 0 ? exactQuote.priceUsd : null;
+  const amountNum = Number(amount);
+  const usd = (n: number | null) => (n === null || priceUsd === null ? null : (n * priceUsd).toLocaleString("en-US", { style: "currency", currency: "USD" }));
+  const lockBox = lock.kind !== "idle" ? (
+    <div className="mt-4 rounded-control border border-[#e0b86a]/40 px-3 py-3 text-sm text-[#f3e3bd]">
+      <p>A previous coin send is unconfirmed, so coin sending is locked. {lock.sig ? <>Signature <span className="break-all font-mono">{lock.sig}</span></> : "No signature was stored."}</p>
+      <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={activityChecked} onChange={(e) => setActivityChecked(e.target.checked)} className="mt-1" /> I checked my activity / Solscan for that send.</label>
+      <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={duplicateAck} disabled={!activityChecked} onChange={(e) => setDuplicateAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
+      <button type="button" disabled={!activityChecked || !duplicateAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"
+        onClick={() => { if (recoverSplSendLock()) { setLock({ kind: "idle" }); setError(null); } }}>Unlock coin sending</button>
+    </div>
+  ) : null;
 
-
-      {(stage.kind === "form" || stage.kind === "preparing") && (
-        <>
-          <label htmlFor="spl-send-amount" className="mt-5 block font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Amount ({asset.symbol})</label>
-          <input id="spl-send-amount" inputMode="decimal" value={amount} placeholder="0.00"
-            onChange={(e) => setAmount(e.target.value)}
-            className="mt-2 h-16 w-full rounded-2xl border border-[#e0b86a]/35 bg-black/50 px-4 text-center text-4xl font-semibold text-[#fffaf0] outline-none" />
-          <p className="mt-2 text-xs text-muted">Beta cap: up to {formatUnits(asset.unitCeiling, asset.decimals)} {asset.symbol} and 1 SOL of value per send, lower wins. SolPortal fee: $0.</p>
-          <label htmlFor="spl-send-to" className="mt-4 block text-sm font-medium text-[#f7f1e3]">Recipient wallet address</label>
-          <input id="spl-send-to" value={to} placeholder="Destination Solana address" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-            onChange={(e) => { setTo(e.target.value); setOffCurveAck(false); }}
-            className="mt-2 h-14 w-full rounded-2xl border border-[#e0b86a]/35 bg-black/50 px-4 font-mono text-[14px] text-[#f7f1e3] outline-none" />
+  if (stage.kind === "form" || stage.kind === "preparing") {
+    return (
+      <div className="mt-4">
+        <SendAmountTemplate
+          coin={coin}
+          balanceLabel={balanceUnits === null ? "—" : `${balanceUnits.toLocaleString("en-US", { maximumFractionDigits: 6 })} ${asset.symbol}`}
+          balanceUsdLabel={usd(balanceUnits)}
+          amount={amount}
+          onAmount={setAmount}
+          amountUsdLabel={amountNum > 0 ? usd(amountNum) : null}
+          percentDisabled={balanceUnits === null || balanceUnits <= 0}
+          onPercent={(pct) => {
+            if (balanceUnits === null) return;
+            const ceiling = Number(formatUnits(asset.unitCeiling, asset.decimals));
+            const target = Math.min((balanceUnits * pct) / 100, ceiling);
+            setAmount(target.toFixed(Math.min(asset.decimals, 9)).replace(/\.?0+$/, ""));
+          }}
+          recipient={to}
+          onRecipient={(v) => { setTo(v); setOffCurveAck(false); }}
+          recipientPlaceholder="Destination Solana address"
+          warning={`Solana only — sending ${asset.symbol} to other networks will result in permanent loss.`}
+          capLine={`Beta cap: up to ${formatUnits(asset.unitCeiling, asset.decimals)} ${asset.symbol} and 1 SOL of value per send, lower wins. SolPortal fee: $0.`}
+          error={error}
+          reviewDisabled={stage.kind === "preparing" || !amount || !to.trim() || (offCurve && !offCurveAck)}
+          reviewLabel={stage.kind === "preparing" ? "Checking…" : "Review send"}
+          onReview={() => void review(asset)}
+          onCancel={onClose}
+        >
           {offCurve ? (
             <label className="mt-3 flex items-start gap-2 text-sm text-[#f3e3bd]">
               <input type="checkbox" checked={offCurveAck} onChange={(e) => setOffCurveAck(e.target.checked)} className="mt-1" />
               This is an off-curve program-derived address. I confirm it can receive {asset.symbol}.
             </label>
           ) : null}
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <button type="button" className="h-14 rounded-2xl border border-white/10 text-[15px] font-bold" onClick={onClose}>Cancel</button>
-            <button type="button" disabled={stage.kind === "preparing" || !amount || !to.trim() || (offCurve && !offCurveAck)}
-              className="h-14 rounded-2xl bg-[#e0b86a] text-[15px] font-bold text-black disabled:opacity-40"
-              onClick={() => void review(asset)}>
-              {stage.kind === "preparing" ? "Checking…" : "Review send"}
-            </button>
-          </div>
-        </>
-      )}
+          {lockBox}
+        </SendAmountTemplate>
+      </div>
+    );
+  }
 
-      {stage.kind === "review" && (
-        <>
-          <dl className="mt-5 grid gap-2 text-sm">
-            {([
-              ["You send", stage.prepared.ledger.youSend],
-              ["Network", stage.prepared.ledger.network],
-              ["Mint", stage.prepared.ledger.assetIdentity],
-              ["To", stage.prepared.ledger.to],
-              ["Recipient gets", stage.prepared.ledger.recipientGets],
-              ["Network fee + rent", stage.prepared.ledger.feeEstimate],
-              ["Fee maximum", stage.prepared.ledger.feeMaximum],
-              ["SolPortal fee", stage.prepared.ledger.solportalFee],
-              ["Beta cap", stage.prepared.ledger.betaCap],
-              ["Left in wallet", stage.prepared.ledger.leftInWallet],
-              ["Check", stage.prepared.ledger.checkResult],
-            ] as const).map(([k, v]) => (
-              <div key={k} className="flex items-start justify-between gap-4 rounded-xl bg-black/35 px-3 py-2">
-                <dt className="shrink-0 text-muted">{k}</dt>
-                <dd className="break-all text-right font-mono text-[13px] text-[#f7f1e3]">{v}</dd>
-              </div>
-            ))}
-          </dl>
-          <p className="mt-3 text-sm text-[#f3e3bd]">{stage.prepared.ledger.finality}</p>
-          <button type="button" className="mt-5 h-12 w-full rounded-2xl border border-white/10 text-[15px] font-bold" onClick={() => setStage({ kind: "form", asset })}>Back</button>
-          <div className="mt-3">
-            <SwipeToConfirm label={stage.prepared.ledger.swipeLabel} disabled={false} onConfirm={() => void send(asset, stage.prepared)} />
-          </div>
-        </>
-      )}
+  if (stage.kind === "review") {
+    const ledger = stage.prepared.ledger;
+    return (
+      <div className="mt-4">
+        <SendReviewTemplate
+          coin={coin}
+          amountLabel={ledger.youSend}
+          amountUsdLabel={amountNum > 0 ? usd(amountNum) : null}
+          rows={[
+            { label: "You send", value: ledger.youSend },
+            { label: "Recipient gets", value: ledger.recipientGets },
+            { label: "Network", value: ledger.network },
+            { label: "Mint", value: ledger.assetIdentity, mono: true },
+            { label: "Recipient wallet address", value: ledger.to, mono: true },
+            { label: "Network fee + rent", value: ledger.feeEstimate },
+            { label: "Fee maximum", value: ledger.feeMaximum },
+            { label: "Beta cap", value: ledger.betaCap },
+            { label: "Left in wallet", value: ledger.leftInWallet },
+            { label: "SolPortal fee", value: ledger.solportalFee },
+            { label: "Check", value: ledger.checkResult },
+          ]}
+          finality={ledger.finality}
+          error={error}
+          onBack={() => setStage({ kind: "form", asset })}
+          swipe={<SwipeToConfirm label={ledger.swipeLabel} disabled={false} onConfirm={() => void send(asset, stage.prepared)} />}
+        />
+      </div>
+    );
+  }
 
+  return (
+    <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[#12100d] p-5">
+      <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send {asset.symbol}</h3>
+      {error ? <p role="alert" className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
+      {lockBox}
       {stage.kind === "sending" && (
         <p role="status" className="mt-5 text-sm text-[#f3e3bd]">
           Sending…{stage.sig ? <> Signature <span className="break-all font-mono">{stage.sig}</span>. Don&apos;t send again while this confirms.</> : null}
