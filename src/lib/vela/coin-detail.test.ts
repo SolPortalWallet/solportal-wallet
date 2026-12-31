@@ -58,7 +58,7 @@ describe("coin detail Vault Lever doors", () => {
       assert.deepEqual(d.move.map((door) => door.label), ["Send", "Receive", "Send by link"]);
       assert.deepEqual(d.move.map((door) => door.action), [
         { kind: "send" },
-        { kind: "receive", chain: "sol" },
+        { kind: "receive", chain: "sol", coinId: sol.mint, symbol: "SOL", icon: sol.icon },
         { kind: "send-by-link", token: "SOL" },
       ]);
       assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled, d.stake?.enabled], [true, true, true, true]);
@@ -107,7 +107,7 @@ describe("coin detail Vault Lever doors", () => {
         : coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" ? { kind: "send-erc20", assetId: coin.targetId }
         : { kind: "send-gated" });
       if (live) assert.equal(d.move[0]!.reason, null);
-      assert.deepEqual(d.move[1]!.action, { kind: "receive", chain });
+      assert.deepEqual(d.move[1]!.action, { kind: "receive", chain, coinId: coin.targetId, symbol: coin.symbol, icon: null });
       assert.match(d.move[1]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
       assert.deepEqual(
         [d.sell.enabled, d.swap.enabled, d.buy.enabled],
@@ -139,7 +139,7 @@ describe("coin detail Vault Lever doors", () => {
     assert.deepEqual(moveIds(gram, false), [["send", true], ["receive", true], ["send-by-link", true]]);
     assert.deepEqual(mainnet.move.map((door) => door.action), [
       { kind: "send-gram" },
-      { kind: "receive", chain: "ton" },
+      { kind: "receive", chain: "ton", coinId: gram.targetId, symbol: "GRAM", icon: gram.icon },
       { kind: "send-by-link-gram" },
     ]);
     assert.match(mainnet.move[2]!.ariaLabel, /in Telegram/);

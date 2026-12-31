@@ -39,7 +39,7 @@ describe("Solana engraved gold Home and Receive", () => {
     // Design 2 Vault Treasury (Joe 2026-12-31): picker + QR detail.
     assert.ok(receive.includes('title="Receive"') && receive.includes("Receive {coin.symbol}"));
     assert.ok(receive.includes("<QrSvg value={address} />"));
-    assert.ok(receive.includes('bal.value === null ? "—"'), "unknown balance stays a dash");
+    assert.ok(receive.includes("receiveBalancePill(") && receive.includes("pinnedToken"), "pill reads the exact coin, gas labeled separate (Joe 2026-12-31)");
     assert.ok(receive.includes("break-all select-all"), "full long address remains selectable");
     assert.ok(receive.includes("Only send SOL and Solana tokens to this address"));
   });

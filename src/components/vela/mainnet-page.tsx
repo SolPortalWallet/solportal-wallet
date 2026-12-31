@@ -1263,11 +1263,13 @@ function WalletScreen({
   // Send / Receive tapped on Home: open it as a sheet over this page; closing it goes back to Home.
   const mainnetAction = useVela((state) => state.mainnetAction);
   const mainnetReceiveChain = useVela((state) => state.mainnetReceiveChain);
+  const mainnetReceiveCoin = useVela((state) => state.mainnetReceiveCoin);
   const mainnetSendMint = useVela((state) => state.mainnetSendMint);
   const [homeSendMint, setHomeSendMint] = useState<string | null>(null);
   const clearMainnetAction = useVela((state) => state.clearMainnetAction);
   const [homeSheet, setHomeSheet] = useState<"send" | "receive" | null>(null);
   const [homeReceiveChain, setHomeReceiveChain] = useState<"sol" | "eth" | "bsc" | "btc" | "ton" | undefined>(undefined);
+  const [homeReceiveCoin, setHomeReceiveCoin] = useState<{ id: string; symbol: string; icon: string | null } | undefined>(undefined);
   useEffect(() => {
     if (!mainnetAction) return;
     setGram(false);
@@ -1277,9 +1279,10 @@ function WalletScreen({
     // Capture the door's preselected Receive network before clearing
     // the intent, so companion/GRAM detail opens on its own network.
     setHomeReceiveChain(mainnetReceiveChain ?? undefined);
+    setHomeReceiveCoin(mainnetReceiveCoin ?? undefined);
     setHomeSendMint(mainnetSendMint);
     clearMainnetAction();
-  }, [mainnetAction, mainnetReceiveChain, mainnetSendMint, clearMainnetAction]);
+  }, [mainnetAction, mainnetReceiveChain, mainnetReceiveCoin, mainnetSendMint, clearMainnetAction]);
   const closeHomeSheet = useCallback(() => {
     if (sendBusy) return;
     setHomeSheet(null);
@@ -1504,6 +1507,7 @@ function WalletScreen({
               solBalanceLamports={balance}
               chains={homeReceiveChain && homeReceiveChain !== "sol" ? undefined : solanaReceiveChains(telegram)}
               initial={homeReceiveChain}
+              initialCoin={homeReceiveCoin}
             />
           </Overlay>
         ) : null}

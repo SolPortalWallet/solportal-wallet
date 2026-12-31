@@ -11,7 +11,8 @@ import { getTokenAccounts } from "@/lib/vela/mainnet";
 import { TOKENS } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
-import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
+import { fetchChainBalance, receiveBalancePill, type BalanceChain } from "@/lib/vela/chain-balance-client";
+import { otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
 import { NO_PHRASE_NOTE } from "@/lib/vela/mainnet-portfolio";
 import { useTelegramMode } from "@/lib/telegram/mode";
@@ -55,6 +56,7 @@ export function ReceivePanel({
   onCopySol,
   chains,
   initial,
+  initialCoin,
   solBalanceLamports,
 }: {
   solAddress: string;
@@ -65,6 +67,8 @@ export function ReceivePanel({
   chains?: readonly ReceiveChain[];
   /** Network shown first (default the first offered). */
   initial?: ReceiveChain;
+  /** Exact coin preselected by a coin-detail door; skips the picker. */
+  initialCoin?: { id: string; symbol: string; icon: string | null };
 }) {
   const setToast = useVela((s) => s.setToast);
   const telegram = useTelegramMode();
@@ -72,8 +76,10 @@ export function ReceivePanel({
   const [chain, setChain] = useState<ReceiveChain>(() => (initial && offered.some((c) => c.id === initial) ? initial : (offered[0]?.id ?? "sol")));
   // Design 2 twin: picker first when several networks are offered and no
   // coin door preselected one; single-network (Telegram) goes straight to QR.
-  const [picking, setPicking] = useState(() => !initial && offered.length > 1);
-  const [coin, setCoin] = useState<{ symbol: string; image: string | null }>({ symbol: "SOL", image: null });
+  const [picking, setPicking] = useState(() => !initial && !initialCoin && offered.length > 1);
+  const [coin, setCoin] = useState<{ id: string; symbol: string; image: string | null }>(
+    () => initialCoin ? { id: initialCoin.id, symbol: initialCoin.symbol, image: initialCoin.icon } : { id: "sol.native", symbol: "SOL", image: null },
+  );
   const market = useMarket();
   const [usdcBalance, setUsdcBalance] = useState<number | null>(null);
   useEffect(() => {
@@ -90,16 +96,26 @@ export function ReceivePanel({
   const info = OTHER.find((c) => c.id === chain) ?? null;
   const address = chain === "sol" ? solAddress : info && multi?.kind === "ok" ? info.pick(multi.addresses) : null;
 
-  const [balance, setBalance] = useState<{ key: string; value: string | null } | null>(null);
+  // Exact coin identity decides the balance read: a pinned Ethereum stable
+  // reads its own token balance, native ETH rides along labeled gas. Symbol
+  // alone never picks the read (Receive USDC showed "0 ETH", Joe 2026-12-31).
+  const pinnedToken = chain === "eth" ? otherEcosystemCoin(coin.id) : null;
+  const [balance, setBalance] = useState<{ key: string; value: string | null; tokenValue: string | null } | null>(null);
   useEffect(() => {
     if (chain === "sol" || !address) return;
     const ctrl = new AbortController();
-    void fetchChainBalance(chain as BalanceChain, address, ctrl.signal).then((value) => {
-      if (!ctrl.signal.aborted) setBalance({ key: `${chain}|${address}`, value });
+    const key = `${chain}|${coin.id}|${address}`;
+    void Promise.all([
+      fetchChainBalance(chain as BalanceChain, address, ctrl.signal),
+      pinnedToken ? fetchChainBalance("eth", address, ctrl.signal, pinnedToken.id) : Promise.resolve(null),
+    ]).then(([value, tokenValue]) => {
+      if (!ctrl.signal.aborted) setBalance({ key, value, tokenValue });
     });
     return () => ctrl.abort();
-  }, [chain, address]);
-  const bal = balance && balance.key === `${chain}|${address}` ? balance : null;
+    // pinnedToken is derived from coin.id + chain, both already deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chain, coin.id, address]);
+  const bal = balance && balance.key === `${chain}|${coin.id}|${address}` ? balance : null;
 
   function copy() {
     if (chain === "sol") return onCopySol();
@@ -131,6 +147,7 @@ export function ReceivePanel({
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
       { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Not Solana USDC" },
+      { id: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", network: "Ethereum", balance: null, usd: null, image: "/tokens/usdt.webp", gatedReason: null, note: "Not Solana USDT" },
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];
     const items = allItems.filter((item) => {
@@ -150,7 +167,7 @@ export function ReceivePanel({
           onPick={(item) => {
             const chainOf: Record<string, ReceiveChain> = { Solana: "sol", Ethereum: "eth", BNB: "bsc", Bitcoin: "btc", TON: "ton" };
             setChain(chainOf[item.network]!);
-            setCoin({ symbol: item.symbol, image: item.image });
+            setCoin({ id: item.id, symbol: item.symbol, image: item.image });
             setPicking(false);
           }}
         />
@@ -197,7 +214,10 @@ export function ReceivePanel({
           <p className={`mt-2 w-full px-3.5 py-3 text-center font-mono text-xs leading-relaxed break-all select-all ${engravedInsetTray}`}>{address}</p>
           {chain !== "sol" && info ? (
             <p className="mt-2.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/10 px-3 py-1 text-xs font-semibold text-[#e0b86a] tabular-nums">
-              Balance: {bal ? (bal.value === null ? "—" : `${bal.value} ${info.symbol}`) : "…"}
+              {receiveBalancePill(
+                pinnedToken ? { read: { settled: bal !== null, value: bal?.tokenValue ?? null }, symbol: pinnedToken.symbol } : null,
+                { read: { settled: bal !== null, value: bal?.value ?? null }, symbol: info.symbol },
+              )}
             </p>
           ) : null}
           <div className="mt-4 grid w-full grid-cols-2 gap-3">
@@ -217,9 +237,9 @@ export function ReceivePanel({
               {info?.note ? ` ${info.note}` : ""}
             </span>
           </p>
-          {coin.symbol === "USDC" ? (
+          {coin.symbol === "USDC" || coin.symbol === "USDT" ? (
             <p className="mt-3 w-full text-center text-xs text-muted">
-              {chain === "sol" ? "USDC on Solana uses this address · USDC on Ethereum does not." : "USDC on Ethereum uses this address · USDC on Solana does not."}
+              {chain === "sol" ? `${coin.symbol} on Solana uses this address · ${coin.symbol} on Ethereum does not.` : `${coin.symbol} on Ethereum uses this address · ${coin.symbol} on Solana does not.`}
             </p>
           ) : null}
           {chain !== "sol" && info ? <p className="mt-2 w-full text-xs text-muted">{receivePhraseNote(telegram, chain, info.name)}</p> : null}
