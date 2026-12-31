@@ -143,7 +143,10 @@ describe("PR3 ETH RPC proxy allowlist", () => {
     assert.equal(ethRpcParamsOk("eth_getTransactionCount", [DEST, "pending"]), true);
     assert.equal(ethRpcParamsOk("eth_getCode", [DEST, "latest"]), true);
     assert.equal(ethRpcParamsOk("eth_sendRawTransaction", ["0x02f871"]), true);
-    assert.equal(ethRpcParamsOk("eth_call", [{ to: DEST, data: "0x70a08231" }, "latest"]), false);
+    // eth_call paramsOk is structural only; handler exact-pins via erc20EthCallOk (erc20-send.test).
+    assert.equal(ethRpcParamsOk("eth_call", [{ to: DEST, data: "0x70a08231" }, "latest"]), true);
+    assert.equal(ethRpcParamsOk("eth_call", [{ to: DEST, data: "0x70a08231" }, "pending"]), false);
+    assert.equal(ethRpcParamsOk("eth_call", [{ to: "0x1234", data: "0x70a08231" }, "latest"]), false);
     assert.equal(ethRpcParamsOk("eth_estimateGas", [{ to: DEST }]), false);
     assert.equal(ethRpcParamsOk("eth_sendTransaction", [{ to: DEST }]), false);
     assert.equal(ethRpcParamsOk("personal_sign", ["0x00", DEST]), false);

@@ -32,8 +32,9 @@ import { assertJettonSendCap, assertTonSendCap, checkTonComment, JETTON_SEND_VAL
 export type JettonPriceQuote = { solPerUnit: number; atMs: number };
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import {
-  ETH_CHAIN_ID, ETH_GAS_LIMIT, bytesHex, checkEthRawTx, checkEthSendCap, ethTxRaw,
-  ethTxSigningPayload, validateEthDestination, type EthTxFields,
+  ERC20_GAS_LIMIT, ETH_CHAIN_ID, ETH_GAS_LIMIT, bytesHex, checkErc20RawTx, checkErc20SendCap,
+  checkEthRawTx, checkEthSendCap, erc20SendAsset, erc20TransferCalldata, ethTxRaw,
+  ethTxSigningPayload, validateEthDestination, type Erc20SendAssetId, type EthTxFields,
 } from "./eth-send.ts";
 import type { PriceQuote } from "./send-contract.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
@@ -1328,7 +1329,7 @@ export const signStonfiTradeFromPhrase = (phrase: string, args: DedustTradeArgs)
  * itself (chainId 1, empty data, empty access list, gas 21000) and
  * enforces dual cap + fee ceilings on those fields with fresh
  * two-source prices fetched by the caller at sign time. ERC-20
- * calldata is impossible in this shape (PR4). Prices are quotes,
+ * calldata is impossible in this shape (PR4 below). Prices are quotes,
  * never authorization: stale/divergent/unpriced refuses, zero
  * signatures. Only the signed public transaction leaves.
  */
@@ -1403,6 +1404,105 @@ export function signEthTransferFromPhrase(phrase: string, args: EthSendArgs): Si
     try {
       if (!node.privateKey) throw new Error("Bad Ethereum key. Nothing was sent.");
       return signEthTransferWithKey(node.privateKey, args);
+    } finally { node.wipePrivateData(); }
+  } finally {
+    root.wipePrivateData();
+    seed.fill(0);
+  }
+}
+
+/* ---------------- Ethereum ERC-20 stable sending (PR4) ---------------- */
+
+/**
+ * Structured intent only: the caller names a pinned asset id
+ * (eth.usdc / eth.usdt), never a contract or calldata. The signer
+ * builds exact transfer(address,uint256) calldata itself, sets
+ * to = pinned contract, value 0, chainId 1, type-2, fixed gas
+ * limit, and enforces dual cap (50 units AND 1 SOL-equivalent on
+ * token value + gas fee maximum) with fresh two-source prices for
+ * both legs fetched by the caller at sign time. approve/permit/
+ * transferFrom/copycat contracts cannot be expressed here; stale,
+ * divergent or unpriced quotes refuse with zero signatures. Only
+ * the signed public transaction leaves.
+ */
+export type Erc20SendArgs = {
+  assetId: Erc20SendAssetId;
+  /** Full recipient as reviewed; mixed case must pass EIP-55 here. */
+  destination: string;
+  amountUnits: bigint;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  /** Expected sender (companion/phrase EVM address); mismatch refuses. */
+  expectedFrom: string;
+  tokenPrices: readonly [PriceQuote | null, PriceQuote | null];
+  ethPrices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+  expiresAtMs: number;
+};
+export type SignedErc20Transfer = { rawTx: string; hash: string; from: string; to: string; contract: string; assetId: Erc20SendAssetId };
+
+/** Sign one pinned ERC-20 transfer with a raw 32-byte secp256k1 key. Exported for vectors. */
+export function signErc20TransferWithKey(privateKey: Uint8Array, args: Erc20SendArgs): SignedErc20Transfer {
+  if (privateKey.length !== 32) throw new Error("Bad Ethereum key. Nothing was sent.");
+  const asset = erc20SendAsset(args.assetId);
+  if (!asset) throw new Error("Only USDC and USDT on Ethereum can be sent here. Nothing was sent.");
+  if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
+    throw new Error("This send review expired. Review again before sending. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error("Bad Ethereum nonce. Nothing was sent.");
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
+    throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
+  const dest = validateEthDestination(args.destination, from);
+  if (!dest.ok) throw new Error(dest.reason);
+  if (dest.value.address.toLowerCase() === asset.contract.toLowerCase())
+    throw new Error(`That's the ${asset.symbol} contract itself, not a wallet. Nothing was sent.`);
+  const to = toChecksumAddress(dest.value.address);
+  if (dest.value.mixedCase && to !== dest.value.address)
+    throw new Error("That Ethereum address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.");
+  const cap = checkErc20SendCap({
+    asset,
+    amountUnits: args.amountUnits,
+    maxFeePerGas: args.maxFeePerGas,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    gasLimit: ERC20_GAS_LIMIT,
+    tokenPrices: args.tokenPrices,
+    ethPrices: args.ethPrices,
+    nowMs: args.nowMs,
+  });
+  if (!cap.ok) throw new Error(cap.reason);
+  const tx: EthTxFields = {
+    chainId: BigInt(ETH_CHAIN_ID),
+    nonce: args.nonce,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    maxFeePerGas: args.maxFeePerGas,
+    gasLimit: ERC20_GAS_LIMIT,
+    to: asset.contract,
+    value: 0n,
+    data: erc20TransferCalldata(to, args.amountUnits),
+    accessList: [],
+  };
+  const digest = keccak_256(ethTxSigningPayload(tx));
+  const sig = secp256k1.sign(digest, privateKey, { prehash: false, format: "recovered" });
+  const yParity = sig[0]!;
+  const r = BigInt(bytesHex(sig.subarray(1, 33)));
+  const s = BigInt(bytesHex(sig.subarray(33, 65)));
+  const raw = ethTxRaw(tx, yParity, r, s);
+  checkErc20RawTx(raw, tx, asset, to, args.amountUnits); // decode-check exact bytes before broadcast
+  return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), from, to, contract: asset.contract, assetId: asset.id };
+}
+
+/** Derive the EVM key from the phrase (m/44'/60'/0'/0/0), sign once, wipe. */
+export function signErc20TransferFromPhrase(phrase: string, args: Erc20SendArgs): SignedErc20Transfer {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  const root = Bip32.fromMasterSeed(seed);
+  try {
+    const node = root.derive(EVM_PATH);
+    try {
+      if (!node.privateKey) throw new Error("Bad Ethereum key. Nothing was sent.");
+      return signErc20TransferWithKey(node.privateKey, args);
     } finally { node.wipePrivateData(); }
   } finally {
     root.wipePrivateData();

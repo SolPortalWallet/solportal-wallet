@@ -3,8 +3,8 @@
  * Pinned other-ecosystem coins (Batch 0+1, Joe 2026-12-30): two big coins at a
  * time, exact contract identity, never symbol-matched. A coin only lists on
  * Market when Home can already read its balance at the user's derived address.
- * No signer lives here — balances are read-only; exit is the external-deposit
- * reverse until an EVM signer is separately built and reviewed.
+ * No signer lives here — sending is the pinned ERC-20 signer in
+ * eth-send.ts/mainnet-multichain.ts (PR4), keyed by these exact ids.
  */
 export const OTHER_ECOSYSTEM_COINS = [
   {
@@ -56,6 +56,6 @@ export function isPinnedOtherEcosystemRow(network: unknown, contract: unknown, i
   return contract.toLowerCase() === coin.contract.toLowerCase();
 }
 
-/** Shown before any buy of a registry coin: the gas trap + the named exit. */
+/** Shown before any buy of a registry coin: the gas trap, named plainly. */
 export const OTHER_ECOSYSTEM_GAS_WARNING =
-  "You need ETH in this wallet to move USDC/USDT on Ethereum later. Exit today is swap-back by external deposit — SolPortal has no Ethereum signer yet, so it cannot send these for you.";
+  "You need ETH in this wallet to pay gas when you send USDC/USDT on Ethereum later. Sending is beta-capped at 50 per send and 1 SOL of value including the gas maximum.";

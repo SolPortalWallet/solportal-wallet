@@ -73,6 +73,10 @@ export const isSolCoin = (coin: CoinDetailCoin): boolean => coin.kind === "solan
 /** Exact native ETH identity; a copycat wearing the ETH symbol gets no ETH doors. */
 export const isEthCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "eth.eth";
 
+/** Exact pinned ERC-20 stable identity; any other ERC-20/copycat stays gated. */
+export const erc20SendAssetId = (coin: CoinDetailCoin): "eth.usdc" | "eth.usdt" | null =>
+  coin.kind === "other" && (coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt") ? coin.targetId : null;
+
 /** Exact native BTC identity; a copycat wearing the BTC symbol gets no BTC doors. */
 export const isBtcCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "btc.btc";
 
@@ -93,6 +97,8 @@ export type CoinDetailMoveAction =
   | { kind: "send-spl"; mint: string }
   /** PR3 native ETH send, exact eth.eth identity; Practice twin simulated. */
   | { kind: "send-eth" }
+  /** PR4 pinned ERC-20 stable send, exact eth.usdc/eth.usdt; Practice simulated. */
+  | { kind: "send-erc20"; assetId: "eth.usdc" | "eth.usdt" }
   /** PR0 gated Send: show-and-explain only, never routed to a flow. */
   | { kind: "send-gated" }
   | { kind: "receive"; chain: CoinDetailReceiveChain }
@@ -210,12 +216,19 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
   }
   const chain = coin.targetId ? RECEIVE_CHAIN_BY_TARGET[coin.targetId] : undefined;
   const gram = isGramCoin(coin);
+  const erc20Id = erc20SendAssetId(coin);
   const doors: CoinDetailMoveDoor[] = isEthCoin(coin)
     ? [{
         id: "send", label: "Send", sublabel: practice ? "Practice · simulated" : "to Ethereum address",
         ariaLabel: "Send ETH on Ethereum to an Ethereum address",
         action: { kind: "send-eth" }, ...on(),
       }]
+    : erc20Id
+      ? [{
+          id: "send", label: "Send", sublabel: practice ? "Practice · simulated" : "to Ethereum address",
+          ariaLabel: `Send ${coin.symbol} on Ethereum to an Ethereum address`,
+          action: { kind: "send-erc20", assetId: erc20Id }, ...on(),
+        }]
     : [
     gram
       ? { id: "send", label: "Send", sublabel: "GRAM on TON", ariaLabel: practice ? "Send practice GRAM on TON" : "Send GRAM on TON to a TON address", action: { kind: "send-gram" }, ...on() }
@@ -223,8 +236,8 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       coin,
       isBtcCoin(coin)
           ? "Sending BTC from your own balance isn't built yet — BTC here is receive only for now. Sell opens the BTC → SOL external-deposit flow."
-          : coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt"
-            ? `Sending ${coin.symbol} on Ethereum isn't built yet — native ETH sending is live, ERC-20 sending lands next with its own proof. Receive works today.`
+          : coin.networkName === "Ethereum"
+            ? `Sending ${coin.symbol} on Ethereum isn't offered — only pinned USDC and USDT on Ethereum can be sent in this beta, so the cap can be checked. Receive works today.`
             : `Sending ${coin.symbol} on ${coin.networkName} isn't built yet — Receive works today, and sending lands chain by chain with its own proof.`,
     ),
   ];
@@ -356,8 +369,10 @@ export function coinDetailSmallPrint(input: {
       ? "Send by link: opens Telegram Claim GRAM — seal GRAM in a link, DM it private, take it back until claimed. "
       : "";
     const send = isEthCoin(coin)
-      ? "Send: native ETH from your own balance, beta cap 0.04 ETH and 1 SOL of value per send, lower wins. ERC-20 sending isn't built yet. "
-      : "";
+      ? "Send: native ETH from your own balance, beta cap 0.04 ETH and 1 SOL of value per send, lower wins. "
+      : erc20SendAssetId(coin)
+        ? `Send: ${coin.symbol} on Ethereum from your own balance, beta cap 50 ${coin.symbol} and 1 SOL of value per send including the gas maximum, lower wins. You need ETH for gas. It is a different coin from ${coin.symbol} on Solana. `
+        : "";
     return `${send}${link}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. No fake native Buy/Sell.`;
   }
   if (isSolCoin(coin)) {
