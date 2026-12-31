@@ -1,10 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Generic claim previews. Both modules take no input at all, so nothing
- * personal can be personalised into either image.
+ * Claim previews. Bearer claim cards take no input. Request cards take only
+ * revalidated public amount/token/handle/direct fields; note/address/secret
+ * can never enter the image.
  */
 import { OG_ENVELOPE_DATA_URL } from "@/lib/vela/claim-og-assets";
-import { OG_CACHE_SIGNED, OG_H, OG_W, ogElement as h, renderCardPng, type OgElement } from "@/lib/vela/xray-og.server";
+import type { ClaimRequestCard } from "@/lib/vela/claim-request-og";
+import { CLAIM_LINKS_SOLOMON_DATA_URL } from "@/lib/vela/claim-solomon-asset";
+import { OG_CACHE_SIGNED, OG_H, OG_W, ogElement as h, ogText as text, renderCardPng, type OgElement } from "@/lib/vela/xray-og.server";
 
 export function claimCardElement(): OgElement {
   return h("div", { style: { position: "relative", width: OG_W, height: OG_H, display: "flex", background: "#090705" } },
@@ -34,4 +37,29 @@ export async function renderClaimOg(): Promise<Response> {
 
 export async function renderClaimLinksOg(): Promise<Response> {
   return pngResponse(claimLinksCardElement(), "claim-links");
+}
+
+
+const CREAM = "#f6e7c4";
+const GOLD = "#e0b86a";
+const MUTED = "#b3a78d";
+
+export function claimRequestCardElement(card: ClaimRequestCard): OgElement {
+  const amount = `${card.amount} ${card.token}`;
+  const amountSize = amount.length <= 10 ? 104 : amount.length <= 14 ? 88 : 72;
+  return h("div", { style: { position: "relative", width: OG_W, height: OG_H, display: "flex", background: "#090705", border: `3px solid ${GOLD}` } },
+    h("img", { src: CLAIM_LINKS_SOLOMON_DATA_URL, width: 470, height: 630, style: { position: "absolute", right: 0, top: 0 } }),
+    h("div", { style: { position: "absolute", left: 0, top: 0, width: 760, height: OG_H, display: "flex", background: "linear-gradient(90deg, #090705 78%, rgba(9,7,5,0))" } }),
+    text("SOLPORTAL · REQUEST", { x: 56, cy: 72, size: 26, weight: 700, color: GOLD, letterSpacing: 4 }),
+    text("Request", { x: 54, cy: 176, size: 88, weight: 700, color: CREAM }),
+    text(amount, { x: 54, cy: 286, size: amountSize, weight: 700, color: GOLD, width: 680 }),
+    text(card.handle ? `for ${card.handle}` : "Open request", { x: 56, cy: 386, size: 40, weight: 600, color: CREAM, width: 650 }),
+    text(card.direct ? "Tap to pay directly." : "Seal it in a claim link.", { x: 56, cy: 462, size: 38, weight: 500, color: CREAM, width: 650 }),
+    text(card.direct ? "Check handle + amount first · Beta cap 0.5 SOL" : "DM it back · Check handle + amount first", { x: 56, cy: 574, size: 24, weight: 400, color: MUTED, width: 680 }),
+  );
+}
+
+export async function renderClaimRequestOg(card: ClaimRequestCard): Promise<Response> {
+  const key = `claim-request:${card.token}:${card.amount}:${card.handle ?? ""}:${card.direct ? "direct" : "seal"}`;
+  return pngResponse(claimRequestCardElement(card), key);
 }
