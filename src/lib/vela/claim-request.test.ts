@@ -13,9 +13,9 @@ test("request round-trips through the fragment", () => {
   const req = validateClaimRequest({ token: "SOL", amount: "0.1", handle: "@friend", note: "bar tab" });
   assert.ok(req);
   const url = buildClaimRequestUrl(req);
-  assert.ok(url.startsWith("https://app.solportalwallet.com/claim-links?v=4&request=1#request&"));
+  assert.ok(url.startsWith("https://app.solportalwallet.com/claim-links?v=5&request=1&card=sol.0_1.friend.seal#request&"));
   const query = url.slice(url.indexOf("?"), url.indexOf("#"));
-  assert.equal(query, "?v=4&request=1"); // no amount/handle/note in query/OG
+  assert.equal(query, "?v=5&request=1&card=sol.0_1.friend.seal"); // public card fields only; note stays fragment
   const decoded = decodeClaimRequestHash(new URL(url).hash);
   assert.deepEqual(decoded, { kind: "ok", request: req });
   assert.equal(
@@ -68,7 +68,7 @@ test("direct-pay address round-trips fragment-only; message says pay directly", 
   const req = validateClaimRequest({ token: "SOL", amount: "0.25", handle: "@friend", note: "Support", address: ADDR });
   assert.ok(req); assert.equal(req.address, ADDR);
   const url = buildClaimRequestUrl(req);
-  assert.equal(url.slice(url.indexOf("?"), url.indexOf("#")), "?v=4&request=1");
+  assert.equal(url.slice(url.indexOf("?"), url.indexOf("#")), "?v=5&request=1&card=sol.0_25.friend.direct"); // address/note stay fragment
   assert.deepEqual(decodeClaimRequestHash(new URL(url).hash), { kind: "ok", request: req });
   assert.equal(
     claimRequestMessage(req, url),

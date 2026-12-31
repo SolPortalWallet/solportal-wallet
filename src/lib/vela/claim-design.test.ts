@@ -109,7 +109,7 @@ test("generic sealed-envelope preview takes no input and carries nothing persona
   assert.ok(!/searchParams|request\.url|headers/.test(senderOgRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "sender preview request is never read");
   assert.match(og, /export function claimLinksCardElement\(\): OgElement/);
   assert.equal(og.match(/OG_ENVELOPE_DATA_URL/g)?.length, 3, "import plus both previews use the premium Solomon card");
-  assert.ok(!/CLAIM_LINKS_SOLOMON_DATA_URL/.test(og), "claim-links preview is the full-bleed card, not the split panel");
+  assert.match(og, /export function claimRequestCardElement\(card: ClaimRequestCard\)/, "only public request preview is personalised");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
   assert.match(route, /noindex/);
@@ -120,7 +120,8 @@ test("generic sealed-envelope preview takes no input and carries nothing persona
   assert.match(og, /OG_W/);
   assert.match(og, /OG_ENVELOPE_DATA_URL/);
   assert.match(route, /Anyone with the link can claim it, so private DM only\. Beta cap 0\.5 SOL\./); assert.match(route, /Send SOL by DM/);
-  assert.ok(!/amount|handle|sender|secret|fragment|address/i.test(og.replace(/\/\*\*[\s\S]*?\*\//g, "")), "no personal field in code");
+  const bearerOg = og.slice(0, og.indexOf("const CREAM"));
+  assert.ok(!/amount|handle|sender|secret|fragment|address/i.test(bearerOg.replace(/\/\*\*[\s\S]*?\*\//g, "")), "no personal field in bearer code");
 });
 
 test("claim wallet rows keep a real gap and 48px targets", () => {
