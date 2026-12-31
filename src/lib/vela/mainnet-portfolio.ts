@@ -34,8 +34,9 @@ export const NATIVE_CHART_IDS: Partial<Record<OtherChainId, string>> = { bsc: "n
  * four are permanent fixtures, priced and graphed even at zero). The balance is read from
  * this wallet's own address on that chain (recovery-phrase wallets only); an unknown
  * balance (locked, no phrase, loading, failed read) stays null in state and out of the
- * total; mainnet Home displays it as 0 / $0.00 (Joe, 2026-12-23) via
- * mainnetHomeBalanceDisplay — a display placeholder only, never a known zero.
+ * total; mainnet Home names why via mainnetHomeBalanceDisplay (Locked / — /
+ * Couldn't read, Joe 2026-12-31 superseding the 2026-12-23 locked-zero display) —
+ * never a fake known zero.
  * Price and 24h change come from the Solana wrapped mint (ETH/BTC) or the native
  * price source (BNB/GRAM, native-prices.ts). Tapping one opens "Swap to other
  * chains" with its Instaswap target.
@@ -103,7 +104,7 @@ export type MainnetAssetRow = {
   symbol: string;
   name: string;
   icon: string | null;
-  /** null when the balance is unknown (locked, no phrase, loading or failed read). State stays unknown; only the mainnet Home display placeholder reads 0. */
+  /** null when the balance is unknown (locked, no phrase, loading or failed read). State stays unknown; Home names the reason, never a fake 0. */
   amount: number | null;
   decimals: number;
   priceUsd: number | null;
@@ -124,19 +125,26 @@ export type MainnetPortfolio = {
 };
 
 /**
- * Display placeholder for an unknown big-four balance on mainnet Home (Joe, 2026-12-23:
- * "make them all 0 no dashes", "0 and if someone adds it goes up"). Display only: the
- * row's amount/usd stay null, so totals, chart and spendable logic never treat a locked
- * or unread balance as a known zero, and the unlock/failed-read note still explains it.
- * Known zero/nonzero rows and non-chain rows get no override and render their real values;
- * a held amount with no price keeps its dashed value.
+ * Honest display for an unknown big-four balance on mainnet Home (Joe, 2026-12-31,
+ * superseding the 2026-12-23 locked-zero display that read as missing money): locked
+ * rows say Locked, deriving/loading and private-key (no-phrase) rows dash, and a
+ * settled failed read says Couldn't read — the USD side always dashes, never $0.00.
+ * Display only: the row's amount/usd stay null, so totals, chart and spendable logic
+ * never treat a locked or unread balance as a known zero. Known zero/nonzero rows
+ * and non-chain rows get no override and render their real values; a held amount
+ * with no price keeps its dashed value.
  */
-export function mainnetHomeBalanceDisplay(row: Pick<MainnetAssetRow, "chain" | "amount" | "usd">): {
+export function mainnetHomeBalanceDisplay(
+  row: Pick<MainnetAssetRow, "chain" | "amount" | "usd">,
+  state: { status: "ok" | "no-phrase" | "locked" | null; loading: boolean },
+): {
   amountText?: string;
   usdText?: string;
 } {
   if (!row.chain || row.amount !== null) return {};
-  return { amountText: "0", usdText: "$0.00" };
+  if (state.status === "locked") return { amountText: "Locked", usdText: "—" };
+  if (state.status === "ok" && !state.loading) return { amountText: "Couldn't read", usdText: "—" };
+  return { amountText: "—", usdText: "—" };
 }
 
 /** Exact liquid-staking mints: identity for rate valuation and naming, never symbol. */
@@ -229,8 +237,8 @@ export function mainnetPortfolio(input: {
         decimals: coin.decimals,
         priceUsd: price,
         priceDelayed: price !== null && got?.quote?.delayed === true,
-        // Unknown balance stays null and out of the total (Home displays 0 / $0.00 as a
-        // placeholder only). A known 0 is $0
+        // Unknown balance stays null and out of the total (Home names Locked / — /
+        // Couldn't read, never a fake 0). A known 0 is $0
         // even while its price leg is down; a held amount with no price — or only a
         // bounded-delayed price — stays amount-only, never totalled as live.
         usd: amount === null ? null : amount === 0 ? 0 : price === null || got?.quote?.delayed ? null : amount * price,
@@ -340,9 +348,10 @@ export function mergeEvidencedHolds(prev: EvidencedHolds | null, sameAddresses: 
 /**
  * The one honest line Home shows under Assets about other-chain balances, or null when there is
  * nothing to explain. The big four always list: locked and private-key wallets keep their
- * explanation for why amounts read 0 before they can be read, loading shows no wall of
- * text, a failed read is named only for a coin with an evidenced hold, and held
- * BNB/GRAM whose fresh price couldn't load are named as amount-only, outside the total.
+ * explanation for why amounts can't be read yet, loading shows no wall of text, any
+ * settled failed read is named (Joe 2026-12-31: no evidenced-hold gate — a fresh
+ * session's first failed read must not stay silent), and held BNB/GRAM whose fresh
+ * price couldn't load are named as amount-only, outside the total.
  */
 export function otherChainHomeNote(input: {
   status: "ok" | "no-phrase" | "locked" | null;
@@ -355,8 +364,8 @@ export function otherChainHomeNote(input: {
   if (input.status === "no-phrase") return NO_PHRASE_NOTE;
   if (input.status === "locked") return "Unlock with your SolPortal password to see your ETH, BNB, BTC and GRAM balances here.";
   if (input.status === null || input.loading) return null;
-  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null && input.evidenced?.[c.chain]).map((c) => c.symbol);
-  if (unknown.length > 0) return `Couldn't read your ${unknown.join(", ")} balance${unknown.length > 1 ? "s" : ""} just now — shown as 0 until it can be read. Tap refresh to try again.`;
+  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null).map((c) => c.symbol);
+  if (unknown.length > 0) return `Couldn't read your ${unknown.join(", ")} balance${unknown.length > 1 ? "s" : ""} just now. Tap refresh to try again.`;
   const amountOnly = MAINNET_OTHER_CHAINS.filter(
     (c) => c.nativePrice && (input.amounts[c.chain] ?? 0) > 0 && !(input.quotedChains ?? []).includes(c.chain),
   ).map((c) => c.symbol);
