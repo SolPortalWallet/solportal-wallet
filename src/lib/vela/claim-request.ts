@@ -82,15 +82,17 @@ export function validateClaimRequest(input: {
   return { token, amount, handle: handleParsed.kind === "ok" ? handleParsed.handle : null, note, address };
 }
 
-/** Shareable request link. Amount/handle/note stay fragment-only; the generic
- * ?v=4&request=1 marker only busts X's stale bare-URL cache and picks the
- * request OG title — it carries no request data. */
+/** Shareable request link. Public amount/token/handle/direct mode ride the
+ * query only so unfurlers can render the request card. Note and recipient
+ * address stay fragment-only, and the fragment remains authoritative. */
 export function buildClaimRequestUrl(req: ClaimRequest, origin = "https://app.solportalwallet.com"): string {
   const params = new URLSearchParams({ token: req.token, amount: req.amount });
   if (req.handle) params.set("handle", req.handle.slice(1));
   if (req.note) params.set("note", req.note);
   if (req.address) params.set("to", req.address);
-  return `${origin}/claim-links?v=4&request=1#request&${params.toString()}`;
+  const encoded = [req.token.toLowerCase(), req.amount.replace(".", "_"), req.handle ? req.handle.slice(1) : "-", req.address ? "direct" : "seal"].join(".");
+  const card = new URLSearchParams({ v: "5", request: "1", card: encoded });
+  return `${origin}/claim-links?${card.toString()}#request&${params.toString()}`;
 }
 
 export type ClaimRequestDecode = { kind: "none" } | { kind: "ok"; request: ClaimRequest } | { kind: "invalid" };
@@ -129,6 +131,8 @@ export function claimRequestMessage(req: ClaimRequest, url: string): string {
 export function claimRequestPostOnXUrl(req: ClaimRequest, url: string): string {
   // Refuse anything that is not a request link — a bearer claim URL must
   // never ride a public post intent, even if a future caller passes one.
-  if (!url.includes("/claim-links?v=4&request=1#request&")) throw new Error("Not a request link.");
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error("Not a request link."); }
+  if (parsed.origin !== "https://app.solportalwallet.com" || parsed.pathname !== "/claim-links" || parsed.searchParams.get("v") !== "5" || parsed.searchParams.get("request") !== "1" || !parsed.searchParams.get("card") || !parsed.hash.startsWith("#request&")) throw new Error("Not a request link.");
   return `https://x.com/intent/post?text=${encodeURIComponent(claimRequestMessage(req, url))}`;
 }
