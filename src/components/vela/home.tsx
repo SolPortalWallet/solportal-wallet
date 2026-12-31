@@ -10,7 +10,7 @@ import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
 import { customTokenLookup, holdingsUsd, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
-import { capPriceFresh } from "@/lib/vela/market";
+import { practiceBalanceDisplay } from "@/lib/vela/practice-balance";
 import { engravedGhostButton, engravedSerifTitle, HairlineLabel, medallionRing, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { BalanceCard } from "@/components/vela/balance-card";
@@ -151,15 +151,18 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   }, [refreshCustomPrices, customTokens.length]);
   const prices = Object.fromEntries(Object.entries(market.tokens).map(([symbol, quote]) => [symbol, quote.priceUsd]));
   const total = holdingsUsd(holdings, prices) + practiceChainUsd(practiceChainHoldings, chainLivePrices);
-  // A snapshot can be "live" from one logo/change leg while held coins still
-  // carry fallback table prices. The card total is shown only when every held
-  // Solana coin has a fresh live quote and every held Practice chain coin has
-  // a live price; otherwise it dashes instead of jumping between price tables.
-  const pricesReady =
-    market.live &&
-    capPriceFresh(market.updatedAt) &&
-    Object.entries(holdings).every(([symbol, amount]) => amount <= 0 || market.tokens[symbol]?.source === "live") &&
-    Object.entries(practiceChainHoldings).every(([id, held]) => held.amount <= 0 || chainLivePrices[id] != null);
+  // Fallback table prices never total as live. A held coin with no live price
+  // (starter DEAD) makes the settled total partial and named, not a forever
+  // "Loading live prices…" dash.
+  const balanceDisplay = practiceBalanceDisplay({
+    holdings,
+    quotes: market.tokens,
+    chainHoldings: practiceChainHoldings,
+    chainPrices: chainLivePrices,
+    live: market.live,
+    updatedAt: market.updatedAt,
+  });
+  const pricesReady = balanceDisplay.state === "complete";
   const chartHoldings = useMemo(
     () =>
       Object.entries(holdings)
@@ -214,8 +217,22 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           setToast("Demo address copied. Do not send real funds to it.");
         }}
         badge={<CardNetworkBadge network="demo" />}
-        amount={pricesReady ? formatUsd(total) : "—"}
-        change={pricesReady && total > 0 ? describeChange(history, range) : { text: "Loading live prices…", up: null }}
+        amount={balanceDisplay.totalUsd === null ? "—" : formatUsd(balanceDisplay.totalUsd)}
+        change={
+          pricesReady && total > 0
+            ? describeChange(history, range)
+            : balanceDisplay.state === "partial"
+              ? {
+                  text:
+                    balanceDisplay.totalUsd === null
+                      ? `Live price unavailable for ${balanceDisplay.missing.join(", ")}`
+                      : `Partial live total · ${balanceDisplay.missing.join(", ")} not priced`,
+                  up: null,
+                }
+              : balanceDisplay.state === "stale"
+                ? { text: "Live prices unavailable · retrying", up: null }
+                : { text: "Loading live prices…", up: null }
+        }
         chart={pricesReady && total > 0 ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
         footer={
           <div className="mt-1 flex items-center gap-2 text-xs tabular-nums opacity-80">
@@ -972,7 +989,7 @@ export function Quick({ icon, label, onClick, medallion = false }: { icon: React
  */
 export function HeroFrame({ children }: { children: ReactNode }) {
   return (
-    <div className="relative rounded-[32px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(224,184,106,0.14),rgba(224,184,106,0.03)_45%)] p-1.5 shadow-[inset_0_1px_0_rgba(255,248,220,0.25),0_18px_44px_rgba(0,0,0,0.45)]">
+    <div className="relative overflow-hidden rounded-[32px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(224,184,106,0.14),rgba(224,184,106,0.03)_45%)] p-1.5 shadow-[inset_0_1px_0_rgba(255,248,220,0.25),0_18px_44px_rgba(0,0,0,0.45)] [contain:paint]">
       <span aria-hidden className="pointer-events-none absolute inset-1.5 z-10 rounded-[26px] border border-[#e0b86a]/25" />
       {["top-2.5 left-2.5", "top-2.5 right-2.5", "bottom-2.5 left-2.5", "bottom-2.5 right-2.5"].map((pos) => (
         <span key={pos} aria-hidden className={`pointer-events-none absolute z-10 size-1.5 rounded-full bg-[#e0b86a]/80 shadow-[inset_0_1px_1px_rgba(255,248,220,0.8)] ${pos}`} />

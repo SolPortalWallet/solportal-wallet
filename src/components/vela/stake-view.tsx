@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { type TxIntent } from "@/lib/vela/provider";
@@ -26,6 +26,7 @@ export function StakeView() {
   const holdings = useVela((state) => state.holdings);
   const nativeStakes = useVela((state) => state.nativeStakes);
   const priority = useVela((state) => state.priority);
+  const stakeAmountResetSeq = useVela((state) => state.stakeAmountResetSeq);
   const setSheet = useVela((state) => state.setSheet);
   const market = useStakeMarket();
   const tokenMarket = useMarket();
@@ -33,7 +34,13 @@ export function StakeView() {
   const [mode, setMode] = useState<Mode>("lst-stake");
   const [lstSymbol, setLstSymbol] = useState(market.lsts[0]?.symbol ?? "JitoSOL");
   const [vote, setVote] = useState<string | null>(null);
-  const [amount, setAmount] = useState("1");
+  const [amount, setAmount] = useState(() => (stakeAmountResetSeq > 0 ? "" : "1"));
+  const seenStakeAmountResetSeq = useRef(stakeAmountResetSeq);
+  useEffect(() => {
+    if (stakeAmountResetSeq === seenStakeAmountResetSeq.current) return;
+    seenStakeAmountResetSeq.current = stakeAmountResetSeq;
+    setAmount("");
+  }, [stakeAmountResetSeq]);
   // Simplified first screen (Joe 2026-12-30): Jito first, a few liquid options, the rest
   // and the native validators behind a tap. Presentation only — same options and logic.
   const [showAllLst, setShowAllLst] = useState(false);

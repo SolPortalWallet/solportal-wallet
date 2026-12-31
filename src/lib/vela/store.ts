@@ -299,6 +299,8 @@ type Ephemeral = {
   homeResetSeq: number;
   /** Bumped when a Practice swap is approved so Swap clears its amount (Joe double-bought off the retained amount, 2026-12-29). Never persisted. */
   swapAmountResetSeq: number;
+  /** Bumped when a Practice stake/unstake is approved so Stake clears its amount behind the result. Never persisted. */
+  stakeAmountResetSeq: number;
 };
 
 type Actions = {
@@ -547,6 +549,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       practiceClaimPhase: "ready",
       homeResetSeq: 0,
       swapAmountResetSeq: 0,
+      stakeAmountResetSeq: 0,
 
       setHydrated: (hydrated) => set({ hydrated }),
       claimDaily: () => {
@@ -565,7 +568,10 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           // Remember per wallet, and as the global fallback for wallets that never picked one.
           cardSkins: { ...state.cardSkins, [GLOBAL_SKIN_KEY]: skin, ...(state.activeAccountId ? { [state.activeAccountId]: skin } : {}) },
         })),
-      setTab: (tab) => set({ tab, more: tab === "more" ? get().more : "root" }),
+      // Bottom-nav taps always land on that tab's root. Preserving a More
+      // subroute here made More-from-Staking highlight More while leaving
+      // Staking on screen; subroutes open through setMore instead.
+      setTab: (tab) => set({ tab, more: "root" }),
       setMore: (more) => set({ more, tab: "more" }),
       setSheet: (sheet) => set({ sheet }),
       cancelToHome: () => set((state) => cancelHomeState(state.homeResetSeq + 1)),
@@ -1049,7 +1055,17 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
             });
           }
           revenue = { ...revenue, stakeRevUsd: revenue.stakeRevUsd + intent.revUsd };
-          set({ holdings, nfts, revenue, activity, nativeStakes, sheet: null, lastSignature: signature, toast: "Signed in sandbox" });
+          set({
+            holdings,
+            nfts,
+            revenue,
+            activity,
+            nativeStakes,
+            sheet: null,
+            lastSignature: signature,
+            toast: "Signed in sandbox",
+            stakeAmountResetSeq: get().stakeAmountResetSeq + 1,
+          });
           return;
         } else if (intent.kind === "buy") {
           holdings = applyDeltas(holdings, { [intent.symbol]: intent.amountOut });
