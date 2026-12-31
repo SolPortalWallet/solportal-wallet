@@ -76,7 +76,8 @@ import {
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
 import { buildClaimRequestUrl, claimRequestMessage, claimRequestPostOnXUrl, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
-import { claimRequestCardFromRequest, encodeClaimRequestCard, parseClaimRequestCard } from "@/lib/vela/claim-request-og";
+import { claimRequestCardFromRequest, encodeClaimRequestCard, ethClaimRequestCardFromRequest, parseClaimRequestCard } from "@/lib/vela/claim-request-og";
+import { decodeEthClaimRequestHash, type EthClaimRequest } from "@/lib/vela/eth-claim-request";
 import { claimAskHeadline, claimBrowserRoom } from "@/lib/vela/claim-presentation";
 import { claimProofText, classifyClaimTxs, solscanTxUrl, type ClaimAccountTx } from "@/lib/vela/claim-proof";
 import { formatFollowers, normalizeXSearchQuery, type XUserSuggestion } from "@/lib/vela/x-user-search";
@@ -404,6 +405,8 @@ function ClaimLinksSender() {
   const network: ClaimNetwork = "mainnet";
   const [tab, setTab] = useState<"send" | "request">("send");
   const [requestFrom, setRequestFrom] = useState<ClaimRequest | null>(null);
+  const [ethRequestFrom, setEthRequestFrom] = useState<EthClaimRequest | null>(null);
+  const [ethRequestPreviewMismatch, setEthRequestPreviewMismatch] = useState(false);
   const [requestPreviewMismatch, setRequestPreviewMismatch] = useState(false);
   const [reqToken, setReqToken] = useState<ClaimToken>("SOL");
   const [reqAmount, setReqAmount] = useState("");
@@ -521,6 +524,16 @@ function ClaimLinksSender() {
     });
     loadLinks();
     if (window.location.hash === "#request") setTab("request");
+    const ethDecoded = decodeEthClaimRequestHash(window.location.hash);
+    if (ethDecoded.kind === "ok") {
+      const preview = parseClaimRequestCard(new URLSearchParams({ v: "1", card: new URLSearchParams(window.location.search).get("card") ?? "" }));
+      setEthRequestPreviewMismatch(Boolean(preview && encodeClaimRequestCard(preview) !== encodeClaimRequestCard(ethClaimRequestCardFromRequest(ethDecoded.request))));
+      setEthRequestFrom(ethDecoded.request);
+      setClaimChain("ethereum");
+    } else if (ethDecoded.kind === "invalid") {
+      setClaimChain("ethereum");
+      setError("That ETH request link isn't valid. Nothing was filled in — check it with the person who sent it.");
+    }
     const decoded = window.location.hash === "#request" ? { kind: "none" as const } : decodeClaimRequestHash(window.location.hash);
     if (decoded.kind === "ok") {
       const preview = parseClaimRequestCard(new URLSearchParams({ v: "1", card: new URLSearchParams(window.location.search).get("card") ?? "" }));
@@ -1062,7 +1075,8 @@ function ClaimLinksSender() {
         <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
         <div className="px-4">
           {chainSelector}
-          <div className="mt-4"><Suspense fallback={<p className="text-sm text-muted">Loading Ethereum…</p>}><EthClaimSender /></Suspense></div>
+          {error ? <p className="mt-3 text-sm text-red-300" role="alert">{error}</p> : null}
+          <div className="mt-4"><Suspense fallback={<p className="text-sm text-muted">Loading Ethereum…</p>}><EthClaimSender requestFrom={ethRequestFrom} requestPreviewMismatch={ethRequestPreviewMismatch} /></Suspense></div>
         </div>
       </div>
     );

@@ -7,13 +7,18 @@
  * fragment remains authoritative on the payer screen.
  */
 import { validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
+import { validateEthClaimRequest, type EthClaimRequest } from "@/lib/vela/eth-claim-request";
 
-export type ClaimRequestCard = Pick<ClaimRequest, "token" | "amount" | "handle"> & { direct: boolean };
+export type ClaimRequestCard = { token: "SOL" | "USDC" | "ETH"; amount: string; handle: string | null; direct: boolean };
 
 const CARD_KEYS = new Set(["v", "card"]);
 
 export function claimRequestCardFromRequest(req: ClaimRequest): ClaimRequestCard {
   return { token: req.token, amount: req.amount, handle: req.handle, direct: Boolean(req.address) };
+}
+
+export function ethClaimRequestCardFromRequest(req: EthClaimRequest): ClaimRequestCard {
+  return { token: "ETH", amount: req.amount, handle: req.handle, direct: Boolean(req.address) };
 }
 
 export function encodeClaimRequestCard(card: ClaimRequestCard): string {
@@ -29,6 +34,14 @@ export function parseClaimRequestCard(search: string | URLSearchParams): ClaimRe
   if (parts.length !== 4) return null;
   const [tokenRaw, amountRaw, handleRaw, mode] = parts;
   if (mode !== "direct" && mode !== "seal") return null;
+  if (tokenRaw === "eth") {
+    const eth = validateEthClaimRequest({
+      amount: amountRaw?.replace("_", "."),
+      handle: handleRaw === "-" ? null : handleRaw,
+      address: mode === "direct" ? "0x0000000000000000000000000000000000000100" : null,
+    });
+    return eth ? { token: "ETH", amount: eth.amount, handle: eth.handle, direct: mode === "direct" } : null;
+  }
   const req = validateClaimRequest({
     token: tokenRaw?.toUpperCase(),
     amount: amountRaw?.replace("_", "."),
@@ -50,9 +63,11 @@ export function claimRequestCardTitle(card: ClaimRequestCard): string {
 
 export function claimRequestCardDescription(card: ClaimRequestCard): string {
   const who = card.handle ? ` ${card.handle}` : "";
+  const cap = card.token === "ETH" ? (card.direct ? "Beta cap 0.04 ETH and 1 SOL of value." : "Beta cap 0.04 ETH and 0.5 SOL of value.") : "Beta cap 0.5 SOL.";
+  const network = card.token === "ETH" ? " on Ethereum" : "";
   return card.direct
-    ? `Tap to pay${who} ${card.amount} ${card.token} directly. Check the handle and amount before paying. Beta cap 0.5 SOL.`
-    : `Seal ${card.amount} ${card.token} in a claim link and DM it back${who ? ` to${who}` : ""}. Check the handle and amount before paying. Beta cap 0.5 SOL.`;
+    ? `Tap to pay${who} ${card.amount} ${card.token}${network} directly. Check the handle and amount before paying. ${cap}`
+    : `Seal ${card.amount} ${card.token}${network} in a claim link and DM it back${who ? ` to${who}` : ""}. Check the handle and amount before paying. ${cap}`;
 }
 
 export function claimRequestCardAlt(card: ClaimRequestCard): string {

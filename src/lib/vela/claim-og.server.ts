@@ -55,7 +55,7 @@ export function claimRequestCardElement(card: ClaimRequestCard): OgElement {
     text(amount, { x: 54, cy: 286, size: amountSize, weight: 700, color: GOLD, width: 680 }),
     text(card.handle ? `for ${card.handle}` : "Open request", { x: 56, cy: 386, size: 40, weight: 600, color: CREAM, width: 650 }),
     text(card.direct ? "Tap to pay directly." : "Seal it in a claim link.", { x: 56, cy: 462, size: 38, weight: 500, color: CREAM, width: 650 }),
-    text(card.direct ? "Check handle + amount first · Beta cap 0.5 SOL" : "DM it back · Check handle + amount first", { x: 56, cy: 574, size: 24, weight: 400, color: MUTED, width: 680 }),
+    text(card.token === "ETH" ? (card.direct ? "Ethereum · Check handle + amount · Cap 0.04 ETH / 1 SOL value" : "Ethereum · DM it back · Cap 0.04 ETH / 0.5 SOL value") : card.direct ? "Check handle + amount first · Beta cap 0.5 SOL" : "DM it back · Check handle + amount first", { x: 56, cy: 574, size: 24, weight: 400, color: MUTED, width: 680 }),
   );
 }
 

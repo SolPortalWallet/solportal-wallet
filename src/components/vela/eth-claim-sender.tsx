@@ -34,6 +34,10 @@ import {
   decryptEthRecallEntry, encryptEthRecallEntry, recallAuthMessage, recallB64,
   recallKeyMessage, validRecallEntry,
 } from "@/lib/vela/claim-recall-index";
+import {
+  buildEthClaimRequestUrl, ethClaimRequestMessage, ethClaimRequestPostOnXUrl,
+  validateEthClaimRequest, type EthClaimRequest,
+} from "@/lib/vela/eth-claim-request";
 
 const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
 const SERIF = { fontFamily: "Georgia, 'Times New Roman', serif" } as const;
@@ -88,11 +92,23 @@ async function openFragment(secret: EthClaimSecret, envelopeAddress: string): Pr
   return m.openDeviceData(secret.blob);
 }
 
-export function EthClaimSender() {
+export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = false }: {
+  requestFrom?: EthClaimRequest | null;
+  requestPreviewMismatch?: boolean;
+} = {}) {
   const { keypair, vault } = useWalletNetwork();
   const { copy, copyLater, fallbackUi } = useCopy();
-  const [amount, setAmount] = useState("");
-  const [custom, setCustom] = useState(false);
+  const [tab, setTab] = useState<"send" | "request">("send");
+  const [amount, setAmount] = useState(requestFrom?.amount ?? "");
+  const [custom, setCustom] = useState(Boolean(requestFrom));
+  const [reqAmount, setReqAmount] = useState("");
+  const [reqHandle, setReqHandle] = useState("");
+  const [reqNote, setReqNote] = useState("");
+  const [reqDirect, setReqDirect] = useState(false);
+  const [reqAddress, setReqAddress] = useState("");
+  const [ownEth, setOwnEth] = useState<string | null>(null);
+  const [directReview, setDirectReview] = useState<Awaited<ReturnType<Awaited<ReturnType<typeof loadMainnet>>["prepareEthSend"]>> | null>(null);
+  const [directPaid, setDirectPaid] = useState<string | null>(null);
   const [expiryDays, setExpiryDays] = useState<number>(7);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const pendingRef = useRef<{ fragment: string; record: EthClaimRecord } | null>(null);
@@ -114,8 +130,17 @@ export function EthClaimSender() {
     return recs;
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!vault || !keypair) { setOwnEth(null); return; }
+    let live = true;
+    void loadMainnet().then((m) => m.getMultichainAddresses()).then((r) => {
+      if (live) setOwnEth(r.kind === "ok" ? r.addresses.evm : null);
+    }).catch(() => { if (live) setOwnEth(null); });
+    return () => { live = false; };
+  }, [vault, keypair]);
 
   async function review() {
+    if (busy) return;
     setError(null); setMsg(null);
     const amountWei = parseEth(amount);
     if (amountWei === null) return setError("Enter an ETH amount like 0.001. Nothing was sent.");
@@ -166,6 +191,7 @@ export function EthClaimSender() {
       });
       updateEthClaimRecord(localStorage, pending.record.id, { funding: "confirmed", ...hashes });
       const record = { ...pending.record, funding: "confirmed" as const, ...hashes };
+      setDirectReview(null);
       setMade({ amount: formatEth(BigInt(record.amountWei)), record, fragment: pending.fragment });
       setPrepared(null);
       pendingRef.current = null;
@@ -227,6 +253,30 @@ export function EthClaimSender() {
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally { setBusy(null); }
+  }
+
+  async function startDirectPay() {
+    if (!requestFrom?.address || busy) return;
+    if (ownEth && ownEth.toLowerCase() === requestFrom.address.toLowerCase())
+      return setError("That's your own Ethereum address — nothing to pay.");
+    setBusy("direct-review"); setError(null);
+    try {
+      const amountWei = parseEth(requestFrom.amount);
+      if (amountWei === null) throw new Error("That request amount isn't valid. Nothing was sent.");
+      const m = await loadMainnet();
+      setDirectReview(await m.prepareEthSend({
+        destination: requestFrom.address, amountWei, expiresAtMs: Date.now() + 10 * 60_000,
+      }));
+    } catch (e) { setError(await mainnetErrText(e)); } finally { setBusy(null); }
+  }
+  async function confirmDirectPay() {
+    if (!directReview || busy) return;
+    setBusy("direct-send"); setError(null);
+    try {
+      const m = await loadMainnet();
+      setDirectPaid(await m.signAndSendEth(directReview));
+      setDirectReview(null);
+    } catch (e) { setError(await mainnetErrText(e)); } finally { setBusy(null); }
   }
 
   function signRecall(message: string): Uint8Array {
@@ -329,7 +379,114 @@ export function EthClaimSender() {
         </p>
         <EthEnvelopePhoto amountLabel={amountValid ? `${amount.trim()} ETH` : null} className="mx-auto mt-1 w-full max-w-[248px]" />
       </section>
-      {!vault || !keypair ? (
+      {!prepared && !made && !requestFrom ? (
+        <div className="mx-auto mt-1 grid max-w-72 grid-cols-2 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Send or request ETH">
+          {(["send", "request"] as const).map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+              className={`h-10 rounded-full text-sm capitalize ${tab === t ? engravedGoldButton : "text-muted"}`}>{t}</button>
+          ))}
+        </div>
+      ) : null}
+      {requestFrom && !prepared && !made ? (
+        <section className="pt-2 text-center" data-testid="eth-claim-request-from">
+          <p className="font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Open request · Ethereum</p>
+          <h3 style={SERIF} className="mt-3 text-[32px] leading-[1.1] font-normal text-balance text-[#f3ead8]">
+            {requestFrom.handle ? `${requestFrom.handle} asks for ${requestFrom.amount} ETH` : `Someone asks for ${requestFrom.amount} ETH`}
+          </h3>
+          {requestPreviewMismatch ? <p className="mx-auto mt-3 max-w-80 rounded-control border border-danger/60 p-3 text-sm text-pretty" role="alert">The link preview didn't match this request. Trust this screen, not the preview.</p> : null}
+          {requestFrom.note ? <p className="mt-2 text-sm text-pretty text-muted">“{requestFrom.note}”</p> : null}
+          {requestFrom.address ? (<>
+            <p className="mx-auto mt-2 max-w-80 text-sm text-pretty text-muted">Handle isn't verified — anyone can type it. Check this Ethereum address is who you mean to pay. Payment is final, no take-back. No SolPortal fee on direct pay; network gas applies. Direct cap 0.04 ETH and 1 SOL of value.</p>
+            <p className="mx-auto mt-2 max-w-80 font-mono text-xs break-all text-[#f3e3bd]">{requestFrom.address}</p>
+            {directPaid ? <p className="mt-3 text-sm" role="status">Paid. Transaction {directPaid}</p>
+            : directReview ? (
+              <div className={`${engravedGoldCard} mt-4 p-5 text-left`}>
+                <h4 style={SERIF} className="text-2xl text-[#f3ead8]">Pay {formatEth(directReview.intent.amountWei)} ETH directly?</h4>
+                <p className="mt-2 text-sm">To this Ethereum address:</p>
+                <p className="font-mono text-xs break-all text-muted">{directReview.intent.destination}</p>
+                <dl className="mt-3 space-y-1 text-sm">
+                  <div className="flex justify-between gap-3"><dt className="text-muted">Network fee maximum</dt><dd className="tabular-nums">{formatEth(directReview.feeMaxWei)} ETH</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-muted">SolPortal fee</dt><dd>$0</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-muted">Beta cap</dt><dd>0.04 ETH · 1 SOL of value</dd></div>
+                </dl>
+                <p className="mt-2 text-xs text-pretty text-muted">Final once mined. No take-back on direct pay.</p>
+                <button type="button" disabled={busy === "direct-send"} className={`${stampedPrimary} mt-4 disabled:opacity-40`} onClick={() => void confirmDirectPay()}>
+                  {busy === "direct-send" ? "Paying…" : `Confirm pay ${formatEth(directReview.intent.amountWei)} ETH`}
+                </button>
+                <button type="button" disabled={busy === "direct-send"} className="mt-2 w-full text-sm font-semibold text-muted underline" onClick={() => setDirectReview(null)}>Cancel — nothing sent</button>
+              </div>
+            ) : vault && keypair ? (
+              <button type="button" disabled={busy !== null} onClick={() => void startDirectPay()} className={`${stampedPrimary} mt-4 disabled:opacity-40`}>
+                {busy === "direct-review" ? "Checking Ethereum…" : `Pay ${requestFrom.amount} ETH directly`}
+              </button>
+            ) : <p className="mt-3 text-sm text-muted">Unlock your wallet below to pay.</p>}
+            <p className="mt-3 text-xs text-muted">Or seal a claim link below and DM it back instead. Seal cap 0.04 ETH and 0.5 SOL of value, 0.5% fee kept on take-back.</p>
+          </>) : <p className="mx-auto mt-2 max-w-80 text-sm text-pretty text-muted">Handle isn't verified — match it to who messaged you. Seal it below, DM the claim link back yourself. Nothing sends on its own. Seal cap 0.04 ETH and 0.5 SOL of value, 0.5% fee kept on take-back.</p>}
+        </section>
+      ) : null}
+      {tab === "request" && !requestFrom && !prepared && !made ? (() => {
+        const req = validateEthClaimRequest({ amount: reqAmount, handle: reqHandle, note: reqNote, address: reqDirect ? reqAddress : null });
+        const reqUrl = req ? buildEthClaimRequestUrl(req) : null;
+        return (
+          <section className="pt-2" data-testid="eth-claim-request">
+            <p className="text-center text-sm text-pretty text-muted">{reqDirect ? "They tap Pay. It goes straight to your Ethereum address." : "They seal it and DM the claim link back."}</p>
+            <LedgerRule left="Amount" right={<span className="text-sm font-semibold text-[#f3e3bd]">ETH · Ethereum</span>} />
+            <div className="mt-3 grid grid-cols-4 gap-2" aria-label="ETH request presets">
+              {ETH_PRESETS.map((v) => (
+                <button key={v} type="button" aria-pressed={reqAmount === v} onClick={() => setReqAmount(v)}
+                  className={`h-12 rounded-control text-sm tabular-nums ${reqAmount === v ? engravedGoldButton : engravedGhostButton}`}>{v}</button>
+              ))}
+              <button type="button" aria-pressed={reqAmount !== "" && !(ETH_PRESETS as readonly string[]).includes(reqAmount)} onClick={() => setReqAmount("")}
+                className={`h-12 rounded-control text-sm ${reqAmount !== "" && !(ETH_PRESETS as readonly string[]).includes(reqAmount) ? engravedGoldButton : engravedGhostButton}`}>Custom</button>
+            </div>
+            <label className="mt-3 block text-xs text-muted" htmlFor="eth-request-amount">Custom amount (ETH, 0.001–0.04)</label>
+            <input id="eth-request-amount" inputMode="decimal" autoComplete="off" value={reqAmount}
+              onChange={(e) => setReqAmount(e.target.value.replace(",", "."))} placeholder="0.001"
+              className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`} />
+            <label className="mt-4 flex items-start gap-3 text-sm">
+              <input type="checkbox" checked={reqDirect} className="mt-0.5 size-5 accent-[#e0b86a]"
+                onChange={(e) => { setReqDirect(e.target.checked); if (e.target.checked && !reqAddress && ownEth) setReqAddress(ownEth); }} />
+              <span>Let them pay me directly<span className="block text-xs text-muted">Your address goes in the link. Anyone with the link can see it, forever if you post it.</span></span>
+            </label>
+            {reqDirect ? (<>
+              <label className="mt-3 block text-xs text-muted" htmlFor="eth-request-address">Your Ethereum address</label>
+              <input id="eth-request-address" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={reqAddress}
+                onChange={(e) => setReqAddress(e.target.value.trim())} placeholder="0x…"
+                className={`${engravedInsetTray} mt-1 h-12 w-full px-3 font-mono text-xs`} />
+              {reqAddress && ownEth && reqAddress.toLowerCase() !== ownEth.toLowerCase()
+                ? <p className="mt-2 text-xs text-danger" role="alert">That is not your SolPortal Ethereum address. Direct pay would go there, final.</p> : null}
+              {!ownEth ? <p className="mt-2 text-xs text-muted">Unlock to prefill your own address, or paste it carefully.</p> : null}
+            </>) : null}
+            <label className="mt-3 block text-xs text-muted" htmlFor="eth-request-handle">Your X handle (optional, shows on the request)</label>
+            <input id="eth-request-handle" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={reqHandle}
+              onChange={(e) => setReqHandle(e.target.value)} placeholder="@you"
+              className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-base`} />
+            <label className="mt-3 block text-xs text-muted" htmlFor="eth-request-note">Note (optional, plain words, no links)</label>
+            <input id="eth-request-note" autoComplete="off" maxLength={80} value={reqNote} onChange={(e) => setReqNote(e.target.value)}
+              className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-base`} />
+            {reqAmount && !req ? <p className="mt-2 text-xs text-danger">Check the amount (0.001–0.04 ETH), address, handle and note.</p> : null}
+            <div className="mt-4 grid gap-2">
+              <button type="button" disabled={!reqUrl} className={`${stampedPrimary} disabled:opacity-40`}
+                onClick={() => { if (reqUrl) void copy(reqUrl, "Your ETH request link", "ETH request link copied"); }}>
+                <Copy className="mr-1.5 size-4" aria-hidden /> Copy request link
+              </button>
+              <button type="button" disabled={!req || !reqUrl} className={`${stampedPrimary} disabled:opacity-40`}
+                onClick={() => {
+                  if (!req || !reqUrl) return;
+                  const message = ethClaimRequestMessage(req, reqUrl);
+                  if (navigator.share) void navigator.share({ title: "SolPortal request", text: message }).catch((e: unknown) => {
+                    if (!(e instanceof DOMException && e.name === "AbortError")) void copy(message, "Your request message", "Message copied — paste it in a private DM");
+                  });
+                  else void copy(message, "Your request message", "Message copied — paste it in a private DM");
+                }}>Send privately</button>
+              <a href={req && reqUrl ? ethClaimRequestPostOnXUrl(req, reqUrl) : undefined} target="_blank" rel="noreferrer" aria-disabled={!req || !reqUrl}
+                className={`${stampedPrimary} ${!req || !reqUrl ? "pointer-events-none opacity-40" : ""}`}>Post on X</a>
+            </div>
+            <p className="mt-3 text-center text-xs text-pretty text-muted">{reqDirect ? "Safe to post — no secret in it, but your address is in it. No SolPortal fee on direct pay." : "Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it."}</p>
+          </section>
+        );
+      })() : null}
+      {tab === "request" && !requestFrom ? null : directReview || directPaid ? null : !vault || !keypair ? (
         <p className="mt-4 text-sm text-pretty">Unlock your SolPortal wallet first. ETH links send from your Ethereum address; companion addresses are in Security.</p>
       ) : made ? (
         <section className={`${engravedGoldCard} mt-5 p-5`}>
@@ -401,7 +558,7 @@ export function EthClaimSender() {
             ))}
           </div>
           <p className="mt-2 text-xs text-pretty text-muted">After that, it shows Take back now first. It never returns by itself — you tap take-back.</p>
-          <button type="button" disabled={busy === "review" || corrupt || !amountValid}
+          <button type="button" disabled={busy !== null || corrupt || !amountValid}
             className={`${stampedPrimary} mt-4 ${!amountValid ? "grayscale opacity-40 saturate-0" : ""} disabled:opacity-40`}
             onClick={() => void review()}>
             {busy === "review" ? "Checking Ethereum\u2026" : amountValid ? `Seal ${amount.trim()} ETH` : "Choose an amount"}
