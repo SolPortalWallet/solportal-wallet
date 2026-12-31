@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
+import { Route as ClaimEthRouteImport } from './routes/claim-eth'
 import { Route as ClaimLinksRouteImport } from './routes/claim-links'
 import { Route as ClaimTonRouteImport } from './routes/claim-ton'
 import { Route as DropTestSeedRouteImport } from './routes/drop-test-seed'
@@ -93,6 +94,7 @@ import { Route as DropTestIdRouteImport } from './routes/drop-test.$id'
 import { Route as GiveawayIdRouteImport } from './routes/giveaway.$id'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
+import { Route as ApiClaimEthOgRouteImport } from './routes/api/claim-eth_.og'
 import { Route as ApiClaimLinksOgRouteImport } from './routes/api/claim-links_.og'
 import { Route as ApiClaimRequestOgRouteImport } from './routes/api/claim-request_.og'
 import { Route as ApiClaimTonOgRouteImport } from './routes/api/claim-ton_.og'
@@ -135,6 +137,11 @@ const BurnRoute = BurnRouteImport.update({
 const ClaimRoute = ClaimRouteImport.update({
   id: '/claim',
   path: '/claim',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClaimEthRoute = ClaimEthRouteImport.update({
+  id: '/claim-eth',
+  path: '/claim-eth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClaimLinksRoute = ClaimLinksRouteImport.update({
@@ -544,6 +551,11 @@ const ApiCheckupTokenRoute = ApiCheckupTokenRouteImport.update({
   path: '/api/checkup/token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiClaimEthOgRoute = ApiClaimEthOgRouteImport.update({
+  id: '/api/claim-eth_/og',
+  path: '/api/claim-eth/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiClaimLinksOgRoute = ApiClaimLinksOgRouteImport.update({
   id: '/api/claim-links_/og',
   path: '/api/claim-links/og',
@@ -689,6 +701,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/claim-eth': typeof ClaimEthRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
   '/drop-test-seed': typeof DropTestSeedRoute
@@ -770,6 +783,7 @@ export interface FileRoutesByFullPath {
   '/giveaway/$id': typeof GiveawayIdRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim-eth/og': typeof ApiClaimEthOgRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-request/og': typeof ApiClaimRequestOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
@@ -803,6 +817,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/claim-eth': typeof ClaimEthRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
   '/drop-test-seed': typeof DropTestSeedRoute
@@ -884,6 +899,7 @@ export interface FileRoutesByTo {
   '/giveaway/$id': typeof GiveawayIdRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim-eth/og': typeof ApiClaimEthOgRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-request/og': typeof ApiClaimRequestOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
@@ -918,6 +934,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/claim-eth': typeof ClaimEthRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
   '/drop-test-seed': typeof DropTestSeedRoute
@@ -999,6 +1016,7 @@ export interface FileRoutesById {
   '/giveaway/$id': typeof GiveawayIdRoute
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim-eth_/og': typeof ApiClaimEthOgRoute
   '/api/claim-links_/og': typeof ApiClaimLinksOgRoute
   '/api/claim-request_/og': typeof ApiClaimRequestOgRoute
   '/api/claim-ton_/og': typeof ApiClaimTonOgRoute
@@ -1034,6 +1052,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/claim-eth'
     | '/claim-links'
     | '/claim-ton'
     | '/drop-test-seed'
@@ -1115,6 +1134,7 @@ export interface FileRouteTypes {
     | '/giveaway/$id'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim-eth/og'
     | '/api/claim-links/og'
     | '/api/claim-request/og'
     | '/api/claim-ton/og'
@@ -1148,6 +1168,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/claim-eth'
     | '/claim-links'
     | '/claim-ton'
     | '/drop-test-seed'
@@ -1229,6 +1250,7 @@ export interface FileRouteTypes {
     | '/giveaway/$id'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim-eth/og'
     | '/api/claim-links/og'
     | '/api/claim-request/og'
     | '/api/claim-ton/og'
@@ -1262,6 +1284,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/claim-eth'
     | '/claim-links'
     | '/claim-ton'
     | '/drop-test-seed'
@@ -1343,6 +1366,7 @@ export interface FileRouteTypes {
     | '/giveaway/$id'
     | '/partner_/link'
     | '/api/checkup/token'
+    | '/api/claim-eth_/og'
     | '/api/claim-links_/og'
     | '/api/claim-request_/og'
     | '/api/claim-ton_/og'
@@ -1377,6 +1401,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BurnRoute: typeof BurnRoute
   ClaimRoute: typeof ClaimRoute
+  ClaimEthRoute: typeof ClaimEthRoute
   ClaimLinksRoute: typeof ClaimLinksRoute
   ClaimTonRoute: typeof ClaimTonRoute
   DropTestSeedRoute: typeof DropTestSeedRoute
@@ -1458,6 +1483,7 @@ export interface RootRouteChildren {
   GiveawayIdRoute: typeof GiveawayIdRoute
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
+  ApiClaimEthOgRoute: typeof ApiClaimEthOgRoute
   ApiClaimLinksOgRoute: typeof ApiClaimLinksOgRoute
   ApiClaimRequestOgRoute: typeof ApiClaimRequestOgRoute
   ApiClaimTonOgRoute: typeof ApiClaimTonOgRoute
@@ -1509,6 +1535,13 @@ declare module '@tanstack/react-router' {
       path: '/claim'
       fullPath: '/claim'
       preLoaderRoute: typeof ClaimRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/claim-eth': {
+      id: '/claim-eth'
+      path: '/claim-eth'
+      fullPath: '/claim-eth'
+      preLoaderRoute: typeof ClaimEthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/claim-links': {
@@ -2078,6 +2111,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCheckupTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/claim-eth_/og': {
+      id: '/api/claim-eth_/og'
+      path: '/api/claim-eth/og'
+      fullPath: '/api/claim-eth/og'
+      preLoaderRoute: typeof ApiClaimEthOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/claim-links_/og': {
       id: '/api/claim-links_/og'
       path: '/api/claim-links/og'
@@ -2281,6 +2321,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BurnRoute: BurnRoute,
   ClaimRoute: ClaimRoute,
+  ClaimEthRoute: ClaimEthRoute,
   ClaimLinksRoute: ClaimLinksRoute,
   ClaimTonRoute: ClaimTonRoute,
   DropTestSeedRoute: DropTestSeedRoute,
@@ -2362,6 +2403,7 @@ const rootRouteChildren: RootRouteChildren = {
   GiveawayIdRoute: GiveawayIdRoute,
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
+  ApiClaimEthOgRoute: ApiClaimEthOgRoute,
   ApiClaimLinksOgRoute: ApiClaimLinksOgRoute,
   ApiClaimRequestOgRoute: ApiClaimRequestOgRoute,
   ApiClaimTonOgRoute: ApiClaimTonOgRoute,

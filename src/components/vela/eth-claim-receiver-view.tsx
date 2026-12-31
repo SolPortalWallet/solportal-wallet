@@ -1,0 +1,183 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * /claim-eth: receiver side of an ETH claim link. Secret fragment
+ * is lifted by the head guard, taken once into a ref, never stored
+ * or sent to SolPortal servers. Receiver pastes an Ethereum
+ * address, reviews the full address + exact sweep amount, claims.
+ * Terms/18+ gate stands before destination entry and claiming,
+ * asserted in code too.
+ */
+import { useEffect, useRef, useState } from "react";
+import { BrandBadge, engravedGoldButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
+import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { takeClaimFragment } from "@/lib/vela/claim-scrub";
+import { decodeEthClaimFragment } from "@/lib/vela/eth-claim-link";
+import { ethClaimSweep, formatEth, validateEthDestination } from "@/lib/vela/eth-send";
+import { ethEnvelopeAddress, readEthEnvelope, sweepEthEnvelope, type EthEnvelopeState } from "@/lib/vela/eth-claim-client";
+import { assertExternalTerms } from "@/lib/vela/terms-ack";
+import { useExternalTerms } from "@/lib/vela/use-external-terms";
+
+const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
+
+type Phase =
+  | { kind: "loading" }
+  | { kind: "invalid" }
+  | { kind: "ready"; state: EthEnvelopeState }
+  | { kind: "empty"; state: EthEnvelopeState }
+  | { kind: "done"; hash: string; to: string; valueWei: bigint; remainderWei: bigint }
+  | { kind: "error"; message: string };
+
+export function EthClaimReceiverView() {
+  const fragmentRef = useRef<string | null>(null);
+  const [phase, setPhase] = useState<Phase>({ kind: "loading" });
+  const [destination, setDestination] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const terms = useExternalTerms();
+
+  async function load(fragment: string) {
+    const key = decodeEthClaimFragment(fragment);
+    if (!key) return setPhase({ kind: "invalid" });
+    try {
+      const envelopeAddress = await ethEnvelopeAddress(key);
+      const state = await readEthEnvelope(envelopeAddress);
+      setPhase(state.balanceWei === 0n ? { kind: "empty", state } : { kind: "ready", state });
+    } catch (e) {
+      setPhase({ kind: "error", message: e instanceof Error ? e.message : "Ethereum couldn't be read. Nothing was sent." });
+    } finally {
+      key.fill(0);
+    }
+  }
+
+  useEffect(() => {
+    const fragment = takeClaimFragment(window as unknown as Parameters<typeof takeClaimFragment>[0]);
+    if (!fragment || !decodeEthClaimFragment(fragment)) {
+      setPhase({ kind: "invalid" });
+      return;
+    }
+    fragmentRef.current = fragment;
+    void load(fragment);
+  }, []);
+
+  const state = phase.kind === "ready" || phase.kind === "empty" ? phase.state : null;
+  const destCheck = state && destination.trim()
+    ? validateEthDestination(destination, state.envelopeAddress)
+    : null;
+  const sweep = state && destCheck?.ok
+    ? ethClaimSweep({
+        balanceWei: state.balanceWei, destination, envelopeAddress: state.envelopeAddress,
+        maxFeePerGas: state.maxFeePerGas, maxPriorityFeePerGas: state.maxPriorityFeePerGas,
+      })
+    : null;
+
+  async function claim() {
+    if (!state || !fragmentRef.current || busy) return;
+    setBusy(true); setErr(null);
+    try {
+      assertExternalTerms();
+      const result = await sweepEthEnvelope({ fragment: fragmentRef.current, destination, reviewed: state });
+      fragmentRef.current = null;
+      setPhase({ kind: "done", ...result });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "The claim failed. Nothing was sent again.");
+      if (fragmentRef.current) void load(fragmentRef.current);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <main className="safe-page-top mx-auto min-h-dvh max-w-md px-5 pb-10" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2" }}>
+      <div className="flex items-center gap-2 pt-4">
+        <BrandBadge />
+        <p className={engravedKicker}>SolPortal · Claim ETH</p>
+      </div>
+      <ClaimEnvelope state={phase.kind === "done" ? "opened" : phase.kind === "empty" ? "recalled" : "sealed"} className="mx-auto mt-6 w-full max-w-[320px]" />
+      <h1 className="mt-4 text-center text-3xl font-semibold tracking-tight text-balance">
+        {phase.kind === "done" ? "Claimed." : phase.kind === "empty" ? "This link is empty." : phase.kind === "invalid" ? "This link can't be opened." : "ETH sealed in a link."}
+      </h1>
+      <p className="mt-2 text-center text-sm text-pretty text-muted">
+        Anyone with this link can claim it — private DM only. Beta: up to 0.04 ETH and 0.5 SOL of value per link. Open beta, not independently audited. Start small.
+      </p>
+
+      {phase.kind === "loading" ? <p className="mt-6 text-center text-sm text-muted" role="status">Reading the envelope on Ethereum…</p> : null}
+      {phase.kind === "invalid" ? (
+        <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <p className="text-sm text-pretty">The link is damaged or incomplete. Ask the sender for a fresh private link — never post a claim link in public.</p>
+        </section>
+      ) : null}
+      {phase.kind === "error" ? (
+        <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <p className="text-sm text-pretty">{phase.message}</p>
+          <button type="button" className={`${stampedPrimary} mt-4`} onClick={() => fragmentRef.current && void load(fragmentRef.current)}>Try again</button>
+        </section>
+      ) : null}
+      {phase.kind === "empty" ? (
+        <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <p className="text-sm text-pretty">Nothing is left in this envelope — it was already claimed or taken back. Ask the sender for a new link if you were expecting ETH.</p>
+        </section>
+      ) : null}
+      {phase.kind === "done" ? (
+        <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <p className="text-base font-semibold">{formatEth(phase.valueWei)} ETH claimed</p>
+          <p className="mt-1 font-mono text-xs break-all text-muted">To {phase.to}</p>
+          {phase.remainderWei > 0n ? (
+            <p className="mt-2 text-sm text-pretty">{formatEth(phase.remainderWei)} ETH stays in the envelope (beta relay cap per claim). Open this same link again to claim the rest.</p>
+          ) : null}
+          <a className="mt-3 inline-block text-sm font-semibold text-[#e0b86a] underline" href={`https://etherscan.io/tx/${phase.hash}`} target="_blank" rel="noreferrer">View on Etherscan</a>
+        </section>
+      ) : null}
+
+      {phase.kind === "ready" && state ? (
+        <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <p className="text-sm text-muted">In the envelope</p>
+          <p className="text-2xl font-semibold tabular-nums">{formatEth(state.balanceWei)} ETH</p>
+          <p className="mt-1 text-xs text-pretty text-muted">That includes the gas reserve. You receive the amount plus unused reserve, minus the claim network fee.</p>
+          {terms.acked === false ? (
+            <div className="mt-4"><ExternalTermsGate
+                onAccept={terms.accept}
+                title="Before you claim"
+                body="SolPortal asks once for the current Terms before a mainnet claim link takes a destination address or claims. Seeing what the link holds stays free."
+                declinedTitle="Nothing claimed"
+                declinedBody="The link still holds what it holds. Review the current Terms whenever you are ready to claim it."
+                saveError="SolPortal couldn't save that on this device. Nothing was claimed."
+              /></div>
+          ) : (
+            <>
+              <label className="mt-4 block text-sm font-semibold" htmlFor="eth-claim-destination">Your Ethereum address</label>
+              <input
+                id="eth-claim-destination"
+                value={destination} disabled={busy}
+                onChange={(e) => setDestination(e.target.value)}
+                placeholder="0x…"
+                autoComplete="off"
+                spellCheck={false}
+                className="mt-1 h-12 w-full rounded-control border border-line bg-black/40 px-3 font-mono text-sm break-all"
+              />
+              {destination.trim() && destCheck && !destCheck.ok ? (
+                <p className="mt-2 text-sm text-red-300" role="alert">{destCheck.reason}</p>
+              ) : null}
+              {sweep && !sweep.ok ? <p className="mt-2 text-sm text-red-300" role="alert">{sweep.reason}</p> : null}
+              {sweep?.ok ? (
+                <div className="mt-4 rounded-control border border-line bg-black/30 p-3 text-sm">
+                  <p className="font-semibold">Review</p>
+                  <p className="mt-1 tabular-nums">You receive {formatEth(sweep.value.valueWei)} ETH on Ethereum</p>
+                  <p className="mt-1 font-mono text-xs break-all text-muted">To {sweep.value.destination}</p>
+                  <p className="mt-1 text-xs text-muted">Network fee maximum {formatEth(sweep.value.gasMaxWei)} ETH, paid from the envelope. Sends are final.</p>
+                  {sweep.value.remainderWei > 0n ? (
+                    <p className="mt-1 text-xs text-muted">{formatEth(sweep.value.remainderWei)} ETH stays for a second claim (beta relay cap).</p>
+                  ) : null}
+                </div>
+              ) : null}
+              {err ? <p className="mt-3 text-sm text-red-300" role="alert">{err}</p> : null}
+              <button type="button" disabled={!sweep?.ok || busy} onClick={() => void claim()} className={`${stampedPrimary} mt-4 disabled:opacity-40`}>
+                {busy ? "Claiming…" : sweep?.ok ? `Claim ${formatEth(sweep.value.valueWei)} ETH` : "Claim ETH"}
+              </button>
+            </>
+          )}
+        </section>
+      ) : null}
+    </main>
+  );
+}

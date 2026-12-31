@@ -6,24 +6,32 @@
  * fresh secp256k1 envelope keypair in the sender's browser, the
  * 32-byte private key in the URL fragment ONLY under the versioned
  * `e1m…` prefix (the Solana `c1m…` parser refuses it and vice
- * versa), server/OG/logs/analytics never see the secret, amount,
- * or envelope address. Claim/take-back sweep the envelope balance
+ * versa), server/OG/logs/analytics never see the secret or amount.
+ * Opt-in wallet-save sends the envelope address as plaintext recall
+ * metadata beside AES-GCM ciphertext (secret/amount stay sealed). Claim/take-back sweep the envelope balance
  * minus claim gas to a pasted address; expiry is a take-back
  * reminder only — no auto-return without custody, and copy must
  * never imply otherwise.
  */
-import {
-  ETH_GAS_LIMIT, ETH_MAX_FEE_PER_GAS_CEILING, ETH_MAX_PRIORITY_FEE_CEILING, ETH_SEND_CAP_WEI,
-  validateEthDestination,
-} from "@/lib/vela/eth-send";
-import type { SendResult } from "@/lib/vela/send-contract";
+// Dependency-free by design: claim-recall-index imports this at
+// startup, and eth-send.ts is keystore-chunk grouped. Sweep math
+// lives in eth-send.ts; the key range check is duplicated there
+// for the signer (both covered by tests).
+const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+
+/** True only for a usable secp256k1 private key: 32 bytes, 1 <= k < n. */
+export function isEthClaimKey(key: Uint8Array): boolean {
+  if (key.length !== 32) return false;
+  let value = 0n;
+  for (const b of key) value = value * 256n + BigInt(b);
+  return value >= 1n && value < SECP256K1_ORDER;
+}
 
 const refuse = (code: "over-cap" | "bad-address" | "unsupported", reason: string) =>
   ({ ok: false, code, reason }) as const;
 
 /* ---------------- fragment format ---------------- */
 
-const SECP256K1_ORDER = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const B64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /** Canonical base64url, no padding. 32 bytes encode to 43 chars. */
@@ -59,13 +67,6 @@ function decodeBase64Url(text: string): Uint8Array | null {
   return encodeBase64Url(out) === text ? out : null;
 }
 
-/** True only for a usable secp256k1 private key: 32 bytes, 1 <= k < n. */
-export function isEthClaimKey(key: Uint8Array): boolean {
-  if (key.length !== 32) return false;
-  let value = 0n;
-  for (const b of key) value = value * 256n + BigInt(b);
-  return value >= 1n && value < SECP256K1_ORDER;
-}
 
 /** New random envelope key (Web Crypto), resampled until in range. */
 export function newEthClaimKey(): Uint8Array {
@@ -112,37 +113,6 @@ export function ethClaimExpiryMs(createdAtMs: number, days: number): number | nu
 
 /* ---------------- claim / take-back sweep ---------------- */
 
-/**
- * Sweep value for claim or take-back: envelope balance minus the
- * claim gas maximum, so the receiver gets the full amount plus any
- * unused reserve. Chunked at the plain-send relay cap (0.04 ETH):
- * a top-up past the cap sweeps in chunks, remainder stays in the
- * envelope for the next nonce — never widen the relay guard, it
- * cannot verify envelope provenance. Refuses when gas would eat the whole
- * balance: wait for lower gas or top up the envelope address.
- * Destination must be a valid non-envelope address; mixed-case
- * EIP-55 checksum is verified where keccak lives (signer, PR2).
- */
-export function ethClaimSweep(input: {
-  balanceWei: bigint;
-  destination: string;
-  envelopeAddress: string;
-  maxFeePerGas: bigint;
-  maxPriorityFeePerGas: bigint;
-}): SendResult<{ destination: string; valueWei: bigint; gasMaxWei: bigint; remainderWei: bigint }> {
-  const dest = validateEthDestination(input.destination, input.envelopeAddress);
-  if (!dest.ok) return dest;
-  if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas < 0n || input.maxPriorityFeePerGas > input.maxFeePerGas)
-    return refuse("unsupported", "Gas price is invalid. Nothing was sent.");
-  if (input.maxFeePerGas > ETH_MAX_FEE_PER_GAS_CEILING || input.maxPriorityFeePerGas > ETH_MAX_PRIORITY_FEE_CEILING)
-    return refuse("over-cap", "Network gas is above the beta ceiling right now. Nothing was sent.");
-  const gasMaxWei = ETH_GAS_LIMIT * input.maxFeePerGas;
-  if (input.balanceWei <= gasMaxWei)
-    return refuse("over-cap", "Gas would eat the whole link right now. Wait for lower gas, or top up the envelope address. Nothing was sent.");
-  const sweepableWei = input.balanceWei - gasMaxWei;
-  const valueWei = sweepableWei > ETH_SEND_CAP_WEI ? ETH_SEND_CAP_WEI : sweepableWei;
-  return { ok: true, value: { destination: dest.value.address, valueWei, gasMaxWei, remainderWei: sweepableWei - valueWei } };
-}
 
 /**
  * Claim vs take-back race: both sign the envelope's next nonce, so

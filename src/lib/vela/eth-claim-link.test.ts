@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   ETH_CLAIM_EXPIRY_COPY, decodeEthClaimFragment, encodeEthClaimFragment,
-  ethClaimAlreadySettled, ethClaimExpiryMs, ethClaimSweep, isEthClaimKey,
+  ethClaimAlreadySettled, ethClaimExpiryMs, isEthClaimKey,
 } from "@/lib/vela/eth-claim-link";
 import {
   ETH_CLAIM_CAP_WEI, ETH_CLAIM_MIN_WEI, ETH_GAS_LIMIT, ETH_MAX_FEE_PER_GAS_CEILING,
-  checkEthClaimFund, checkEthRawTx, ethClaimFeeWei, ethClaimGasReserveWei,
+  checkEthClaimFund, checkEthRawTx, ethClaimFeeWei, ethClaimGasReserveWei, ethClaimSweep,
   ethTxRaw, type EthClaimFundIntent, type EthTxFields,
 } from "@/lib/vela/eth-send";
 import { decodeClaimFragment } from "@/lib/vela/claim-link";
@@ -16,7 +16,7 @@ const NOW = 1_800_000_000_000;
 const PRICES = [{ solPerUnit: 50, atMs: NOW }, { solPerUnit: 50.5, atMs: NOW }] as const;
 const SENDER = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
 const ENVELOPE = "0x3535353535353535353535353535353535353535";
-const FEE_DEST = "0x1111111111111111111111111111111111111111";
+const FEE_DEST = "0x7b9Eb81F9aD8b0E29333183d69e0500fF9BC0995"; // pinned ETH_CLAIM_FEE_WALLET
 const intent = (over: Partial<EthClaimFundIntent> = {}): EthClaimFundIntent => ({
   envelopeAddress: ENVELOPE, feeDestination: FEE_DEST,
   amountWei: 1_000_000_000_000_000n, reviewExpiresAtMs: NOW + 60_000, ...over,

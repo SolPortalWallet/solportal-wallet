@@ -22,7 +22,7 @@
  * funding, with the raw bytes preserved; a new record is funding-pending until its funding
  * transaction is confirmed.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { PublicKey, TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
 import { ChevronRight, Copy, ExternalLink, Link2, RefreshCw, Send, Share2, Undo2, X } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
@@ -96,6 +96,9 @@ import { base58Encode } from "@/lib/vela/crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { RECALL_DEFAULT_EXPIRY_DAYS, RECALL_EXPIRY_DAYS, decryptRecallEntry, encryptRecallEntry, recallAuthMessage, recallB64, recallKeyMessage, sortRecallFirst, validRecallEntry } from "@/lib/vela/claim-recall-index";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
+// Lazy: ETH sender pulls eth-send (keystore chunk); startup must not.
+const EthClaimSender = lazy(() => import("@/components/vela/eth-claim-sender").then((m) => ({ default: m.EthClaimSender })));
+import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -418,7 +421,8 @@ function ClaimLinksSender() {
   // starts at SOL again.
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
-  const [token, setToken] = useState<ClaimToken>(() => claimLinkToken ?? "SOL");
+  const [token, setToken] = useState<ClaimToken>(() => claimLinkToken === "USDC" ? "USDC" : "SOL");
+  const [claimChain, setClaimChain] = useState<"solana" | "ethereum">(() => claimLinkToken === "ETH" ? "ethereum" : "solana");
   useEffect(() => {
     if (claimLinkToken) clearClaimLinkToken();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -806,7 +810,7 @@ function ClaimLinksSender() {
       assertClaimStoreWritable(localStorage);
       if (!sender) return setRestoreMsg("Unlock or connect the wallet that made your links first.");
       const { entries } = await recallApi("list");
-      const valid = (entries ?? []).filter(validRecallEntry);
+      const valid = (entries ?? []).filter(validRecallEntry).filter((e) => e.network !== "ethereum");
       if (!valid.length) return setRestoreMsg("No saved take-back copies for this wallet yet. Links saved with Save to my wallet will show here.");
       const keySignature = await signRecallMessage(recallKeyMessage(sender));
       const sealed: ClaimLinkRecord[] = [];
@@ -1041,12 +1045,35 @@ function ClaimLinksSender() {
       <Honesty />
     </section>
   );
+  const chainSelector = (
+    <div className="mx-auto mt-2 grid max-w-80 grid-cols-3 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Claim link network">
+      <button type="button" role="tab" aria-selected={claimChain === "solana"} onClick={() => setClaimChain("solana")}
+        className={`h-10 rounded-full text-sm ${claimChain === "solana" ? engravedGoldButton : "text-muted"}`}>Solana</button>
+      <button type="button" role="tab" aria-selected={claimChain === "ethereum"} onClick={() => setClaimChain("ethereum")}
+        className={`h-10 rounded-full text-sm ${claimChain === "ethereum" ? engravedGoldButton : "text-muted"}`}>Ethereum</button>
+      <button type="button" role="tab" aria-selected={false}
+        onClick={() => openGramClaimEnvelope({ practice: false, toast: setToast })}
+        className="h-10 rounded-full text-sm text-muted">GRAM · Telegram</button>
+    </div>
+  );
+  if (claimChain === "ethereum") {
+    return (
+      <div className="pb-10">
+        <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
+        <div className="px-4">
+          {chainSelector}
+          <div className="mt-4"><Suspense fallback={<p className="text-sm text-muted">Loading Ethereum…</p>}><EthClaimSender /></Suspense></div>
+        </div>
+      </div>
+    );
+  }
   const needsUnlock = mainnetOn && !keypair && !external;
   const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
   return (
     <div className="pb-10">
       <PageBar title="Claim links" backDisabled={busy !== null} right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
       <div className="px-4">
+        {!review && !made ? chainSelector : null}
         {!review && !made && tab === "send" && !requestFrom ? <ClaimHero token={token} amountLabel={amountRaw ? `${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : null} /> : null}
         {!review && !made && !(requestFrom && tab === "send") ? (
           <div className="mx-auto mt-1 grid max-w-72 grid-cols-2 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Send or request">
@@ -1711,7 +1738,7 @@ export default function ClaimLinksPage() {
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
       <p className="text-base text-pretty text-fg">Claim links aren&apos;t available in Telegram.</p>
-      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL or USDC with a sealed link.</p>
+      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL, USDC or ETH with a sealed link. GRAM claim links live in Telegram.</p>
       <a href="/" className="flex h-12 items-center justify-center rounded-control bg-accent px-6 text-base font-bold text-on-accent">
         Back to wallet
       </a>
