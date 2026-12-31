@@ -29,6 +29,7 @@ import { practiceChainHomeRows, practiceChainUsd } from "@/lib/vela/xchain-pract
 import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
+import { useStakeMarket } from "@/lib/vela/use-stake";
 import { mergeHomeSearchResults, parseHomeTop30Coins, shouldSearchHomeTokens, shouldShowHomeSearch, type HomeSearchCoin } from "@/lib/vela/home-token-search";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { CoinDetail } from "@/components/vela/coin-detail";
@@ -114,6 +115,8 @@ function hasMainnetVault(): boolean {
 function SandboxHome({ net }: { net: WalletNetworkState }) {
   const wallet = useVela((state) => state.wallet);
   const holdings = useVela((state) => state.holdings);
+  const nativeStakes = useVela((state) => state.nativeStakes);
+  const stakeMarket = useStakeMarket();
   const practiceChainHoldings = useVela((state) => state.practiceChainHoldings);
   const openPracticeXchain = useVela((state) => state.openPracticeXchain);
   const setSheet = useVela((state) => state.setSheet);
@@ -150,7 +153,16 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     return () => window.clearInterval(timer);
   }, [refreshCustomPrices, customTokens.length]);
   const prices = Object.fromEntries(Object.entries(market.tokens).map(([symbol, quote]) => [symbol, quote.priceUsd]));
-  const total = holdingsUsd(holdings, prices) + practiceChainUsd(practiceChainHoldings, chainLivePrices);
+  // Live SOL-per-LST rates only: an LST receipt in holdings is valued once even
+  // when its own USD quote is fallback; native stake SOL left holdings entirely.
+  const lstSolPerToken = Object.fromEntries(
+    stakeMarket.lsts.map((lst) => [lst.symbol, lst.solPerTokenLive ? lst.solPerToken : null]),
+  );
+  const nativeStakedSol = nativeStakes.reduce((sum, item) => sum + item.amountSol, 0);
+  const total =
+    holdingsUsd(holdings, prices) +
+    practiceChainUsd(practiceChainHoldings, chainLivePrices) +
+    nativeStakedSol * (prices.SOL ?? 0);
   // Fallback table prices never total as live. A held coin with no live price
   // (starter DEAD) makes the settled total partial and named, not a forever
   // "Loading live prices…" dash.
@@ -161,20 +173,39 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     chainPrices: chainLivePrices,
     live: market.live,
     updatedAt: market.updatedAt,
+    nativeStakes,
+    lstSolPerToken,
   });
   const pricesReady = balanceDisplay.state === "complete";
-  const chartHoldings = useMemo(
-    () =>
-      Object.entries(holdings)
-        .filter(([, amount]) => amount > 0)
-        .flatMap(([symbol, amount]) => {
-          const token = tokenLookup(symbol);
-          return token ? [{ mint: token.mint, amount, price: prices[symbol] ?? token.priceUsd }] : [];
-        }),
-    [holdings, prices],
-  );
+  const chartHoldings = useMemo(() => {
+    const rows = Object.entries(holdings)
+      .filter(([, amount]) => amount > 0)
+      .flatMap(([symbol, amount]) => {
+        const token = tokenLookup(symbol);
+        if (!token) return [];
+        const chartAmount = symbol === "SOL" ? amount + nativeStakedSol : amount;
+        // Same valuation as the card: live LST rate x live SOL when the LST
+        // USD quote itself is fallback, never the fallback table price.
+        const rate = lstSolPerToken[symbol];
+        const quote = market.tokens[symbol];
+        const price =
+          quote?.source === "live"
+            ? quote.priceUsd
+            : typeof rate === "number" && rate >= 0.5 && rate <= 3 && market.tokens.SOL?.source === "live"
+              ? rate * market.tokens.SOL.priceUsd
+              : (prices[symbol] ?? token.priceUsd);
+        return [{ mint: token.mint, amount: chartAmount, price }];
+      });
+    // Staking every SOL leaves available SOL at 0: synthesize the SOL chart
+    // row from native stake so history does not fake a gain.
+    if (nativeStakedSol > 0 && !(holdings.SOL > 0)) {
+      const solToken = tokenLookup("SOL");
+      if (solToken) rows.push({ mint: solToken.mint, amount: nativeStakedSol, price: prices.SOL ?? solToken.priceUsd });
+    }
+    return rows;
+  }, [holdings, prices, nativeStakedSol, lstSolPerToken, market.tokens]);
   const [range, setRange] = useState<PortfolioRange>("1D");
-  const history = usePortfolioHistory(chartHoldings, total, range);
+  const history = usePortfolioHistory(chartHoldings, balanceDisplay.totalUsd ?? total, range);
   const [query, setQuery] = useState("");
   const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null; xchain?: { id: string; chain: "ton" | "eth" | "bsc" | "btc"; symbol: string; name: string; native: boolean } } | null>(null);
   const heldRows = walletTokens().filter((token) => {
@@ -236,7 +267,10 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         chart={pricesReady && total > 0 ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
         footer={
           <div className="mt-1 flex items-center gap-2 text-xs tabular-nums opacity-80">
-            <span>{formatAmt(sol, 4)} SOL · practice</span>
+            <span>
+              {formatAmt(sol, 4)} SOL · practice
+              {nativeStakedSol > 0 ? ` · ${formatAmt(nativeStakedSol, 4)} SOL staked, counted above` : ""}
+            </span>
           </div>
         }
       />
