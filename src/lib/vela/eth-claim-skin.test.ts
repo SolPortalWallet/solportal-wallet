@@ -60,14 +60,18 @@ describe("ETH claim skin parity", () => {
     ]) assert.ok(sender.includes(needle), `missing: ${needle}`);
   });
 
-  it("no dead request/code/doors/advanced surface", () => {
+  it("extra-proof parity surface is real; no dead advanced surface", () => {
+    for (const needle of [
+      'data-testid="eth-claim-backup-code"',
+      "Save your take-back code",
+      "Show take-back code",
+      'data-testid="eth-claim-delivery-doors"',
+      "Other ways to get your encrypted copy back",
+      "· coming",
+    ]) assert.ok(sender.includes(needle), `parity surface missing: ${needle}`);
     for (const banned of [
       "Request links",
-      "Take-back code",
-      "claim-delivery-doors",
       "Advanced: backup",
-      "Passkey",
-      "coming",
       "Review ETH claim link",
       "No ETH dispatches yet",
       "Restore ETH take-back with my wallet",

@@ -25,6 +25,8 @@ export type EthClaimRecord = {
   expiresAt: number;
   funding: "pending" | "confirmed";
   takenBack: boolean;
+  /** Restored from a per-link take-back backup code (eth-claim-backup-code.ts). */
+  restored?: true;
   feeHash?: string;
   envelopeHash?: string;
   /** Signed public funding legs, saved before broadcast for resume. */
@@ -61,6 +63,7 @@ export function validEthClaimRecord(x: unknown): x is EthClaimRecord {
   if (typeof x.expiresAt !== "number" || !Number.isFinite(x.expiresAt) || x.expiresAt <= x.createdAt) return false;
   if (x.funding !== "pending" && x.funding !== "confirmed") return false;
   if (typeof x.takenBack !== "boolean") return false;
+  if (x.restored !== undefined && x.restored !== true) return false;
   for (const raw of [x.feeRaw, x.envelopeRaw]) {
     if (raw !== undefined && (typeof raw !== "string" || !/^0x[0-9a-fA-F]{100,2000}$/.test(raw))) return false;
   }

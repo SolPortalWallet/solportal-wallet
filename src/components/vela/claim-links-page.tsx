@@ -93,7 +93,7 @@ import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { PasswordField } from "@/components/vela/password-field";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { decryptRecallBackup, encryptRecallBackup, requestStoragePersist } from "@/lib/vela/claim-recall-backup";
-import { claimBackupCodeFromFragment, encodeClaimBackupCode, parseClaimBackupCode, restoredClaimRecord } from "@/lib/vela/claim-backup-code";
+import { claimBackupCodeFromFragment, encodeClaimBackupCode, isEthClaimBackupCodeText, parseClaimBackupCode, restoredClaimRecord } from "@/lib/vela/claim-backup-code";
 import { base58Encode } from "@/lib/vela/crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { RECALL_DEFAULT_EXPIRY_DAYS, RECALL_EXPIRY_DAYS, decryptRecallEntry, encryptRecallEntry, recallAuthMessage, recallB64, recallKeyMessage, sortRecallFirst, validRecallEntry } from "@/lib/vela/claim-recall-index";
@@ -853,6 +853,10 @@ function ClaimLinksSender() {
     setRestoreMsg(null);
     try {
       assertClaimStoreWritable(localStorage);
+      if (isEthClaimBackupCodeText(restoreCode)) {
+        setRestoreCode("");
+        return setRestoreMsg("That's an Ethereum take-back code — use the Ethereum tab above. Nothing was restored.");
+      }
       const parsed = parseClaimBackupCode(restoreCode);
       if (!parsed) return setRestoreMsg("That code could not be read. Check every group and try again. Nothing was restored.");
       if (!claimNetworkAllowedHere(parsed.network)) return setRestoreMsg(CLAIM_DEVNET_ONLY_MESSAGE);

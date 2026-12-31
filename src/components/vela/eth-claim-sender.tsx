@@ -39,6 +39,10 @@ import {
   buildEthClaimRequestUrl, ethClaimRequestMessage, ethClaimRequestPostOnXUrl,
   validateEthClaimRequest, type EthClaimRequest,
 } from "@/lib/vela/eth-claim-request";
+import {
+  ethClaimBackupCodeFromFragment, isSolanaClaimBackupCodeText,
+  parseEthClaimBackupCode, restoredEthClaimRecord,
+} from "@/lib/vela/eth-claim-backup-code";
 
 const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
 const SERIF = { fontFamily: "Georgia, 'Times New Roman', serif" } as const;
@@ -110,7 +114,11 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
   const [expiryDays, setExpiryDays] = useState<number>(7);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const pendingRef = useRef<{ fragment: string; record: EthClaimRecord } | null>(null);
-  const [made, setMade] = useState<{ amount: string; record: EthClaimRecord; fragment: string } | null>(null);
+  const [made, setMade] = useState<{ amount: string; record: EthClaimRecord; fragment: string; backupCode: string | null } | null>(null);
+  const [restoreCode, setRestoreCode] = useState("");
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
+  const [detailCode, setDetailCode] = useState<{ id: string; code: string } | null>(null);
+  const detailCodeSeq = useRef(0);
   const [records, setRecords] = useState<EthClaimRecord[]>([]);
   const [corrupt, setCorrupt] = useState(false);
   const [status, setStatus] = useState<Record<string, string>>({});
@@ -190,7 +198,10 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
       updateEthClaimRecord(localStorage, pending.record.id, { funding: "confirmed", ...hashes });
       const record = { ...pending.record, funding: "confirmed" as const, ...hashes };
       setDirectReview(null);
-      setMade({ amount: formatEth(BigInt(record.amountWei)), record, fragment: pending.fragment });
+      setMade({
+        amount: formatEth(BigInt(record.amountWei)), record, fragment: pending.fragment,
+        backupCode: ethClaimBackupCodeFromFragment(pending.fragment, record),
+      });
       setPrepared(null);
       pendingRef.current = null;
       load();
@@ -364,6 +375,65 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
     }
   }
 
+  /**
+   * Re-show a dispatch's take-back code, only from the explicit tap.
+   * Capture row identity before the await: if the user switches rows
+   * before openFragment resolves, this bearer code must not render
+   * under another dispatch.
+   */
+  async function showDetailCode(r: EthClaimRecord) {
+    const seq = ++detailCodeSeq.current;
+    setDetailCode(null);
+    setError(null);
+    try {
+      const code = ethClaimBackupCodeFromFragment(await openFragment(r.secret, r.id), r);
+      if (detailCodeSeq.current !== seq) return;
+      if (!code) throw new Error("This saved ETH link is damaged.");
+      setDetailCode({ id: r.id, code });
+    } catch (e) {
+      if (detailCodeSeq.current !== seq) return;
+      setError(await mainnetErrText(e));
+    }
+  }
+  function hideDetailCode() {
+    detailCodeSeq.current++;
+    setDetailCode(null);
+  }
+
+  /**
+   * Paste-restore one ETH take-back code. Parsed and sealed locally;
+   * the code never reaches a server, log, analytics or URL, and the
+   * textarea clears on success and failure alike.
+   */
+  async function restoreBackupCode() {
+    setRestoreMsg(null);
+    try {
+      assertEthClaimStoreWritable(localStorage);
+      if (isSolanaClaimBackupCodeText(restoreCode))
+        return setRestoreMsg("That's a Solana take-back code — use the Solana tab above. Nothing was restored.");
+      const parsed = parseEthClaimBackupCode(restoreCode);
+      if (!parsed) return setRestoreMsg("That code could not be read. Check every group and try again. Nothing was restored.");
+      try {
+        if (records.some((r) => r.id.toLowerCase() === parsed.envelopeAddress.toLowerCase()))
+          return setRestoreMsg("That link is already saved here. Nothing changed.");
+        const fragment = encodeEthClaimFragment(parsed.privateKey);
+        const rec = restoredEthClaimRecord(parsed, await sealFragment(fragment, parsed.envelopeAddress), Date.now());
+        if (!validEthClaimRecord(rec)) throw new Error("That code could not be restored safely. Nothing was restored.");
+        const added = addEthClaimRecordsBatch(localStorage, [rec]);
+        load();
+        setRestoreMsg(added
+          ? "Take-back restored for that link. It is saved sealed on this browser — find it in your dispatches above."
+          : "That link is already saved here. Nothing changed.");
+      } finally {
+        parsed.privateKey.fill(0);
+      }
+    } catch (e) {
+      setRestoreMsg(e instanceof Error ? e.message : "Restore failed. Nothing was restored.");
+    } finally {
+      setRestoreCode("");
+    }
+  }
+
   const amountValid = parseEth(amount) !== null;
   return (
     <div>
@@ -499,7 +569,20 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
           <button type="button" disabled={busy === "wallet-save"} className={`${stampedPrimary} mt-2 disabled:opacity-40`} onClick={() => void saveMadeToWallet()}>
             {busy === "wallet-save" ? "Saving…" : "Save take-back to my wallet"}
           </button>
-          <p className="mt-2 text-xs text-pretty text-muted">Encrypted copy only — SolPortal cannot open it. A code alone can never take it back; your wallet signature is still required.</p>
+          <p className="mt-2 text-xs text-pretty text-muted">Encrypted copy only — SolPortal cannot open it. Your wallet signature is still required to restore it.</p>
+          <div className="mt-5 border border-[#e0b86a]/50 p-4" data-testid="eth-claim-backup-code">
+            <h4 className="text-base font-semibold text-[#f3ead8]">Save your take-back code</h4>
+            <p className="mt-1 text-sm text-pretty text-muted">Keep this code private. Anyone with it can take back or claim this ETH link. If you lose it and clear browser data, take-back is gone.</p>
+            {made.backupCode ? (<>
+              <p className="mt-3 font-mono text-[13px] leading-relaxed break-all text-[#f3e3bd] select-all">{made.backupCode}</p>
+              <button type="button" className={`${stampedPrimary} mt-3`} onClick={() => void copy(made.backupCode!, "Your take-back code", "Take-back code copied", { sensitive: true })}>
+                <Copy className="mr-2 size-4" aria-hidden /> Copy take-back code
+              </button>
+              <p className="mt-2 text-xs text-pretty text-muted">Paste it somewhere private that survives this browser. On a new device, restore take-back with it below your dispatches.</p>
+            </>) : (
+              <p className="mt-2 text-xs text-pretty text-muted">The take-back code could not be made for this link. Save take-back to your wallet above instead.</p>
+            )}
+          </div>
           <button type="button" className="mt-3 text-sm font-semibold text-[#e0b86a] underline" onClick={() => { setMade(null); setAmount(""); }}>Seal another ETH link</button>
         </section>
       ) : prepared ? (
@@ -595,6 +678,7 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
                 {r.takenBack ? "Taken back" : r.funding === "pending" ? "Funding unconfirmed — link not revealed" : "Waiting to be claimed"}
                 {" · "}{claimRowAge(r.createdAt, Date.now())}
                 {Date.now() >= r.expiresAt && !r.takenBack ? " · Take back now" : ""}
+                {r.restored ? " · Restored from a take-back code" : ""}
               </p>
               {status[r.id] ? <p className="mt-1 text-xs text-muted" role="status">{status[r.id]}</p> : null}
               <div className="mt-3 flex flex-wrap gap-2">
@@ -617,6 +701,23 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
                   </button>
                 ) : null}
               </div>
+              {r.funding === "confirmed" && !r.takenBack ? (
+                detailCode?.id === r.id ? (
+                  <div className="mt-3 border-t border-line/60 pt-3">
+                    <h4 className="text-base font-semibold text-[#f3ead8]">Your take-back code</h4>
+                    <p className="mt-1 text-sm text-pretty text-muted">Keep this code private. Anyone with it can take back or claim this ETH link. If you lose it and clear browser data, take-back is gone.</p>
+                    <p className="mt-3 font-mono text-[13px] leading-relaxed break-all text-[#f3e3bd] select-all">{detailCode.code}</p>
+                    <button type="button" className={`${stampedPrimary} mt-3`} onClick={() => void copy(detailCode.code, "Your take-back code", "Take-back code copied", { sensitive: true })}>
+                      <Copy className="mr-2 size-4" aria-hidden /> Copy take-back code
+                    </button>
+                    <button type="button" className="mt-2 w-full text-sm font-semibold text-muted underline" onClick={hideDetailCode}>Hide code</button>
+                  </div>
+                ) : (
+                  <button type="button" className="mt-3 flex h-11 w-full items-center justify-center rounded-control border border-line text-sm text-muted" onClick={() => void showDetailCode(r)}>
+                    Show take-back code
+                  </button>
+                )
+              ) : null}
             </div>
           ))}
       </section>
@@ -628,6 +729,20 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
             Restore with my wallet
           </button>
           <p className="mt-3 text-xs text-pretty text-muted">Encrypted copy only — SolPortal cannot open it. Same wallet on a new phone re-derives the key locally.</p>
+          <p className="mt-4 text-sm text-pretty text-muted">No wallet save? Paste that link&apos;s take-back code instead. Keep it private — anyone with it can take back or claim the ETH link.</p>
+          <label className="mt-3 block text-xs text-muted" htmlFor="eth-claim-restore-code">Take-back code</label>
+          <textarea id="eth-claim-restore-code" value={restoreCode} onChange={(e) => setRestoreCode(e.target.value)} placeholder="SPE1-XXXX-XXXX-…" autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} rows={3} className={`${engravedInsetTray} mt-1 w-full px-3 py-2 font-mono text-sm break-all`} />
+          <button type="button" disabled={!restoreCode.trim() || corrupt} onClick={() => void restoreBackupCode()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>Restore take-back</button>
+          {restoreMsg ? <p className="mt-3 text-sm text-pretty text-muted" aria-live="polite">{restoreMsg}</p> : null}
+          <div className="mt-5 border-t border-line/60 pt-4" data-testid="eth-claim-delivery-doors">
+            <p className="text-sm font-semibold text-[#f3ead8]">Other ways to get your encrypted copy back</p>
+            <p className="mt-1 text-xs text-pretty text-muted">Coming later. These only deliver the encrypted copy — a code or message alone can never take back or claim a link. Your wallet signature is still required.</p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {["Passkey", "Email", "Telegram", "Text message"].map((door) => (
+                <button key={door} type="button" disabled aria-disabled="true" className="h-11 rounded-control border border-line text-sm text-muted opacity-60">{door} · coming</button>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
       {fallbackUi}
