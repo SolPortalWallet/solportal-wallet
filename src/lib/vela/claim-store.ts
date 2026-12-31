@@ -56,6 +56,8 @@ export type ClaimLinkRecord = {
   /** Confirmed funding / take-back transaction signatures, for the detail sheet's Solscan proof. */
   fundingSignature?: string;
   sweepSignature?: string;
+  /** Sender-side expiry deadline (honest v1): after it the row surfaces "Take back now" first. Nothing auto-returns on-chain. */
+  expiresAt?: number;
   secret: StoredClaimSecret;
 };
 
@@ -111,6 +113,7 @@ export function validClaimLink(x: unknown): x is ClaimLinkRecord {
   if (x.ref !== null && (typeof x.ref !== "string" || !/^sp-[a-z2-7]{10}$/.test(x.ref))) return false;
   if (typeof x.takenBack !== "boolean") return false;
   if (x.funding !== undefined && x.funding !== "pending" && x.funding !== "confirmed") return false;
+  if (x.expiresAt !== undefined && (typeof x.expiresAt !== "number" || !Number.isFinite(x.expiresAt) || x.expiresAt <= x.createdAt)) return false;
   return validSecret(x.secret, x.network);
 }
 
