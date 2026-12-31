@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
-import { prepareSplSend, signAndSendSpl, prepareEthSend, signAndSendEth, prepareErc20Send, signAndSendErc20, prepareBnbSend, signAndSendBnb, prepareBep20Send, signAndSendBep20, errText, splSendLockState, recoverSplSendLock, ethSendLockState, recoverEthSendLock, bnbSendLockState, recoverBnbSendLock, getMultichainAddresses, getTokenAccounts, type PreparedBep20Send, type PreparedBnbSend, type PreparedErc20Send, type PreparedEthSend, type PreparedSplSend } from "@/lib/vela/mainnet";
+import { prepareSplSend, signAndSendSpl, prepareEthSend, signAndSendEth, prepareErc20Send, signAndSendErc20, prepareBnbSend, signAndSendBnb, prepareBep20Send, signAndSendBep20, prepareBtcSend, signAndSendBtc, parseBtc, errText, splSendLockState, recoverSplSendLock, ethSendLockState, recoverEthSendLock, bnbSendLockState, recoverBnbSendLock, btcSendLockState, recoverBtcSendLock, recheckBtcSendLock, getMultichainAddresses, getTokenAccounts, type PreparedBtcSend, type PreparedBep20Send, type PreparedBnbSend, type PreparedErc20Send, type PreparedEthSend, type PreparedSplSend } from "@/lib/vela/mainnet";
 import { balanceReadLabel, fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { WebGramSendPanel } from "@/components/vela/web-gram-send";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
@@ -31,14 +31,9 @@ type PreparedEvmSend = PreparedEthSend | PreparedErc20Send | PreparedBnbSend | P
 import { useMarket } from "@/lib/vela/use-market";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 
-/** Gated ecosystems: visible, explain on tap, never route to a signer.
- *  Pinned USDC/USDT on Ethereum (PR4) and BNB Chain (PR5) are live
- *  picker rows below; every other ERC-20/BEP-20 stays gated — no
- *  row, no route. */
-const GATED_ITEMS: SendPickerItem[] = [
-  { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
-    gatedReason: "BTC sending is coming last, with its own signer and proof. Receive and Sell work today." },
-];
+/** Every ecosystem native + pinned stable is a live picker row (PR1-PR6);
+ *  every other token stays gated — no row, no route. */
+const GATED_ITEMS: SendPickerItem[] = [];
 
 type Stage =
   | { kind: "pick" }
@@ -49,6 +44,11 @@ type Stage =
   | { kind: "evm-review"; sel: EvmSelection; prepared: PreparedEvmSend }
   | { kind: "evm-sending"; sel: EvmSelection; hash: string | null }
   | { kind: "evm-done"; sel: EvmSelection; hash: string }
+  | { kind: "btc-form" }
+  | { kind: "btc-preparing" }
+  | { kind: "btc-review"; prepared: PreparedBtcSend }
+  | { kind: "btc-sending"; txid: string | null }
+  | { kind: "btc-done"; txid: string; confirmed: boolean }
   | { kind: "form"; asset: SplSendAsset }
   | { kind: "preparing"; asset: SplSendAsset }
   | { kind: "review"; asset: SplSendAsset; prepared: PreparedSplSend }
@@ -67,7 +67,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
 }) {
   const initial = initialMint ? splSendAsset(initialMint) : null;
   const initialErc20 = erc20SendAsset(initialMint);
-  const [stage, setStage] = useState<Stage>(initialMint === "ton.gram" ? { kind: "gram" } : initialMint === "eth.native" ? { kind: "evm-form", sel: { kind: "native", chain: "eth" } } : initialMint === "bnb.native" ? { kind: "evm-form", sel: { kind: "native", chain: "bnb" } } : initialErc20 ? { kind: "evm-form", sel: { kind: "token", coin: initialErc20 } } : initial ? { kind: "form", asset: initial } : { kind: "pick" });
+  const [stage, setStage] = useState<Stage>(initialMint === "ton.gram" ? { kind: "gram" } : initialMint === "eth.native" ? { kind: "evm-form", sel: { kind: "native", chain: "eth" } } : initialMint === "bnb.native" ? { kind: "evm-form", sel: { kind: "native", chain: "bnb" } } : initialMint === "btc.native" ? { kind: "btc-form" } : initialErc20 ? { kind: "evm-form", sel: { kind: "token", coin: initialErc20 } } : initial ? { kind: "form", asset: initial } : { kind: "pick" });
   // Web GRAM: phrase wallet, or private-key wallet with companion phrase. No companion = gated, never faked.
   const [ton, setTon] = useState<{ kind: "loading" } | { kind: "ok"; address: string; balance: string | null } | { kind: "no-phrase" } | { kind: "locked" }>({ kind: "loading" });
   useEffect(() => {
@@ -104,6 +104,9 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   const [lock, setLock] = useState(() => splSendLockState());
   const [ethLock, setEthLock] = useState(() => ethSendLockState());
   const [bnbLock, setBnbLock] = useState(() => bnbSendLockState());
+  const [btcLock, setBtcLock] = useState(() => btcSendLockState());
+  const [btcBalance, setBtcBalance] = useState<string | null>(null);
+  const [btcAddress, setBtcAddress] = useState<string | null>(null);
   const [ethBalance, setEthBalance] = useState<string | null>(null);
   const [bnbBalance, setBnbBalance] = useState<string | null>(null);
   const [erc20Balances, setErc20Balances] = useState<Record<string, string | null>>({});
@@ -118,11 +121,17 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     setBnbBalance(null);
     setErc20Balances({});
     setEthAddress(null);
+    setBtcBalance(null);
+    setBtcAddress(null);
     setEthBalancesSettled(false);
     getMultichainAddresses().then(async (result) => {
       if (!live) return;
       if (result.kind !== "ok") { setEthBalancesSettled(true); return; }
       setEthAddress(result.addresses.evm);
+      setBtcAddress(result.addresses.btc);
+      Promise.all([fetchChainBalance("btc", result.addresses.btc), fetchChainBalance("btc", result.addresses.btcChange)])
+        .then(([a, b]) => { if (live) setBtcBalance(a !== null && b !== null ? String(Number(a) + Number(b)) : null); }, () => {});
+      void recheckBtcSendLock().then((cleared) => { if (live && cleared) setBtcLock({ kind: "idle" }); });
       const evm = result.addresses.evm;
       const [balance, bnbBal, firstTokens] = await Promise.all([
         fetchChainBalance("eth", evm),
@@ -160,6 +169,8 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
   const [ethDuplicateAck, setEthDuplicateAck] = useState(false);
   const [bnbActivityChecked, setBnbActivityChecked] = useState(false);
   const [bnbDuplicateAck, setBnbDuplicateAck] = useState(false);
+  const [btcActivityChecked, setBtcActivityChecked] = useState(false);
+  const [btcDuplicateAck, setBtcDuplicateAck] = useState(false);
 
   const offCurve = (() => {
     try { return to.trim().length >= 32 && !PublicKey.isOnCurve(new PublicKey(to.trim()).toBuffer()); }
@@ -249,6 +260,35 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     }
   }
 
+  async function reviewBtc() {
+    const sats = parseBtc(amount);
+    if (sats === null || sats <= 0n) { setError("Enter a BTC amount with at most 8 decimal places."); return; }
+    setError(null);
+    setStage({ kind: "btc-preparing" });
+    try {
+      const prepared = await prepareBtcSend({ destination: to.trim(), amountSats: sats, expiresAtMs: Date.now() + 5 * 60_000 });
+      setStage({ kind: "btc-review", prepared });
+    } catch (e) {
+      setError(errText(e));
+      setStage({ kind: "btc-form" });
+    }
+  }
+
+  async function sendBtc(prepared: PreparedBtcSend) {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    onBusyChange?.(true);
+    setError(null);
+    setStage({ kind: "btc-sending", txid: null });
+    try {
+      const sent = await signAndSendBtc(prepared, (t) => setStage({ kind: "btc-sending", txid: t }));
+      setStage({ kind: "btc-done", txid: sent.txid, confirmed: sent.confirmed });
+    } catch (e) {
+      setError(errText(e));
+      setStage({ kind: "btc-form" });
+    } finally { sendingRef.current = false; onBusyChange?.(false); setBtcLock(btcSendLockState()); }
+  }
+
   if (stage.kind === "pick") {
     // Exact identity only: logo/price attach when the market quote mint
     // equals the registry mint; balances read by mint, never by symbol.
@@ -293,6 +333,12 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
           note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
         };
       }),
+      {
+        id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin",
+        balance: btcBalance === null ? null : Number(btcBalance),
+        usd: btcBalance === null || !(market.tokens.BTC?.priceUsd > 0) ? null : Number(btcBalance) * market.tokens.BTC.priceUsd,
+        image: sendPickerNativeLogo("btc.native"), gatedReason: null,
+      },
       ...GATED_ITEMS,
       // TON tab: GRAM only (Joe 2026-12-31). Jettons stay in Telegram, no gated rows here.
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON",
@@ -313,6 +359,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
             if (item.symbol === "SOL" && item.network === "Solana") { setStage({ kind: "sol" }); return; }
             if (item.id === "eth.native") { setError(null); setAmount(""); setTo(""); setStage({ kind: "evm-form", sel: { kind: "native", chain: "eth" } }); return; }
             if (item.id === "bnb.native") { setError(null); setAmount(""); setTo(""); setStage({ kind: "evm-form", sel: { kind: "native", chain: "bnb" } }); return; }
+            if (item.id === "btc.native") { setError(null); setAmount(""); setTo(""); setStage({ kind: "btc-form" }); return; }
             const erc20 = erc20SendAsset(item.id);
             if (erc20) { setError(null); setAmount(""); setTo(""); setStage({ kind: "evm-form", sel: { kind: "token", coin: erc20 } }); return; }
             const asset = splSendAsset(item.id);
@@ -469,6 +516,106 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
         {stage.kind === "evm-done" && (
           <>
             <p role="status" className="mt-5 text-sm text-[#f3e3bd]">Sent. Transaction <span className="break-all font-mono">{stage.hash}</span></p>
+            <button type="button" className="mt-4 h-14 w-full rounded-2xl bg-[#e0b86a] text-[15px] font-bold text-black" onClick={onFinished}>Done</button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (stage.kind === "btc-form" || stage.kind === "btc-preparing" || stage.kind === "btc-review" || stage.kind === "btc-sending" || stage.kind === "btc-done") {
+    const btcCoin: SendTemplateCoin = { symbol: "BTC", network: "Bitcoin", mode: "Mainnet",
+      image: sendPickerNativeLogo("btc.native"), identityLabel: "Native coin", identity: null };
+    const btcPrice = market.tokens.BTC?.priceUsd > 0 ? market.tokens.BTC.priceUsd : null;
+    const btcUsd = (n: number | null) => (n === null || btcPrice === null ? null : (n * btcPrice).toLocaleString("en-US", { style: "currency", currency: "USD" }));
+    const btcBalanceNum = btcBalance === null ? null : Number(btcBalance);
+    const btcLockBox = btcLock.kind !== "idle" ? (
+      <div className="mt-4 rounded-control border border-[#e0b86a]/40 px-3 py-3 text-sm text-[#f3e3bd]">
+        <p>A previous BTC send is unconfirmed, so BTC sending is locked. {btcLock.hash ? <>Transaction <span className="break-all font-mono">{btcLock.hash}</span></> : "No transaction id was stored."}</p>
+        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={btcActivityChecked} onChange={(e) => setBtcActivityChecked(e.target.checked)} className="mt-1" /> I checked my Bitcoin activity for that send.</label>
+        <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={btcDuplicateAck} disabled={!btcActivityChecked} onChange={(e) => setBtcDuplicateAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
+        <button type="button" disabled={!btcActivityChecked || !btcDuplicateAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"
+          onClick={() => { if (recoverBtcSendLock()) { setBtcLock({ kind: "idle" }); setBtcActivityChecked(false); setBtcDuplicateAck(false); setError(null); } }}>Unlock BTC sending</button>
+      </div>
+    ) : null;
+    if (stage.kind === "btc-form" || stage.kind === "btc-preparing") {
+      return (
+        <div className="mt-4">
+          <SendAmountTemplate
+            coin={btcCoin}
+            balanceLabel={balanceReadLabel({ settled: ethBalancesSettled, value: btcBalance }, "BTC")}
+            balanceUsdLabel={btcUsd(btcBalanceNum)}
+            amount={amount}
+            onAmount={setAmount}
+            amountUsdLabel={Number(amount) > 0 ? btcUsd(Number(amount)) : null}
+            percentDisabled={btcBalanceNum === null || btcBalanceNum <= 0}
+            onPercent={(pct) => {
+              if (btcBalanceNum === null) return;
+              const target = Math.min((btcBalanceNum * pct) / 100, 0.002);
+              setAmount(target.toFixed(8).replace(/\.?0+$/, ""));
+            }}
+            recipient={to}
+            onRecipient={setTo}
+            recipientPlaceholder="Destination Bitcoin address (bc1… / 1… / 3…)"
+            warning="Bitcoin only — sending BTC to other networks will result in permanent loss. Only confirmed coins in your bc1q address are spent; change returns to this wallet."
+            capLine="Beta cap: up to 0.002 BTC and 1 SOL of value per send including the miner fee, lower wins. SolPortal fee: $0."
+            error={error}
+            reviewDisabled={stage.kind === "btc-preparing" || !amount || !to.trim() || !btcAddress}
+            reviewLabel={stage.kind === "btc-preparing" ? "Checking…" : "Review send"}
+            onReview={() => void reviewBtc()}
+            onCancel={onClose}
+          >
+            {!btcAddress ? (
+              <p className="mt-3 text-sm text-[#f3e3bd]">No Bitcoin address yet. Add companion other-chain addresses in Security first.</p>
+            ) : null}
+            {btcLockBox}
+          </SendAmountTemplate>
+        </div>
+      );
+    }
+    if (stage.kind === "btc-review") {
+      const ledger = stage.prepared.ledger;
+      return (
+        <div className="mt-4">
+          <SendReviewTemplate
+            coin={btcCoin}
+            amountLabel={ledger.youSend}
+            amountUsdLabel={Number(amount) > 0 ? btcUsd(Number(amount)) : null}
+            rows={[
+              { label: "You send", value: ledger.youSend },
+              { label: "Recipient gets", value: ledger.recipientGets },
+              { label: "Network", value: ledger.network },
+              { label: "Asset", value: ledger.assetIdentity },
+              { label: "Recipient wallet address", value: ledger.to, mono: true },
+              { label: "From your Bitcoin address", value: stage.prepared.from, mono: true },
+              { label: "Miner fee", value: ledger.feeEstimate },
+              { label: "Fee maximum", value: ledger.feeMaximum },
+              { label: "Beta cap", value: ledger.betaCap },
+              { label: "Left in wallet", value: ledger.leftInWallet },
+              { label: "SolPortal fee", value: ledger.solportalFee },
+              { label: "Check", value: ledger.checkResult },
+            ]}
+            finality={ledger.finality}
+            error={error}
+            onBack={() => setStage({ kind: "btc-form" })}
+            swipe={<SwipeToConfirm label={ledger.swipeLabel} disabled={false} onConfirm={() => void sendBtc(stage.prepared)} />}
+          />
+        </div>
+      );
+    }
+    return (
+      <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[#12100d] p-5">
+        <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send BTC</h3>
+        {error ? <p role="alert" className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
+        {btcLockBox}
+        {stage.kind === "btc-sending" && (
+          <p role="status" className="mt-5 text-sm text-[#f3e3bd]">
+            Sending…{stage.txid ? <> Transaction <span className="break-all font-mono">{stage.txid}</span>. Don&apos;t send again while this confirms.</> : null}
+          </p>
+        )}
+        {stage.kind === "btc-done" && (
+          <>
+            <p role="status" className="mt-5 text-sm text-[#f3e3bd]">{stage.confirmed ? "Sent and confirmed." : "Broadcast — waiting for Bitcoin confirmation. Don't send again; BTC sending unlocks when it confirms."} Transaction <span className="break-all font-mono">{stage.txid}</span></p>
             <button type="button" className="mt-4 h-14 w-full rounded-2xl bg-[#e0b86a] text-[15px] font-bold text-black" onClick={onFinished}>Done</button>
           </>
         )}

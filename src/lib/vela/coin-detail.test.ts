@@ -89,7 +89,7 @@ describe("coin detail Vault Lever doors", () => {
     assert.equal(d.stake, null);
     assert.match(d.swap.reason!, /Decimals/);
   });
-  it("companion BTC gated Send; native ETH/BNB + pinned Ethereum/BSC stables Send live, other ERC-20/BEP-20 gated", () => {
+  it("companion BTC/ETH/BNB native + pinned Ethereum/BSC stables Send live, other ERC-20/BEP-20 gated", () => {
     const cases: Array<[Extract<CoinDetailCoin, { kind: "other" }>, string]> = [
       [btc, "btc"],
       [{ kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
@@ -101,15 +101,15 @@ describe("coin detail Vault Lever doors", () => {
     ];
     for (const [coin, chain] of cases) {
       const d = coinDetailDoors(coin, false);
-      // PR3/PR4/PR5: exact natives + pinned stables Send live; BTC gated.
-      const live = coin.targetId !== "btc.btc";
+      // PR3-PR6: exact natives + pinned stables Send live.
+      const live = true;
       assert.deepEqual(moveIds(coin, false), [["send", live], ["receive", true]], coin.symbol);
       assert.deepEqual(d.move[0]!.action,
         coin.targetId === "eth.eth" ? { kind: "send-eth" }
         : coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" ? { kind: "send-erc20", assetId: coin.targetId }
         : coin.targetId === "bsc.bnb" ? { kind: "send-bnb" }
         : coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt" ? { kind: "send-bep20", assetId: coin.targetId }
-        : { kind: "send-gated" });
+        : { kind: "send-btc" });
       if (live) assert.equal(d.move[0]!.reason, null);
       assert.deepEqual(d.move[1]!.action, { kind: "receive", chain, coinId: coin.targetId, symbol: coin.symbol, icon: null });
       assert.match(d.move[1]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
@@ -144,7 +144,8 @@ describe("coin detail Vault Lever doors", () => {
   });
   it("companion Practice Receive is gated, never the simulated Solana address", () => {
     const d = coinDetailDoors(btc, true);
-    assert.deepEqual(moveIds(btc, true), [["send", false], ["receive", false]]);
+    assert.deepEqual(moveIds(btc, true), [["send", true], ["receive", false]]);
+    assert.deepEqual(d.move[0]!.action, { kind: "send-btc" });
     assert.match(d.move[1]!.reason!, /Practice Receive for Bitcoin isn't built/);
   });
   it("GRAM: web Send + TON Receive + Send by link in Telegram words, both twins", () => {

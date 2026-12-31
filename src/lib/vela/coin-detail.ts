@@ -12,7 +12,7 @@
  *   SOL-only), Send by link only for the exact SOL/USDC mints claim
  *   links support, GRAM Send by link opens the existing Telegram
  *   Claim GRAM flow, companion coins get network-named Receive only
- *   (no EVM/BTC signer; BTC also names its missing Send honestly),
+ *   (EVM/BTC signers PR3-PR6),
  *   exact BTC Sell opens the existing BTC -> SOL external-deposit
  *   reverse flow and Buy/Swap open SOL -> BTC, and ETH/BNB/GRAM
  *   have no native Buy/Sell on web — Swap is the door there.
@@ -110,6 +110,8 @@ export type CoinDetailMoveAction =
   | { kind: "send-bnb" }
   /** PR5 pinned BEP-20 stable send, exact bsc.usdc/bsc.usdt; Practice simulated. */
   | { kind: "send-bep20"; assetId: "bsc.usdc" | "bsc.usdt" }
+  /** PR6 native BTC send, exact btc.btc identity; Practice twin simulated. */
+  | { kind: "send-btc" }
   /** PR0 gated Send: show-and-explain only, never routed to a flow. */
   | { kind: "send-gated" }
   /** Receive preselects the exact coin, never symbol alone (USDC-on-Ethereum door must not land on "Receive SOL"). */
@@ -250,6 +252,12 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
           ariaLabel: "Send BNB on BNB Chain to a BNB Chain address",
           action: { kind: "send-bnb" }, ...on(),
         }]
+    : isBtcCoin(coin)
+      ? [{
+          id: "send", label: "Send", sublabel: practice ? "Practice · simulated" : "to Bitcoin address",
+          ariaLabel: "Send BTC on Bitcoin to a Bitcoin address",
+          action: { kind: "send-btc" }, ...on(),
+        }]
     : bep20Id
       ? [{
           id: "send", label: "Send", sublabel: practice ? "Practice · simulated" : "to BNB Chain address",
@@ -261,9 +269,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       ? { id: "send", label: "Send", sublabel: "GRAM on TON", ariaLabel: practice ? "Send practice GRAM on TON" : "Send GRAM on TON to a TON address", action: { kind: "send-gram" }, ...on() }
       : gatedSendDoor(
       coin,
-      isBtcCoin(coin)
-          ? "Sending BTC from your own balance isn't built yet — BTC here is receive only for now. Sell opens the BTC → SOL external-deposit flow."
-          : coin.networkName === "Ethereum"
+      coin.networkName === "Ethereum"
             ? `Sending ${coin.symbol} on Ethereum isn't offered — only pinned USDC and USDT on Ethereum can be sent in this beta, so the cap can be checked. Receive works today.`
             : coin.networkName === "BNB Chain"
               ? `Sending ${coin.symbol} on BNB Chain isn't offered — only BNB and pinned USDC and USDT on BNB Chain can be sent in this beta, so the cap can be checked. Receive works today.`

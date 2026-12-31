@@ -145,7 +145,7 @@ export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = Object.freeze(([
   // PR5: pinned Binance-Peg USDC/USDT only. 18 decimals on BSC (not 6
   // like Ethereum) — 50 units is 50e18 base units, verified on-chain.
   { key: "bnb.bep20-stable", chain: "bnb", label: "Stablecoin on BNB Chain", unitCeiling: 50_000_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true },
-  { key: "bitcoin.native", chain: "bitcoin", label: "BTC", unitCeiling: 200_000n, decimals: 8, valueCapSol: 1, enabled: false },
+  { key: "bitcoin.native", chain: "bitcoin", label: "BTC", unitCeiling: 200_000n, decimals: 8, valueCapSol: 1, enabled: true }, // PR6: native BTC P2WPKH signer in mainnet-multichain.ts
 ] as SendCapRow[]).map((row) => Object.freeze(row)));
 
 export function sendCapRow(key: string): SendCapRow | null {

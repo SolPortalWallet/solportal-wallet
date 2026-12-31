@@ -36,6 +36,7 @@ export const KEY_MODULE_PATHS = [
   // PR3 ETH: dependency-free cap/RLP/decode-check the signer imports; grouped
   // with the keystore for the same cycle reason as ton-v4r2.ts.
   "src/lib/vela/eth-send.ts",
+  "src/lib/vela/btc-send.ts",
 ];
 const KEY_FILES = new Set(KEY_MODULE_PATHS.map((p) => resolve(root, p)));
 

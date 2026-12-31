@@ -48,7 +48,7 @@ const RETRY_DELAY_MS = 1_000;
 export function useOtherChainBalances(solAddress: string, refreshKey: number): OtherChainBalances {
   const multi = useLazyMultichainAddresses(solAddress);
   const addresses = multi?.kind === "ok" ? multi.addresses : null;
-  const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.ton}` : "";
+  const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.btcChange}|${addresses.ton}` : "";
   const key = `${addrKey}|${refreshKey}`;
   const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; tokenAmounts: Record<OtherEcosystemCoinId, number | null>; evidenced: EvidencedHolds; settled: boolean } | null>(null);
 
@@ -63,7 +63,17 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
     if (!addresses) return;
     const ctrl = new AbortController();
     const read = async (chains: typeof MAINNET_OTHER_CHAINS) => {
-      const values = await Promise.all(chains.map((coin) => fetchChainBalance(coin.chain, addresses[ADDRESS_OF[coin.chain]], ctrl.signal)));
+      const values = await Promise.all(chains.map(async (coin) => {
+        if (coin.chain === "btc") {
+          // External + BIP84 change, so change from a send never vanishes from Home.
+          const [a, b] = await Promise.all([
+            fetchChainBalance("btc", addresses.btc, ctrl.signal),
+            fetchChainBalance("btc", addresses.btcChange, ctrl.signal),
+          ]);
+          return a !== null && b !== null ? String(Number(a) + Number(b)) : null;
+        }
+        return fetchChainBalance(coin.chain, addresses[ADDRESS_OF[coin.chain]], ctrl.signal);
+      }));
       const out = { ...NO_OTHER_CHAIN_AMOUNTS };
       chains.forEach((coin, i) => {
         out[coin.chain] = parseChainAmount(values[i] ?? null);

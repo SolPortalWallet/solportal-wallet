@@ -404,6 +404,9 @@ function SendSheet({ mint }: { mint?: string }) {
   const [gram, setGram] = useState(mint === "ton.gram");
   const [gramReview, setGramReview] = useState(false);
   const [gramDone, setGramDone] = useState(false);
+  const [btc, setBtc] = useState(mint === "btc.native");
+  const [btcReview, setBtcReview] = useState(false);
+  const [btcDone, setBtcDone] = useState(false);
   // PR3/PR4/PR5 Practice twin: native ETH/BNB + pinned USDC/USDT on
   // Ethereum/BNB Chain simulated, no signer reachable.
   const [erc20, setErc20] = useState<OtherEcosystemCoin | null>(() => OTHER_ECOSYSTEM_COINS.find((c) => c.id === mint) ?? null);
@@ -455,7 +458,7 @@ function SendSheet({ mint }: { mint?: string }) {
         note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
       })),
       { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"),
-        gatedReason: "BTC sending is coming last, with its own signer and proof." },
+        gatedReason: null },
       // TON tab: GRAM only, simulated here. Jettons stay in Telegram, no gated rows.
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null },
     ];
@@ -469,6 +472,7 @@ function SendSheet({ mint }: { mint?: string }) {
             if (item.id === "ton.gram") { setGram(true); setPicking(false); return; }
             if (item.id === "eth.native") { setAmount(""); setTo(""); setErc20(null); setEvmNative("eth"); setEthStage("form"); setPicking(false); return; }
             if (item.id === "bnb.native") { setAmount(""); setTo(""); setErc20(null); setEvmNative("bnb"); setEthStage("form"); setPicking(false); return; }
+            if (item.id === "btc.native") { setAmount(""); setTo(""); setBtc(true); setPicking(false); return; }
             const coin = OTHER_ECOSYSTEM_COINS.find((c) => c.id === item.id);
             if (coin) { setAmount(""); setTo(""); setErc20(coin); setEvmNative(null); setEthStage("form"); setPicking(false); return; }
             const token = TOKENS.find((t) => t.mint === item.id);
@@ -512,6 +516,41 @@ function SendSheet({ mint }: { mint?: string }) {
           capLine="Practice caps removed. Mainnet beta cap: 75 GRAM per send. SolPortal fee: $0."
           reviewDisabled={!(value > 0 && to.trim().length >= 48)} reviewLabel="Review send"
           onReview={() => setGramReview(true)} onCancel={cancelToHome} />
+      </Overlay>
+    );
+  }
+  if (btc) {
+    const coin = { symbol: "BTC", network: "Bitcoin", mode: "Practice" as const, image: sendPickerNativeLogo("btc.native"), identityLabel: "Native coin", identity: null };
+    if (btcDone) return (
+      <Overlay label="Send BTC" onClose={cancelToHome}>
+        <div className="rounded-[28px] border border-[#e0b86a]/30 bg-[#12100d] p-5" data-testid="practice-btc-done">
+          <p className="text-lg font-black text-[#f7f1e3]">Practice BTC send simulated. No real money moved.</p>
+          <button type="button" onClick={cancelToHome} className="mt-4 h-12 w-full rounded-2xl border border-white/10 text-sm font-bold">Close</button>
+        </div>
+      </Overlay>
+    );
+    if (btcReview) return (
+      <Overlay label="Review BTC send" onClose={cancelToHome}>
+        <SendReviewTemplate coin={coin} amountLabel={`${amount} BTC`} amountUsdLabel={null}
+          rows={[{ label: "Network", value: "Bitcoin" }, { label: "Recipient (full)", value: to.trim(), mono: true },
+            { label: "Recipient gets", value: `${amount} BTC` }, { label: "Miner fee", value: "Simulated" },
+            { label: "Beta cap", value: "0.002 BTC and 1 SOL of value mainnet · Practice caps removed" },
+            { label: "SolPortal fee", value: "$0" }]}
+          finality="Practice only — simulated BTC on Bitcoin. No real money moves, and never send real BTC to a Practice address."
+          onBack={() => setBtcReview(false)}
+          swipe={<button type="button" onClick={() => setBtcDone(true)} className={`h-14 w-full rounded-2xl text-[16px] ${engravedGoldButton}`}>Simulate send {amount} BTC on Bitcoin</button>} />
+      </Overlay>
+    );
+    return (
+      <Overlay label="Send BTC" onClose={cancelToHome}>
+        <SendAmountTemplate coin={coin} balanceLabel="Practice BTC" balanceUsdLabel={null}
+          amount={amount} onAmount={setAmount} amountUsdLabel={null}
+          percentDisabled onPercent={() => undefined}
+          recipient={to} onRecipient={setTo} recipientPlaceholder="Destination Bitcoin address (bc1… / 1… / 3…)"
+          warning="Practice only — simulated BTC on Bitcoin. No real money moves."
+          capLine="Practice caps removed. Mainnet beta cap: 0.002 BTC and 1 SOL of value per send including the miner fee. SolPortal fee: $0."
+          reviewDisabled={!(value > 0 && to.trim().length >= 26)} reviewLabel="Review send"
+          onReview={() => setBtcReview(true)} onCancel={cancelToHome} />
       </Overlay>
     );
   }

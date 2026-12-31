@@ -154,3 +154,27 @@ export async function loadBnbSendPrices(nowMs = Date.now()): Promise<BnbSendPric
     stableQuotes: raw.stableQuotes,
   };
 }
+
+/** Wrapped BTC on Ethereum (custodied wrapper; price == BTC for cap math). */
+export const WBTC_CONTRACT = "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599";
+export type BtcSendPriceQuote = { source: "dexscreener" | "geckoterminal"; solPerBtc: number; btcUsd: number; atMs: number };
+export type BtcSendPrices = { quotes: BtcSendPriceQuote[] };
+
+const btcPriceState: SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: string; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }> =
+  { cache: null, inFlight: null, windowStart: 0, windowCount: 0 };
+
+/**
+ * PR6 twin: SOL-per-BTC via exact WBTC contract on Ethereum, same
+ * two sources, own cache/budget state. WBTC is a custodied wrapper;
+ * its price tracks BTC and is used only for the value cap, never
+ * as a claim about the native asset.
+ */
+export async function loadBtcSendPrices(nowMs = Date.now()): Promise<BtcSendPrices> {
+  const raw = await loadSendPrices(btcPriceState, {
+    dexChain: "ethereum", geckoNetwork: "eth", wrappedNative: WBTC_CONTRACT,
+    loadAssets: async () => [],
+  }, nowMs);
+  return {
+    quotes: raw.quotes.map((q) => ({ source: q.source, solPerBtc: q.solPerNative, btcUsd: q.nativeUsd, atMs: q.atMs })),
+  };
+}
