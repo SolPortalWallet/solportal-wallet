@@ -67,7 +67,7 @@ function Row({ k, v, strong, gold }: { k: string; v: ReactNode; strong?: boolean
   );
 }
 
-export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { simulatedSol: number | null; initialTarget?: XchainDestination; onClose: () => void }) {
+export function PracticeXchainPanel({ simulatedSol, initialTarget, initialReverse = false, onClose }: { simulatedSol: number | null; initialTarget?: XchainDestination; initialReverse?: boolean; onClose: () => void }) {
   const [picked, setPicked] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
   // Big coins only in Practice too: a handed-over random coin becomes its chain's native.
   const target = bigXchainDestination(picked);
@@ -81,7 +81,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const [recipient, setRecipient] = useState(() => practiceAddress(chain));
   const [recipientTouched, setRecipientTouched] = useState(false);
   const [stage, setStage] = useState<Stage>({ kind: "form" });
-  const [reverse, setReverse] = useState(false);
+  const [reverse, setReverse] = useState(initialReverse);
   const canReverse = target.id === "eth.eth" || target.id === "bsc.bnb" || target.id === "btc.btc" || target.id === "ton.gram" || target.id === "ton.ton";
   const holdings = useVela((state) => state.practiceChainHoldings);
   const heldCoin = holdings[target.id]?.amount ?? 0;

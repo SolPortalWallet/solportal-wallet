@@ -411,7 +411,15 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
-            if (detail.coin.kind !== "solana" || detail.coin.decimals === null) return;
+            if (detail.coin.kind === "other") {
+              // Exact BTC Sell: existing BTC -> SOL external-deposit reverse, preselected.
+              if (detail.coin.targetId !== "btc.btc") return;
+              setDetail(null);
+              writePreference("mainnet");
+              openXchain(destinationForTarget("btc.btc"), null, "other_to_sol");
+              return;
+            }
+            if (detail.coin.decimals === null) return;
             const coin = { ...detail.coin, decimals: detail.coin.decimals };
             setDetail(null);
             writePreference("mainnet");
@@ -439,7 +447,16 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               setMore("buy");
               return;
             }
-            if (coin.kind !== "solana" || coin.decimals === null) return;
+            if (coin.kind === "other") {
+              // Exact BTC Buy with SOL: same SOL -> BTC route as Swap, preselected.
+              if (coin.targetId !== "btc.btc") return;
+              if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+              setDetail(null);
+              writePreference("mainnet");
+              openXchain(destinationForTarget("btc.btc"));
+              return;
+            }
+            if (coin.decimals === null) return;
             setDetail(null);
             writePreference("mainnet");
             openSwap(marketDoorBuyPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));

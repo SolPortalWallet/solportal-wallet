@@ -128,6 +128,7 @@ export function cancelHomeState(homeResetSeq: number) {
     xchainReturn: null,
     xchainDirection: null,
     practiceXchainTarget: null,
+    practiceXchainReverse: false,
     mainnetAction: null,
     mainnetReceiveChain: null,
     claimLinkToken: null,
@@ -281,6 +282,8 @@ type Ephemeral = {
   xchainDirection: XchainDirection | null;
   /** Practice (sandbox) Swap to other chains destination, session only. Set only by Practice-gated doors; never persisted, never mainnet. */
   practiceXchainTarget: XchainDestination | null;
+  /** Practice panel opens flipped (coin -> SOL, simulated) when the Sell door named it; session only. */
+  practiceXchainReverse: boolean;
   /** Home's Send / Receive: open that sheet on the Mainnet Wallet, then go back to Home when it closes. */
   mainnetAction: "send" | "receive" | null;
   /** Receive network preselected by the door that opened it (coin detail companion/GRAM); session only. */
@@ -336,7 +339,7 @@ type Actions = {
   openXchain: (target: XchainDestination, back?: XchainReturn | null, direction?: XchainDirection | null) => void;
   clearXchainTarget: () => void;
   /** Open the simulated Practice panel (no order, no signer, no server quote). */
-  openPracticeXchain: (target: XchainDestination) => void;
+  openPracticeXchain: (target: XchainDestination, reverse?: boolean) => void;
   clearPracticeXchain: () => void;
   openMainnetAction: (action: "send" | "receive", receiveChain?: "sol" | "eth" | "bsc" | "btc" | "ton") => void;
   clearMainnetAction: () => void;
@@ -533,6 +536,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       xchainReturn: null,
       xchainDirection: null,
       practiceXchainTarget: null,
+      practiceXchainReverse: false,
       mainnetAction: null,
       mainnetReceiveChain: null,
       claimLinkToken: null,
@@ -1170,8 +1174,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       clearSwapPrefill: () => set({ swapPrefill: null }),
       openXchain: (target, back = null, direction = null) => set({ tab: "more", more: "mainnet", sheet: null, xchainTarget: target, xchainReturn: back, xchainDirection: direction }),
       clearXchainTarget: () => set({ xchainTarget: null, xchainReturn: null, xchainDirection: null }),
-      openPracticeXchain: (target) => set({ sheet: null, practiceXchainTarget: target }),
-      clearPracticeXchain: () => set({ practiceXchainTarget: null }),
+      openPracticeXchain: (target, reverse = false) => set({ sheet: null, practiceXchainTarget: target, practiceXchainReverse: reverse }),
+      clearPracticeXchain: () => set({ practiceXchainTarget: null, practiceXchainReverse: false }),
       openMainnetAction: (action, receiveChain) =>
         set({ tab: "more", more: "mainnet", sheet: null, mainnetAction: action, mainnetReceiveChain: receiveChain ?? null }),
       clearMainnetAction: () => set({ mainnetAction: null, mainnetReceiveChain: null }),

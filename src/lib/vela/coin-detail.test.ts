@@ -7,6 +7,10 @@ import {
   coinDetailDoors,
   coinDetailKey,
   coinDetailLeverKey,
+  isBtcCoin,
+  leverGripOffsetPx,
+  leverSideAfterDrag,
+  leverSideForTrackTap,
   parseCoinDetailLeverSide,
   coinDetailSmallPrint,
   coinDetailStats,
@@ -96,11 +100,16 @@ describe("coin detail Vault Lever doors", () => {
     ];
     for (const [coin, chain] of cases) {
       const d = coinDetailDoors(coin, false);
+      // PR0 gated Send first for every companion; exact BTC Sell/Buy/Swap open existing routes.
       assert.deepEqual(moveIds(coin, false), [["send", false], ["receive", true]], coin.symbol);
       assert.deepEqual(d.move[0]!.action, { kind: "send-gated" });
       assert.deepEqual(d.move[1]!.action, { kind: "receive", chain });
       assert.match(d.move[1]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-      assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled], [false, true, false]);
+      assert.deepEqual(
+        [d.sell.enabled, d.swap.enabled, d.buy.enabled],
+        coin.targetId === "btc.btc" ? [true, true, true] : [false, true, false],
+        coin.symbol,
+      );
     }
   });
   it("companion Practice Receive is gated, never the simulated Solana address", () => {
@@ -127,6 +136,32 @@ describe("coin detail Vault Lever doors", () => {
     assert.match(d.move[1]!.reason!, /isn't offered/);
     assert.equal(d.swap.enabled, false);
   });
+  it("exact BTC only: copycat BTC symbol gets no Sell/Buy/Send doors", () => {
+    const fakeBtc: CoinDetailCoin = { kind: "other", targetId: "eth.btc", symbol: "BTC", name: "Bitcoin", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };
+    assert.equal(isBtcCoin(btc), true);
+    assert.equal(isBtcCoin(fakeBtc), false);
+    const d = coinDetailDoors(fakeBtc, false);
+    assert.deepEqual([d.sell.enabled, d.buy.enabled], [false, false]);
+    // PR0 gated Send shows-and-explains; it never opens a real send.
+    assert.deepEqual(d.move.filter((door) => door.id === "send").map((door) => [door.enabled, door.action]), [[false, { kind: "send-gated" }]]);
+    const noTarget: CoinDetailCoin = { ...fakeBtc, targetId: null };
+    assert.equal(isBtcCoin(noTarget), false);
+    assert.deepEqual([coinDetailDoors(noTarget, false).sell.enabled, coinDetailDoors(noTarget, false).buy.enabled], [false, false]);
+  });
+  it("lever drag: snap past threshold, spring back short, grip clamped, track tap halves", () => {
+    assert.equal(leverSideAfterDrag("move", 80), "trade");
+    assert.equal(leverSideAfterDrag("move", 20), "move");
+    assert.equal(leverSideAfterDrag("trade", -80), "move");
+    assert.equal(leverSideAfterDrag("trade", -20), "trade");
+    assert.equal(leverSideAfterDrag("move", Number.NaN), "move");
+    assert.equal(leverGripOffsetPx("move", 500, 360), 360 * 0.76 - 64);
+    assert.equal(leverGripOffsetPx("move", -50, 360), 0);
+    assert.equal(leverGripOffsetPx("trade", -500, 360), -(360 * 0.76 - 64));
+    assert.equal(leverGripOffsetPx("trade", 50, 360), 0);
+    assert.equal(leverSideForTrackTap(40, 360), "move");
+    assert.equal(leverSideForTrackTap(320, 360), "trade");
+    assert.equal(leverSideForTrackTap(10, 0), null);
+  });
   it("lever memory: first visit MOVE, junk MOVE, exact-identity keys", () => {
     assert.equal(parseCoinDetailLeverSide(null), "move");
     assert.equal(parseCoinDetailLeverSide(undefined), "move");
@@ -144,7 +179,7 @@ describe("coin detail small print", () => {
     const text = coinDetailSmallPrint({ coin: btc, practice: false, ...caps });
     assert.match(text, /cross-chain beta via Instaswap/);
     assert.match(text, /1 SOL cap/);
-    assert.match(text, /delivery not proven/);
+    assert.match(text, /delivery is not proven/);
   });
   it("SOL names claim cap/fee, swap cap/fee, Coinbase", () => {
     const text = coinDetailSmallPrint({ coin: sol, practice: false, ...caps });

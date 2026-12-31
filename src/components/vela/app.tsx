@@ -57,6 +57,7 @@ export function VelaApp() {
   const hydrated = useVela((state) => state.hydrated);
   const setWatchAddress = useVela((state) => state.setWatchAddress);
   const practiceXchainTarget = useVela((state) => state.practiceXchainTarget);
+  const practiceXchainReverse = useVela((state) => state.practiceXchainReverse);
   const clearPracticeXchain = useVela((state) => state.clearPracticeXchain);
   const cancelToHome = useVela((state) => state.cancelToHome);
   const homeResetSeq = useVela((state) => state.homeResetSeq);
@@ -225,7 +226,7 @@ export function VelaApp() {
             Gate loss hides it; nothing here can reach mainnet. */}
         {inApp && practiceXchainTarget && practiceGate ? (
           <Overlay label="Swap to other chains (practice)" surface="plain" onClose={cancelToHome}>
-            <PracticeXchainPanel key={practiceXchainTarget.id} simulatedSol={practiceHoldings.SOL ?? 0} initialTarget={practiceXchainTarget} onClose={cancelToHome} />
+            <PracticeXchainPanel key={`${practiceXchainTarget.id}:${practiceXchainReverse ? "reverse" : "forward"}`} simulatedSol={practiceHoldings.SOL ?? 0} initialTarget={practiceXchainTarget} initialReverse={practiceXchainReverse} onClose={cancelToHome} />
           </Overlay>
         ) : null}
         <UpdateBar />

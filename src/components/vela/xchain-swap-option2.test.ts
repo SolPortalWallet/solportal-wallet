@@ -76,7 +76,7 @@ describe("center flip medallion + coin logos by coin (Joe, 2026-12-30)", () => {
     const ton = read("./mainnet-ton-to-sol.tsx");
     assert.match(ton, /symbol="GRAM" src=\{xchainCoinIcon\("GRAM"\)\}/);
     const ui = read("./ui.tsx");
-    assert.match(ui, /useEffect\(\(\) => setFailed\(false\), \[image, symbol\]\)/, "a past logo error never sticks to the flipped coin");
+    assert.match(ui, /useEffect\(\(\) => setCandidateIndex\(0\), \[candidateKey\]\)/, "a past logo error never sticks to the flipped coin");
   });
 });
 
