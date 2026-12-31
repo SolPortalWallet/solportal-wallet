@@ -181,3 +181,33 @@ describe("spl amount parse/format", () => {
     assert.equal(formatUnits(50_000_000n, 6), "50");
   });
 });
+
+describe("market send groups batch 1 pinned registry", () => {
+  const batch1: Array<[string, string, number, bigint]> = [
+    ["USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", 6, 50_000_000n],
+    ["RAY", "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", 6, 50_000_000n],
+    ["PYTH", "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", 6, 1_500_000_000n],
+    ["KMNO", "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS", 6, 3_000_000_000n],
+    ["JTO", "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", 9, 350_000_000_000n],
+    ["ORCA", "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", 6, 60_000_000n],
+  ];
+  it("exact mints eligible with pinned decimals/ceilings; symbol copycats gated", () => {
+    for (const [symbol, mint, decimals, ceiling] of batch1) {
+      const row = splSendAsset(mint);
+      assert.equal(row?.symbol, symbol, symbol);
+      assert.equal(row?.decimals, decimals, symbol);
+      assert.equal(row?.unitCeiling, ceiling, symbol);
+      const copycat = coinDetailDoors({ kind: "solana", mint: Keypair.generate().publicKey.toBase58(), symbol, name: symbol, decimals, icon: null, priceUsd: 1, change24hPct: null }, false);
+      assert.equal(copycat.move[0]!.action.kind, "send-gated", `${symbol} copycat gated`);
+      const door = coinDetailDoors({ kind: "solana", mint, symbol, name: symbol, decimals, icon: null, priceUsd: 1, change24hPct: null }, false);
+      assert.equal(door.move[0]!.action.kind, "send-spl", `${symbol} door opens`);
+    }
+  });
+  it("unit ceiling binds batch 1 even when value fits", () => {
+    const now = 2_000_000;
+    const ray = splSendAsset(batch1[1]![1])!;
+    const price = { solPerUnit: 0.0001, atMs: now };
+    assert.equal(checkSplSendCap({ asset: ray, amountUnits: 50_000_001n, rentLamports: 0n, prices: [price, price], nowMs: now }).ok, false);
+    assert.equal(checkSplSendCap({ asset: ray, amountUnits: 50_000_000n, rentLamports: 0n, prices: [price, price], nowMs: now }).ok, true);
+  });
+});
