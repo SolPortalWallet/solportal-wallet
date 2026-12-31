@@ -131,7 +131,8 @@ export type SendCapRow = {
  * so chain PRs cannot invent bigger ones: ETH 0.04, BNB 0.2,
  * BTC 0.002, pinned stables 50, TON jettons 25 GRAM-equivalent.
  */
-export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = [
+export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = Object.freeze(([
+
   { key: "solana.native", chain: "solana", label: "SOL", unitCeiling: BigInt(Math.round(MAINNET_SEND_CAP_SOL * 1e9)), decimals: 9, valueCapSol: MAINNET_SEND_CAP_SOL, enabled: true },
   { key: "solana.spl", chain: "solana", label: "Solana coin", unitCeiling: 0n, decimals: 0, valueCapSol: 1, enabled: false },
   { key: "ton.native", chain: "ton", label: "GRAM", unitCeiling: 75_000_000_000n, decimals: 9, valueCapSol: null, enabled: true },
@@ -142,7 +143,7 @@ export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = [
   { key: "bnb.native", chain: "bnb", label: "BNB", unitCeiling: 200_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: false },
   { key: "bnb.bep20-stable", chain: "bnb", label: "Stablecoin on BNB Chain", unitCeiling: 50_000_000n, decimals: 6, valueCapSol: 1, enabled: false },
   { key: "bitcoin.native", chain: "bitcoin", label: "BTC", unitCeiling: 200_000n, decimals: 8, valueCapSol: 1, enabled: false },
-];
+] as SendCapRow[]).map((row) => Object.freeze(row)));
 
 export function sendCapRow(key: string): SendCapRow | null {
   return SEND_CAPS_REGISTRY.find((row) => row.key === key) ?? null;
@@ -158,7 +159,9 @@ export const SEND_PRICE_MAX_DIVERGENCE = 0.05;
  */
 export function freshSendPrice(a: PriceQuote | null, b: PriceQuote | null, nowMs: number): SendResult<number> {
   if (!a || !b) return sendRefuse("unpriced", "No fresh price for this coin, so the beta cap can't be checked. Sending is paused for it.");
+  if (!Number.isFinite(nowMs)) return sendRefuse("stale-price", "Price time can't be checked, so sending is paused.");
   for (const q of [a, b]) {
+    if (!Number.isFinite(q.atMs)) return sendRefuse("stale-price", "Price time can't be checked, so sending is paused.");
     if (!Number.isFinite(q.solPerUnit) || q.solPerUnit <= 0) return sendRefuse("unpriced", "Price for this coin isn't usable, so the beta cap can't be checked.");
     if (nowMs - q.atMs > SEND_PRICE_MAX_AGE_MS || q.atMs > nowMs) return sendRefuse("stale-price", "Price is stale. Refresh and review again before sending.");
   }

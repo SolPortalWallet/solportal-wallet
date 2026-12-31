@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { TON_SEND_CAP_NANO, USDT_SEND_CAP_UNITS } from "@/lib/vela/mainnet-core";
 import {
   buildSendReviewLedger,
   checkSendCap,
@@ -36,6 +37,12 @@ describe("send caps registry (PR0)", () => {
     }
   });
 
+  it("registry ceilings cannot drift from live signer constants; rows frozen", () => {
+    assert.equal(sendCapRow("ton.native")!.unitCeiling, TON_SEND_CAP_NANO);
+    assert.equal(sendCapRow("ton.usdt")!.unitCeiling, USDT_SEND_CAP_UNITS);
+    assert.equal(Object.isFrozen(sendCapRow("solana.native")), true);
+  });
+
   it("dual cap: unit ceiling and value cap, lower wins; unpriced refuses", () => {
     const sol = sendCapRow("solana.native")!;
     assert.equal(checkSendCap({ row: sol, amountUnits: 1_000_000_000n, valueSol: 1 }).ok, true);
@@ -58,6 +65,8 @@ describe("send caps registry (PR0)", () => {
     assert.equal(freshSendPrice({ solPerUnit: 2, atMs: now + 1 }, { solPerUnit: 2, atMs: now }, now).ok, false);
     assert.equal(freshSendPrice({ solPerUnit: 2, atMs: now }, { solPerUnit: 2.2, atMs: now }, now).ok, false);
     assert.equal(freshSendPrice({ solPerUnit: Number.NaN, atMs: now }, { solPerUnit: 2, atMs: now }, now).ok, false);
+    assert.equal(freshSendPrice({ solPerUnit: 2, atMs: Number.NaN }, { solPerUnit: 2, atMs: now }, now).ok, false);
+    assert.equal(freshSendPrice({ solPerUnit: 2, atMs: now }, { solPerUnit: 2, atMs: now }, Number.NaN).ok, false);
   });
 });
 
