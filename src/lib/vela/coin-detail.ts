@@ -85,6 +85,8 @@ export type CoinDetailReceiveChain = "sol" | "eth" | "bsc" | "btc" | "ton";
 /** What a MOVE door opens. Callers route these to existing flows only. */
 export type CoinDetailMoveAction =
   | { kind: "send" }
+  /** PR0 gated Send: show-and-explain only, never routed to a flow. */
+  | { kind: "send-gated" }
   | { kind: "receive"; chain: CoinDetailReceiveChain }
   | { kind: "send-by-link"; token: "SOL" | "USDC" }
   | { kind: "send-by-link-gram" };
@@ -127,6 +129,19 @@ const RECEIVE_CHAIN_BY_TARGET: Record<string, CoinDetailReceiveChain> = {
   "ton.ton": "ton",
 };
 
+/** PR0: every coin without a real send signer shows Send gated with its reason (Joe: show-and-explain). */
+function gatedSendDoor(coin: CoinDetailCoin, reason: string): CoinDetailMoveDoor {
+  const network = coin.kind === "solana" ? "Solana" : coin.networkName;
+  return {
+    id: "send",
+    label: "Send",
+    sublabel: "coming · tap why",
+    ariaLabel: `Send ${coin.symbol} on ${network} — not built yet, tap for why`,
+    action: { kind: "send-gated" },
+    ...off(reason),
+  };
+}
+
 function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[] {
   if (coin.kind === "solana") {
     const receive: CoinDetailMoveDoor = {
@@ -156,6 +171,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       // Practice claim demo seals practice SOL only, so the door is
       // honestly gated there instead of opening a SOL demo as USDC.
       return [
+        gatedSendDoor(coin, "Regular USDC sending isn't built yet — Send by link sends USDC by private DM today."),
         receive,
         {
           id: "send-by-link",
@@ -169,11 +185,26 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
         },
       ];
     }
-    return [receive];
+    return [
+      gatedSendDoor(
+        coin,
+        `Sending ${coin.symbol} isn't built yet — Solana coin sending lands first in the send-every-ecosystem plan, priced coins only. Receive and Swap work today.`,
+      ),
+      receive,
+    ];
   }
   const chain = coin.targetId ? RECEIVE_CHAIN_BY_TARGET[coin.targetId] : undefined;
   const gram = isGramCoin(coin);
-  const doors: CoinDetailMoveDoor[] = [];
+  const doors: CoinDetailMoveDoor[] = [
+    gatedSendDoor(
+      coin,
+      gram
+        ? "GRAM sending lives in Telegram today — open SolPortal in Telegram to send GRAM. Web sending lands with the TON jetton step."
+        : isBtcCoin(coin)
+          ? "Sending BTC from your own balance isn't built yet — BTC here is receive only for now. Sell opens the BTC → SOL external-deposit flow."
+          : `Sending ${coin.symbol} on ${coin.networkName} isn't built yet — Receive works today, and sending lands chain by chain with its own proof.`,
+    ),
+  ];
   if (chain) {
     doors.push({
       id: "receive",
@@ -205,18 +236,6 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       ...on(),
     });
   }
-  if (isBtcCoin(coin)) {
-    // No BTC signer yet (companion Phase 1 is receive/balance only):
-    // name the missing door honestly instead of hiding it or faking it.
-    doors.push({
-      id: "send",
-      label: "Send",
-      sublabel: "coming · receive only",
-      ariaLabel: "Send BTC — coming, receive only for now",
-      action: { kind: "send" },
-      ...off("Sending BTC from your own balance isn't built yet — BTC here is receive only for now. Sell opens the BTC → SOL external-deposit flow."),
-    });
-  }
   return doors;
 }
 
@@ -240,9 +259,9 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
     }
     return {
       move,
-      sell: off(`No native ${coin.symbol} sell on web yet. Swap buys ${coin.symbol} with SOL.`),
+      sell: off(`Selling ${coin.symbol} for SOL isn't wired to this door yet — Swap is the SOL → ${coin.symbol} door today.`),
       swap: coin.targetId ? on() : off(`Swap to other chains doesn't offer ${coin.symbol} yet.`),
-      buy: off(`No card buy for ${coin.symbol} — use Swap (SOL → ${coin.symbol}).`),
+      buy: off(`Buying ${coin.symbol} with SOL goes through Swap today — tap Swap (SOL → ${coin.symbol}).`),
       stake,
     };
   }

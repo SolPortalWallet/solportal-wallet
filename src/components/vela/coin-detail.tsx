@@ -692,13 +692,15 @@ function VaultLever({
     const tapped = rect ? leverSideForTrackTap(clientX - rect.left, rect.width) : null;
     if (tapped) flip(tapped);
   };
+  // PR0 show-and-explain: a gated door stays tappable and opens its reason.
+  const [explain, setExplain] = useState<{ title: string; reason: string } | null>(null);
   const moveNames = doors.move.map((door) => door.label).join(" · ");
   const btc = isBtcCoin(coin);
   const tradeDoors = [
     {
       id: "sell" as const,
       label: "Sell",
-      sublabel: btc ? (practice ? "simulated" : "external deposit") : coin.kind === "other" ? "not on web" : isSolCoin(coin) ? "for USDC" : "for SOL",
+      sublabel: btc ? (practice ? "simulated" : "external deposit") : coin.kind === "other" ? "for SOL · via Swap" : isSolCoin(coin) ? "for USDC" : "for SOL",
       ariaLabel: btc ? (practice ? "Sell practice BTC for practice SOL, simulated" : "Sell BTC for SOL by external deposit") : `Sell ${coin.symbol}`,
       icon: <ArrowDown className="size-5" aria-hidden />,
       door: doors.sell,
@@ -718,7 +720,7 @@ function VaultLever({
     {
       id: "buy" as const,
       label: "Buy",
-      sublabel: btc ? (practice ? "practice SOL" : "with SOL") : practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "not on web",
+      sublabel: btc ? (practice ? "practice SOL" : "with SOL") : practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "with SOL · via Swap",
       ariaLabel: btc ? (practice ? "Buy practice BTC with practice SOL" : "Buy BTC with SOL") : `Buy ${coin.symbol}`,
       icon: <Plus className="size-5" aria-hidden />,
       door: doors.buy,
@@ -808,7 +810,12 @@ function VaultLever({
       {side === "move" ? (
         <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: `repeat(${Math.max(1, doors.move.length)}, minmax(0, 1fr))` }}>
           {doors.move.map((door) => (
-            <MoveDoorButton key={door.id} door={door} onMove={onMove} />
+            <MoveDoorButton
+              key={door.id}
+              door={door}
+              onMove={onMove}
+              onExplain={() => door.reason && setExplain({ title: `${door.label} ${coin.symbol}`, reason: door.reason })}
+            />
           ))}
         </div>
       ) : (
@@ -818,11 +825,15 @@ function VaultLever({
               key={door.id}
               type="button"
               data-testid={`coin-detail-${door.id}`}
-              aria-label={door.ariaLabel}
+              aria-label={`${door.ariaLabel}${door.door.enabled ? "" : " — tap for why"}`}
+              aria-disabled={!door.door.enabled}
               title={door.door.reason ?? undefined}
-              disabled={!door.door.enabled}
-              onClick={door.onClick}
-              className={`flex min-h-[84px] min-w-0 flex-col items-center justify-center gap-1 rounded-[16px] border px-1 py-2.5 disabled:opacity-35 ${
+              onClick={() =>
+                door.door.enabled
+                  ? door.onClick()
+                  : door.door.reason && setExplain({ title: `${door.label} ${coin.symbol}`, reason: door.door.reason })
+              }
+              className={`flex min-h-[84px] min-w-0 flex-col items-center justify-center gap-1 rounded-[16px] border px-1 py-2.5 ${door.door.enabled ? "" : "opacity-55"} ${
                 door.gold
                   ? "border-[#f0cd84] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_45%,#c99b45_100%)] text-black shadow-[0_2px_14px_rgba(224,184,106,0.3)]"
                   : "border-[#e0b86a]/35 bg-surface text-[#f7efdd] active:bg-[#e0b86a]/5"
@@ -846,11 +857,47 @@ function VaultLever({
         {practice ? "Practice — no real money. " : ""}
         {side === "move" ? "Slide the lever or tap TRADE for Sell · Swap · Buy." : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}.`} Each coin remembers your last side.
       </p>
+      {explain ? (
+        <div
+          className="fixed inset-0 z-[60] flex items-end bg-black/70"
+          role="dialog"
+          aria-modal="true"
+          aria-label={explain.title}
+          data-testid="coin-detail-gated-sheet"
+          onClick={() => setExplain(null)}
+        >
+          <div
+            className="mx-auto w-full max-w-lg rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-lg font-bold">{explain.title}</p>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setExplain(null)}
+                className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-black/60 text-[#f3e3bd]"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+            <p className="mt-2 text-sm text-pretty text-muted">{explain.reason}</p>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-function MoveDoorButton({ door, onMove }: { door: CoinDetailMoveDoor; onMove: (action: CoinDetailMoveAction) => void }) {
+function MoveDoorButton({
+  door,
+  onMove,
+  onExplain,
+}: {
+  door: CoinDetailMoveDoor;
+  onMove: (action: CoinDetailMoveAction) => void;
+  onExplain: () => void;
+}) {
   const gold = door.id === "send-by-link";
   const icon =
     door.id === "send" ? (
@@ -865,10 +912,10 @@ function MoveDoorButton({ door, onMove }: { door: CoinDetailMoveDoor; onMove: (a
       type="button"
       data-testid={`coin-detail-${door.id}`}
       aria-label={door.ariaLabel}
+      aria-disabled={!door.enabled}
       title={door.reason ?? undefined}
-      disabled={!door.enabled}
-      onClick={() => onMove(door.action)}
-      className={`flex min-h-[84px] min-w-0 flex-col items-center justify-center gap-1 rounded-[16px] border px-1 py-2.5 disabled:opacity-35 ${
+      onClick={() => (door.enabled ? onMove(door.action) : onExplain())}
+      className={`flex min-h-[84px] min-w-0 flex-col items-center justify-center gap-1 rounded-[16px] border px-1 py-2.5 ${door.enabled ? "" : "opacity-55"} ${
         gold
           ? "border-[#f0cd84] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_45%,#c99b45_100%)] text-black shadow-[0_2px_14px_rgba(224,184,106,0.3)]"
           : "border-[#e0b86a]/35 bg-surface text-[#f7efdd] active:bg-[#e0b86a]/5"

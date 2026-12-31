@@ -29,7 +29,7 @@ describe("BTC doors wiring (existing handlers only)", () => {
     assert.match(detail, /Buy BTC with SOL/);
     assert.doesNotMatch(detail, /btc \? "not on web"/);
     const lib = read("./coin-detail.ts");
-    assert.match(lib, /coming · receive only/);
+    assert.match(lib, /coming · tap why/);
     assert.match(lib, /delivery is not proven or guaranteed/);
   });
 });
