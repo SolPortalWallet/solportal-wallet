@@ -10,8 +10,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Copy, RefreshCw, Undo2 } from "lucide-react";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray } from "@/components/vela/ui";
+import { engravedGoldButton, engravedGoldCard, engravedInsetTray } from "@/components/vela/ui";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { ClaimTicketButton } from "@/components/vela/claim-stamp-controls";
 import { claimRowAge } from "@/lib/vela/claim-design";
 import { ETH_CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-envelope-asset";
 import { useCopy } from "@/components/vela/copy-fallback";
@@ -433,11 +434,12 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
             <LedgerRule left="Amount" right={<span className="text-sm font-semibold text-[#f3e3bd]">ETH · Ethereum</span>} />
             <div className="mt-3 grid grid-cols-4 gap-2" aria-label="ETH request presets">
               {ETH_PRESETS.map((v) => (
-                <button key={v} type="button" aria-pressed={reqAmount === v} onClick={() => setReqAmount(v)}
-                  className={`h-12 rounded-control text-sm tabular-nums ${reqAmount === v ? engravedGoldButton : engravedGhostButton}`}>{v}</button>
+                <ClaimTicketButton key={v} label={`${v} ETH`} primary={v} secondary="ETH"
+                  selected={reqAmount === v} onClick={() => setReqAmount(v)} />
               ))}
-              <button type="button" aria-pressed={reqAmount !== "" && !(ETH_PRESETS as readonly string[]).includes(reqAmount)} onClick={() => setReqAmount("")}
-                className={`h-12 rounded-control text-sm ${reqAmount !== "" && !(ETH_PRESETS as readonly string[]).includes(reqAmount) ? engravedGoldButton : engravedGhostButton}`}>Custom</button>
+              <ClaimTicketButton label="Custom ETH amount" primary="Custom" secondary="Enter"
+                selected={reqAmount !== "" && !(ETH_PRESETS as readonly string[]).includes(reqAmount)}
+                onClick={() => setReqAmount("")} />
             </div>
             <label className="mt-3 block text-xs text-muted" htmlFor="eth-request-amount">Custom amount (ETH, 0.001–0.04)</label>
             <input id="eth-request-amount" inputMode="decimal" autoComplete="off" value={reqAmount}
@@ -527,17 +529,12 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
           <p className="mt-1 text-xs text-pretty text-muted">0.001 ETH minimum · cap includes the gas reserve · fee kept on take-back.</p>
           <div className="mt-3 grid grid-cols-4 gap-2" aria-label="ETH amount presets">
             {ETH_PRESETS.map((v) => (
-              <button key={v} type="button" aria-pressed={amount === v && !custom}
-                onClick={() => { setAmount(v); setCustom(false); }}
-                className={`h-12 rounded-control text-sm tabular-nums ${amount === v && !custom ? engravedGoldButton : engravedGhostButton}`}>
-                {v}
-              </button>
+              <ClaimTicketButton key={v} label={`${v} ETH`} primary={v} secondary="ETH"
+                selected={amount === v && !custom}
+                onClick={() => { setAmount(v); setCustom(false); }} />
             ))}
-            <button type="button" aria-pressed={custom}
-              onClick={() => { setCustom(true); setAmount(""); }}
-              className={`h-12 rounded-control text-sm ${custom ? engravedGoldButton : engravedGhostButton}`}>
-              Custom
-            </button>
+            <ClaimTicketButton label="Custom ETH amount" primary="Custom" secondary="Enter"
+              selected={custom} onClick={() => { setCustom(true); setAmount(""); }} />
           </div>
           {custom ? (
             <>
@@ -551,10 +548,9 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
           <LedgerRule left="Take-back reminder" />
           <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Take-back reminder">
             {ETH_CLAIM_EXPIRY_DAYS.map((d) => (
-              <button key={d} type="button" role="radio" aria-checked={expiryDays === d} onClick={() => setExpiryDays(d)}
-                className={`h-11 rounded-control text-sm ${expiryDays === d ? engravedGoldButton : engravedGhostButton}`}>
-                {d} day{d === 1 ? "" : "s"}
-              </button>
+              <ClaimTicketButton key={d} radio label={`${d} day${d === 1 ? "" : "s"}`}
+                primary={String(d)} secondary={d === 1 ? "Day" : "Days"}
+                selected={expiryDays === d} onClick={() => setExpiryDays(d)} />
             ))}
           </div>
           <p className="mt-2 text-xs text-pretty text-muted">After that, it shows Take back now first. It never returns by itself — you tap take-back.</p>

@@ -26,7 +26,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } fro
 import { PublicKey, TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
 import { ChevronRight, Copy, ExternalLink, Link2, RefreshCw, Send, Share2, Undo2, X } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
-import { GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, } from "@/components/vela/ui";
+import { GhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, } from "@/components/vela/ui";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
@@ -79,6 +79,7 @@ import { buildClaimRequestUrl, claimRequestMessage, claimRequestPostOnXUrl, deco
 import { claimRequestCardFromRequest, encodeClaimRequestCard, ethClaimRequestCardFromRequest, parseClaimRequestCard } from "@/lib/vela/claim-request-og";
 import { decodeEthClaimRequestHash, type EthClaimRequest } from "@/lib/vela/eth-claim-request";
 import { claimAskHeadline, claimBrowserRoom } from "@/lib/vela/claim-presentation";
+import { ClaimStampRail, ClaimTicketButton } from "@/components/vela/claim-stamp-controls";
 import { claimProofText, classifyClaimTxs, solscanTxUrl, type ClaimAccountTx } from "@/lib/vela/claim-proof";
 import { formatFollowers, normalizeXSearchQuery, type XUserSuggestion } from "@/lib/vela/x-user-search";
 import { privateImageSrc } from "@/lib/vela/private-image";
@@ -1059,15 +1060,8 @@ function ClaimLinksSender() {
     </section>
   );
   const chainSelector = (
-    <div className="mx-auto mt-2 grid max-w-80 grid-cols-3 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Claim link network">
-      <button type="button" role="tab" aria-selected={claimChain === "solana"} onClick={() => setClaimChain("solana")}
-        className={`h-10 rounded-full text-sm ${claimChain === "solana" ? engravedGoldButton : "text-muted"}`}>Solana</button>
-      <button type="button" role="tab" aria-selected={claimChain === "ethereum"} onClick={() => setClaimChain("ethereum")}
-        className={`h-10 rounded-full text-sm ${claimChain === "ethereum" ? engravedGoldButton : "text-muted"}`}>Ethereum</button>
-      <button type="button" role="tab" aria-selected={false}
-        onClick={() => openGramClaimEnvelope({ practice: false, toast: setToast })}
-        className="h-10 rounded-full text-sm text-muted">GRAM · Telegram</button>
-    </div>
+    <ClaimStampRail selected={claimChain} onSelect={setClaimChain}
+      onGram={() => openGramClaimEnvelope({ practice: false, toast: setToast })} />
   );
   if (claimChain === "ethereum") {
     return (
@@ -1117,8 +1111,10 @@ function ClaimLinksSender() {
                 ))}</span>} />
               <div className="mt-3 grid grid-cols-4 gap-2" aria-label={`${reqToken} request presets`}>
                 {claimPresets(reqToken).map((preset) => (
-                  <button key={preset.label} type="button" aria-pressed={reqAmount === preset.value} onClick={() => { setReqAmount(preset.value); setReqNudge(false); }}
-                    className={`h-12 rounded-control text-sm tabular-nums ${reqAmount === preset.value ? engravedGoldButton : engravedGhostButton}`}>{preset.label}</button>
+                  <ClaimTicketButton key={preset.label} label={preset.label}
+                    primary={preset.label.replace(` ${reqToken}`, "")} secondary={reqToken}
+                    selected={reqAmount === preset.value}
+                    onClick={() => { setReqAmount(preset.value); setReqNudge(false); }} />
                 ))}
               </div>
               <label className="sr-only" htmlFor="request-amount">Custom amount ({reqToken})</label>
@@ -1430,15 +1426,10 @@ function ClaimLinksSender() {
             )}
             <div className="mt-3 grid grid-cols-4 gap-2" aria-label={`${token} amount presets`}>
               {claimPresets(token).map((preset) => (
-                <button
-                  key={preset.label}
-                  type="button"
-                  aria-pressed={amount === preset.value}
-                  onClick={() => { setAmount(preset.value); setCustom(false); }}
-                  className={`h-12 rounded-control text-sm tabular-nums ${amount === preset.value && !custom ? engravedGoldButton : engravedGhostButton}`}
-                >
-                  {preset.label}
-                </button>
+                <ClaimTicketButton key={preset.label} label={preset.label}
+                  primary={preset.label.replace(` ${token}`, "")} secondary={token}
+                  selected={amount === preset.value && !custom}
+                  onClick={() => { setAmount(preset.value); setCustom(false); }} />
               ))}
             </div>
             {custom ? (
@@ -1494,8 +1485,9 @@ function ClaimLinksSender() {
               <LedgerRule left="Take-back reminder" />
               <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Take-back reminder">
                 {RECALL_EXPIRY_DAYS.map((d) => (
-                  <button key={d} type="button" role="radio" aria-checked={expiryDays === d} onClick={() => setExpiryDays(d)}
-                    className={`h-11 rounded-control text-sm ${expiryDays === d ? engravedGoldButton : engravedGhostButton}`}>{d} day{d === 1 ? "" : "s"}</button>
+                  <ClaimTicketButton key={d} radio label={`${d} day${d === 1 ? "" : "s"}`}
+                    primary={String(d)} secondary={d === 1 ? "Day" : "Days"}
+                    selected={expiryDays === d} onClick={() => setExpiryDays(d)} />
                 ))}
               </div>
               <p className="mt-2 text-xs text-pretty text-muted">After that, the link shows Take back now first when you open SolPortal. It does not return by itself — you tap take-back.</p>
