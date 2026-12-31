@@ -35,6 +35,8 @@ export function practiceBalanceDisplay(input: {
   nativeStakes?: Array<{ amountSol: number }>;
   /** Live SOL-per-LST rates only (never fallback); values an LST whose USD quote is fallback/missing. */
   lstSolPerToken?: Record<string, number | null | undefined>;
+  /** Exact-mint custom Practice coins (PUMP etc.); only a fresh quote totals. */
+  customTokens?: Array<{ symbol: string; mint: string; priceUsd: number; priceAtMs?: number }>;
 }): PracticeBalanceDisplay {
   const missing: string[] = [];
   let totalUsd = 0;
@@ -53,6 +55,13 @@ export function practiceBalanceDisplay(input: {
       // LST receipt already sits in holdings (available SOL went down at stake).
       // Value it once from the live SOL-per-token rate x live SOL price instead
       // of dropping it when its own USD quote is fallback/missing.
+      const custom = input.customTokens?.find((token) => token.symbol === symbol);
+      const customFresh = custom && Number.isFinite(custom.priceUsd) && custom.priceUsd > 0 && typeof custom.priceAtMs === "number" && Math.abs((input.now ?? Date.now()) - custom.priceAtMs) <= 120_000;
+      if (customFresh) {
+        totalUsd += amount * custom.priceUsd;
+        priced += 1;
+        continue;
+      }
       const rate = input.lstSolPerToken?.[symbol];
       if (solLivePrice !== null && typeof rate === "number" && Number.isFinite(rate) && rate >= 0.5 && rate <= 3) {
         totalUsd += amount * rate * solLivePrice;

@@ -125,7 +125,7 @@ describe("big coins only", () => {
       "bsc.cap": { targetId: "bsc.cap", chain: "bsc" as const, symbol: "CAP", name: "Cap", amount: 100, usd: 50 },
       "bsc.bnb": { targetId: "bsc.bnb", chain: "bsc" as const, symbol: "BNB", name: "BNB", amount: 1, usd: 442 },
     };
-    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "eth.usdt", "bsc.usdc", "bsc.usdt"], "CAP never lists; big four + pinned registry stables always do");
+    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", "eth.usdt"], "CAP never lists; big four + pinned registry stables always do");
     assert.equal(practiceChainUsd(holdings), 442);
   });
 });

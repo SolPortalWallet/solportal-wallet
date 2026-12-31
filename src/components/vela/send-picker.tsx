@@ -36,6 +36,26 @@ function Medallion({ item, large }: { item: SendPickerItem; large?: boolean }) {
   );
 }
 
+function BigCard({ item, actionLabel, onAction }: { item: SendPickerItem; actionLabel: string; onAction: () => void }) {
+  const gated = item.gatedReason !== null;
+  return (
+    <div className="relative overflow-hidden rounded-[22px] border border-[#e0b86a]/40 bg-[radial-gradient(circle_at_50%_0%,rgba(224,184,106,0.18),transparent_55%),linear-gradient(180deg,#1d1710,#0e0c09)] px-3 pt-5 pb-4 text-center shadow-[inset_0_1px_0_rgba(224,184,106,0.35)]">
+      <span aria-hidden className="pointer-events-none absolute inset-1.5 rounded-[18px] border border-[#e0b86a]/15" />
+      <div className="relative flex justify-center"><Medallion item={item} large /></div>
+      <p className="relative mt-3 truncate font-serif text-[26px] leading-none font-semibold text-[#f7f1e3]">{item.symbol}</p>
+      <p className="relative mx-auto mt-2 w-fit rounded-full border border-[#e0b86a]/35 px-2.5 py-0.5 text-[11px] text-[#f3e3bd]">{item.network}</p>
+      <p className="relative mt-2.5 truncate text-sm text-[#f7f1e3] tabular-nums">{sendPickerBalanceLabel(item)} {item.symbol}</p>
+      <p className="relative text-sm text-[#e0b86a] tabular-nums">{sendPickerUsdLabel(item)}</p>
+      {item.note ? <p className="relative mt-1 text-[11px] text-muted">{item.note}</p> : null}
+      <button type="button" onClick={onAction} aria-disabled={gated || undefined}
+        aria-label={gated ? `${item.symbol} on ${item.network}, sending coming, tap why` : `${actionLabel} ${item.symbol} on ${item.network}`}
+        className={`relative mt-3.5 h-11 w-full rounded-full text-[15px] ${gated ? "border border-dashed border-[#e0b86a]/50 text-[#f3e3bd]" : engravedGoldButton}`}>
+        {gated ? "Tap why →" : `${actionLabel} →`}
+      </button>
+    </div>
+  );
+}
+
 export function SendPicker({ items, practice, title = "Send", subtitle = "Pick a coin you hold, or find one below.",
   actionLabel = "Send", footer = "Beta cap shown on review · about 1 SOL value max", sendableLabel, onPick, onCancel }: {
   items: SendPickerItem[];
@@ -53,6 +73,8 @@ export function SendPicker({ items, practice, title = "Send", subtitle = "Pick a
   const [gated, setGated] = useState<SendPickerItem | null>(null);
   const groups = groupSendPicker(items, tab, query);
   const gatedNames = groups.gated.map((i) => i.symbol).filter((s, idx, all) => all.indexOf(s) === idx);
+  const otherTab = tab !== "All" && tab !== "Solana";
+  const bigCards = otherTab ? [...groups.held, ...groups.sendable, ...groups.gated] : [];
 
   return (
     <div className="relative overflow-hidden rounded-[28px] border border-[#e0b86a]/30 bg-[radial-gradient(circle_at_50%_-10%,rgba(224,184,106,0.16),transparent_45%),linear-gradient(180deg,#17130d,#0c0a08_60%)] p-5 shadow-[inset_0_1px_0_rgba(224,184,106,0.3)]">
@@ -91,7 +113,7 @@ export function SendPicker({ items, practice, title = "Send", subtitle = "Pick a
         ))}
       </div>
 
-      {groups.held.length > 0 ? (
+      {!otherTab && groups.held.length > 0 ? (
         <>
           <SectionLabel>In your wallet</SectionLabel>
           <div className="mt-3 grid grid-cols-2 gap-3">
@@ -120,7 +142,16 @@ export function SendPicker({ items, practice, title = "Send", subtitle = "Pick a
         </>
       ) : null}
 
-      {groups.sendable.length > 0 ? (
+      {otherTab && bigCards.length > 0 ? (
+        <>
+          <SectionLabel>{`${actionLabel} on ${tab}`}</SectionLabel>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {bigCards.map((item) => <BigCard key={item.id} item={item} actionLabel={actionLabel} onAction={() => item.gatedReason ? setGated(gated?.id === item.id ? null : item) : onPick(item)} />)}
+          </div>
+        </>
+      ) : null}
+
+      {!otherTab && groups.sendable.length > 0 ? (
         <>
           <SectionLabel>{sendableLabel ?? (tab === "All" || tab === "Solana" ? "Sendable on Solana" : `Sendable on ${tab}`)}</SectionLabel>
           <div className="mt-3 grid gap-2">
@@ -158,7 +189,7 @@ export function SendPicker({ items, practice, title = "Send", subtitle = "Pick a
 
       <p className="mt-5 text-center text-xs text-muted">{footer}</p>
 
-      {groups.gated.length > 0 ? (
+      {!otherTab && groups.gated.length > 0 ? (
         <div className="mt-3 overflow-hidden rounded-2xl border border-dashed border-[#e0b86a]/40 bg-black/35">
           {groups.gated.map((item) => (
             <button

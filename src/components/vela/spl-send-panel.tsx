@@ -14,11 +14,11 @@ import { SendPicker } from "@/components/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { formatUnits, parseUnits, splSendAsset, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
-import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 /** UI asset = pinned registry coin; signer re-pins contract by id (eth-send.ts, test-pinned equal). */
 type Erc20SendAsset = OtherEcosystemCoin;
-const erc20SendAsset = (id: unknown): Erc20SendAsset | null => OTHER_ECOSYSTEM_COINS.find((c) => c.id === id) ?? null;
+const erc20SendAsset = (id: unknown): Erc20SendAsset | null => SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.find((c) => c.id === id) ?? null;
 
 /** One EVM send selection: native ETH/BNB or a pinned registry stable. */
 type EvmSelection =
@@ -127,7 +127,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       const [balance, bnbBal, firstTokens] = await Promise.all([
         fetchChainBalance("eth", evm),
         fetchChainBalance("bsc", evm),
-        Promise.all(OTHER_ECOSYSTEM_COINS.map(async (coin) =>
+        Promise.all(SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map(async (coin) =>
           [coin.id, await fetchChainBalance(coin.chain, evm, undefined, coin.id)] as const)),
       ]);
       if (!live) return;
@@ -135,7 +135,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       setBnbBalance(bnbBal);
       const tokens: Record<string, string | null> = Object.fromEntries(firstTokens);
       setErc20Balances(tokens);
-      const unread = OTHER_ECOSYSTEM_COINS.filter((coin) => tokens[coin.id] === null);
+      const unread = SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.filter((coin) => tokens[coin.id] === null);
       if (balance === null || bnbBal === null || unread.length > 0) {
         await new Promise((resolve) => setTimeout(resolve, 1_000));
         if (!live) return;
@@ -283,12 +283,13 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
         usd: bnbBalance === null || !(market.tokens.BNB?.priceUsd > 0) ? null : Number(bnbBalance) * market.tokens.BNB.priceUsd,
         image: sendPickerNativeLogo("bnb.native"), gatedReason: null,
       },
-      ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => {
+      ...SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => {
         const balance = erc20Balances[coin.id] ?? null;
         return {
           id: coin.id, symbol: coin.symbol, name: coin.name,
           network: coin.chain === "bsc" ? "BNB" : "Ethereum",
-          balance: balance === null ? null : Number(balance), usd: null,
+          balance: balance === null ? null : Number(balance),
+          usd: balance === null || market.tokens[coin.symbol]?.mint !== coin.priceMint || !(market.tokens[coin.symbol]?.priceUsd > 0) ? null : Number(balance) * market.tokens[coin.symbol]!.priceUsd,
           image: coin.icon, gatedReason: null,
           note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
         };

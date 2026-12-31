@@ -236,7 +236,7 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
     };
   });
   // Registry coins (USDC/USDT Ethereum) always list too, zero included — Home detection first.
-  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.filter((coin) => coin.id !== "eth.usdc").map((coin) => { // Joe 2026-12-30: Home row removed, Market/swap keep it
+  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.filter((coin) => coin.id !== "eth.usdc" && (coin.chain !== "bsc" || (holdings[coin.id]?.amount ?? 0) > 0)).map((coin) => { // BSC stables: held-only Home truth, Send hidden for now
     const held = holdings[coin.id];
     const amount = held && Number.isFinite(held.amount) && held.amount > 0 ? held.amount : 0;
     return { targetId: coin.id, chain: coin.chain, symbol: coin.symbol, name: coin.name, amount, usd: amount > 0 && Number.isFinite(held?.usd) && held!.usd >= 0 ? held!.usd : 0, icon: coin.icon ?? CHAIN_ICON[coin.chain], native: false };

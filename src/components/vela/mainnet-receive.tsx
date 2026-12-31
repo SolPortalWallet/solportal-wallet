@@ -16,6 +16,7 @@ import { fetchChainBalance, receiveBalancePill, type BalanceChain } from "@/lib/
 import { otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
 import { NO_PHRASE_NOTE } from "@/lib/vela/mainnet-portfolio";
+import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { receivePhraseNote } from "@/components/vela/mainnet-wallet-text";
 
@@ -82,6 +83,7 @@ export function ReceivePanel({
     () => initialCoin ? { id: initialCoin.id, symbol: initialCoin.symbol, image: initialCoin.icon } : { id: "sol.native", symbol: "SOL", image: null },
   );
   const market = useMarket();
+  const otherBalances = useOtherChainBalances(solAddress, 0, picking);
   const [usdcBalance, setUsdcBalance] = useState<number | null>(null);
   useEffect(() => {
     if (!picking) return;
@@ -144,16 +146,16 @@ export function ReceivePanel({
       { id: usdcToken.mint, symbol: "USDC", name: "USD Coin", network: "Solana", balance: usdcBalance,
         usd: usdcBalance === null || !quote("USDC", usdcToken.mint) ? null : usdcBalance * quote("USDC", usdcToken.mint)!.priceUsd,
         image: quote("USDC", usdcToken.mint)?.image ?? null, gatedReason: null, pinHeld: true },
-      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null, note: "Bitcoin address" },
-      { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
-      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
+      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: otherBalances.amounts.btc, usd: otherBalances.amounts.btc === null || !(market.tokens.BTC?.priceUsd > 0) ? null : otherBalances.amounts.btc * market.tokens.BTC.priceUsd, image: sendPickerNativeLogo("btc.native"), gatedReason: null, note: "Bitcoin address" },
+      { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: otherBalances.amounts.eth, usd: otherBalances.amounts.eth === null || !(market.tokens.ETH?.priceUsd > 0) ? null : otherBalances.amounts.eth * market.tokens.ETH.priceUsd, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
+      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: otherBalances.amounts.bsc, usd: otherBalances.amounts.bsc === null || !(market.tokens.BNB?.priceUsd > 0) ? null : otherBalances.amounts.bsc * market.tokens.BNB.priceUsd, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
       ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
         id: coin.id, symbol: coin.symbol, name: coin.name,
         network: coin.chain === "bsc" ? "BNB" : "Ethereum",
-        balance: null, usd: null, image: coin.icon, gatedReason: null,
+        balance: otherBalances.tokenAmounts[coin.id], usd: otherBalances.tokenAmounts[coin.id] === null || market.tokens[coin.symbol]?.mint !== coin.priceMint || !(market.tokens[coin.symbol]?.priceUsd > 0) ? null : otherBalances.tokenAmounts[coin.id]! * market.tokens[coin.symbol]!.priceUsd, image: coin.icon, gatedReason: null,
         note: coin.chain === "bsc" ? `Binance-Peg · not Solana ${coin.symbol}` : `Not Solana ${coin.symbol}`,
       })),
-      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: otherBalances.amounts.ton, usd: otherBalances.amounts.ton === null || !(market.tokens.GRAM?.priceUsd > 0) ? null : otherBalances.amounts.ton * market.tokens.GRAM.priceUsd, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];
     const items = allItems.filter((item) => {
       const chainOf: Record<string, ReceiveChain> = { Solana: "sol", Ethereum: "eth", BNB: "bsc", Bitcoin: "btc", TON: "ton" };

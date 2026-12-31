@@ -77,7 +77,7 @@ test("receive twin: picker+detail, exact-network QR/copy/share, no sample addres
   assert.ok(receive.includes("network only"), "exact network warning");
   assert.ok(!receive.includes("SAMPLE ONLY"), "still sample address never hardcoded");
   assert.ok(sheets.includes("Simulated address. Sending real SOL here burns it."), "Practice truthful");
-  assert.ok(sheets.includes("Practice only simulates the Solana address"));
+  assert.ok(sheets.includes("Simulated {picked.network} address"));
 });
 
 test("other-network native logos: exact id only, copycats get nothing", () => {
