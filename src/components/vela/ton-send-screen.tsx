@@ -32,9 +32,9 @@ import { executeTonTransfer, prepareTonTransfer, tonSendApi, tonTransferInFlight
 import { executeJettonTransfer, prepareJettonTransfer } from "@/lib/vela/ton-jetton-client";
 import { TON_NO_PHRASE_NOTE, type TonWalletState } from "@/lib/telegram/mode";
 import {
-  MEMO_WARNING, SEND_ASSETS, SEND_ASSET_CAP_LABEL, SEND_ASSET_DECIMALS, SEND_ASSET_MAX_WHOLE, USDT_GAS_MESSAGE,
+  MEMO_WARNING, SEND_ASSET_CAP_LABEL, SEND_ASSET_DECIMALS, SEND_ASSET_MAX_WHOLE, USDT_GAS_MESSAGE,
   amountMessage, amountState, balanceToBaseUnits, destinationWarning, fromBaseUnits, recipientState, sendAssetBalance,
-  sendAssetName, sendAssetSymbol, sendChipOptions, sendMax, tonSendGate, usdValue, usdtGasState,
+  sendAssetName, sendAssetSymbol, sendChipOptions, sendMax, tonSendGate, usdValue, usdtGasState, visibleSendAssets,
   type SendAsset, type SendBalances,
 } from "@/lib/vela/ton-send-rules";
 import {
@@ -156,6 +156,7 @@ function Frame({ title, onBack, backLabel, children, footer, backDisabled = fals
 
 function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, jettonUnits, usdPrice, onDone, onClose }: TonSendScreenProps & { from: string }) {
   const [pasteError, setPasteError] = useState<string | null>(null);
+  const [assetQuery, setAssetQuery] = useState("");
   const [stored, dispatch] = useReducer(sendReducer, undefined, () => initialSendState(from, initialAsset, lockOpen(REAL_DEPS.lock.read(from))));
   // A wallet switch resets recipient, amount, review, result and error, and opens on that
   // wallet's persisted unknown-send lock if it has one. The render below never shows the old
@@ -330,8 +331,12 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, jettonU
       <button type="button" className={goldButton} disabled={!ready || Boolean(busy)} onClick={() => dispatch({ type: "go", step: "amount" })} data-testid="ton-send-to-continue">Continue</button>
     }>
       <div className="px-4 pb-4">
-        <div role="radiogroup" aria-label="Coin" className={`mt-1 flex gap-1.5 overflow-x-auto rounded-[22px] p-1.5 ${gold}`}>
-          {SEND_ASSETS.map((a) => (
+        <label className="sr-only" htmlFor="ton-send-asset-search">Search coins</label>
+        <input id="ton-send-asset-search" value={assetQuery} onChange={(e) => setAssetQuery(e.target.value)}
+          placeholder="Search held coins, or find a jetton" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+          className={`mt-1 h-12 ${field}`} data-testid="ton-send-asset-search" />
+        <div role="radiogroup" aria-label="Coin" className={`mt-2 flex gap-1.5 overflow-x-auto rounded-[22px] p-1.5 ${gold}`}>
+          {visibleSendAssets(balances, assetQuery, asset).map((a) => (
             <button key={a} type="button" role="radio" aria-checked={asset === a} disabled={Boolean(busy)} onClick={() => dispatch({ type: "asset", asset: a })}
               className={`h-12 shrink-0 rounded-[17px] px-4 text-base font-black tracking-wide ${asset === a ? "border border-[#f7dd9f]/80 bg-[linear-gradient(180deg,#f7dd9f_0%,#e0b86a_52%,#bd8f3e_100%)] text-black shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-10px_rgba(224,184,106,0.85)]" : "text-[#f3e3bd] active:bg-white/5"}`}>
               {a === "USDT" ? "USDT · Tether" : sendAssetSymbol(a)}

@@ -140,12 +140,14 @@ export function MarketView() {
             if (practice) {
               if (action.kind === "send") setSheet({ kind: "send" });
               else if (action.kind === "send-spl") setSheet({ kind: "send", mint: action.mint });
+              else if (action.kind === "send-gram") setSheet({ kind: "send", mint: "ton.gram" });
               else if (action.kind === "receive") setSheet({ kind: "receive" });
               else if (action.kind === "send-by-link") setMore("claim-links");
               return;
             }
             if (action.kind === "send") openMainnetAction("send");
             else if (action.kind === "send-spl") openMainnetAction("send", undefined, action.mint);
+            else if (action.kind === "send-gram") openMainnetAction("send", undefined, "ton.gram");
             else if (action.kind === "receive") openMainnetAction("receive", action.chain);
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}
@@ -171,6 +173,12 @@ export function MarketView() {
           onClose={() => { setToast(null); setOtherDoor(null); cancelToHome(); }}
           onMove={(action) => {
             if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice, toast: setToast }); return; }
+            if (action.kind === "send-gram") {
+              setToast(null); setOtherDoor(null);
+              if (practice) setSheet({ kind: "send", mint: "ton.gram" });
+              else openMainnetAction("send", undefined, "ton.gram");
+              return;
+            }
             if (practice || action.kind !== "receive") return;
             setToast(null);
             setOtherDoor(null);

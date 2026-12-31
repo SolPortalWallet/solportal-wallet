@@ -103,6 +103,22 @@ export function sendAssetBalance(asset: SendAsset, b: SendBalances): bigint | nu
 }
 
 /**
+ * Telegram picker (Joe 2026-12-31): GRAM first, then held pinned jettons only.
+ * Unheld/unknown jettons appear only when searched (or already selected from a
+ * coin door, so that door never strands). Presentation only; signer unchanged.
+ */
+export function visibleSendAssets(b: SendBalances, query: string, selected: SendAsset): SendAsset[] {
+  const q = query.trim().toLowerCase();
+  return SEND_ASSETS.filter((a) => {
+    if (a === "GRAM" || a === selected) return true;
+    const bal = sendAssetBalance(a, b);
+    if (bal !== null && bal > 0n) return true;
+    if (!q) return false;
+    return a.toLowerCase().includes(q) || sendAssetSymbol(a).toLowerCase().includes(q) || sendAssetName(a).toLowerCase().includes(q);
+  });
+}
+
+/**
  * The most one send may be.
  * GRAM: min(balance − 0.05 GRAM fee reserve, 75 GRAM), floored at 0.
  * USDT: min(USDT balance, 50 USDT).

@@ -6,7 +6,7 @@ import { Address } from "@ton/core";
 import {
   MEMO_WARNING, SEND_ASSET_CAP_UNITS, SEND_ASSET_DECIMALS, SEND_CHIP_MIN_UNITS, USDT_GAS_MESSAGE, USDT_GRAM_NEEDED_NANO,
   amountMessage, amountState, balanceToBaseUnits, chipUnits, chipValue, destinationWarning, fromBaseUnits,
-  isOwnTonAddress, parseSendAmount, recipientState, sendChipOptions, sendKeypadPress, sendMax, tonSendGate,
+  isOwnTonAddress, parseSendAmount, recipientState, sendChipOptions, sendKeypadPress, sendMax, tonSendGate, visibleSendAssets,
   usdValue, usdtGasState, type SendAsset, type SendBalances,
 } from "./ton-send-rules.ts";
 import type { KeypadKey } from "../telegram/keypad.ts";
@@ -281,5 +281,22 @@ describe("gates, warnings and USD", () => {
     assert.equal(usdValue(3n * G + 333_333_333n, 9, "5.4321"), "$18.10");
     assert.equal(usdValue(1n, 9, "5"), "$0.00");
     assert.equal(usdValue(1_000_000n * G, 9, "1.5"), "$1,500,000.00");
+  });
+});
+
+
+describe("Telegram picker: GRAM first, held jettons only, search finds the rest", () => {
+  it("unheld and unknown jettons stay out of the list", () => {
+    assert.deepEqual(visibleSendAssets({ gramNano: G, usdtUnits: 0n, jettonUnits: { not: 0n, dogs: null } }, "", "GRAM"), ["GRAM"]);
+    assert.deepEqual(visibleSendAssets({ gramNano: null, usdtUnits: null }, "", "GRAM"), ["GRAM"]);
+  });
+  it("held jettons show after GRAM; selected coin never strands", () => {
+    assert.deepEqual(visibleSendAssets({ gramNano: G, usdtUnits: 0n, jettonUnits: { not: 5_000_000_000n, dogs: 0n } }, "", "GRAM"), ["GRAM", "not"]);
+    assert.deepEqual(visibleSendAssets({ gramNano: G, usdtUnits: null }, "", "volya"), ["GRAM", "volya"]);
+  });
+  it("search reveals unheld pinned jettons by symbol or name", () => {
+    assert.deepEqual(visibleSendAssets({ gramNano: G, usdtUnits: null }, "vol", "GRAM"), ["GRAM", "volya"]);
+    assert.ok(visibleSendAssets({ gramNano: G, usdtUnits: null }, "notcoin", "GRAM").includes("not"));
+    assert.deepEqual(visibleSendAssets({ gramNano: G, usdtUnits: null }, "zzz", "GRAM"), ["GRAM"]);
   });
 });
