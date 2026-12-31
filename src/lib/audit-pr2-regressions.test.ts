@@ -17,7 +17,7 @@ import {
   trustedClientIp,
   trustedIpOnly,
 } from "./rate-store.ts";
-import { isAnonRpcOrigin, paramProblem, takeRateBudget } from "./rpc-proxy.server.ts";
+import { isAnonRpcOrigin, paramProblem, resetRpcRateLimit, RPC_ANON_LIMIT, takeRateBudget } from "./rpc-proxy.server.ts";
 import { verifyTelegramInitData } from "./telegram/verify-init-data.server.ts";
 import { readBoundedBodyBytes, readBoundedResponseJson, readBoundedResponseText } from "./vela/bounded-body.server.ts";
 import { handleFrameCheck, isPrivateAddress, resetFrameCheck } from "./vela/frame-check.server.ts";
@@ -180,9 +180,13 @@ describe("audit PR2: RPC proxy budgets + param allowlists (M8)", () => {
   });
 
   it("exhausted anon bucket does not consume known-origin capacity", async () => {
-    const store = new MemoryRateStore();
-    setRateStore(store);
-    await store.consume(NOW, [{ key: "rpc:anon", limit: 300, windowMs: 60_000, n: 300 }]);
+    // Redis burn fix 2026-12-31: read budgets count per instance, so
+    // exhaust the anon bucket through takeRateBudget itself (75/IP x 4).
+    setRateStore(new MemoryRateStore());
+    resetRpcRateLimit();
+    for (let i = 0; i < RPC_ANON_LIMIT / 75; i++) {
+      assert.equal((await takeRateBudget(`203.0.113.${10 + i}`, 75, 0, NOW, 0, true)).ok, true);
+    }
     const anon = await takeRateBudget("203.0.113.1", 1, 0, NOW, 0, true);
     assert.equal(anon.ok, false);
     const known = await takeRateBudget("203.0.113.2", 1, 0, NOW, 0, false);

@@ -111,7 +111,7 @@ export async function handleEvmRpc(request: Request, deps: EthRpcDeps, chain: Ev
   const json = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "no-store" } });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  const limited = await limitPerIp(request, chain.perIpBucket, 240, 600, deps.now ?? Date.now());
+  const limited = await limitPerIp(request, chain.perIpBucket, 240, 600, deps.now ?? Date.now(), { shared: true });
   if (limited) return limited;
   const bounded = await readBoundedBody(request, 8_192);
   if (!bounded.ok) return json({ error: "Bad request." }, 400);

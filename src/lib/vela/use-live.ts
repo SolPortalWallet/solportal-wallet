@@ -49,7 +49,7 @@ export function useLivePrices(mints: string[], ms = 30_000): Record<string, Live
     () => {
       if (!key) return;
       const load = (retry: boolean) =>
-        void fetch(`/api/prices?mints=${encodeURIComponent(key)}`, { cache: "no-store" })
+        void fetch(`/api/prices?mints=${encodeURIComponent(key)}`)
           .then((res) => (res.ok ? (res.json() as Promise<{ prices?: Record<string, LiveQuote> }>) : null))
           .then((body) => {
             const got = body?.prices && Object.values(body.prices).some((quote) => quote.priceUsd !== null);
@@ -98,7 +98,7 @@ export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOther
       setNow(Date.now());
       if (!key) return;
       const load = (retry: boolean) =>
-        void fetch(`/api/prices?mints=${encodeURIComponent(key)}&native=1`, { cache: "no-store" })
+        void fetch(`/api/prices?mints=${encodeURIComponent(key)}&native=1`)
           .then((res) => (res.ok ? (res.json() as Promise<{ prices?: Record<string, LiveQuote>; at?: number; native?: Record<BigFourPriceId, NativeWireQuote> }>) : null))
           .then((body) => {
             const at = typeof body?.at === "number" ? body.at : Date.now();

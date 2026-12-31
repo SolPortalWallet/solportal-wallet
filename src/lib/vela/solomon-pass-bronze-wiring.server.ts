@@ -294,7 +294,7 @@ export async function handleBronzePost(request: Request, deps: BronzeWiringDeps 
     if (!isFirstPartyBrowserRequest(request)) {
       return json({ code: "invalid", badge: false, waiveFee: false, blockReclaim: false }, 403);
     }
-    const limited = await limitPerIp(request, "solomon-pass-bronze", 20, 200, nowMs);
+    const limited = await limitPerIp(request, "solomon-pass-bronze", 20, 200, nowMs, { shared: true });
     if (limited) return limited;
   }
 

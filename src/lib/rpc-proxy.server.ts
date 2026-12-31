@@ -188,12 +188,16 @@ export function resetRpcRateLimit(): void {
 }
 
 /**
- * Per-instance fallback used only when the shared Redis store is unavailable
- * and the request carries no sendTransaction. Live 2026-12-20: the store
- * denied every consume fast, so holdings/balance reads 503'd for every
- * customer while Helius sat at 4.8% of credits. Reads degrade to the same
- * limits counted per instance instead of a total outage; sends stay
- * fail-closed 503, and the fallback is logged (rpc-rate-store-fallback).
+ * Per-instance counter for RPC reads (Redis burn fix 2026-12-31). A read
+ * batch used to spend one Redis Lua eval over 6-9 ops (a GET+SET each,
+ * ~13-19 Upstash commands) plus the upstream-budget eval, so ordinary
+ * holdings/balance polling burned the free command budget money paths
+ * need. Reads now count the SAME ops/limits in memory; the residual is
+ * per-instance multiplication of the read ceilings, bounded by the shared
+ * upstream budget below, which stays on Redis. Any batch carrying a
+ * sendTransaction still consumes the shared Redis store and stays
+ * fail-closed 503 on outage (live 2026-12-20: reads must not 503 for
+ * everyone when the store denies; sends must never ride the fallback).
  */
 const fallbackStore = new MemoryRateStore();
 
@@ -243,11 +247,12 @@ export async function takeRateBudget(ip: string, calls: number, heavy: number, n
         ]
       : []),
   ];
-  let result = await getRateStore(RPC_RATE_STORE_TIMEOUT_MS).consume(now, ops);
-  if (!result.ok && result.failedKey === "redis-unavailable" && sends === 0) {
-    noteRpcDenial("rpc-rate-store-fallback", now);
-    result = await fallbackStore.consume(now, ops);
-  }
+  // Reads count per instance (see fallbackStore); only send batches spend
+  // the shared Redis store, fail-closed.
+  const result =
+    sends === 0
+      ? await fallbackStore.consume(now, ops)
+      : await getRateStore(RPC_RATE_STORE_TIMEOUT_MS).consume(now, ops);
   if (result.ok) return { ok: true };
   if (result.failedKey === "redis-unavailable") {
     noteRpcDenial("rpc-rate-store", now);

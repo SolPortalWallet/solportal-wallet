@@ -26,8 +26,15 @@ export const Route = createFileRoute("/api/prices")({
         const mints = parseMintList(params.get("mints")).filter(isSolanaAddress);
         if (!mints.length) return Response.json({ error: "no valid mints" }, { status: 400 });
         const wantNative = params.get("native") === "1";
+        // Public prices only (no address/user data): let the CDN collapse
+        // 30s polls from many tabs into one origin answer per ~10s window.
+        // `at` travels with the body, so clients still label delayed quotes
+        // honestly. Errors below stay no-store via refuse/limitPerIp.
         const respond = (prices: Record<string, Quote>, at: number, native?: NativePrices) =>
-          Response.json({ prices, at, ...(native ? { native } : {}) }, { headers: { "cache-control": "no-store" } });
+          Response.json(
+            { prices, at, ...(native ? { native } : {}) },
+            { headers: { "cache-control": "public, s-maxage=10, stale-while-revalidate=30" } },
+          );
         const key = [...mints].sort().join(",");
         const now = Date.now();
         const hit = cache.get(key);

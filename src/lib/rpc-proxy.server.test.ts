@@ -17,7 +17,7 @@ import {
   paramProblem,
   takeRateBudget,
 } from "./rpc-proxy.server.ts";
-import { setRateStore } from "./rate-store.ts";
+import { FakeRateStore, setRateStore } from "./rate-store.ts";
 
 const KEY = "test-secret-helius-key";
 const URL_ = "https://app.solportalwallet.com/api/rpc";
@@ -490,6 +490,17 @@ describe("rpc-proxy.server", () => {
     for (let i = 0; i < 15; i++) assert.equal((await takeRateBudget("9.9.9.9", 2, 0, t + i * 4000)).ok, true);
     // and leaves room for the screen around it
     assert.ok(RPC_RATE_LIMIT - 60 >= 20);
+  });
+
+  it("Redis burn fix: read batches never touch the shared store, send batches do", async () => {
+    const fake = new FakeRateStore();
+    setRateStore(fake);
+    resetRpcRateLimit();
+    const t = 21_000_000;
+    for (let i = 0; i < 10; i++) assert.equal((await takeRateBudget("7.7.7.7", 5, 1, t + i * 1000)).ok, true);
+    assert.equal(fake.calls.filter((c) => c.method === "consume").length, 0, "reads spend zero Redis commands");
+    assert.equal((await takeRateBudget("7.7.7.7", 1, 0, t, 1)).ok, true);
+    assert.equal(fake.calls.filter((c) => c.method === "consume").length, 1, "send batch consumes shared Redis");
   });
 
   it("H4 r2: the global per-instance ceiling applies across IPs", async () => {
