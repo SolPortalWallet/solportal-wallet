@@ -407,7 +407,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             setDetail(null);
             if (action.kind === "send") openMainnetAction("send");
             else if (action.kind === "receive") openMainnetAction("receive", action.chain);
-            else openClaimLinks(action.token);
+            else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
