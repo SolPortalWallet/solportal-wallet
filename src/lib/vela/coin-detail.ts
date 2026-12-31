@@ -27,7 +27,7 @@
  *   or gated, and the page is PRACTICE-labelled.
  */
 import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
-import { splSendEligible } from "@/lib/vela/spl-send";
+import { splSendEligible, splSendGatedReason } from "@/lib/vela/spl-send";
 
 export type CoinDetailCoin =
   | {
@@ -225,7 +225,8 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
     return [
       gatedSendDoor(
         coin,
-        `Sending ${coin.symbol} isn't offered yet — Solana coin sending is priced registry coins only in this beta, so the cap can be checked. Receive and Swap work today.`,
+        splSendGatedReason(coin.mint) ??
+          `Sending ${coin.symbol} isn't offered yet — Solana coin sending is priced registry coins only in this beta, so the cap can be checked. Receive and Swap work today.`,
       ),
       receive,
     ];

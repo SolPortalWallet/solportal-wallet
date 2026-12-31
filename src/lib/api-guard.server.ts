@@ -12,7 +12,7 @@
  *    upstream spend. Each route has a cost that roughly matches its upstream calls.
  */
 import { APP_ORIGINS, isAllowedOrigin } from "@/lib/rpc-proxy.server";
-import { clientIp, getRateStore } from "@/lib/rate-store";
+import { clientIp, getRateStore, MemoryRateStore } from "@/lib/rate-store";
 
 export type GuardedRoute = "wallet" | "stake-wallet" | "incinerator" | "token";
 
@@ -88,6 +88,24 @@ export const INCINERATOR_MAX_BODY_BYTES = 64 * 1024;
 export const INCINERATOR_MAX_TOKENS = 200;
 
 /**
+ * Per-instance counter for public-read per-IP limits (Redis burn fix
+ * 2026-12-31). Every limitPerIp call used to be a Redis Lua eval doing a
+ * GET+SET per op, so 30s price/market polling from every open tab burned
+ * the free Upstash command budget (~174k commands in one day) that money
+ * paths need. Public reads now count in memory with the SAME limits and
+ * windows; the residual is per-instance multiplication, bounded by the
+ * shared upstream budgets (upstream-budget.server.ts) and guardPaidRoute,
+ * which stay on Redis fail-closed. Send-adjacent callers pass
+ * `{ shared: true }` and keep the Redis counter.
+ */
+const publicReadStore = new MemoryRateStore();
+
+/** Test hook: clear the per-instance public-read counters. */
+export function resetPublicReadLimit(): void {
+  publicReadStore.reset();
+}
+
+/**
  * Per-IP ceiling for public read routes that spend a shared upstream but are
  * not first-party gated (audit 2026-12-11 C-M2: token-search had no limit at
  * all; quote/prices/history siblings had no per-IP limit, so one IP could
@@ -101,10 +119,11 @@ export async function limitPerIp(
   perMin: number,
   perHour?: number,
   now = Date.now(),
+  opts?: { shared?: boolean },
 ): Promise<Response | null> {
   const ip = clientIp(request);
   const ops = [{ key: `ip:${bucket}:${ip}`, limit: perMin, windowMs: API_GUARD_WINDOW_MS }];
   if (perHour) ops.push({ key: `ip:hour:${bucket}:${ip}`, limit: perHour, windowMs: API_GUARD_HOUR_MS });
-  const result = await getRateStore().consume(now, ops);
+  const result = await (opts?.shared ? getRateStore() : publicReadStore).consume(now, ops);
   return result.ok ? null : refuse(429, "Too many requests. Slow down and try again shortly.", result.retryAfterSec);
 }

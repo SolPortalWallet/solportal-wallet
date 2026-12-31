@@ -5,7 +5,7 @@ import { Buffer } from "buffer";
 import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 import {
   buildSplSendTx, checkSplSendCap, checkSplSendTx, formatUnits, parseSplMint, parseSplTokenAccount,
-  parseUnits, splSendAsset, splSendEligible, splSourceAta, splTransferFee, validateSplDestination,
+  parseUnits, splSendAsset, splSendEligible, splSendGatedReason, splSourceAta, splTransferFee, validateSplDestination, SPL_SEND_GATED, SPL_SEND_REGISTRY,
   type SplSendIntent, type SplSendPlan,
 } from "@/lib/vela/spl-send";
 import { coinDetailDoors } from "@/lib/vela/coin-detail";
@@ -182,30 +182,65 @@ describe("spl amount parse/format", () => {
   });
 });
 
-describe("market send groups batch 1 pinned registry", () => {
-  const batch1: Array<[string, string, number, bigint]> = [
-    ["USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", 6, 50_000_000n],
-    ["RAY", "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", 6, 50_000_000n],
-    ["PYTH", "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", 6, 1_500_000_000n],
-    ["KMNO", "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS", 6, 3_000_000_000n],
-    ["JTO", "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", 9, 350_000_000_000n],
-    ["ORCA", "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", 6, 60_000_000n],
+describe("market send groups: all actual Market Solana coins", () => {
+  // Web ECOSYSTEM board Jupiter-verified top 30, census 2026-12-31.
+  const marketTop30: Array<[string, string]> = [
+    ["SOL", "So11111111111111111111111111111111111111112"], ["USDC", USDC],
+    ["USDT", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"],
+    ["PUMP", "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn"],
+    ["USDGO", "72puLt71H93Z9CzHuBRTwFpL4TG3WZUhnoCC7p8gxigu"],
+    ["JUP", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"], ["PYUSD", PYUSD],
+    ["JLP", "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4"],
+    ["JitoSOL", "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn"],
+    ["GOHOME", "2Wu1g2ft7qZHfTpfzP3wLdfPeV1is4EwQ3CXBfRYAciD"],
+    ["BNSOL", "BNso1VUJnh4zcfpZa6986Ea66P6TCp59hvtNJ8b1X85"],
+    ["RENDER", "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof"],
+    ["USD1", "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB"],
+    ["PST", "59obFNBzyTBGowrkif5uK7ojS58vsuWz3ZCvg6tfZAGw"],
+    ["RAY", "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R"],
+    ["GRASS", "Grass7B4RdKfBCjTKgSqnXkqjwiGvQyFbuSCUJr3XXjs"],
+    ["USDG", "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH"],
+    ["PYTH", "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3"],
+    ["JupSOL", "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v"],
+    ["YZY", "DrZ26cKJDksVRWib3DVVsjo9eeXccc7hKhDJviiYEEZY"],
+    ["TRUMP", "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN"],
+    ["PENGU", "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv"],
+    ["USDe", "DEkqHyPN7GMRJ5cArtQFAWefqbZb33Hyf6s5iCwjEonT"],
+    ["jlUSDC", "9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D"],
+    ["ONyc", "5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5"],
+    ["OUSD", "ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB"],
+    ["cbBTC", "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"],
+    ["USX", "6FrrzDk5mQARGc1TDYoyVnSyRdds1t4PbtohCD6p3tgG"],
+    ["sUSDai", "sUSDai6Y3GxysDEtA9BVcEFTaog6UZpYUVxJiMhAKYE"],
+    ["BONK", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"],
   ];
-  it("exact mints eligible with pinned decimals/ceilings; symbol copycats gated", () => {
-    for (const [symbol, mint, decimals, ceiling] of batch1) {
-      const row = splSendAsset(mint);
-      assert.equal(row?.symbol, symbol, symbol);
-      assert.equal(row?.decimals, decimals, symbol);
-      assert.equal(row?.unitCeiling, ceiling, symbol);
-      const copycat = coinDetailDoors({ kind: "solana", mint: Keypair.generate().publicKey.toBase58(), symbol, name: symbol, decimals, icon: null, priceUsd: 1, change24hPct: null }, false);
+  it("every Market coin is sendable, native SOL, or gated with a reason", () => {
+    assert.equal(marketTop30.length, 30);
+    for (const [symbol, mint] of marketTop30) {
+      if (symbol === "SOL") continue; // native send door, not SPL
+      const eligible = splSendEligible(mint);
+      const reason = splSendGatedReason(mint);
+      assert.ok(eligible !== (reason !== null), `${symbol}: exactly one of eligible/gated`);
+      const door = coinDetailDoors({ kind: "solana", mint, symbol, name: symbol, decimals: 6, icon: null, priceUsd: 1, change24hPct: null }, false);
+      assert.equal(door.move[0]!.action.kind, eligible ? "send-spl" : "send-gated", symbol);
+      if (reason) assert.match(door.move[0]!.reason ?? "", /isn't offered yet/, symbol);
+      const copycat = coinDetailDoors({ kind: "solana", mint: Keypair.generate().publicKey.toBase58(), symbol, name: symbol, decimals: 6, icon: null, priceUsd: 1, change24hPct: null }, false);
       assert.equal(copycat.move[0]!.action.kind, "send-gated", `${symbol} copycat gated`);
-      const door = coinDetailDoors({ kind: "solana", mint, symbol, name: symbol, decimals, icon: null, priceUsd: 1, change24hPct: null }, false);
-      assert.equal(door.move[0]!.action.kind, "send-spl", `${symbol} door opens`);
     }
+    assert.deepEqual(SPL_SEND_GATED.map((r) => r.symbol), ["USDGO", "BNSOL", "USDG", "jlUSDC", "OUSD", "sUSDai"]);
   });
-  it("unit ceiling binds batch 1 even when value fits", () => {
+  it("non-Market Batch-1 additions removed; registry is Market-only in batches", () => {
+    for (const mint of ["KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS", "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE"])
+      assert.equal(splSendEligible(mint), false, mint);
+    const marketMints = new Set(marketTop30.map(([, mint]) => mint));
+    for (const row of SPL_SEND_REGISTRY) assert.ok(marketMints.has(row.mint), `${row.symbol} in Market`);
+    assert.deepEqual([...new Set(SPL_SEND_REGISTRY.map((r) => r.batch))], [1, 2, 3, 4]);
+    assert.equal(splSendAsset("pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn")?.programId, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
+    assert.equal(splSendAsset("cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij")?.unitCeiling, 120_000n);
+  });
+  it("unit ceiling binds registry coins even when value fits", () => {
     const now = 2_000_000;
-    const ray = splSendAsset(batch1[1]![1])!;
+    const ray = splSendAsset("4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R")!;
     const price = { solPerUnit: 0.0001, atMs: now };
     assert.equal(checkSplSendCap({ asset: ray, amountUnits: 50_000_001n, rentLamports: 0n, prices: [price, price], nowMs: now }).ok, false);
     assert.equal(checkSplSendCap({ asset: ray, amountUnits: 50_000_000n, rentLamports: 0n, prices: [price, price], nowMs: now }).ok, true);

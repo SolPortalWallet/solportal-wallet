@@ -44,25 +44,61 @@ const UNIT_CEILINGS: Record<string, bigint> = {
 export type SplSendAsset = { mint: string; symbol: string; name: string; decimals: number; programId: string; unitCeiling: bigint };
 
 /**
- * Market send groups (Joe, 2026-12-31): Solana Market coins join Send
- * in pinned batches in code — never runtime auto-enable from a feed,
- * so feed/liquidity manipulation cannot open a signer door. Batch 1 =
- * top liquid majors (census 2026-12-31: USDT/RAY/PYTH/KMNO/JTO/ORCA
- * all >$60M mcap, Jupiter-verified, exact mints cross-checked in two
- * sources). Ceilings sized near 1 SOL of value; the signer still
- * enforces fresh two-source price + 1 SOL-equivalent value cap
- * (incl. ATA rent) at sign, lower wins. Copycat/unpriced/low-liquidity
- * mints stay gated. Registry lives apart from Practice TOKENS so
- * adding a send door never seeds Practice/Home rows.
+ * Market send groups (Joe, 2026-12-31): ALL actual Market Solana
+ * coins — the web ECOSYSTEM board's Jupiter-verified top 30
+ * (board=top30 census 2026-12-31) — join Send in pinned batches in
+ * code, never runtime auto-enable from a feed, so feed/liquidity
+ * manipulation cannot open a signer door. Non-Market Batch-1
+ * additions KMNO/JTO/ORCA removed (Joe correction). Eligible =
+ * exact mint + Jupiter price + DexScreener pair liquidity >= $10k
+ * (the send-price second-source floor) + no signer-refused
+ * extension known. Ceilings near 1 SOL of value; signer still
+ * enforces fresh two-source price + 1 SOL-equivalent cap incl.
+ * ATA rent at sign, lower wins, and re-parses mint extensions —
+ * a hook/delegate/paused/confidential/scaled/interest mint
+ * refuses there even if pinned. Registry apart from Practice
+ * TOKENS so a send door never seeds Practice/Home rows.
  */
 export const SPL_SEND_REGISTRY: readonly (SplSendAsset & { batch: number })[] = Object.freeze([
   { batch: 1, mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
   { batch: 1, mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", symbol: "RAY", name: "Raydium", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
   { batch: 1, mint: "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", symbol: "PYTH", name: "Pyth Network", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 1_500_000_000n },
-  { batch: 1, mint: "KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS", symbol: "KMNO", name: "Kamino", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 3_000_000_000n },
-  { batch: 1, mint: "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", symbol: "JTO", name: "Jito", decimals: 9, programId: SPL_TOKEN_PROGRAM, unitCeiling: 350_000_000_000n },
-  { batch: 1, mint: "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE", symbol: "ORCA", name: "Orca", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 60_000_000n },
+  // Batch 2: Market ranks 4-14 eligible (PUMP hook program unset at
+  // census; signer refuses if one is ever attached).
+  { batch: 2, mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", symbol: "PUMP", name: "Pump", decimals: 6, programId: SPL_TOKEN_2022_PROGRAM, unitCeiling: 15_000_000_000n },
+  { batch: 2, mint: "27G8MtK7VtTcCHkpASjSDdkWWYfoqT6ggEuKidVJidD4", symbol: "JLP", name: "Jupiter Perps", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 18_000_000n },
+  { batch: 2, mint: "2Wu1g2ft7qZHfTpfzP3wLdfPeV1is4EwQ3CXBfRYAciD", symbol: "GOHOME", name: "GOHOME", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 1_000_000n },
+  { batch: 2, mint: "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof", symbol: "RENDER", name: "Render Token", decimals: 8, programId: SPL_TOKEN_PROGRAM, unitCeiling: 6_000_000_000n },
+  { batch: 2, mint: "USD1ttGY1N17NEEHLmELoaybftRBUSErhqYiQzvEmuB", symbol: "USD1", name: "World Liberty Financial USD", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
+  { batch: 2, mint: "59obFNBzyTBGowrkif5uK7ojS58vsuWz3ZCvg6tfZAGw", symbol: "PST", name: "PayFi Strategy Token USDC", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
+  // Batch 3: Market ranks 16-22 eligible.
+  { batch: 3, mint: "Grass7B4RdKfBCjTKgSqnXkqjwiGvQyFbuSCUJr3XXjs", symbol: "GRASS", name: "Grass", decimals: 9, programId: SPL_TOKEN_PROGRAM, unitCeiling: 175_000_000_000n },
+  { batch: 3, mint: "DrZ26cKJDksVRWib3DVVsjo9eeXccc7hKhDJviiYEEZY", symbol: "YZY", name: "YZY", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 200_000_000n },
+  { batch: 3, mint: "6p6xgHyF7AeE6TZkSmFsko444wqoP15icUSqi2jfGiPN", symbol: "TRUMP", name: "OFFICIAL TRUMP", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 80_000_000n },
+  { batch: 3, mint: "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv", symbol: "PENGU", name: "Pudgy Penguins", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 15_000_000_000n },
+  { batch: 3, mint: "DEkqHyPN7GMRJ5cArtQFAWefqbZb33Hyf6s5iCwjEonT", symbol: "USDe", name: "USDe", decimals: 9, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000_000n },
+  // Batch 4: Market ranks 25-28 eligible.
+  { batch: 4, mint: "5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5", symbol: "ONyc", name: "OnRe Tokenized Reinsurance", decimals: 9, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000_000n },
+  { batch: 4, mint: "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij", symbol: "cbBTC", name: "Coinbase Wrapped BTC", decimals: 8, programId: SPL_TOKEN_PROGRAM, unitCeiling: 120_000n },
+  { batch: 4, mint: "6FrrzDk5mQARGc1TDYoyVnSyRdds1t4PbtohCD6p3tgG", symbol: "USX", name: "USX", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
 ]);
+
+/**
+ * Actual Market top-30 coins NOT sendable yet, exact mint + plain
+ * reason (census 2026-12-31). Picker/coin-detail show these gated
+ * with tap-why; they never route to a signer. Re-census before
+ * promoting any of them into the registry above.
+ */
+export const SPL_SEND_GATED: readonly { mint: string; symbol: string; name: string; reason: string }[] = Object.freeze([
+  { mint: "72puLt71H93Z9CzHuBRTwFpL4TG3WZUhnoCC7p8gxigu", symbol: "USDGO", name: "USDGO", reason: "Sending USDGO isn't offered yet — no second price source with enough liquidity was found, so the beta cap can't be checked. Receive and Swap work today." },
+  { mint: "BNso1VUJnh4zcfpZa6986Ea66P6TCp59hvtNJ8b1X85", symbol: "BNSOL", name: "Binance Staked SOL", reason: "Sending BNSOL isn't offered yet — its second price source is too thin to check the beta cap safely. Receive and Swap work today." },
+  { mint: "2u1tszSeqZ3qBWF3uNGPFc8TzMk2tdiwknnRMWGWjGWH", symbol: "USDG", name: "Global Dollar", reason: "Sending USDG isn't offered yet — its mint carries a permanent delegate and confidential-transfer extensions SolPortal sending refuses. Receive and Swap work today." },
+  { mint: "9BEcn9aPEmhSPbPQeFGjidRiEKki46fVQDyPpSQXPA2D", symbol: "jlUSDC", name: "Jupiter Lend USDC", reason: "Sending jlUSDC isn't offered yet — its second price source is too thin to check the beta cap safely. Receive and Swap work today." },
+  { mint: "ousd2mJsPEckLHcSCDxyKD7NDGARZcfLbDZkKiatYHB", symbol: "OUSD", name: "OpenUSD", reason: "Sending OUSD isn't offered yet — its Token-2022 extensions haven't been verified safe for plain sends. Receive and Swap work today." },
+  { mint: "sUSDai6Y3GxysDEtA9BVcEFTaog6UZpYUVxJiMhAKYE", symbol: "sUSDai", name: "Staked USDai", reason: "Sending sUSDai isn't offered yet — its Token-2022 extensions haven't been verified safe for plain sends. Receive and Swap work today." },
+]);
+export const splSendGatedReason = (mint: string): string | null =>
+  SPL_SEND_GATED.find((row) => row.mint === mint)?.reason ?? null;
 
 /** Exact-identity eligibility: pinned registry mint only. Copycats/unpriced get no door. */
 export function splSendAsset(mint: string): SplSendAsset | null {

@@ -2,6 +2,7 @@
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { getRateStore, type RateConsume, type RateStore } from "../rate-store.ts";
+import { limitPerIp, resetPublicReadLimit } from "../api-guard.server.ts";
 import { base58Encode } from "./crypto.ts";
 import {
   CHART_CANDLE_RETENTION_MS,
@@ -92,7 +93,7 @@ const serving = (rows: unknown[], candles: (url: string) => unknown[] = () => re
   url.includes("/pools/multi/") ? { status: 200, body: multi(rows) } : { status: 200, body: ohlcv(candles(url)) };
 
 describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
-  beforeEach(() => { clearSolanaCoinChartCache(); clearSolSparkCache(); });
+  beforeEach(() => { clearSolanaCoinChartCache(); clearSolSparkCache(); resetPublicReadLimit(); });
 
   it("confirmation subtracts only: unrequested, wrong counterparty, both/neither, duplicate, suffix, mismatched included", () => {
     const credited = [A(1), A(2), A(3), A(4), A(5), A(6), A(7), A(8)].map((a) => pool(a));
@@ -410,7 +411,9 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     assert.equal(transient.status, 200);
     assert.equal(transient.headers.get("cache-control"), "no-store");
 
-    await getRateStore().consume(NOW, [{ key: "ip:solana-coin-chart:203.0.113.99", limit: 60, windowMs: 60_000, n: 60 }]);
+    // Redis burn fix 2026-12-31: the per-IP chart limit counts per
+    // instance, so exhaust it through limitPerIp itself.
+    for (let i = 0; i < 60; i++) assert.equal(await limitPerIp(req(`mint=${BONK}&tf=15m`, "203.0.113.99"), "solana-coin-chart", 60, 900, NOW), null);
     assert.equal((await handleSolanaCoinChart(req(`mint=${BONK}&tf=15m`, "203.0.113.99"), h.deps)).status, 429);
   });
 

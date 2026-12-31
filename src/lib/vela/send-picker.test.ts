@@ -39,6 +39,7 @@ test("tabs filter by network words; search matches symbol, name, network", () =>
   assert.deepEqual(groupSendPicker(items, "Ethereum", "").gated.map((i) => i.id), ["eth.usdc"]);
   assert.deepEqual(groupSendPicker(items, "All", "bitcoin").gated.map((i) => i.id), ["btc"]);
   assert.equal(groupSendPicker(items, "Solana", "usdc").sendable.length, 1);
+  assert.equal(groupSendPicker(items, "Solana", "sol-usdc").sendable.length, 1, "search by exact mint/id");
   assert.equal(groupSendPicker(items, "BNB", "").gated.length, 0);
 });
 
@@ -99,7 +100,7 @@ test("other-network native logos: exact id only, copycats get nothing", () => {
   }
   // Gated Send rows show the real logo with the lock as a badge, not a letter.
   const picker = readFileSync(new URL("../../components/vela/send-picker.tsx", import.meta.url), "utf8");
-  assert.ok(picker.includes("<Medallion item={item} />"));
+  assert.ok(picker.includes("<Medallion item={item} image={logoOf(item)} />"));
 });
 
 test("amount/review template: all sendable coins, gated never gets a form", () => {
@@ -119,5 +120,20 @@ test("amount/review template: all sendable coins, gated never gets a form", () =
   // No still sample values hardcoded anywhere in the template.
   for (const sample of ["85.20", "10.00 JUP", "SAMPLE ONLY", "7xKZ9"]) assert.ok(!tpl.includes(sample), sample);
   // Gated ecosystems stay in the picker explain card, no fake form.
-  assert.ok(spl.includes("GATED_ITEMS") && spl.includes("gatedReason"));
+  assert.ok(spl.includes("SPL_SEND_GATED") && spl.includes("gatedReason"), "mainnet gated Market rows");
+  assert.ok(sheets.includes("SPL_SEND_REGISTRY") && sheets.includes("SPL_SEND_GATED"), "Practice picker unions registry + gated");
+  assert.ok(sheets.includes("never a SOL fallback"), "preselect exact mint");
+});
+
+test("Solomon Treasury Send: held main, Market search, gated collapsed, exact-mint logos", () => {
+  const picker = readFileSync(new URL("../../components/vela/send-picker.tsx", import.meta.url), "utf8");
+  assert.ok(picker.includes("SolPortal Treasury") && picker.includes("/ecosystem-solomon.svg"));
+  assert.ok(picker.includes("Your coins first.") && picker.includes("Market coins in search."));
+  assert.ok(picker.includes('"Search Market coins"'));
+  assert.ok(picker.includes('isSend ? "Your coins"'));
+  assert.ok(picker.includes("(!isSend || searching)"), "unheld Market rows only behind search");
+  assert.ok(picker.includes("gatedOpen") && picker.includes("sending coming"), "gated collapsed one tap-why line");
+  assert.ok(picker.includes("useTokenMeta") && picker.includes("meta[item.id]?.icon"), "logo by exact mint id");
+  assert.ok(picker.includes("Balance not loaded"), "unread held balance honest stamp, no dash pair");
+  assert.ok(picker.includes("heldGated"), "held gated coin stays visible tap-why");
 });

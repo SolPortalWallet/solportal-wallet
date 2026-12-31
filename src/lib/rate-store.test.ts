@@ -309,7 +309,10 @@ describe("routes use the shared store", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBlockHeight" }),
     });
     assert.equal((await handleRpcProxy(rpcReq, { fetch: rpcFetch, now: () => 8_000_000 })).status, 200);
-    assert.ok(fake.calls.some((c) => c.method === "consume" && (c.ops ?? []).some((op) => op.key.includes("2.2.2.2"))));
+    // Redis burn fix 2026-12-31: a read batch counts its per-IP/global ops
+    // per instance; only the shared upstream budget touches the store.
+    assert.ok(fake.calls.some((c) => c.method === "consume" && (c.ops ?? []).some((op) => op.key.startsWith("upstream:"))));
+    assert.equal(fake.calls.some((c) => (c.ops ?? []).some((op) => op.key.includes("2.2.2.2"))), false);
 
     fake.calls.length = 0;
     const wallet = Keypair.generate().publicKey.toBase58();
