@@ -19,6 +19,7 @@ import { SendPicker } from "@/components/vela/send-picker";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-amount-review";
 import { OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
@@ -436,8 +437,16 @@ function SendSheet({ mint }: { mint?: string }) {
   const setSheet = useVela((state) => state.setSheet);
   const cancelToHome = useVela((state) => state.cancelToHome);
   const [symbol, setSymbol] = useState(() => TOKENS.find((t) => t.mint === mint)?.symbol ?? "SOL");
+  // Market registry preselect: exact mint opens its simulated form;
+  // an unknown/gated mint opens the picker — never a SOL fallback.
+  const [spl, setSpl] = useState<SplSendAsset | null>(() =>
+    mint && !TOKENS.some((t) => t.mint === mint) ? splSendAsset(mint) : null);
+  const [splStage, setSplStage] = useState<"form" | "review" | "done">("form");
+  const knownMint = !mint || mint === "ton.gram" || mint === "eth.native" || mint === "bnb.native" || mint === "btc.native"
+    || TOKENS.some((t) => t.mint === mint) || splSendAsset(mint) !== null
+    || SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.some((c) => c.id === mint);
   // Design 2 Vault Treasury twin: no preselected mint = picker first.
-  const [picking, setPicking] = useState(!mint);
+  const [picking, setPicking] = useState(!mint || !knownMint);
   const [gram, setGram] = useState(mint === "ton.gram");
   const [gramReview, setGramReview] = useState(false);
   const [gramDone, setGramDone] = useState(false);
@@ -484,6 +493,16 @@ function SendSheet({ mint }: { mint?: string }) {
           image: token.image ?? null, gatedReason: null,
         };
       }),
+      // Actual Market registry coins (exact mint) + gated Market
+      // coins with tap-why reasons; balance 0 in Practice, never seeded.
+      ...SPL_SEND_REGISTRY.filter((row) => !TOKENS.some((t) => t.mint === row.mint)).map((row): SendPickerItem => ({
+        id: row.mint, symbol: row.symbol, name: row.name, network: "Solana",
+        balance: 0, usd: null, image: null, gatedReason: null,
+      })),
+      ...SPL_SEND_GATED.map((row): SendPickerItem => ({
+        id: row.mint, symbol: row.symbol, name: row.name, network: "Solana",
+        balance: 0, usd: null, image: null, gatedReason: row.reason,
+      })),
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: 0.25, usd: null, image: sendPickerNativeLogo("eth.native"),
         gatedReason: null },
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: practiceChainHoldings["bsc.bnb"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("bnb.native"),
@@ -513,15 +532,56 @@ function SendSheet({ mint }: { mint?: string }) {
             const coin = SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.find((c) => c.id === item.id);
             if (coin) { setAmount(""); setTo(""); setErc20(coin); setEvmNative(null); setEthStage("form"); setPicking(false); return; }
             const token = TOKENS.find((t) => t.mint === item.id);
-            if (!token) return; // gated ids never route
-            setSymbol(token.symbol);
-            setPicking(false);
+            if (token) { setSpl(null); setSymbol(token.symbol); setPicking(false); return; }
+            const asset = splSendAsset(item.id);
+            if (!asset) return; // gated/copycat ids never route
+            setAmount(""); setTo(""); setSpl(asset); setSplStage("form"); setPicking(false);
           }}
         />
       </Overlay>
     );
   }
 
+  if (spl) {
+    const coin = { symbol: spl.symbol, network: "Solana", mode: "Practice" as const, image: null, identityLabel: "Mint", identity: spl.mint };
+    const units = parseUnits(amount, spl.decimals);
+    if (splStage === "done") return (
+      <Overlay label={`Send ${spl.symbol}`} onClose={cancelToHome}>
+        <div className="rounded-[28px] border border-[#e0b86a]/30 bg-[#12100d] p-5" data-testid="practice-spl-done">
+          <p className="text-lg font-black text-[#f7f1e3]">Practice {spl.symbol} send simulated. No real money moved.</p>
+          <button type="button" onClick={cancelToHome} className="mt-4 h-12 w-full rounded-2xl border border-white/10 text-sm font-bold">Close</button>
+        </div>
+      </Overlay>
+    );
+    if (splStage === "review") return (
+      <Overlay label={`Review ${spl.symbol} send`} onClose={cancelToHome}>
+        <SendReviewTemplate coin={coin} amountLabel={`${amount} ${spl.symbol}`} amountUsdLabel={null}
+          rows={[{ label: "You send", value: `${amount} ${spl.symbol} on Solana` }, { label: "Network", value: "Solana" },
+            { label: "Mint", value: spl.mint, mono: true },
+            { label: "Recipient (full)", value: to.trim(), mono: true },
+            { label: "Recipient gets", value: `${amount} ${spl.symbol}` },
+            { label: "Network fee", value: "Simulated" },
+            { label: "Beta cap", value: `${formatUnits(spl.unitCeiling, spl.decimals)} ${spl.symbol} and 1 SOL of value mainnet · Practice caps removed` },
+            { label: "SolPortal fee", value: "$0" },
+            { label: "Check", value: "Practice simulated — nothing broadcasts" }]}
+          finality={`Practice only — simulated ${spl.symbol} on Solana. No real money moves, and never send real ${spl.symbol} to a Practice address.`}
+          onBack={() => setSplStage("form")}
+          swipe={<button type="button" onClick={() => setSplStage("done")} className={`h-14 w-full rounded-2xl text-[16px] ${engravedGoldButton}`}>Simulate send {amount} {spl.symbol} on Solana</button>} />
+      </Overlay>
+    );
+    return (
+      <Overlay label={`Send ${spl.symbol}`} onClose={cancelToHome}>
+        <SendAmountTemplate coin={coin} balanceLabel={`Practice ${spl.symbol}`} balanceUsdLabel={null}
+          amount={amount} onAmount={setAmount} amountUsdLabel={null}
+          percentDisabled onPercent={() => undefined}
+          recipient={to} onRecipient={setTo} recipientPlaceholder="Destination Solana address"
+          warning={`Practice only — simulated ${spl.symbol} on Solana. No real money moves.`}
+          capLine={`Practice caps removed. Mainnet beta cap: ${formatUnits(spl.unitCeiling, spl.decimals)} ${spl.symbol} and 1 SOL of value per send including recipient-account rent. SolPortal fee: $0.`}
+          reviewDisabled={!(units !== null && to.trim().length >= 32)} reviewLabel="Review send"
+          onReview={() => setSplStage("review")} onCancel={cancelToHome} />
+      </Overlay>
+    );
+  }
   if (gram) {
     const coin = { symbol: "GRAM", network: "TON", mode: "Practice", image: sendPickerNativeLogo("ton.gram"), identityLabel: "Native coin", identity: null };
     if (gramDone) return (
