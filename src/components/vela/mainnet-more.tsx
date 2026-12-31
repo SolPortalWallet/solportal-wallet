@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronRight, ExternalLink, FlaskConical, Globe, KeyRound, Layers, Lock, RefreshCw, ScanFace, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatAmt, formatUsd, formatWhen, shortAddr } from "@/lib/vela/format";
+import { StakeMinerHero } from "@/components/vela/stake-miner-hero";
 import { CAP_LAMPORTS, formatSol, IDLE_LOCK_MIN, MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { normalizeAmountInput, SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS, swapSolBudget, swapSolBudgetMessage } from "@/lib/vela/mainnet-swap";
 import type { PreparedSwap, SwapAccountState } from "@/lib/vela/mainnet-swap-client";
@@ -213,6 +214,12 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
           Liquid staking with real SOL. You get an LST that earns staking rewards and can be swapped back to SOL anytime through Jupiter. No SolPortal fee. Up to {MAINNET_BETA_CAP_SOL} SOL per stake in the beta.
         </p>
       </div>
+
+      <StakeMinerHero
+        positions={held.map((p) => ({ solValue: p.solValue, apyPct: p.row.apyPct }))}
+        solPriceUsd={solPriceUsd}
+        simulated={false}
+      />
 
       {held.length ? (
         <div className="mt-4">
