@@ -63,7 +63,8 @@ export function groupSendPicker(items: SendPickerItem[], tab: SendPickerTab, que
     return (
       item.symbol.toLowerCase().includes(q) ||
       item.name.toLowerCase().includes(q) ||
-      item.network.toLowerCase().includes(q)
+      item.network.toLowerCase().includes(q) ||
+      item.id.toLowerCase().includes(q)
     );
   });
   const held = visible

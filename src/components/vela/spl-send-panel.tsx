@@ -12,7 +12,7 @@ import { WebGramSendPanel } from "@/components/vela/web-gram-send";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { SendPicker } from "@/components/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
-import { formatUnits, parseUnits, splSendAsset, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
+import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
 import { SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
@@ -31,9 +31,14 @@ type PreparedEvmSend = PreparedEthSend | PreparedErc20Send | PreparedBnbSend | P
 import { useMarket } from "@/lib/vela/use-market";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 
-/** Every ecosystem native + pinned stable is a live picker row (PR1-PR6);
- *  every other token stays gated — no row, no route. */
-const GATED_ITEMS: SendPickerItem[] = [];
+/** Actual Market coins not sendable yet: gated rows with tap-why
+ *  reasons (exact mint), never a route to a signer. */
+const gatedItems = (balances: Map<string, number> | null): SendPickerItem[] =>
+  SPL_SEND_GATED.map((row): SendPickerItem => ({
+    id: row.mint, symbol: row.symbol, name: row.name, network: "Solana",
+    balance: balances === null ? null : balances.get(row.mint) ?? 0,
+    usd: null, image: null, gatedReason: row.reason,
+  }));
 
 type Stage =
   | { kind: "pick" }
@@ -353,7 +358,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
         usd: btcBalance === null || !(market.tokens.BTC?.priceUsd > 0) ? null : Number(btcBalance) * market.tokens.BTC.priceUsd,
         image: sendPickerNativeLogo("btc.native"), gatedReason: null,
       },
-      ...GATED_ITEMS,
+      ...gatedItems(tokenBalances),
       // TON tab: GRAM only (Joe 2026-12-31). Jettons stay in Telegram, no gated rows here.
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON",
         balance: ton.kind === "ok" && ton.balance !== null ? Number(ton.balance) : null, usd: null,
