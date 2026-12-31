@@ -89,7 +89,7 @@ describe("coin detail Vault Lever doors", () => {
     assert.equal(d.stake, null);
     assert.match(d.swap.reason!, /Decimals/);
   });
-  it("companion BTC/ETH/BNB/eth stables: gated Send + network Receive, no own-balance Send or claim", () => {
+  it("companion BTC/BNB/eth stables gated Send; native ETH Send live (PR3), ERC-20 gated until PR4", () => {
     const cases: Array<[Extract<CoinDetailCoin, { kind: "other" }>, string]> = [
       [btc, "btc"],
       [{ kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
@@ -99,9 +99,11 @@ describe("coin detail Vault Lever doors", () => {
     ];
     for (const [coin, chain] of cases) {
       const d = coinDetailDoors(coin, false);
-      // PR0 gated Send first for every companion; exact BTC Sell/Buy/Swap open existing routes.
-      assert.deepEqual(moveIds(coin, false), [["send", false], ["receive", true]], coin.symbol);
-      assert.deepEqual(d.move[0]!.action, { kind: "send-gated" });
+      // PR3: exact eth.eth Send is live; every other companion stays gated.
+      const ethLive = coin.targetId === "eth.eth";
+      assert.deepEqual(moveIds(coin, false), [["send", ethLive], ["receive", true]], coin.symbol);
+      assert.deepEqual(d.move[0]!.action, ethLive ? { kind: "send-eth" } : { kind: "send-gated" });
+      if (coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt") assert.match(d.move[0]!.reason!, /ERC-20/);
       assert.deepEqual(d.move[1]!.action, { kind: "receive", chain });
       assert.match(d.move[1]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
       assert.deepEqual(

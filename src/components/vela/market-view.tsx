@@ -141,6 +141,7 @@ export function MarketView() {
               if (action.kind === "send") setSheet({ kind: "send" });
               else if (action.kind === "send-spl") setSheet({ kind: "send", mint: action.mint });
               else if (action.kind === "send-gram") setSheet({ kind: "send", mint: "ton.gram" });
+            else if (action.kind === "send-eth") setSheet({ kind: "send", mint: "eth.native" });
               else if (action.kind === "receive") setSheet({ kind: "receive" });
               else if (action.kind === "send-by-link") setMore("claim-links");
               return;
@@ -148,6 +149,7 @@ export function MarketView() {
             if (action.kind === "send") openMainnetAction("send");
             else if (action.kind === "send-spl") openMainnetAction("send", undefined, action.mint);
             else if (action.kind === "send-gram") openMainnetAction("send", undefined, "ton.gram");
+            else if (action.kind === "send-eth") openMainnetAction("send", undefined, "eth.native");
             else if (action.kind === "receive") openMainnetAction("receive", action.chain);
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
           }}
