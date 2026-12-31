@@ -279,7 +279,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-6 text-sm text-muted">{error && !loading ? "Couldn't load assets. Tap refresh to try again." : loading || solLamports === null ? "Loading…" : "No assets yet."}</li>
         ) : (
           visibleRows.map((row) => {
-            const display = mainnetHomeBalanceDisplay(row);
+            const display = mainnetHomeBalanceDisplay(row, { status: otherChains.status, loading: otherChains.loading });
             return (
               <AssetRow
                 key={row.key}
