@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { renderClaimOg } from "@/lib/vela/claim-og.server";
+import { renderEthClaimOg } from "@/lib/vela/claim-og.server";
 
 /**
  * GET /api/claim-eth/og → the one generic claim-link preview.
@@ -10,7 +10,7 @@ import { renderClaimOg } from "@/lib/vela/claim-og.server";
 export const Route = createFileRoute("/api/claim-eth_/og")({
   server: {
     handlers: {
-      GET: () => renderClaimOg(),
+      GET: () => renderEthClaimOg(),
     },
   },
 });

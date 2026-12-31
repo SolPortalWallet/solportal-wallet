@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { claimRequestCardElement } from "@/lib/vela/claim-og.server";
+import { claimRequestCardElement, ethClaimCardElement } from "@/lib/vela/claim-og.server";
+import { ETH_CLAIM_OG_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-og-asset";
 import {
   claimRequestCardDescription,
   claimRequestCardTitle,
@@ -15,7 +16,7 @@ const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf
 test("sanitized public request fields parse and build a versioned OG path", () => {
   const card = parseClaimRequestCard("?v=1&card=sol.0_25.solportalwallet.direct");
   assert.deepEqual(card, { token: "SOL", amount: "0.25", handle: "@solportalwallet", direct: true });
-  assert.equal(claimRequestOgPath(card!), "/api/claim-request/og?v=1&card=sol.0_25.solportalwallet.direct");
+  assert.equal(claimRequestOgPath(card!), "/api/claim-request/og?v=2&card=sol.0_25.solportalwallet.direct");
   assert.equal(claimRequestCardTitle(card!), "Request 0.25 SOL — @solportalwallet · SolPortal");
   assert.match(claimRequestCardDescription(card!), /Tap to pay @solportalwallet 0\.25 SOL directly/);
 });
@@ -31,7 +32,7 @@ test("adversarial OG fields reject whole", () => {
     "?v=1&card=sol.0_25.-.seal&note=secret",
     "?v=1&card=sol.0_25.-.seal&to=11111111111111111111111111111112",
     "?v=1&card=usdc.25.-.direct",
-    "?v=2&card=sol.0_25.-.seal",
+    "?v=3&card=sol.0_25.-.seal",
     "?card=sol.0_25.-.seal",
   ]) assert.equal(parseClaimRequestCard(query), null, query);
 });
@@ -56,4 +57,14 @@ test("eth request card parses with eth caps, no address", () => {
   assert.deepEqual(card, { token: "ETH", amount: "0.001", handle: "@solportalwallet", direct: true });
   assert.match(claimRequestCardDescription(card!), /on Ethereum directly.*1 SOL of value/);
   assert.match(JSON.stringify(claimRequestCardElement(card!)), /0\.001 ETH/);
+});
+
+test("eth claim banner is generic stamp art, nothing personal rides it", () => {
+  const rendered = JSON.stringify(ethClaimCardElement());
+  assert.match(rendered, /Seal ETH/);
+  assert.match(rendered, /Beta cap 0\.04 ETH/);
+  assert.ok(rendered.includes(ETH_CLAIM_OG_ENVELOPE_DATA_URL.slice(0, 64)));
+  assert.doesNotMatch(rendered.replace(ETH_CLAIM_OG_ENVELOPE_DATA_URL, ""), /0x[0-9a-fA-F]{40}|@solportalwallet|#e1m/);
+  const ethReq = parseClaimRequestCard("?v=2&card=eth.0_001.-.seal")!;
+  assert.ok(JSON.stringify(claimRequestCardElement(ethReq)).includes(ETH_CLAIM_OG_ENVELOPE_DATA_URL.slice(0, 64)));
 });

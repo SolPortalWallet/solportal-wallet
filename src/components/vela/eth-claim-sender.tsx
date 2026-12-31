@@ -57,7 +57,7 @@ function LedgerRule({ left, right }: { left: string; right?: React.ReactNode }) 
   );
 }
 
-/** ETH variant of the Sealed Dispatch envelope: same mail art, ETH stamp, amount stamps on after a tap. */
+/** ETH Sealed Dispatch envelope: gold ETH stamp + 0.04 ETH CAP postmark baked into the art; amount stamps on after a tap. */
 function EthEnvelopePhoto({ amountLabel, className = "" }: { amountLabel?: string | null; className?: string }) {
   return (
     <div className={`relative ${className}`} data-testid="eth-claim-envelope-photo">
@@ -67,9 +67,6 @@ function EthEnvelopePhoto({ amountLabel, className = "" }: { amountLabel?: strin
         className="w-full [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]"
         draggable={false}
       />
-      <span aria-hidden className="absolute top-[5%] right-[4%] flex flex-col items-center border border-[#e0b86a] bg-black/70 px-2.5 py-1.5 font-mono text-[11px] font-bold tracking-[0.18em] text-[#f3e3bd]">
-        <span className="text-[8px]">{"\u25c6"}</span>ETH
-      </span>
       {amountLabel ? (
         <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">
           {amountLabel}
