@@ -380,7 +380,15 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
-            if (detail.coin.kind !== "solana" || detail.coin.decimals === null) return;
+            if (detail.coin.kind === "other") {
+              // Exact BTC Sell: simulated BTC -> SOL reverse, preselected.
+              if (detail.coin.targetId !== "btc.btc" || !detail.xchain || detail.xchain.id !== "btc.btc") return;
+              const dest = detail.xchain;
+              setDetail(null);
+              openPracticeXchain(dest, true);
+              return;
+            }
+            if (detail.coin.decimals === null) return;
             const coin = { ...detail.coin, decimals: detail.coin.decimals };
             setDetail(null);
             openSwap(marketDoorSellPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
@@ -405,7 +413,15 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
               setMore("buy");
               return;
             }
-            if (coin.kind !== "solana" || coin.decimals === null) return;
+            if (coin.kind === "other") {
+              // Exact BTC Buy with practice SOL: same simulated SOL -> BTC route as Swap.
+              if (coin.targetId !== "btc.btc" || !detail.xchain || detail.xchain.id !== "btc.btc") return;
+              const dest = detail.xchain;
+              setDetail(null);
+              openPracticeXchain(dest);
+              return;
+            }
+            if (coin.decimals === null) return;
             setDetail(null);
             openSwap(marketDoorBuyPlan({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.icon }));
           }}

@@ -41,7 +41,7 @@ describe("Option 2 coin detail page (source guards)", () => {
     assert.match(detail, /aria-pressed=\{active\}/);
     assert.match(detail, /min-h-14/);
     assert.match(detail, /min-h-\[84px\]/);
-    assert.match(detail, /motion-safe:transition-\[left\]/);
+    assert.match(detail, /motion-safe:transition-\[left,transform\]/);
     assert.match(detail, /parseCoinDetailLeverSide\(window\.localStorage\.getItem\(leverKey\)\)/);
     assert.match(detail, /window\.localStorage\.setItem\(leverKey, next\)/);
   });

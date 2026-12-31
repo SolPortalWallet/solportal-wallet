@@ -35,7 +35,11 @@ import {
   coinDetailStatExplain,
   coinDetailStats,
   coinDetailTxns,
+  isBtcCoin,
   isSolCoin,
+  leverGripOffsetPx,
+  leverSideAfterDrag,
+  leverSideForTrackTap,
   txnBarSplit,
   type CoinDetailCoin,
   type CoinDetailLeverSide,
@@ -61,6 +65,7 @@ import { NO_OTHER_COIN_STATS, otherCoinStatsNetwork, parseOtherCoinStats, type O
 import { CopyAddressButton } from "@/components/vela/address-actions";
 import { SolanaCoinChartPanel, type SolanaCoinSheetChart, type SolanaCoinSheetPrice } from "@/components/vela/solana-coin-sheet";
 import { TokenCheckSheet, useTokenCheck, type TokenCheckState } from "@/components/vela/token-check-ui";
+import { TokenMark } from "@/components/vela/ui";
 
 export type CoinDetailBalance = {
   /** Coin amount, null = unread (dash, never a fake 0). */
@@ -468,7 +473,7 @@ export function CoinDetailView({
               onClick={onStake}
               className="mt-2 flex w-full items-center gap-3 rounded-card border border-[#e0b86a]/35 bg-surface px-3 py-3 text-left active:bg-[#e0b86a]/5"
             >
-              <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 font-serif text-base font-bold text-[#e0b86a]">J</span>
+              <TokenMark symbol="JitoSOL" borderClassName="border-[#e0b86a]/50" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-semibold">Stake SOL with Jito</span>
                 <span className="block truncate text-xs text-muted">
@@ -665,14 +670,38 @@ function VaultLever({
       // Private mode / storage full: the lever still flips this visit.
     }
   };
+  // The grip really slides (Joe: "the lever doesn't move"): pointer
+  // drag on the bolt track, snap past the threshold, spring back on
+  // a short drag, tap either half to switch. Pointer capture keeps
+  // the drag on the track, so doors below never see the gesture.
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startSide: CoinDetailLeverSide; moved: boolean } | null>(null);
+  const [dragDx, setDragDx] = useState<number | null>(null);
+  const gripOffset = dragDx === null ? 0 : leverGripOffsetPx(side, dragDx, trackRef.current?.clientWidth ?? 0);
+  const endDrag = (clientX: number, cancelled: boolean) => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    setDragDx(null);
+    if (!drag || cancelled) return;
+    const dx = clientX - drag.startX;
+    if (drag.moved) {
+      flip(leverSideAfterDrag(drag.startSide, dx));
+      return;
+    }
+    const rect = trackRef.current?.getBoundingClientRect();
+    const tapped = rect ? leverSideForTrackTap(clientX - rect.left, rect.width) : null;
+    if (tapped) flip(tapped);
+  };
   // PR0 show-and-explain: a gated door stays tappable and opens its reason.
   const [explain, setExplain] = useState<{ title: string; reason: string } | null>(null);
   const moveNames = doors.move.map((door) => door.label).join(" · ");
+  const btc = isBtcCoin(coin);
   const tradeDoors = [
     {
       id: "sell" as const,
       label: "Sell",
-      sublabel: coin.kind === "other" ? "for SOL · via Swap" : isSolCoin(coin) ? "for USDC" : "for SOL",
+      sublabel: btc ? (practice ? "simulated" : "external deposit") : coin.kind === "other" ? "for SOL · via Swap" : isSolCoin(coin) ? "for USDC" : "for SOL",
+      ariaLabel: btc ? (practice ? "Sell practice BTC for practice SOL, simulated" : "Sell BTC for SOL by external deposit") : `Sell ${coin.symbol}`,
       icon: <ArrowDown className="size-5" aria-hidden />,
       door: doors.sell,
       onClick: onSell,
@@ -682,6 +711,7 @@ function VaultLever({
       id: "swap" as const,
       label: "Swap",
       sublabel: coin.kind === "other" ? `SOL → ${coin.symbol}` : "coin to coin",
+      ariaLabel: btc ? "Swap SOL to BTC" : `Swap ${coin.symbol}`,
       icon: <ArrowLeftRight className="size-5" aria-hidden />,
       door: doors.swap,
       onClick: onSwap,
@@ -690,7 +720,8 @@ function VaultLever({
     {
       id: "buy" as const,
       label: "Buy",
-      sublabel: practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "with SOL · via Swap",
+      sublabel: btc ? (practice ? "practice SOL" : "with SOL") : practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "with SOL · via Swap",
+      ariaLabel: btc ? (practice ? "Buy practice BTC with practice SOL" : "Buy BTC with SOL") : `Buy ${coin.symbol}`,
       icon: <Plus className="size-5" aria-hidden />,
       door: doors.buy,
       onClick: onBuy,
@@ -723,20 +754,52 @@ function VaultLever({
       aria-label={`${coin.symbol} move or trade`}
       className="mt-3 rounded-[20px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,#1a1409_0%,#100d08_55%,#0b0906_100%)] p-2.5 shadow-[inset_0_1px_0_rgba(240,205,132,0.22)]"
     >
-      {/* Bolt channel: grip slides toward the lit chamber. Decorative; chambers are the controls. */}
-      <div aria-hidden className="relative mx-1 mb-2 h-6 rounded-full border border-[#e0b86a]/30 bg-black/70 shadow-[inset_0_2px_6px_rgba(0,0,0,0.8)]">
-        <span className="absolute top-1/2 left-2 size-1.5 -translate-y-1/2 rounded-full bg-[#e0b86a]/60" />
-        <span className="absolute top-1/2 right-2 size-1.5 -translate-y-1/2 rounded-full bg-[#e0b86a]/60" />
+      {/* Bolt channel: the brass grip really slides — drag it, tap a
+          half, or use arrow keys. Chambers below stay plain buttons. */}
+      <div
+        ref={trackRef}
+        data-testid="coin-detail-lever-track"
+        role="slider"
+        tabIndex={0}
+        aria-label={`${coin.symbol} lever: ${side === "move" ? "MOVE" : "TRADE"}. Drag, tap a side, or use arrow keys.`}
+        aria-valuemin={0}
+        aria-valuemax={1}
+        aria-valuenow={side === "move" ? 0 : 1}
+        aria-valuetext={side === "move" ? "MOVE" : "TRADE"}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowRight" || event.key === "End") { event.preventDefault(); flip("trade"); }
+          else if (event.key === "ArrowLeft" || event.key === "Home") { event.preventDefault(); flip("move"); }
+        }}
+        onPointerDown={(event) => {
+          dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startSide: side, moved: false };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          const drag = dragRef.current;
+          if (!drag || drag.pointerId !== event.pointerId) return;
+          const dx = event.clientX - drag.startX;
+          if (Math.abs(dx) > 4) drag.moved = true;
+          if (drag.moved) setDragDx(dx);
+        }}
+        onPointerUp={(event) => endDrag(event.clientX, false)}
+        onPointerCancel={(event) => endDrag(event.clientX, true)}
+        className="relative mx-1 mb-2 h-8 cursor-grab touch-none rounded-full border border-[#e0b86a]/30 bg-black/70 shadow-[inset_0_2px_6px_rgba(0,0,0,0.8)] select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:cursor-grabbing"
+      >
+        <span aria-hidden className="absolute top-1/2 left-2 size-1.5 -translate-y-1/2 rounded-full bg-[#e0b86a]/60" />
+        <span aria-hidden className="absolute top-1/2 right-2 size-1.5 -translate-y-1/2 rounded-full bg-[#e0b86a]/60" />
         <span
-          className={`absolute top-1/2 flex h-5 w-16 -translate-y-1/2 items-center justify-center gap-1 rounded-full border border-[#f0cd84]/80 bg-[linear-gradient(180deg,#f6dc9f_0%,#d9ae5f_55%,#a97e35_100%)] shadow-[0_1px_6px_rgba(0,0,0,0.6)] motion-safe:transition-[left] motion-safe:duration-300 ${
-            side === "move" ? "left-[12%]" : "left-[calc(88%-4rem)]"
-          }`}
+          aria-hidden
+          data-testid="coin-detail-lever-grip"
+          style={{ transform: `translate(${gripOffset}px, -50%)` }}
+          className={`absolute top-1/2 flex h-6 w-16 items-center justify-center gap-1 rounded-full border border-[#f0cd84]/80 bg-[linear-gradient(180deg,#f6dc9f_0%,#d9ae5f_55%,#a97e35_100%)] shadow-[0_1px_6px_rgba(0,0,0,0.6)] ${
+            dragDx === null ? "motion-safe:transition-[left,transform] motion-safe:duration-300" : ""
+          } ${side === "move" ? "left-[12%]" : "left-[calc(88%-4rem)]"}`}
         >
           {[0, 1, 2, 3].map((groove) => (
-            <span key={groove} className="h-3 w-0.5 rounded bg-black/45" />
+            <span key={groove} className="h-3.5 w-0.5 rounded bg-black/45" />
           ))}
         </span>
-        <span className={`absolute top-1/2 -translate-y-1/2 text-[10px] font-black tracking-[0.3em] text-[#e0b86a]/70 ${side === "move" ? "right-[16%]" : "left-[16%]"}`}>
+        <span aria-hidden className={`absolute top-1/2 -translate-y-1/2 text-[10px] font-black tracking-[0.3em] text-[#e0b86a]/70 ${side === "move" ? "right-[16%]" : "left-[16%]"}`}>
           {side === "move" ? "›››" : "‹‹‹"}
         </span>
       </div>
@@ -762,7 +825,7 @@ function VaultLever({
               key={door.id}
               type="button"
               data-testid={`coin-detail-${door.id}`}
-              aria-label={`${door.label} ${coin.symbol}${door.door.enabled ? "" : " — tap for why"}`}
+              aria-label={`${door.ariaLabel}${door.door.enabled ? "" : " — tap for why"}`}
               aria-disabled={!door.door.enabled}
               title={door.door.reason ?? undefined}
               onClick={() =>
@@ -792,7 +855,7 @@ function VaultLever({
       )}
       <p className="mt-2 text-center text-[11px] text-muted">
         {practice ? "Practice — no real money. " : ""}
-        {side === "move" ? "Tap TRADE for Sell · Swap · Buy." : `Tap MOVE ${coin.symbol} for ${moveNames}.`} Each coin remembers your last side.
+        {side === "move" ? "Slide the lever or tap TRADE for Sell · Swap · Buy." : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}.`} Each coin remembers your last side.
       </p>
       {explain ? (
         <div

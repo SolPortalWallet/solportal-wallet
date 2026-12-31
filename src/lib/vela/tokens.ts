@@ -9,6 +9,7 @@ export type Token = {
   priceUsd: number;
   standard: TokenStandard;
   extension?: string;
+  image?: string | null;
 };
 
 export type Nft = {
@@ -68,6 +69,7 @@ export const TOKENS: Token[] = [
     decimals: 9,
     priceUsd: 96.19,
     standard: "spl",
+    image: "/tokens/jitosol-v1.svg",
   },
   {
     symbol: "mSOL",
@@ -199,6 +201,22 @@ export function customTokenList(): CustomToken[] {
 
 export function customTokenLookup(symbol: string): CustomToken | null {
   return customRegistry.get(symbol) ?? null;
+}
+
+/**
+ * Image candidates for a token mark, in display order: caller art, pinned
+ * built-in art, market art, then runtime custom-token art. Pinned art is
+ * looked up only by the exact built-in symbol key, so a copycat holding key
+ * such as "JitoSOL-Ab12" cannot inherit the real JitoSOL emblem.
+ */
+export function tokenMarkImageCandidates(
+  symbol: string,
+  src: string | null | undefined,
+  marketImage: string | null | undefined,
+  customImage: string | null | undefined,
+): string[] {
+  const pinnedImage = Object.hasOwn(TOKEN_MAP, symbol) ? TOKEN_MAP[symbol]?.image : undefined;
+  return [...new Set([src, pinnedImage, marketImage, customImage].filter((image): image is string => Boolean(image)))];
 }
 
 /** Built-in tokens plus anything registered at runtime. */

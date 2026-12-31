@@ -54,6 +54,7 @@ describe("cancel returns Home", () => {
       xchainReturn: null,
       xchainDirection: null,
       practiceXchainTarget: null,
+      practiceXchainReverse: false,
       mainnetAction: null,
       mainnetReceiveChain: null,
       claimLinkToken: null,
@@ -90,6 +91,7 @@ describe("cancel returns Home", () => {
       assert.equal(after.xchainReturn, null);
       assert.equal(after.xchainDirection, null);
       assert.equal(after.practiceXchainTarget, null);
+      assert.equal(after.practiceXchainReverse, false);
       assert.equal(after.mainnetAction, null);
       assert.equal(after.swapPrefill, null);
       assert.equal(after.homeResetSeq, seq + 1, "each cancel re-asks the shell to scroll Home to the top");

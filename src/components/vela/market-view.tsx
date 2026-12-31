@@ -174,8 +174,24 @@ export function MarketView() {
             setOtherDoor(null);
             openMainnetAction("receive", action.chain);
           }}
-          onSell={() => {}}
-          onBuy={() => {}}
+          onSell={() => {
+            // Exact BTC Sell only: BTC -> SOL reverse (Practice simulated).
+            const dest = xchainDestinationForCoin(otherDoor);
+            if (!dest || dest.id !== "btc.btc") return;
+            setToast(null);
+            setOtherDoor(null);
+            if (practice) openPracticeXchain(dest, true);
+            else openXchain(dest, null, "other_to_sol");
+          }}
+          onBuy={() => {
+            // Exact BTC Buy with SOL only: same SOL -> BTC route as Swap.
+            const dest = xchainDestinationForCoin(otherDoor);
+            if (!dest || dest.id !== "btc.btc") return;
+            setToast(null);
+            setOtherDoor(null);
+            if (practice) openPracticeXchain(dest);
+            else openXchain(dest);
+          }}
           onStake={() => {}}
           onSwap={() => {
             const dest = xchainDestinationForCoin(otherDoor);

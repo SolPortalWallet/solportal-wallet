@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
-import { customTokenLookup, TOKEN_MAP } from "@/lib/vela/tokens";
+import { customTokenLookup, TOKEN_MAP, tokenMarkImageCandidates } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 
 export function Mark({ className }: { className?: string }) {
@@ -22,25 +22,50 @@ export function BrandBadge({ className, logoClassName = "size-8", label = false 
   );
 }
 
-export function TokenMark({ symbol, src, small }: { symbol: string; src?: string | null; small?: boolean }) {
+export function TokenMark({
+  symbol,
+  src,
+  small,
+  borderClassName = "border-line",
+}: {
+  symbol: string;
+  src?: string | null;
+  small?: boolean;
+  borderClassName?: string;
+}) {
   const box = small ? "size-7 text-[10px]" : "size-10 text-xs";
   const market = useMarket();
-  const image = privateImageSrc(src ?? market.tokens[symbol]?.image ?? customTokenLookup(symbol)?.image ?? null);
-  const [failed, setFailed] = useState(false);
-  // A flipped swap reuses this slot for a different coin: a past image error
+  const candidates = [
+    ...new Set(
+      tokenMarkImageCandidates(symbol, src, market.tokens[symbol]?.image, customTokenLookup(symbol)?.image)
+        .map((candidate) => privateImageSrc(candidate))
+        .filter((candidate): candidate is string => Boolean(candidate)),
+    ),
+  ];
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const candidateKey = `${symbol}\0${candidates.join("\0")}`;
+  // A flipped swap reuses this slot for a different coin: past image errors
   // must not stick to the next coin, and the img must remount per coin.
-  useEffect(() => setFailed(false), [image, symbol]);
-  const standard = TOKEN_MAP[symbol]?.standard;
-  if (image && !failed) {
+  useEffect(() => setCandidateIndex(0), [candidateKey]);
+  const image = candidates[candidateIndex] ?? null;
+  const standard = Object.hasOwn(TOKEN_MAP, symbol) ? TOKEN_MAP[symbol]?.standard : undefined;
+  if (image) {
     return (
-      <span className={`relative grid ${box} shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2`}>
-        <img key={`${symbol}:${image}`} src={image} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
+      <span className={`relative grid ${box} shrink-0 place-items-center overflow-hidden rounded-full border ${borderClassName} bg-surface-2`}>
+        <img
+          key={`${symbol}:${image}`}
+          src={image}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="size-full object-cover"
+          onError={() => setCandidateIndex((index) => index + 1)}
+        />
         {standard === "token-2022" ? <span className="sr-only">Token-2022</span> : null}
       </span>
     );
   }
   return (
-    <span className={`grid ${box} shrink-0 place-items-center rounded-full border border-line bg-surface-2 font-mono text-accent`}>
+    <span className={`grid ${box} shrink-0 place-items-center rounded-full border ${borderClassName} bg-surface-2 font-mono text-accent`}>
       {symbol.slice(0, 1)}
       {standard === "token-2022" ? <span className="sr-only">Token-2022</span> : null}
     </span>

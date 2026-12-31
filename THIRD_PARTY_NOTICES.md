@@ -7,6 +7,20 @@ license where none was found.
 
 ## Vendored in this repository
 
+### JitoSOL token emblem
+
+- `public/tokens/jitosol-v1.svg` — same-origin SVG wrapper embedding the
+  exact 256×256 PNG bytes (base64 data URI, unmodified), PNG SHA-256
+  `e20ee15a9582c62d2257b5fe306e3619ba2d14d745341dbc6498f14429bd9730`.
+- Retrieved 2026-12-30 from
+  <https://storage.googleapis.com/token-metadata/JitoSOL-256.png>, the
+  `icon`/`logoURI` tied in Birdeye documentation to JitoSOL mint
+  `J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn`.
+- The emblem is Jito Foundation material and remains subject to Jito's
+  terms. SolPortal uses it only for nominative identification of the
+  JitoSOL asset beside its name. No partnership, sponsorship, approval,
+  endorsement, or license beyond Jito's terms is claimed.
+
 ### Telegram Mini App script
 
 - `public/telegram-web-app.js` — Telegram's Mini App script, served from our
