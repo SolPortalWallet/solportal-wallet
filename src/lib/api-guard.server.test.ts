@@ -1,12 +1,14 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { MemoryRateStore, resetRateStoreCache, setRateStore } from "./rate-store.ts";
+import { FakeRateStore, MemoryRateStore, resetRateStoreCache, setRateStore } from "./rate-store.ts";
 import {
   API_GUARD_GLOBAL_PER_MIN,
   API_GUARD_IP_PER_MIN,
   guardPaidRoute,
   isFirstPartyBrowserRequest,
+  limitPerIp,
+  resetPublicReadLimit,
   ROUTE_COST,
 } from "./api-guard.server.ts";
 
@@ -57,5 +59,44 @@ describe("paid route guard (audit H1)", () => {
       else assert.equal(r.status, 429);
     }
     assert.equal(ok, API_GUARD_GLOBAL_PER_MIN);
+  });
+});
+
+describe("limitPerIp Redis burn fix (2026-12-31)", () => {
+  beforeEach(() => resetPublicReadLimit());
+  afterEach(() => {
+    setRateStore(null);
+    resetRateStoreCache();
+    resetPublicReadLimit();
+  });
+
+  it("public reads count in memory and never touch the shared Redis store", async () => {
+    const fake = new FakeRateStore();
+    setRateStore(fake);
+    const now = 3_000_000;
+    for (let i = 0; i < 60; i++) assert.equal(await limitPerIp(app(), "prices", 60, 900, now), null);
+    assert.equal((await limitPerIp(app(), "prices", 60, 900, now))?.status, 429, "same per-IP limit still bites");
+    assert.equal(fake.calls.length, 0, "zero shared-store (Redis) commands for public polling");
+    assert.equal(await limitPerIp(app("198.51.100.9"), "prices", 60, 900, now), null, "another IP unaffected");
+    assert.equal(await limitPerIp(app(), "prices", 60, 900, now + 61_000), null, "window resets");
+  });
+
+  it("shared:true send-adjacent buckets still consume the shared store fail-closed", async () => {
+    const fake = new FakeRateStore();
+    setRateStore(fake);
+    const now = 4_000_000;
+    assert.equal(await limitPerIp(app(), "btc-send", 240, 600, now, { shared: true }), null);
+    assert.equal(fake.calls.length, 1, "send-adjacent limit stays on Redis");
+    setRateStore({
+      backend: "redis",
+      consume: async () => ({ ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" }),
+      peek: async () => ({ ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" }),
+      reset: () => {},
+    } as never);
+    assert.equal(
+      (await limitPerIp(app(), "btc-send", 240, 600, now, { shared: true }))?.status,
+      429,
+      "Redis down refuses the send-adjacent bucket, never memory",
+    );
   });
 });

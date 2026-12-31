@@ -106,7 +106,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
       new Request("https://app.solportalwallet.com/api/rpc", {
         method: "POST",
         headers: { origin: EXT, "content-type": "application/json", "x-forwarded-for": ip },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBlockHeight" }),
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "sendTransaction", params: ["AAAA"] }),
       }),
       { fetch: rpcFetch, now: () => 1_000_000 },
     );
