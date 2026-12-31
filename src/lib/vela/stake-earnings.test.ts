@@ -157,7 +157,7 @@ describe("stakeEarnings counter honesty", () => {
     assert.match(mainnet, /counterReady=\{holdings\.address === address && holdings\.tokensComplete/);
   });
 
-  it("hero art is the golden dragon Solomon, contained, motion respects reduced-motion, copy stays honest", () => {
+  it("hero art is the golden dragon Solomon, contained and static, copy stays honest", () => {
     const hero = readFileSync(new URL("../../components/vela/stake-miner-hero.tsx", import.meta.url), "utf8");
     assert.match(hero, /overflow-hidden/);
     assert.match(hero, /solomon-miner-v2\.svg/);
@@ -177,8 +177,11 @@ describe("stakeEarnings counter honesty", () => {
     assert.match(hero, /APY unavailable/);
     assert.doesNotMatch(hero, /EARNINGS SO FAR|guaranteed earnings|risk-free|live APY/i);
     const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
-    assert.match(css, /@keyframes miner-swing/);
-    assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.miner-swing/);
+    // Joe 2026-12-31: no sway/pulse motion on the staking character. The
+    // static scale keeps the exact framing the animation rested at.
+    assert.doesNotMatch(hero, /miner-swing|miner-spark/);
+    assert.doesNotMatch(css, /miner-swing|miner-spark/);
+    assert.match(hero, /scale-\[1\.04\]/);
   });
 
   it("both stake screens mount the hero per-position and caps stay untouched", () => {
