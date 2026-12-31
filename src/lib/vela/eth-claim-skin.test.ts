@@ -32,7 +32,7 @@ describe("ETH claim skin parity", () => {
       "Custom",
       '<LedgerRule left="Take-back reminder" />',
       "grid grid-cols-3",
-      "day{d === 1",
+      "`${d} day${d === 1",
       "It never returns by itself",
       "`Seal ${amount.trim()} ETH`",
       "0.04 ETH + 0.5 SOL value cap",
