@@ -880,9 +880,21 @@ export async function tonClaimSenderAddress(network: "mainnet" | "testnet"): Pro
   return tonSign((mk, sealed) => sealedTonClaimSenderAddress(mk, sealed, network), async (phrase) => tonClaimSenderAddressFromPhrase(phrase, network));
 }
 
-/** Sign a USDT jetton transfer for the unlocked phrase wallet only. Same gates as native TON. */
-export async function signTonJetton(args: TonJettonArgs): Promise<SignedTonTransfer> {
-  return tonSign((mk, sealed) => sealedSignTonJetton(mk, sealed, args), (phrase) => signTonJettonFromPhrase(phrase, args));
+/**
+ * Sign a pinned-jetton transfer for the unlocked phrase/companion wallet.
+ * Prices are fetched HERE, fresh, never caller-supplied: the signer then
+ * enforces unit + 25 GRAM-equivalent caps on the exact units signed.
+ */
+export async function signTonJetton(args: Omit<TonJettonArgs, "prices" | "nowMs">): Promise<SignedTonTransfer> {
+  const id = args.jettonId ?? "usdt";
+  let quotes: Array<{ source?: string; gramPerUnit: number; atMs: number }> = [];
+  try {
+    const res = await fetch(`/api/ton-send-price?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (res.ok) quotes = ((await res.json()) as { quotes?: typeof quotes }).quotes ?? [];
+  } catch { quotes = []; }
+  const prices = ["pinned-pool", "dexscreener"].map((src) => quotes.find((q) => q.source === src && q.gramPerUnit > 0)).filter(Boolean).map((q) => ({ solPerUnit: q!.gramPerUnit, atMs: q!.atMs }));
+  const full: TonJettonArgs = { ...args, jettonId: id, prices: [prices[0] ?? null, prices[1] ?? null], nowMs: Date.now() };
+  return tonSign((mk, sealed) => sealedSignTonJetton(mk, sealed, full), (phrase) => signTonJettonFromPhrase(phrase, full));
 }
 
 /* ---------------- TON Connect (Telegram beta) ---------------- */

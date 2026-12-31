@@ -594,13 +594,13 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
  * proved, and a quote happens only on its explicit tap. Unpinned coins no longer list;
  * defensively, one handed here still gets no chart trade, only Jetton Check.
  */
-function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBalance, onTradeDone }: {
+function JettonSheet({ coin, staleNotice, onClose, holdings, onSendJetton, gramBalance, onTradeDone }: {
   coin: MarketCoin;
   /** The feed's stale warning with its age (lib/telegram/market.ts), or null when fresh. Display only; the trade panel never sees it. */
   staleNotice?: string | null;
   onClose: () => void;
   holdings?: PinnedMarketHoldings;
-  onSendUsdt?: () => void;
+  onSendJetton?: (id: TradableJettonId) => void;
   gramBalance?: string | null;
   onTradeDone?: () => void;
 }) {
@@ -613,7 +613,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
   const [tradeBusy, setTradeBusy] = useState(false);
   const close = () => { if (tradeBusy) return; onClose(); };
   const [linkCopied, setLinkCopied] = useState<"copied" | "failed" | null>(null);
-  const sendUsdt = tradeId === "usdt" ? onSendUsdt : undefined;
+  const sendJetton = tradeId && onSendJetton ? () => onSendJetton(tradeId) : undefined;
   const change = coin.change24hPct;
   const units = marketId ? holdings?.[marketId] : undefined;
   const held = marketEntry && typeof units === "string" && /^\d{1,40}$/.test(units)
@@ -685,9 +685,9 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
                 ) : null}
               </>
             ) : null}
-            {sendUsdt ? (
-              <button type="button" data-testid="ton-usdt-send-entry" onClick={sendUsdt} className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
-                Send USDT
+            {sendJetton ? (
+              <button type="button" data-testid="ton-jetton-send-entry" onClick={sendJetton} className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
+                Send {coin.symbol}
               </button>
             ) : null}
             {coin.address?.length === 48 ? (
@@ -811,7 +811,7 @@ export function TonHomeMarket({
   unlocked = false,
   solAddress = null,
   holdings,
-  onSendUsdt,
+  onSendJetton,
   gramBalance,
   usdtUnits,
   onTradeDone,
@@ -823,7 +823,7 @@ export function TonHomeMarket({
   /** Proven pinned balances, true zero included; locked/no-phrase wallets pass none. */
   holdings?: PinnedMarketHoldings;
   /** Opens Home's full-screen Send on USDT above this coin sheet (closing it returns here); passed only for a holder or an unknown balance read. */
-  onSendUsdt?: () => void;
+  onSendJetton?: (id: TradableJettonId) => void;
   /** Home's already-proven GRAM balance, for the coin screen; never re-read here. */
   gramBalance?: string | null;
   /** Home's proven USDT units, including a real zero; unknown stays null. */
@@ -1018,7 +1018,7 @@ export function TonHomeMarket({
       ) : null}
       {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
         ? <GramSheet coin={readOnly} onClose={() => { setReadOnly(null); cancelToHome(); }} gramBalance={gramBalance} usdtUnits={usdtUnits ?? holdings?.usdt ?? null} returnTo="ton-home" onTradeDone={onTradeDone} />
-        : <JettonSheet coin={readOnly} onClose={() => { setReadOnly(null); cancelToHome(); }} holdings={holdings} onSendUsdt={onSendUsdt} gramBalance={gramBalance} onTradeDone={onTradeDone} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
+        : <JettonSheet coin={readOnly} onClose={() => { setReadOnly(null); cancelToHome(); }} holdings={holdings} onSendJetton={onSendJetton} gramBalance={gramBalance} onTradeDone={onTradeDone} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
     </section>
   );
 }

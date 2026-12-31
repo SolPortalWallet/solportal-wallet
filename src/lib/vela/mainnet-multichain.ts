@@ -28,7 +28,8 @@ import { ripemd160 } from "@noble/hashes/legacy.js";
 import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
-import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
+import { assertJettonSendCap, assertTonSendCap, checkTonComment, JETTON_SEND_VALUE_CAP_GRAM, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
+export type JettonPriceQuote = { solPerUnit: number; atMs: number };
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
 import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, type TonClaimNetwork } from "./ton-address-codec.ts";
@@ -374,12 +375,18 @@ export function tonClaimTestnetSenderAddressFromPhrase(phrase: string): string {
 }
 
 export type TonJettonArgs = {
+  /** Pinned registry id only. Absent = USDT (the original plain-send path). */
+  jettonId?: TradableJettonId;
+  /** Two fresh GRAM-per-whole-coin quotes; signer refuses stale/divergent/unpriced
+   *  and enforces the 25 GRAM-equivalent value cap on the exact units signed. */
+  prices: readonly [JettonPriceQuote | null, JettonPriceQuote | null];
+  nowMs: number;
   /** Sender's own jetton wallet (friendly form) as read by the server proxy. Not trusted:
-   *  the signer re-derives it locally from the pinned Tether code/master and refuses any other. */
+   *  the signer re-derives it locally from the pinned code/master and refuses any other. */
   jettonWallet: string;
   /** Recipient OWNER wallet, friendly mainnet workchain-0. Their jetton wallet is derived on-chain. */
   destination: string;
-  /** USDT micro-units (6 decimals). Cap asserted here, on the exact units signed. */
+  /** Elementary units at the pinned decimals. Dual cap asserted here. */
   amountUnits: bigint;
   queryId: bigint;
   comment: string | null;
@@ -389,13 +396,28 @@ export type TonJettonArgs = {
 };
 
 /**
- * Sign one TEP-74 jetton transfer. The signer fixes what callers must not raise: the
- * 50 USDT cap, 0.1 GRAM attached gas, bounce=true (the jetton wallet is a custom-logic
- * contract), 1 nanoton forward so the recipient gets the notification/memo, excesses
- * back to this wallet, no custom payload. Native sending above is untouched.
+ * Sign one TEP-74 jetton transfer for a pinned registry jetton. The signer
+ * fixes what callers must not raise: per-jetton unit ceiling + 25
+ * GRAM-equivalent value cap (two fresh prices, higher wins), 0.1 GRAM
+ * attached gas, bounce=true, 1 nanoton forward, excesses back to this
+ * wallet, no custom payload. Native sending above is untouched.
  */
 export async function signTonJettonWithKey(privateKey: Uint8Array, args: TonJettonArgs): Promise<SignedTonTransfer> {
-  assertUsdtSendCap(args.amountUnits);
+  const entry = assertJettonSendCap(args.jettonId ?? "usdt", args.amountUnits);
+  // Fresh two-source price, inline: keystore chunk loads no app modules.
+  const [qa, qb] = [args.prices?.[0] ?? null, args.prices?.[1] ?? null];
+  if (!qa || !qb || !Number.isFinite(args.nowMs)) throw new Error("No fresh price for this coin, so the beta cap can't be checked. Sending is paused for it.");
+  for (const q of [qa, qb]) {
+    if (!Number.isFinite(q.solPerUnit) || q.solPerUnit <= 0) throw new Error("Price for this coin isn't usable, so the beta cap can't be checked.");
+    if (!Number.isFinite(q.atMs) || args.nowMs - q.atMs > 120_000 || q.atMs > args.nowMs) throw new Error("Price is stale. Refresh and review again before sending.");
+  }
+  const hi = Math.max(qa.solPerUnit, qb.solPerUnit);
+  const lo = Math.min(qa.solPerUnit, qb.solPerUnit);
+  if ((hi - lo) / lo > 0.05) throw new Error("Price sources disagree, so the beta cap can't be checked safely.");
+  const scale = 10n ** BigInt(entry.decimals);
+  const valueGram = (Number(args.amountUnits / scale) + Number(args.amountUnits % scale) / Number(scale)) * hi;
+  if (!Number.isFinite(valueGram) || valueGram > JETTON_SEND_VALUE_CAP_GRAM)
+    throw new Error(`Beta cap: up to ${JETTON_SEND_VALUE_CAP_GRAM} GRAM of value per ${entry.symbol} send. Nothing was sent.`);
   const c = checkTonComment(args.comment);
   if (!c.ok) throw new Error(c.error);
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
@@ -423,11 +445,18 @@ export async function signTonJettonWithKey(privateKey: Uint8Array, args: TonJett
   const from = tonFriendlyAddress(tonV4R2AccountId(pub));
   const own = ton.Address.parse(from);
   if (dest.equals(own)) throw new Error("That's this wallet's own TON address.");
-  // Audit B-M2: identity is proven here, on the device, from the pinned Tether
-  // wallet code and master (ton-usdt-wallet.ts). Whatever the server or Toncenter
-  // named, only this wallet's own locally derived USDT wallet can be signed to.
-  if (!jettonWallet.equals(deriveUsdtJettonWallet(ton, own))) throw new Error("Jetton wallet mismatch. Nothing was sent.");
+  // Identity is proven here, on the device, from the pinned wallet code,
+  // master and layout for this exact registry entry (ton-usdt-wallet.ts).
+  // Whatever the server or Toncenter named, only this wallet's own locally
+  // derived jetton wallet for that master can be signed to.
+  if (!jettonWallet.equals(derivePinnedJettonWallet(ton, entry, own))) throw new Error("Jetton wallet mismatch. Nothing was sent.");
   if (jettonWallet.equals(own) || jettonWallet.equals(dest)) throw new Error("Jetton wallet mismatch. Nothing was sent.");
+  // Paste-the-contract guard: master/pool/vault/router are not wallets.
+  for (const pinned of [entry.master, entry.pool, "jettonVault" in entry ? entry.jettonVault : entry.router]) {
+    try { if (dest.equals(ton.Address.parse(pinned))) throw new Error(`That's the ${entry.symbol} contract, not a wallet address. Nothing was sent.`); } catch (e) {
+      if (e instanceof Error && e.message.includes("contract, not a wallet")) throw e;
+    }
+  }
   // transfer#0f8a7ea5 query_id amount destination response_destination
   // custom_payload:(Maybe ^Cell)=none forward_ton_amount=1 forward_payload:(Either Cell ^Cell)
   const transfer = ton.beginCell()

@@ -27,14 +27,15 @@ import { ArrowLeft, ExternalLink, Info, Lock, TriangleAlert } from "lucide-react
 import { mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { formatTon } from "@/lib/vela/ton-parse";
 import { TON_SEND_CAP_TON, checkTonComment } from "@/lib/vela/ton-send";
-import { USDT_SEND_CAP, formatUsdt } from "@/lib/vela/ton-jetton";
+import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import { executeTonTransfer, prepareTonTransfer, tonSendApi, tonTransferInFlight } from "@/lib/vela/ton-send-client";
-import { executeUsdtTransfer, prepareUsdtTransfer } from "@/lib/vela/ton-jetton-client";
+import { executeJettonTransfer, prepareJettonTransfer } from "@/lib/vela/ton-jetton-client";
 import { TON_NO_PHRASE_NOTE, type TonWalletState } from "@/lib/telegram/mode";
 import {
-  MEMO_WARNING, SEND_ASSET_CAP_LABEL, SEND_ASSET_DECIMALS, SEND_ASSET_MAX_WHOLE, USDT_GAS_MESSAGE,
-  amountMessage, amountState, balanceToBaseUnits, destinationWarning, fromBaseUnits, recipientState, sendChipOptions,
-  sendMax, tonSendGate, usdValue, usdtGasState, type SendAsset, type SendBalances,
+  MEMO_WARNING, SEND_ASSETS, SEND_ASSET_CAP_LABEL, SEND_ASSET_DECIMALS, SEND_ASSET_MAX_WHOLE, USDT_GAS_MESSAGE,
+  amountMessage, amountState, balanceToBaseUnits, destinationWarning, fromBaseUnits, recipientState, sendAssetBalance,
+  sendAssetName, sendAssetSymbol, sendChipOptions, sendMax, tonSendGate, usdValue, usdtGasState,
+  type SendAsset, type SendBalances,
 } from "@/lib/vela/ton-send-rules";
 import {
   DUPLICATE_ACK_TEXT, canClose, canLeave, initialSendState, lockOpen, runCheckActivity, runPrepare, runRecover, runRefresh, runSend,
@@ -49,9 +50,9 @@ import { CopyAddressButton, PasteAddressButton } from "@/components/vela/address
 /** The real, existing clients. Tests drive the same controller with mocks (ton-send-flow.test.ts). */
 const REAL_DEPS: SendDeps = {
   prepareTon: (input) => prepareTonTransfer(input),
-  prepareUsdt: (input) => prepareUsdtTransfer(input),
+  prepareJetton: (input) => prepareJettonTransfer(input),
   executeTon: (input) => executeTonTransfer(input),
-  executeUsdt: (input) => executeUsdtTransfer(input),
+  executeJetton: (input) => executeJettonTransfer(input),
   inFlight: tonTransferInFlight,
   errText: mainnetErrText,
   lock: tonSendLocks,
@@ -79,6 +80,8 @@ export type TonSendScreenProps = {
   gramBalance?: string | null;
   /** USDT micro-units already in app state. null/undefined = unknown. */
   usdtUnits?: string | null;
+  /** Other pinned jetton units already in app state, by asset. Missing = unknown. */
+  jettonUnits?: Partial<Record<SendAsset, string | null>>;
   /** A real USD price per whole coin already in app state, as an exact decimal string. Omitted = USD hidden. */
   usdPrice?: Partial<Record<SendAsset, string | null>>;
   /** Called after a send resolves, and after "Refresh TON activity" clears an unknown outcome (Home refetches). */
@@ -151,7 +154,7 @@ function Frame({ title, onBack, backLabel, children, footer, backDisabled = fals
   );
 }
 
-function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPrice, onDone, onClose }: TonSendScreenProps & { from: string }) {
+function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, jettonUnits, usdPrice, onDone, onClose }: TonSendScreenProps & { from: string }) {
   const [pasteError, setPasteError] = useState<string | null>(null);
   const [stored, dispatch] = useReducer(sendReducer, undefined, () => initialSendState(from, initialAsset, lockOpen(REAL_DEPS.lock.read(from))));
   // A wallet switch resets recipient, amount, review, result and error, and opens on that
@@ -167,13 +170,17 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
   const balances: SendBalances = {
     gramNano: balanceToBaseUnits(gramBalance, 9),
     usdtUnits: balanceToBaseUnits(usdtUnits, 0),
+    jettonUnits: Object.fromEntries(
+      Object.entries(jettonUnits ?? {}).map(([a, v]) => [a, balanceToBaseUnits(v, 0)]),
+    ),
   };
   const asset = s.asset;
+  const symbol = sendAssetSymbol(asset);
   const busy = s.busy;
   const recipient = recipientState(s.to, from);
   const memo = checkTonComment(s.comment);
   const amt = amountState(asset, s.amount, balances);
-  const gas = asset === "USDT" ? usdtGasState(balances.gramNano) : "ok";
+  const gas = asset !== "GRAM" ? usdtGasState(balances.gramNano) : "ok";
   const max = sendMax(asset, balances);
   const price = usdPrice?.[asset] ?? null;
   const decimals = SEND_ASSET_DECIMALS[asset];
@@ -214,20 +221,21 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
   if (s.step === "review" && s.review) {
     const review = s.review;
     const p = review.p;
-    const shownAmount = review.asset === "GRAM" ? formatTon(review.p.amountNano.toString()) : formatUsdt(review.p.amountUnits.toString());
+    const shownAmount = review.asset === "GRAM" ? formatTon(review.p.amountNano.toString()) : formatPinnedUnits(review.p.amountUnits.toString(), review.p.asset.decimals);
+    const reviewSymbol = sendAssetSymbol(review.asset);
     const units = review.asset === "GRAM" ? review.p.amountNano : review.p.amountUnits;
     const usd = usdValue(units, SEND_ASSET_DECIMALS[review.asset], usdPrice?.[review.asset]);
     // Destination state comes only from the existing GRAM prepare read; USDT prepare reads none, so no guess.
     const destWarn = review.asset === "GRAM" ? destinationWarning(review.p.state.destinationState, review.p.bounceable) : null;
     return (
-      <Frame title={`Review ${review.asset} send`} onBack={back} backLabel="Back" backDisabled={!leave} footer={
-        <button type="button" className={goldButton} disabled={Boolean(busy) || block !== null} onClick={() => void runSend(s, from, REAL_DEPS, dispatch, onDone)} data-testid="ton-send-screen-send">{busy ?? `Send ${review.asset}`}</button>
+      <Frame title={`Review ${reviewSymbol} send`} onBack={back} backLabel="Back" backDisabled={!leave} footer={
+        <button type="button" className={goldButton} disabled={Boolean(busy) || block !== null} onClick={() => void runSend(s, from, REAL_DEPS, dispatch, onDone)} data-testid="ton-send-screen-send">{busy ?? `Send ${reviewSymbol}`}</button>
       }>
         <div className="px-4 pb-4" data-testid="ton-send-screen-review">
           <div className={`mt-2 rounded-card p-5 text-center ${gold}`}>
             <p className="text-[11px] font-black tracking-[0.28em] text-[#e0b86a] uppercase">You send</p>
-            <p className="mt-2 text-5xl leading-tight font-black tabular-nums break-all">{shownAmount} <span className="text-2xl text-[#e0b86a]">{review.asset}</span></p>
-            {review.asset === "USDT" ? <p className="mt-1 text-xs text-muted">Tether USD on TON</p> : null}
+            <p className="mt-2 text-5xl leading-tight font-black tabular-nums break-all">{shownAmount} <span className="text-2xl text-[#e0b86a]">{reviewSymbol}</span></p>
+            {review.asset !== "GRAM" ? <p className="mt-1 text-xs text-muted">{sendAssetName(review.asset)} on TON · master <span className="font-mono break-all">{review.p.asset.master}</span></p> : null}
             {usd ? <p className="mt-1 text-sm text-muted tabular-nums" data-testid="ton-send-usd">≈ {usd}</p> : null}
           </div>
           <dl className={`mt-3 space-y-4 rounded-card p-5 text-[15px] leading-relaxed ${gold}`}>
@@ -243,7 +251,7 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
               <dt className={fieldLabel}>Beta cap</dt>
               <dd>{review.asset === "GRAM"
                 ? <>Up to {TON_SEND_CAP_TON} GRAM per send, fee on top. {review.p.state.state === "uninitialized" ? "This first send also deploys your TON wallet." : ""}</>
-                : <>Up to {USDT_SEND_CAP} USDT per send.</>}</dd>
+                : <>{review.p.ledger.betaCap}. SolPortal fee: $0. Recipient gets {review.p.ledger.recipientGets}. Left in wallet: {review.p.ledger.leftInWallet}.</>}</dd>
             </div>
           </dl>
           {destWarn ? <Warn testId="ton-send-dest-warning">{destWarn}</Warn> : null}
@@ -260,11 +268,11 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
     const usd = amt.kind !== "empty" && amt.kind !== "invalid" ? usdValue(amt.units, decimals, price) : null;
     const shown = s.amount === "" ? "0" : s.amount;
     const size = shown.length <= 7 ? "text-6xl" : shown.length <= 11 ? "text-5xl" : "text-4xl";
-    const balanceUnits = asset === "GRAM" ? balances.gramNano : balances.usdtUnits;
+    const balanceUnits = sendAssetBalance(asset, balances);
     const chips = sendChipOptions(asset, balances);
     const canContinue = amt.kind === "ok" && !busy && block === null;
     return (
-      <Frame title={`Send ${asset}`} onBack={back} backLabel="Back" backDisabled={!leave} footer={
+      <Frame title={`Send ${symbol}`} onBack={back} backLabel="Back" backDisabled={!leave} footer={
         <div className="grid grid-cols-2 gap-3" data-testid="telegram-twin-send-actions">
           <button type="button" className={ghostButton} disabled={!leave || Boolean(busy)} onClick={back}>Cancel</button>
           <button type="button" className={goldButton} disabled={!canContinue} onClick={() => void runPrepare(s, from, balances, REAL_DEPS, dispatch)} data-testid="ton-send-continue">{busy ?? "Review"}</button>
@@ -272,22 +280,22 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
       }>
         <div className="flex min-h-full flex-col px-4">
           <p className="mx-auto max-w-full truncate rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 py-1.5 text-center text-xs font-black tracking-wide text-[#f3e3bd]">To <span className="font-mono">{recipient.ok ? `${recipient.address.slice(0, 6)}…${recipient.address.slice(-6)}` : ""}</span></p>
-          <p className="mt-3 text-center text-sm font-black text-[#f0d49a]">Amount ({asset})</p>
+          <p className="mt-3 text-center text-sm font-black text-[#f0d49a]">Amount ({symbol})</p>
           <div className={`relative mt-2 flex min-h-[7.5rem] flex-1 flex-col items-center justify-center overflow-hidden rounded-card px-4 py-3 ${gold}`} aria-live="polite" data-testid="telegram-twin-send-amount">
             <span aria-hidden className="pointer-events-none absolute h-[78%] w-[92%] rounded-[50%] border border-[#e0b86a]/35" />
             <span aria-hidden className="pointer-events-none absolute h-[58%] w-[76%] rounded-[50%] border border-[#e0b86a]/25" />
             <p className={`max-w-full text-center leading-tight font-black tabular-nums break-all ${size} ${s.amount === "" ? "text-white/25" : goldText}`} data-testid="ton-send-amount">
               {shown}
             </p>
-            <p className="relative mt-1 text-lg font-black tracking-[0.2em] text-[#e0b86a]">{asset}</p>
-            <p className="relative mt-1 text-xs font-black text-[#ffd21f]">Beta cap: {SEND_ASSET_CAP_LABEL[asset]} {asset}</p>
+            <p className="relative mt-1 text-lg font-black tracking-[0.2em] text-[#e0b86a]">{symbol}</p>
+            <p className="relative mt-1 text-xs font-black text-[#ffd21f]">Beta cap: {SEND_ASSET_CAP_LABEL[asset]} {symbol}{asset !== "GRAM" ? " · 25 GRAM of value" : ""}</p>
             {usd ? <p className="mt-1 text-sm text-muted tabular-nums" data-testid="ton-send-usd">≈ {usd}</p> : null}
           </div>
           <p className="mt-3 rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 py-2 text-center text-xs leading-relaxed font-black text-[#f3e3bd] tabular-nums" data-testid="ton-send-balance">
             {balanceUnits === null
               ? `Balance unavailable here — checked fresh at review`
-              : `Balance ${fromBaseUnits(balanceUnits, decimals)} ${asset}${max !== null ? ` · Max ${fromBaseUnits(max, decimals)}` : ""}`}
-            {` · cap ${SEND_ASSET_CAP_LABEL[asset]} ${asset}`}
+              : `Balance ${fromBaseUnits(balanceUnits, decimals)} ${symbol}${max !== null ? ` · Max ${fromBaseUnits(max, decimals)}` : ""}`}
+            {` · cap ${SEND_ASSET_CAP_LABEL[asset]} ${symbol}`}
           </p>
           {chips.length > 0 ? (
             <div className="mt-2 grid grid-cols-4 gap-2" data-testid="ton-send-chips">
@@ -307,7 +315,7 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
               onChange={(next) => dispatch({ type: "amount", value: next })}
               decimals={decimals}
               maxWholeDigits={SEND_ASSET_MAX_WHOLE[asset]}
-              label={`${asset} amount keypad`}
+              label={`${symbol} amount keypad`}
             />
           </div>
         </div>
@@ -322,20 +330,20 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
       <button type="button" className={goldButton} disabled={!ready || Boolean(busy)} onClick={() => dispatch({ type: "go", step: "amount" })} data-testid="ton-send-to-continue">Continue</button>
     }>
       <div className="px-4 pb-4">
-        <div role="radiogroup" aria-label="Coin" className={`mt-1 grid grid-cols-2 gap-1.5 rounded-[22px] p-1.5 ${gold}`}>
-          {(["GRAM", "USDT"] as const).map((a) => (
+        <div role="radiogroup" aria-label="Coin" className={`mt-1 flex gap-1.5 overflow-x-auto rounded-[22px] p-1.5 ${gold}`}>
+          {SEND_ASSETS.map((a) => (
             <button key={a} type="button" role="radio" aria-checked={asset === a} disabled={Boolean(busy)} onClick={() => dispatch({ type: "asset", asset: a })}
-              className={`h-12 rounded-[17px] text-base font-black tracking-wide ${asset === a ? "border border-[#f7dd9f]/80 bg-[linear-gradient(180deg,#f7dd9f_0%,#e0b86a_52%,#bd8f3e_100%)] text-black shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-10px_rgba(224,184,106,0.85)]" : "text-[#f3e3bd] active:bg-white/5"}`}>
-              {a === "GRAM" ? "GRAM" : "USDT · Tether"}
+              className={`h-12 shrink-0 rounded-[17px] px-4 text-base font-black tracking-wide ${asset === a ? "border border-[#f7dd9f]/80 bg-[linear-gradient(180deg,#f7dd9f_0%,#e0b86a_52%,#bd8f3e_100%)] text-black shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-10px_rgba(224,184,106,0.85)]" : "text-[#f3e3bd] active:bg-white/5"}`}>
+              {a === "USDT" ? "USDT · Tether" : sendAssetSymbol(a)}
             </button>
           ))}
         </div>
         <p className="mt-3 rounded-control border border-[#e0b86a]/30 bg-[#e0b86a]/[0.06] px-3 py-2.5 text-[13px] leading-relaxed font-bold text-pretty text-[#f3e3bd]">
           {asset === "GRAM"
             ? `Beta cap ${TON_SEND_CAP_TON} GRAM per send, network fee on top.`
-            : `Tether USD on TON. Beta cap ${USDT_SEND_CAP} USDT per send, plus GRAM for gas.`} Check the address and any exchange memo carefully.
+            : `${sendAssetName(asset)} on TON. Beta cap ${SEND_ASSET_CAP_LABEL[asset]} ${symbol} and 25 GRAM of value per send, plus GRAM for gas.`} Check the address and any exchange memo carefully.
         </p>
-        {asset === "USDT" && gas === "short" ? <Warn testId="ton-send-gas-short">{USDT_GAS_MESSAGE}</Warn> : null}
+        {asset !== "GRAM" && gas === "short" ? <Warn testId="ton-send-gas-short">{USDT_GAS_MESSAGE}</Warn> : null}
         {block ? <Warn testId="ton-send-in-flight-warning">{block}</Warn> : null}
 
         <div className="mt-5 flex items-center justify-between gap-3"><label className={fieldLabel} htmlFor="ton-send-to">Recipient&apos;s TON address</label><PasteAddressButton onPaste={(v) => { setPasteError(null); dispatch({ type: "to", value: v }); }} onError={setPasteError} /></div>

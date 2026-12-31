@@ -78,6 +78,7 @@ import { Route as ApiTonHistoryRouteImport } from './routes/api/ton-history'
 import { Route as ApiTonJettonsRouteImport } from './routes/api/ton-jettons'
 import { Route as ApiTonNftsRouteImport } from './routes/api/ton-nfts'
 import { Route as ApiTonSendRouteImport } from './routes/api/ton-send'
+import { Route as ApiTonSendPriceRouteImport } from './routes/api/ton-send-price'
 import { Route as ApiTonXrayRouteImport } from './routes/api/ton-xray'
 import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-session'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
@@ -462,6 +463,11 @@ const ApiTonSendRoute = ApiTonSendRouteImport.update({
   path: '/api/ton-send',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTonSendPriceRoute = ApiTonSendPriceRouteImport.update({
+  id: '/api/ton-send-price',
+  path: '/api/ton-send-price',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTonXrayRoute = ApiTonXrayRouteImport.update({
   id: '/api/ton-xray',
   path: '/api/ton-xray',
@@ -713,6 +719,7 @@ export interface FileRoutesByFullPath {
   '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-nfts': typeof ApiTonNftsRoute
   '/api/ton-send': typeof ApiTonSendRoute
+  '/api/ton-send-price': typeof ApiTonSendPriceRoute
   '/api/ton-xray': typeof ApiTonXrayRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
@@ -820,6 +827,7 @@ export interface FileRoutesByTo {
   '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-nfts': typeof ApiTonNftsRoute
   '/api/ton-send': typeof ApiTonSendRoute
+  '/api/ton-send-price': typeof ApiTonSendPriceRoute
   '/api/ton-xray': typeof ApiTonXrayRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
@@ -928,6 +936,7 @@ export interface FileRoutesById {
   '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-nfts': typeof ApiTonNftsRoute
   '/api/ton-send': typeof ApiTonSendRoute
+  '/api/ton-send-price': typeof ApiTonSendPriceRoute
   '/api/ton-xray': typeof ApiTonXrayRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
@@ -1037,6 +1046,7 @@ export interface FileRouteTypes {
     | '/api/ton-jettons'
     | '/api/ton-nfts'
     | '/api/ton-send'
+    | '/api/ton-send-price'
     | '/api/ton-xray'
     | '/api/transak-session'
     | '/api/version'
@@ -1144,6 +1154,7 @@ export interface FileRouteTypes {
     | '/api/ton-jettons'
     | '/api/ton-nfts'
     | '/api/ton-send'
+    | '/api/ton-send-price'
     | '/api/ton-xray'
     | '/api/transak-session'
     | '/api/version'
@@ -1251,6 +1262,7 @@ export interface FileRouteTypes {
     | '/api/ton-jettons'
     | '/api/ton-nfts'
     | '/api/ton-send'
+    | '/api/ton-send-price'
     | '/api/ton-xray'
     | '/api/transak-session'
     | '/api/version'
@@ -1359,6 +1371,7 @@ export interface RootRouteChildren {
   ApiTonJettonsRoute: typeof ApiTonJettonsRoute
   ApiTonNftsRoute: typeof ApiTonNftsRoute
   ApiTonSendRoute: typeof ApiTonSendRoute
+  ApiTonSendPriceRoute: typeof ApiTonSendPriceRoute
   ApiTonXrayRoute: typeof ApiTonXrayRoute
   ApiTransakSessionRoute: typeof ApiTransakSessionRoute
   ApiVersionRoute: typeof ApiVersionRoute
@@ -1882,6 +1895,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTonSendRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ton-send-price': {
+      id: '/api/ton-send-price'
+      path: '/api/ton-send-price'
+      fullPath: '/api/ton-send-price'
+      preLoaderRoute: typeof ApiTonSendPriceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/ton-xray': {
       id: '/api/ton-xray'
       path: '/api/ton-xray'
@@ -2207,6 +2227,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTonJettonsRoute: ApiTonJettonsRoute,
   ApiTonNftsRoute: ApiTonNftsRoute,
   ApiTonSendRoute: ApiTonSendRoute,
+  ApiTonSendPriceRoute: ApiTonSendPriceRoute,
   ApiTonXrayRoute: ApiTonXrayRoute,
   ApiTransakSessionRoute: ApiTransakSessionRoute,
   ApiVersionRoute: ApiVersionRoute,

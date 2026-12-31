@@ -16,11 +16,11 @@ const POOL = "EQA6iSEwPMemyd2I3QNnLU2dHUNdW_7Y3wrQ3YKVUEIwscrP";
 const row = () => telegramMarketCoins([], "ton").find((c) => c.symbol === "VOLYA")!;
 
 describe("VOLYA v2.1 Market pin", () => {
-  it("exact official contract and pool, read-only registry, no send cap", () => {
+  it("exact official contract and pool, sendable registry with send cap (PR2)", () => {
     const e = stonfiJetton("volya")!; assert.deepEqual([e.id,e.master,e.pool,e.decimals,e.venue,e.stonfiRouter.version], ["volya",MASTER,POOL,9,"stonfi","2.1-noprovision"]);
     assert.equal(marketJetton("volya")?.master, MASTER);
-    assert.equal(pinnedJetton("volya")?.status, "read-only");
-    assert.equal(pinnedJetton("volya")?.sendCapUnits, null);
+    assert.equal(pinnedJetton("volya")?.status, "sendable");
+    assert.ok(pinnedJetton("volya")!.sendCapUnits! > 0n);
     assert.match(pinnedJetton("volya")!.sources.join(" "), /router v2\.1 noprovision.*not safe or audited/);
   });
 

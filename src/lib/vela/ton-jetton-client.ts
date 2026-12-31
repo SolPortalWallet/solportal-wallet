@@ -11,7 +11,12 @@ import {
   TON_FEE_RESERVE_NANO, checkTonComment, checkTonRecipient, isOwnTonAddress,
   tonConfirmation, tonMatchingTx, tonValidUntil, type TonLandedTx,
 } from "@/lib/vela/ton-send";
-import { USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS, usdtBalanceCheck, usdtConfirmation } from "@/lib/vela/ton-jetton";
+import {
+  JETTON_SEND_GAS_NANO, buildJettonSendLedger, checkJettonSendCap, jettonSendAsset,
+  jettonSendBalanceCheck, jettonSendConfirmation, type JettonSendAsset,
+} from "@/lib/vela/ton-jetton-send";
+import type { PriceQuote, SendReviewLedger } from "@/lib/vela/send-contract";
+import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { TON_NOT_SENT_MESSAGE, TON_REJECTED_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonBeforeBroadcast, type TonSendApi, type TonTransferPhase, type TonWalletState } from "@/lib/vela/ton-send-client";
 
 export type UsdtWallet = { jettonWallet: string; units: string; deployed: boolean };
@@ -37,69 +42,104 @@ export async function fetchPinnedJettonWallet(id: string, address: string, api: 
   } catch { return null; }
 }
 
-export type PreparedUsdt = {
+export type PreparedJetton = {
   from: string; to: string; amountUnits: bigint; comment: string | null;
   state: TonWalletState; wallet: UsdtWallet;
+  asset: JettonSendAsset; ledger: SendReviewLedger; valueGram: number; capSharePct: number;
 };
+export type PreparedUsdt = PreparedJetton;
 export type UsdtDeps = {
   api?: TonSendApi;
-  sign?: (args: { jettonWallet: string; destination: string; amountUnits: bigint; queryId: bigint; comment: string | null; seqno: number; validUntil: number; deploy: boolean }) => Promise<SignedTonMessage>;
+  sign?: (args: { jettonId: TradableJettonId; jettonWallet: string; destination: string; amountUnits: bigint; queryId: bigint; comment: string | null; seqno: number; validUntil: number; deploy: boolean }) => Promise<SignedTonMessage>;
+  fetchPrices?: (id: TradableJettonId) => Promise<readonly [PriceQuote | null, PriceQuote | null]>;
+  nowMs?: () => number;
   sleep?: (ms: number) => Promise<void>;
   nowSeconds?: () => number;
   queryId?: () => bigint;
 };
 
-function checked(from: string, destination: string, amountUnits: bigint, comment?: string | null) {
+async function fetchJettonPrices(id: TradableJettonId): Promise<readonly [PriceQuote | null, PriceQuote | null]> {
+  try {
+    const res = await fetch(`/api/ton-send-price?id=${encodeURIComponent(id)}`, { cache: "no-store" });
+    if (!res.ok) return [null, null];
+    const body = (await res.json()) as { quotes?: Array<{ source?: string; gramPerUnit: number; atMs: number }> };
+    const quotes = ["pinned-pool", "dexscreener"].map((src) => (body.quotes ?? []).find((q) => q.source === src && q.gramPerUnit > 0)).filter(Boolean).map((q) => ({ solPerUnit: q!.gramPerUnit, atMs: q!.atMs }));
+    return [quotes[0] ?? null, quotes[1] ?? null];
+  } catch { return [null, null]; }
+}
+
+function checked(asset: JettonSendAsset, from: string, destination: string, amountUnits: bigint, comment?: string | null) {
   const check = checkTonRecipient(destination);
   if (!check.ok) throw new Error(check.error);
   if (isOwnTonAddress(from, check.address)) throw new Error("That's this wallet's own TON address.");
-  if (amountUnits <= 0n) throw new Error("Enter an amount in USDT, up to 6 decimals.");
-  if (amountUnits > USDT_SEND_CAP_UNITS) throw new Error(`Beta cap: up to ${USDT_SEND_CAP} USDT per send.`);
+  if (amountUnits <= 0n) throw new Error(`Enter an amount in ${asset.symbol}, up to ${asset.decimals} decimals.`);
+  if (amountUnits > asset.sendCapUnits) throw new Error(`Beta cap: over the per-send ${asset.symbol} unit ceiling. Nothing was sent.`);
   const c = checkTonComment(comment ?? null);
   if (!c.ok) throw new Error(c.error);
   return { to: check.address, comment: c.comment };
 }
 
-async function fresh(api: TonSendApi, from: string, amountUnits: bigint) {
+async function fresh(asset: JettonSendAsset, api: TonSendApi, from: string, amountUnits: bigint, deps: UsdtDeps) {
   const state = (await api({ action: "state", address: from })) as TonWalletState;
   if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't send.");
-  const wallet = await fetchUsdtWallet(from, api);
-  if (!wallet) throw new Error("Couldn't read the USDT balance. Nothing was sent.");
-  if (!wallet.deployed) throw new Error("No USDT in this wallet yet.");
-  const bal = usdtBalanceCheck(amountUnits, BigInt(wallet.units), BigInt(state.balanceNano));
+  const wallet = await fetchPinnedJettonWallet(asset.id, from, api);
+  if (!wallet) throw new Error(`Couldn't read the ${asset.symbol} balance. Nothing was sent.`);
+  if (!wallet.deployed) throw new Error(`No ${asset.symbol} in this wallet yet.`);
+  const bal = jettonSendBalanceCheck(asset, amountUnits, BigInt(wallet.units), BigInt(state.balanceNano));
   if (!bal.ok) throw new Error(bal.error);
-  return { state, wallet };
+  const prices = await (deps.fetchPrices ?? fetchJettonPrices)(asset.id);
+  const cap = checkJettonSendCap({ asset, amountUnits, prices, nowMs: (deps.nowMs ?? Date.now)() });
+  if (!cap.ok) throw new Error(cap.reason);
+  return { state, wallet, valueGram: cap.value.valueGram, capSharePct: cap.value.capSharePct };
+}
+
+function assetOrThrow(id: unknown): JettonSendAsset {
+  const asset = jettonSendAsset(id);
+  if (!asset) throw new Error("This jetton isn't in the pinned send registry, so sending is paused for it. Nothing was sent.");
+  return asset;
+}
+
+export async function prepareJettonTransfer(
+  input: { jettonId: TradableJettonId; from: string; destination: string; amountUnits: bigint; comment?: string | null },
+  deps: UsdtDeps = {},
+): Promise<PreparedJetton> {
+  const asset = assetOrThrow(input.jettonId);
+  const { to, comment } = checked(asset, input.from, input.destination, input.amountUnits, input.comment);
+  const { state, wallet, valueGram, capSharePct } = await fresh(asset, deps.api ?? tonSendApi, input.from, input.amountUnits, deps);
+  const ledger = buildJettonSendLedger({ asset, amountUnits: input.amountUnits, destination: to, balanceUnits: BigInt(wallet.units), capSharePct, valueGram });
+  if (!ledger.ok) throw new Error(ledger.reason);
+  return { from: input.from, to, amountUnits: input.amountUnits, comment, state, wallet, asset, ledger: ledger.value, valueGram, capSharePct };
 }
 
 export async function prepareUsdtTransfer(
   input: { from: string; destination: string; amountUnits: bigint; comment?: string | null },
   deps: UsdtDeps = {},
 ): Promise<PreparedUsdt> {
-  const { to, comment } = checked(input.from, input.destination, input.amountUnits, input.comment);
-  const { state, wallet } = await fresh(deps.api ?? tonSendApi, input.from, input.amountUnits);
-  return { from: input.from, to, amountUnits: input.amountUnits, comment, state, wallet };
+  return prepareJettonTransfer({ jettonId: "usdt", ...input }, deps);
 }
 
 export type UsdtResult = { status: "confirmed"; hash: string } | { status: "failed" | "expired" | "unknown" };
 
-export async function executeUsdtTransfer(
-  input: { from: string; destination: string; amountUnits: bigint; comment?: string | null; expectedState?: TonWalletState; onPhase?: (p: TonTransferPhase) => void; beforeBroadcast?: TonBeforeBroadcast },
+export async function executeJettonTransfer(
+  input: { jettonId: TradableJettonId; from: string; destination: string; amountUnits: bigint; comment?: string | null; expectedState?: TonWalletState; onPhase?: (p: TonTransferPhase) => void; beforeBroadcast?: TonBeforeBroadcast },
   deps: UsdtDeps = {},
 ): Promise<UsdtResult> {
   if (!beginTonSend()) throw new Error("A TON send is already in progress. Nothing was sent.");
   const api = deps.api ?? tonSendApi;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  const asset = assetOrThrow(input.jettonId);
   try {
-    const { to, comment } = checked(input.from, input.destination, input.amountUnits, input.comment);
+    const { to, comment } = checked(asset, input.from, input.destination, input.amountUnits, input.comment);
     input.onPhase?.("signing");
-    const { state, wallet } = await fresh(api, input.from, input.amountUnits);
+    const { state, wallet } = await fresh(asset, api, input.from, input.amountUnits, deps);
     if (input.expectedState && (state.seqno !== input.expectedState.seqno || state.state !== input.expectedState.state))
       throw new Error("The wallet changed since review. Nothing was sent — check activity and try again.");
     const validUntil = tonValidUntil(state.syncUtime, nowSeconds());
     const queryId = deps.queryId?.() ?? (BigInt(Date.now()) << 20n) ^ BigInt(Math.floor(Math.random() * 2 ** 20));
     const sign = deps.sign ?? (async (args) => (await loadMainnet()).signTonJetton(args));
     const signed = await sign({
+      jettonId: asset.id,
       jettonWallet: wallet.jettonWallet, destination: to, amountUnits: input.amountUnits,
       queryId, comment, seqno: state.seqno, validUntil, deploy: state.state === "uninitialized",
     });
@@ -119,10 +159,10 @@ export async function executeUsdtTransfer(
     for (;;) {
       const c = (await api({ action: "confirm", address: input.from, baselineLt: state.lastLt }).catch(() => ({ seqno: null, txs: [], windowComplete: false }))) as { seqno: number | null; txs: TonLandedTx[]; windowComplete?: boolean };
       // Body-hash bound: a concurrent USDT send to someone else cannot match this outer message.
-      const matched = tonMatchingTx(c.txs, state.lastLt, wallet.jettonWallet, USDT_GAS_NANO, signed.bodyHash);
+      const matched = tonMatchingTx(c.txs, state.lastLt, wallet.jettonWallet, JETTON_SEND_GAS_NANO, signed.bodyHash);
       const outer = tonConfirmation({ signedSeqno: state.seqno, currentSeqno: c.seqno, matched: Boolean(matched), validUntil, nowSeconds: nowSeconds(), windowComplete: c.windowComplete === true });
-      const current = matched ? await fetchUsdtWallet(input.from, api) : null;
-      const status = usdtConfirmation({
+      const current = matched ? await fetchPinnedJettonWallet(asset.id, input.from, api) : null;
+      const status = jettonSendConfirmation({
         outer, beforeUnits: BigInt(wallet.units), amountUnits: input.amountUnits,
         currentUnits: current ? BigInt(current.units) : null, deadlineSeconds: deadline, nowSeconds: nowSeconds(),
       });
@@ -133,4 +173,11 @@ export async function executeUsdtTransfer(
   } finally {
     endTonSend();
   }
+}
+
+export async function executeUsdtTransfer(
+  input: { from: string; destination: string; amountUnits: bigint; comment?: string | null; expectedState?: TonWalletState; onPhase?: (p: TonTransferPhase) => void; beforeBroadcast?: TonBeforeBroadcast },
+  deps: UsdtDeps = {},
+): Promise<UsdtResult> {
+  return executeJettonTransfer({ jettonId: "usdt", ...input }, deps);
 }

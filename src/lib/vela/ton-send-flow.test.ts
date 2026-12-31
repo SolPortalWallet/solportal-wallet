@@ -1,3 +1,4 @@
+import { buildJettonSendLedger, jettonSendAsset } from "./ton-jetton-send.ts";
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 // Flow tests for the full-screen TON Send screen: the real reducer + controller the screen
 // renders from, driven with mocked prepare/execute clients (no network, no signer).
@@ -28,9 +29,9 @@ const walletState = (seqno = 7): TonWalletState => ({ state: "active", balanceNa
 const preparedTon = (from: string, amountNano: bigint, comment: string | null = null): PreparedTonTransfer =>
   ({ from, to: DEST, bounceable: false, amountNano, comment, state: walletState() });
 const preparedUsdt = (from: string, amountUnits: bigint): PreparedUsdt =>
-  ({ from, to: DEST, amountUnits, comment: null, state: walletState(), wallet: { jettonWallet: DEST, units: "40000000", deployed: true } });
+  ({ from, to: DEST, amountUnits, comment: null, state: walletState(), wallet: { jettonWallet: DEST, units: "40000000", deployed: true }, asset: jettonSendAsset("usdt")!, ledger: (() => { const l = buildJettonSendLedger({ asset: jettonSendAsset("usdt")!, amountUnits, destination: DEST, balanceUnits: 40_000_000n, capSharePct: 1, valueGram: 1 }); if (!l.ok) throw new Error(l.reason); return l.value; })(), valueGram: 1, capSharePct: 1 });
 
-type Calls = { prepareTon: unknown[]; prepareUsdt: unknown[]; executeTon: Parameters<SendDeps["executeTon"]>[0][]; executeUsdt: Parameters<SendDeps["executeUsdt"]>[0][]; done: number };
+type Calls = { prepareTon: unknown[]; prepareJetton: unknown[]; executeTon: Parameters<SendDeps["executeTon"]>[0][]; executeJetton: Parameters<SendDeps["executeJetton"]>[0][]; done: number };
 
 function harness(opts: {
   from?: string; inFlight?: boolean;
@@ -39,17 +40,17 @@ function harness(opts: {
 } = {}) {
   const from = opts.from ?? WALLET_A;
   let state: SendState = initialSendState(from);
-  const calls: Calls = { prepareTon: [], prepareUsdt: [], executeTon: [], executeUsdt: [], done: 0 };
+  const calls: Calls = { prepareTon: [], prepareJetton: [], executeTon: [], executeJetton: [], done: 0 };
   const deps: SendDeps = {
     prepareTon: async (input) => { calls.prepareTon.push(input); await opts.prepareGate; return preparedTon(opts.prepareFrom ?? input.from, input.amountNano, input.comment || null); },
-    prepareUsdt: async (input) => { calls.prepareUsdt.push(input); await opts.prepareGate; return preparedUsdt(opts.prepareFrom ?? input.from, input.amountUnits); },
+    prepareJetton: async (input) => { calls.prepareJetton.push(input); await opts.prepareGate; return preparedUsdt(opts.prepareFrom ?? input.from, input.amountUnits); },
     executeTon: async (input) => {
       calls.executeTon.push(input); input.onPhase("sending");
       const r = opts.tonResult ?? { status: "confirmed", hash: "abcdef0123456789", lt: "2", tx: {} as never };
       if (r instanceof Error) throw r; return r;
     },
-    executeUsdt: async (input) => {
-      calls.executeUsdt.push(input);
+    executeJetton: async (input) => {
+      calls.executeJetton.push(input);
       const r = opts.usdtResult ?? { status: "confirmed", hash: "fedcba9876543210" };
       if (r instanceof Error) throw r; return r;
     },
@@ -84,10 +85,10 @@ describe("TON Send flow: exact prepare / execute calls", () => {
     await h.toReview("1.5", "GRAM", "inv 42");
     assert.equal(h.s.step, "review");
     assert.deepEqual(h.calls.prepareTon, [{ from: WALLET_A, destination: DEST, amountNano: 1_500_000_000n, comment: "inv 42" }]);
-    assert.equal(h.calls.prepareUsdt.length, 0);
+    assert.equal(h.calls.prepareJetton.length, 0);
     await runSend(h.s, WALLET_A, h.deps, h.dispatch, h.onDone);
     assert.equal(h.calls.executeTon.length, 1);
-    assert.equal(h.calls.executeUsdt.length, 0);
+    assert.equal(h.calls.executeJetton.length, 0);
     const e = h.calls.executeTon[0]!;
     assert.equal(e.from, WALLET_A);
     assert.equal(e.destination, DEST);
@@ -104,12 +105,12 @@ describe("TON Send flow: exact prepare / execute calls", () => {
   it("USDT: prepare/execute USDT clients only, 6-decimal units", async () => {
     const h = harness();
     await h.toReview("12.345678", "USDT");
-    assert.deepEqual(h.calls.prepareUsdt, [{ from: WALLET_A, destination: DEST, amountUnits: 12_345_678n, comment: "" }]);
+    assert.deepEqual(h.calls.prepareJetton, [{ jettonId: "usdt", from: WALLET_A, destination: DEST, amountUnits: 12_345_678n, comment: "" }]);
     await runSend(h.s, WALLET_A, h.deps, h.dispatch, h.onDone);
-    assert.equal(h.calls.executeUsdt.length, 1);
+    assert.equal(h.calls.executeJetton.length, 1);
     assert.equal(h.calls.executeTon.length, 0);
-    assert.equal(h.calls.executeUsdt[0]!.amountUnits, 12_345_678n);
-    assert.equal(h.calls.executeUsdt[0]!.from, WALLET_A);
+    assert.equal(h.calls.executeJetton[0]!.amountUnits, 12_345_678n);
+    assert.equal(h.calls.executeJetton[0]!.from, WALLET_A);
   });
   it("extra decimal taps are ignored, not rounded, before prepare", async () => {
     const h = harness();
@@ -125,7 +126,7 @@ describe("TON Send flow: exact prepare / execute calls", () => {
     }
     const h = harness();
     await h.toReview("51", "USDT");
-    assert.equal(h.calls.prepareUsdt.length, 0, "USDT over 50 cap");
+    assert.equal(h.calls.prepareJetton.length, 0, "USDT over 50 cap");
   });
   it("own address (EQ form of own UQ) is refused before prepare", async () => {
     const h = harness();
@@ -193,7 +194,7 @@ describe("TON Send flow: wallet switching", () => {
     h.s = forged;
     await runSend(h.s, WALLET_A, h.deps, h.dispatch, h.onDone);
     assert.equal(h.calls.executeTon.length, 0);
-    assert.equal(h.calls.executeUsdt.length, 0);
+    assert.equal(h.calls.executeJetton.length, 0);
     assert.equal(h.s.error, WALLET_CHANGED_MESSAGE);
   });
   it("prepare answering for another wallet never reaches review", async () => {

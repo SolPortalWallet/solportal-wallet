@@ -154,7 +154,7 @@ describe("USDT: signer and client refuse own address", () => {
     jettonWallet = deriveUsdtJettonWallet(tonCore, Address.parse((await tonConnectAccountWithKey(KEY)).friendly)).toString();
   });
   after(() => { Date.now = realNow; });
-  const args = () => ({ jettonWallet, amountUnits: 1_000_000n, queryId: 7n, comment: null, seqno: 1, validUntil: NOW + 120, deploy: false });
+  const args = () => ({ prices: [{ solPerUnit: 0.1, atMs: NOW * 1000 }, { solPerUnit: 0.1, atMs: NOW * 1000 }] as const, nowMs: NOW * 1000, jettonWallet, amountUnits: 1_000_000n, queryId: 7n, comment: null, seqno: 1, validUntil: NOW + 120, deploy: false });
 
   it("signer (already identity-checked): own EQ/UQ refused as own, raw/testnet by format rules", async () => {
     for (const [name, destination] of Object.entries(OWN_FORMS)) {
@@ -173,15 +173,17 @@ describe("USDT: signer and client refuse own address", () => {
       api: async (body: Record<string, unknown>) => {
         const a = String(body.action); const n = (counts.get(a) ?? 0) + 1; counts.set(a, n);
         if (a === "state") return STATE;
-        if (a === "usdt") return { jettonWallet, units: n === 1 ? "40000000" : "39000000", deployed: true };
+        if (a === "jetton") return { id: "usdt", jettonWallet, units: n === 1 ? "40000000" : "39000000", deployed: true };
         if (a === "fee") return { feeNano: "5000000" };
         if (a === "broadcast") return { outcome: "accepted" };
         return { seqno: 2, windowComplete: true, txs: [] };
       },
-      sign: async (a: Parameters<typeof signTonJettonWithKey>[1]) => { signs++; return signTonJettonWithKey(KEY, a); },
+      sign: async (a: Omit<Parameters<typeof signTonJettonWithKey>[1], "prices" | "nowMs">) => { signs++; return signTonJettonWithKey(KEY, { ...a, prices: [{ solPerUnit: 0.1, atMs: NOW * 1000 }, { solPerUnit: 0.1, atMs: NOW * 1000 }], nowMs: NOW * 1000 }); },
       sleep: async (ms: number) => { now += ms / 1000; },
       nowSeconds: () => now,
       queryId: () => 7n,
+      fetchPrices: async () => [{ solPerUnit: 0.1, atMs: NOW * 1000 }, { solPerUnit: 0.1, atMs: NOW * 1000 }] as const,
+      nowMs: () => NOW * 1000,
     };
     return { deps, signs: () => signs, count: (a: string) => counts.get(a) ?? 0 };
   }

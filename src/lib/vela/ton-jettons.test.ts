@@ -41,11 +41,11 @@ describe("pinned registry", () => {
     assert.ok(PINNED_JETTONS.slice(3, 8).every((e) => /mintable=true/.test(e.sources.join(" ")) && /zero-address admin/.test(e.sources.join(" "))));
     assert.equal(pinnedJetton("usdt")!.master, USDT_MASTER);
     assert.equal(pinnedJetton("usdt")!.sendCapUnits, 50_000_000n);
-    // Trading is not sending: non-USDT pins carry no send cap, so no
-    // plain-send or TON Connect path exists. Rejected coins stay out.
+    // PR2: pinned pins are plain-sendable in Telegram under dual caps
+    // (unit ceiling here + 25 GRAM-equivalent). Rejected coins stay out.
     for (const id of ["not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px", "volya"]) {
-      assert.equal(pinnedJetton(id)!.status, "read-only");
-      assert.equal(pinnedJetton(id)!.sendCapUnits, null);
+      assert.equal(pinnedJetton(id)!.status, "sendable");
+      assert.ok(pinnedJetton(id)!.sendCapUnits! > 0n);
     }
     for (const id of ["dust", "scale", "labr", "lab", "dyor", "sqd", "paws", "mtonga"]) assert.equal(pinnedJetton(id), null);
   });

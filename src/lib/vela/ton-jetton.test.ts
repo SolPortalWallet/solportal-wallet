@@ -66,7 +66,7 @@ describe("local USDT derivation (audit B-M2)", () => {
 
 describe("USDT signer", () => {
   const key = new Uint8Array(32).fill(1);
-  let base = { jettonWallet: JW, destination: DEST, amountUnits: 12_500_000n, queryId: 42n, comment: "memo-1" as string | null, seqno: 3, validUntil: 2_000_000_000, deploy: false };
+  let base = { prices: [{ solPerUnit: 0.1, atMs: (2_000_000_000 - 120) * 1000 }, { solPerUnit: 0.1, atMs: (2_000_000_000 - 120) * 1000 }] as const, nowMs: (2_000_000_000 - 120) * 1000, jettonWallet: JW, destination: DEST, amountUnits: 12_500_000n, queryId: 42n, comment: "memo-1" as string | null, seqno: 3, validUntil: 2_000_000_000, deploy: false };
   before(async () => {
     const own = (await tonConnectAccountWithKey(key)).friendly;
     base = { ...base, jettonWallet: deriveUsdtJettonWallet(tonCore, Address.parse(own)).toString() };
@@ -78,6 +78,13 @@ describe("USDT signer", () => {
   it("cap enforced in the signer, boundary exact", async () => {
     await assert.rejects(signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS + 1n }), /50 USDT/);
     assert.ok((await signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS })).boc);
+  });
+  it("value cap and stale price refuse in signer, zero signature", async () => {
+    const rich = [{ solPerUnit: 1, atMs: base.nowMs }, { solPerUnit: 1, atMs: base.nowMs }] as const;
+    await assert.rejects(signTonJettonWithKey(key, { ...base, prices: rich, amountUnits: 26_000_000n }), /25 GRAM of value/);
+    const stale = [{ solPerUnit: 0.1, atMs: base.nowMs - 121_000 }, { solPerUnit: 0.1, atMs: base.nowMs - 121_000 }] as const;
+    await assert.rejects(signTonJettonWithKey(key, { ...base, prices: stale }), /price/i);
+    await assert.rejects(signTonJettonWithKey(key, { ...base, jettonId: "not", amountUnits: 1n }), /Jetton wallet mismatch/);
   });
   it("TEP-74 body decodes back: op, query, units, dest, own response, no custom, 1 nanoton forward, comment ref; bounce true, 0.1 GRAM", async () => {
     const s = await signTonJettonWithKey(key, base);
@@ -163,7 +170,7 @@ describe("executeUsdtTransfer", () => {
     const counts = new Map<string, number>();
     const replies: Record<string, (n: number) => unknown> = {
       state: () => STATE,
-      usdt: (n) => ({ jettonWallet: JW, units: n === 1 ? "40000000" : "27500000", deployed: true }),
+      jetton: (n) => ({ id: "usdt", jettonWallet: JW, units: n === 1 ? "40000000" : "27500000", deployed: true }),
       fee: () => ({ feeNano: "5000000" }),
       broadcast: () => ({ outcome: "accepted" }),
       confirm: () => ({ seqno: 4, windowComplete: true, txs: [{ lt: "11", hash: "b".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: JW, valueNano: "100000000" }] }] }),
@@ -180,6 +187,8 @@ describe("executeUsdtTransfer", () => {
         sleep: async (ms: number) => { now += ms / 1000; },
         nowSeconds: () => now,
         queryId: () => 7n,
+        fetchPrices: async () => [{ solPerUnit: 0.1, atMs: now * 1000 }, { solPerUnit: 0.1, atMs: now * 1000 }] as const,
+        nowMs: () => now * 1000,
       },
     };
   }
@@ -211,7 +220,7 @@ describe("executeUsdtTransfer", () => {
     assert.equal((await executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, concurrent.deps)).status, "failed");
   });
   it("insufficient USDT or gas throws before signing", async () => {
-    const low = harness({ usdt: () => ({ jettonWallet: JW, units: "1", deployed: true }) });
+    const low = harness({ jetton: () => ({ id: "usdt", jettonWallet: JW, units: "1", deployed: true }) });
     await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, low.deps), /Not enough USDT/);
     const gas = harness({ state: () => ({ ...STATE, balanceNano: "100000000" }) });
     await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, gas.deps), /0\.15 GRAM/);

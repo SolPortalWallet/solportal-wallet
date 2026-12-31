@@ -10,7 +10,7 @@ describe("telegram twin slice 2 (Send/Swap/coin detail, presentation only)", () 
     const send = read("./ton-send-screen.tsx");
     assert.match(send, /telegram-twin-send-amount/);
     assert.match(send, />TELEGRAM</);
-    assert.match(send, /Beta cap: \{SEND_ASSET_CAP_LABEL\[asset\]\} \{asset\}/);
+    assert.match(send, /Beta cap: \{SEND_ASSET_CAP_LABEL\[asset\]\} \{symbol\}/);
     assert.match(send, /onClick=\{back\}>Cancel</);
     assert.match(send, /runPrepare\(s, from, balances, REAL_DEPS, dispatch\)/);
     assert.match(send, /runSend\(s, from, REAL_DEPS, dispatch, onDone\)/);

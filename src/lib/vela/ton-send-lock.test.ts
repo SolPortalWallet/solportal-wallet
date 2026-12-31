@@ -1,3 +1,4 @@
+import { buildJettonSendLedger, jettonSendAsset } from "./ton-jetton-send.ts";
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 // The wallet-scoped unknown-send lock and the synchronous send gate, driven through the real
 // reducer + controller (ton-send-flow.ts) with mocked prepare/execute/seqno clients and an
@@ -41,7 +42,7 @@ const VALID_UNTIL = 1_800_000_120; // what the mocked clients "signed" (chain ti
 const walletState = (seqno = SIGNED_SEQNO): TonWalletState => ({ state: "active", balanceNano: (100n * G).toString(), seqno, lastLt: "1", syncUtime: 1, destinationState: "active" });
 const preparedTon = (from: string, amountNano: bigint): PreparedTonTransfer => ({ from, to: DEST, bounceable: false, amountNano, comment: null, state: walletState() });
 const preparedUsdt = (from: string, amountUnits: bigint): PreparedUsdt =>
-  ({ from, to: DEST, amountUnits, comment: null, state: walletState(), wallet: { jettonWallet: DEST, units: "40000000", deployed: true } });
+  ({ from, to: DEST, amountUnits, comment: null, state: walletState(), wallet: { jettonWallet: DEST, units: "40000000", deployed: true }, asset: jettonSendAsset("usdt")!, ledger: (() => { const l = buildJettonSendLedger({ asset: jettonSendAsset("usdt")!, amountUnits, destination: DEST, balanceUnits: 40_000_000n, capSharePct: 1, valueGram: 1 }); if (!l.ok) throw new Error(l.reason); return l.value; })(), valueGram: 1, capSharePct: 1 });
 
 type Outcome<R> = R | Error | (() => Promise<R>);
 
@@ -71,7 +72,7 @@ function screen(o: {
   const locks = o.locks ?? createSendLocks(() => o.store);
   let from = o.from ?? WALLET_A;
   let state: SendState = initialSendState(from, "GRAM", lockOpen(locks.read(from))); // the screen's lazy init
-  const calls = { prepareTon: 0, prepareUsdt: 0, executeTon: 0, executeUsdt: 0, broadcast: 0, hook: [] as { seqno: number; validUntil: number }[], readState: 0, waits: [] as number[], done: 0, dispatched: [] as SendAction[] };
+  const calls = { prepareTon: 0, prepareJetton: 0, executeTon: 0, executeJetton: 0, broadcast: 0, hook: [] as { seqno: number; validUntil: number }[], readState: 0, waits: [] as number[], done: 0, dispatched: [] as SendAction[] };
   async function client<R>(i: { expectedState: TonWalletState; beforeBroadcast: TonBeforeBroadcast }, r: Outcome<R>): Promise<R> {
     if (o.preError) throw o.preError;
     if (!o.noHook) {
@@ -86,13 +87,13 @@ function screen(o: {
   }
   const deps: SendDeps = {
     prepareTon: async (i) => { calls.prepareTon++; return preparedTon(i.from, i.amountNano); },
-    prepareUsdt: async (i) => { calls.prepareUsdt++; return preparedUsdt(i.from, i.amountUnits); },
+    prepareJetton: async (i) => { calls.prepareJetton++; return preparedUsdt(i.from, i.amountUnits); },
     executeTon: async (i) => {
       calls.executeTon++; i.onPhase("sending");
       return client<TonTransferResult>(i, o.tonResult ?? { status: "confirmed", hash: "abcdef0123456789", lt: "2", tx: {} as never });
     },
-    executeUsdt: async (i) => {
-      calls.executeUsdt++;
+    executeJetton: async (i) => {
+      calls.executeJetton++;
       return client<UsdtResult>(i, o.usdtResult ?? { status: "confirmed", hash: "fedcba9876543210" });
     },
     inFlight: o.inFlight ?? (() => false),
@@ -251,7 +252,7 @@ describe("unknown-send lock: other wallets and both assets", () => {
       const sc = screen({ store, locks: a.locks });
       const typed: SendState = { ...initialSendState(WALLET_A, asset), to: OTHER_UQ, step: "amount", amount: "1" };
       await runPrepare(typed, WALLET_A, BAL, sc.deps, sc.dispatch);
-      assert.equal(sc.calls.prepareTon + sc.calls.prepareUsdt, 0, asset);
+      assert.equal(sc.calls.prepareTon + sc.calls.prepareJetton, 0, asset);
       assert.equal(sc.s.unknown, true);
     }
   });
@@ -265,7 +266,7 @@ describe("unknown-send lock: other wallets and both assets", () => {
       // Another screen for this wallet hits an unknown outcome meanwhile.
       locks.set({ from: WALLET_A, asset: "GRAM", seqno: SIGNED_SEQNO });
       await sc.send();
-      assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 0, asset);
+      assert.equal(sc.calls.executeTon + sc.calls.executeJetton, 0, asset);
       assert.equal(sc.s.unknown, true);
       assert.equal(sc.s.result, UNKNOWN_RESULT_MESSAGE);
       locks.clear(WALLET_A);
@@ -377,7 +378,7 @@ describe("unknown-send lock: Refresh", () => {
     const sc = screen({ store, locks: first.locks, seqno: async () => SIGNED_SEQNO });
     for (let i = 0; i < 3; i++) await sc.refresh();
     assert.equal(sc.s.unknown, true);
-    assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 0, "never resent");
+    assert.equal(sc.calls.executeTon + sc.calls.executeJetton, 0, "never resent");
   });
   it("the unknown screen may be closed (the lock persists) but not navigated", async () => {
     const store = new MemStore();
@@ -454,7 +455,7 @@ describe("normal send still works", () => {
       const sc = screen({ store });
       await sc.review(asset);
       await sc.send();
-      assert.equal(asset === "GRAM" ? sc.calls.executeTon : sc.calls.executeUsdt, 1);
+      assert.equal(asset === "GRAM" ? sc.calls.executeTon : sc.calls.executeJetton, 1);
       assert.match(sc.s.result!, new RegExp(`^Sent 1 ${asset}`));
       assert.equal(sc.calls.done, 1);
       assert.equal(store.map.size, 0);
@@ -556,13 +557,13 @@ describe("reload mid-broadcast (mocked clients through the real controller)", ()
         assert.equal(after.s.unknown, true, outcome.status);
         assert.deepEqual(after.locks.read(WALLET_A), { locked: true, lock: { v: 2, from: WALLET_A, asset, seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL } });
         await runPrepare({ ...initialSendState(WALLET_A, asset), to: OTHER_UQ, step: "amount", amount: "1" }, WALLET_A, BAL, after.deps, after.dispatch);
-        assert.equal(after.calls.prepareTon + after.calls.prepareUsdt, 0);
+        assert.equal(after.calls.prepareTon + after.calls.prepareJetton, 0);
         release();
         await sending;
         const kept = outcome.status === "unknown" || outcome.status === "expired"; // expired is device-clock based
         assert.equal(store.map.has(TON_SEND_LOCK_PREFIX + ID_A), kept, outcome.status);
         assert.equal(sc.s.unknown, kept);
-        assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 1, "one send");
+        assert.equal(sc.calls.executeTon + sc.calls.executeJetton, 1, "one send");
       }
     });
   }
@@ -677,7 +678,7 @@ describe("corrupt-lock recovery", () => {
     assert.equal(sc.s.unknown, false);
     assert.equal(sc.s.corrupt, false);
     assert.equal(sc.calls.readState, 0, "no state read used");
-    assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 0, "nothing resent");
+    assert.equal(sc.calls.executeTon + sc.calls.executeJetton, 0, "nothing resent");
     sc.switchTo(WALLET_B);
     assert.equal(sc.s.unknown, true);
     assert.equal(sc.s.corrupt, true);
@@ -780,8 +781,8 @@ describe("chain proof only: client `expired` and split state reads (follow-up to
       assert.equal(again.s.unknown, true);
       await runPrepare({ ...initialSendState(WALLET_A, asset), to: OTHER_UQ, step: "amount", amount: "1" }, WALLET_A, BAL, again.deps, again.dispatch);
       await runSend({ ...initialSendState(WALLET_A, asset), step: "review", review: sc.s.review ?? { asset: "GRAM", p: preparedTon(WALLET_A, G) } }, WALLET_A, again.deps, again.dispatch, () => {});
-      assert.equal(again.calls.prepareTon + again.calls.prepareUsdt + again.calls.executeTon + again.calls.executeUsdt, 0);
-      assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 1);
+      assert.equal(again.calls.prepareTon + again.calls.prepareJetton + again.calls.executeTon + again.calls.executeJetton, 0);
+      assert.equal(sc.calls.executeTon + sc.calls.executeJetton, 1);
     });
 
     it(`${asset}: both reads prove expiry → clears exactly once, after the injected wait`, async () => {
@@ -797,7 +798,7 @@ describe("chain proof only: client `expired` and split state reads (follow-up to
       await sc.refresh(); // nothing left to do
       assert.equal(store.removes, 1);
       assert.equal(sc.calls.readState, 2);
-      assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 0, "nothing resent");
+      assert.equal(sc.calls.executeTon + sc.calls.executeJetton, 0, "nothing resent");
     });
 
     it(`${asset}: equal syncUtime on both reads (≥, not >) clears`, async () => {
@@ -833,7 +834,7 @@ describe("chain proof only: client `expired` and split state reads (follow-up to
         stillLocked(store, why);
         assert.equal(sc.calls.readState, readCalls, why);
         assert.equal(sc.calls.done, 0);
-        assert.equal(sc.calls.executeTon + sc.calls.executeUsdt + sc.calls.prepareTon + sc.calls.prepareUsdt, 0, "never resent");
+        assert.equal(sc.calls.executeTon + sc.calls.executeJetton + sc.calls.prepareTon + sc.calls.prepareJetton, 0, "never resent");
       });
     }
 
@@ -1218,9 +1219,9 @@ describe("cross-tab: runSend releases only the exact record it armed (compare-an
     return { store, sc };
   }
   async function prepareRefused(sc: ReturnType<typeof screen>, asset: "GRAM" | "USDT") {
-    const before = sc.calls.prepareTon + sc.calls.prepareUsdt;
+    const before = sc.calls.prepareTon + sc.calls.prepareJetton;
     await runPrepare({ ...initialSendState(WALLET_A, asset), to: OTHER_UQ, step: "amount", amount: "1" }, WALLET_A, BAL, sc.deps, sc.dispatch);
-    assert.equal(sc.calls.prepareTon + sc.calls.prepareUsdt, before, "prepare refused: wallet still locked");
+    assert.equal(sc.calls.prepareTon + sc.calls.prepareJetton, before, "prepare refused: wallet still locked");
   }
 
   for (const asset of ["GRAM", "USDT"] as const) {
