@@ -36,13 +36,12 @@ describe("Solana engraved gold Home and Receive", () => {
 
   it("Receive has no Telegram-only skin gate, but QR, picker and honest balance stay", () => {
     assert.ok(!receive.includes("premiumTon"));
-    assert.ok(receive.includes("engravedGoldCard") && receive.includes("Receive on ${selected.name}"));
-    assert.ok(receive.includes('chain === "ton" ? "Receive GRAM"'));
+    // Design 2 Vault Treasury (Joe 2026-12-31): picker + QR detail.
+    assert.ok(receive.includes('title="Receive"') && receive.includes("Receive {coin.symbol}"));
     assert.ok(receive.includes("<QrSvg value={address} />"));
-    assert.ok(receive.includes('role="tablist"'));
     assert.ok(receive.includes('bal.value === null ? "—"'), "unknown balance stays a dash");
     assert.ok(receive.includes("break-all select-all"), "full long address remains selectable");
-    assert.ok(receive.includes("Only send Solana network assets"));
+    assert.ok(receive.includes("Only send SOL and Solana tokens to this address"));
   });
 
   it("tab circle is stamped and the atmosphere has no teal orb", () => {

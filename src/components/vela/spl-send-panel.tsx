@@ -4,19 +4,32 @@
  * Review ledger is the PR0 contract ledger: full recipient, mint,
  * recipient-gets, fee estimate + maximum, SolPortal fee $0, cap.
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PublicKey } from "@solana/web3.js";
-import { prepareSplSend, signAndSendSpl, errText, splSendLockState, recoverSplSendLock, type PreparedSplSend } from "@/lib/vela/mainnet";
+import { prepareSplSend, signAndSendSpl, errText, splSendLockState, recoverSplSendLock, getTokenAccounts, type PreparedSplSend } from "@/lib/vela/mainnet";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { SendPicker } from "@/components/vela/send-picker";
 import { formatUnits, parseUnits, splSendAsset, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
+import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
+import { useMarket } from "@/lib/vela/use-market";
+import type { SendPickerItem } from "@/lib/vela/send-picker";
 
-const REGISTRY = TOKENS.map((t) => splSendAsset(t.mint)).filter((a): a is SplSendAsset => a !== null);
-const GATED_NETWORKS = [
-  { network: "Ethereum", note: "Send coming · tap why", reason: "Ethereum sending lands after Solana coins, with its own signer and proof. Receive works today." },
-  { network: "BNB Chain", note: "Send coming · tap why", reason: "BNB Chain sending lands after Ethereum, with its own signer and proof. Receive works today." },
-  { network: "Bitcoin", note: "Send coming · tap why", reason: "Bitcoin sending lands last, with its own signer and proof. Receive and Sell work today." },
-  { network: "TON (GRAM)", note: "Send in Telegram", reason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
+/** Gated ecosystems: visible, explain on tap, never route to a signer. */
+const GATED_ITEMS: SendPickerItem[] = [
+  { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: null,
+    gatedReason: "ETH sending is coming, with its own signer and proof. Receive works today." },
+  ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
+    id: coin.id, symbol: coin.symbol, name: coin.name, network: "Ethereum",
+    balance: null, usd: null, image: coin.icon,
+    gatedReason: `${coin.symbol} on Ethereum sending is coming, with its own signer and proof. It is a different coin from ${coin.symbol} on Solana. Receive works today.`,
+  })),
+  { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: null,
+    gatedReason: "BNB sending is coming after Ethereum, with its own signer and proof. Receive works today." },
+  { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: null,
+    gatedReason: "BTC sending is coming last, with its own signer and proof. Receive and Sell work today." },
+  { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: null,
+    gatedReason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
 ];
 
 type Stage =
@@ -28,9 +41,11 @@ type Stage =
   | { kind: "sending"; asset: SplSendAsset; sig: string | null }
   | { kind: "done"; asset: SplSendAsset; sig: string };
 
-export function SplSendPanel({ address, initialMint, solPanel, onClose, onFinished, onBusyChange }: {
+export function SplSendPanel({ address, initialMint, solBalanceLamports, solPanel, onClose, onFinished, onBusyChange }: {
   address: string;
   initialMint: string | null;
+  /** Live SOL balance for the picker medallion; null = unread (dash). */
+  solBalanceLamports?: number | null;
   solPanel: ReactNode;
   onClose: () => void;
   onFinished: () => void;
@@ -42,7 +57,22 @@ export function SplSendPanel({ address, initialMint, solPanel, onClose, onFinish
   const [to, setTo] = useState("");
   const [offCurveAck, setOffCurveAck] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [gatedReason, setGatedReason] = useState<string | null>(null);
+  const market = useMarket();
+  // Live token balances by exact mint for the picker; unread stays null (dash).
+  const [tokenBalances, setTokenBalances] = useState<Map<string, number> | null>(null);
+  useEffect(() => {
+    let live = true;
+    getTokenAccounts(address).then(
+      (accounts) => {
+        if (!live) return;
+        const byMint = new Map<string, number>();
+        for (const account of accounts) byMint.set(account.mint, (byMint.get(account.mint) ?? 0) + account.uiAmount);
+        setTokenBalances(byMint);
+      },
+      () => { if (live) setTokenBalances(null); },
+    );
+    return () => { live = false; };
+  }, [address]);
   const sendingRef = useRef(false);
   const [lock, setLock] = useState(() => splSendLockState());
   const [activityChecked, setActivityChecked] = useState(false);
@@ -86,35 +116,42 @@ export function SplSendPanel({ address, initialMint, solPanel, onClose, onFinish
   }
 
   if (stage.kind === "pick") {
+    // Exact identity only: logo/price attach when the market quote mint
+    // equals the registry mint; balances read by mint, never by symbol.
+    const items: SendPickerItem[] = [
+      ...TOKENS.filter((token) => token.symbol === "SOL" || splSendAsset(token.mint) !== null).map((token): SendPickerItem => {
+        const quote = market.tokens[token.symbol];
+        const exactQuote = quote?.mint === token.mint ? quote : null;
+        const balance = token.symbol === "SOL"
+          ? (solBalanceLamports == null ? null : solBalanceLamports / 1e9)
+          : (tokenBalances === null ? null : tokenBalances.get(token.mint) ?? 0);
+        return {
+          id: token.mint,
+          symbol: token.symbol,
+          name: token.name,
+          network: "Solana",
+          balance,
+          usd: balance === null || !exactQuote || exactQuote.priceUsd <= 0 ? null : balance * exactQuote.priceUsd,
+          image: token.image ?? exactQuote?.image ?? null,
+          gatedReason: null,
+          pinHeld: token.symbol === "SOL" || token.symbol === "USDC",
+        };
+      }),
+      ...GATED_ITEMS,
+    ];
     return (
-      <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[#12100d] p-5">
-        <h3 className="font-serif text-[28px] font-semibold text-[#f7f1e3]">Send</h3>
-        <p className="mt-1 text-xs text-muted">Pick a coin. Network is part of its name.</p>
-        <p className="mt-4 font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Solana</p>
-        <div className="mt-2 grid gap-2">
-          <button type="button" className="flex min-h-14 items-center justify-between rounded-2xl border border-[#e0b86a]/35 bg-black/35 px-4 text-left" onClick={() => setStage({ kind: "sol" })}>
-            <span><span className="font-bold text-[#f7f1e3]">SOL</span> <span className="text-sm text-muted">on Solana</span></span>
-            <span className="text-xs text-muted">cap 1 SOL</span>
-          </button>
-          {REGISTRY.map((asset) => (
-            <button key={asset.mint} type="button" className="flex min-h-14 items-center justify-between rounded-2xl border border-white/10 bg-black/35 px-4 text-left"
-              onClick={() => { setError(null); setStage({ kind: "form", asset }); }}>
-              <span><span className="font-bold text-[#f7f1e3]">{asset.symbol}</span> <span className="text-sm text-muted">on Solana</span></span>
-              <span className="text-xs text-muted">cap ≈1 SOL value</span>
-            </button>
-          ))}
-        </div>
-        {GATED_NETWORKS.map((g) => (
-          <div key={g.network}>
-            <p className="mt-4 font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">{g.network}</p>
-            <button type="button" aria-disabled="true" className="mt-2 flex min-h-14 w-full items-center justify-between rounded-2xl border border-white/10 bg-black/35 px-4 text-left opacity-80"
-              onClick={() => setGatedReason(g.reason)}>
-              <span className="text-sm text-muted">{g.note}</span>
-            </button>
-          </div>
-        ))}
-        {gatedReason ? <p role="status" className="mt-3 rounded-control border border-[#e0b86a]/40 px-3 py-2 text-sm text-[#f3e3bd]">{gatedReason}</p> : null}
-        <button type="button" className="mt-4 h-12 w-full rounded-2xl border border-white/10 text-sm font-bold" onClick={onClose}>Cancel</button>
+      <div className="mt-4">
+        <SendPicker
+          items={items}
+          onCancel={onClose}
+          onPick={(item) => {
+            if (item.symbol === "SOL" && item.network === "Solana") { setStage({ kind: "sol" }); return; }
+            const asset = splSendAsset(item.id);
+            if (!asset) return; // gated/copycat ids never route
+            setError(null);
+            setStage({ kind: "form", asset });
+          }}
+        />
       </div>
     );
   }

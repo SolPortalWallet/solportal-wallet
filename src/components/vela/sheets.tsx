@@ -15,6 +15,8 @@ import { AddWalletSheet, WalletsSheet } from "@/components/vela/wallets-sheet";
 import { PlaygroundOnlySheet } from "@/components/vela/playground-prompt";
 import { DangerButton, engravedGoldButton, GhostButton, Overlay, PercentChips, percentAmount, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
+import { SendPicker } from "@/components/vela/send-picker";
+import type { SendPickerItem } from "@/lib/vela/send-picker";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
@@ -281,40 +283,99 @@ function PracticeSwapSuccessSheet({
 
 function ReceiveSheet() {
   const wallet = useVela((state) => state.wallet);
+  const holdings = useVela((state) => state.holdings);
   const receiveNft = useVela((state) => state.receiveNft);
-  const setSheet = useVela((state) => state.setSheet);
   const cancelToHome = useVela((state) => state.cancelToHome);
   const setToast = useVela((state) => state.setToast);
   const address = wallet?.address ?? "";
+  // Design 2 twin: picker first, then simulated QR detail. Practice only
+  // ever shows the simulated Solana address — other networks explain.
+  const [picked, setPicked] = useState<SendPickerItem | null>(null);
+
+  if (!picked) {
+    const items: SendPickerItem[] = [
+      ...TOKENS.filter((t) => t.symbol === "SOL" || t.symbol === "USDC").map((token): SendPickerItem => {
+        const balance = holdings[token.symbol] ?? 0;
+        return { id: token.mint, symbol: token.symbol, name: token.name, network: "Solana",
+          balance, usd: token.priceUsd > 0 ? balance * token.priceUsd : null,
+          image: token.image ?? null, gatedReason: null, pinHeld: true };
+      }),
+      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: null, gatedReason: null, note: "Bitcoin address" },
+      { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Ethereum address" },
+      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: null, gatedReason: null, note: "BNB Chain address" },
+      { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Not Solana USDC" },
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: null, gatedReason: null, note: "Receive in Telegram" },
+    ];
+    return (
+      <Overlay label="Receive" onClose={cancelToHome}>
+        <SendPicker
+          practice
+          title="Receive"
+          subtitle="Pick a coin and network. Check both before sharing."
+          actionLabel="Receive"
+          footer="Same symbol, different network = different address."
+          sendableLabel="Receive on other networks"
+          items={items}
+          onCancel={cancelToHome}
+          onPick={setPicked}
+        />
+      </Overlay>
+    );
+  }
+
+  const solana = picked.network === "Solana";
   return (
     <Overlay label="Receive" onClose={cancelToHome}>
-      <h2 className="text-xl font-semibold">Receive</h2>
-      <div className="mt-3 rounded-control border border-danger px-3 py-3 text-sm text-danger">
-        Simulated address. Sending real SOL here burns it. Nobody has the key.
-      </div>
-      <div className="mt-4 grid grid-cols-8 gap-1 rounded-card bg-fg p-3">
-        {Array.from({ length: 64 }, (_, index) => {
-          const code = address.charCodeAt(index % Math.max(address.length, 1)) || 0;
-          const on = (code + index) % 3 !== 0;
-          return <span key={index} className={`h-4 ${on ? "bg-bg" : "bg-transparent"}`} />;
-        })}
-      </div>
-      <p className="mt-3 font-mono text-xs break-all text-muted">{address}</p>
-      <div className="mt-4">
-        <PrimaryButton
-          onClick={() => {
-            void navigator.clipboard?.writeText(address);
-            setToast("Copied a simulated address. Do not fund it.");
-            setSheet(null);
-          }}
-        >
-          Copy address
-        </PrimaryButton>
-      </div>
-      <p className="mt-4 text-center text-xs text-muted">Works for SOL, tokens and NFTs.</p>
-      <div className="mt-2">
-        <GhostButton onClick={receiveNft}>Simulate a friend sending you an NFT</GhostButton>
-      </div>
+      <h2 className="text-center font-serif text-[34px] leading-none font-semibold text-[#f7f1e3]">Receive {picked.symbol}</h2>
+      <p className="mt-2 text-center text-sm text-muted">{picked.network} network only · Practice</p>
+      <button type="button" onClick={() => setPicked(null)} className="mx-auto mt-3 block rounded-full border border-[#e0b86a]/35 px-4 py-1.5 text-xs font-bold text-[#f3e3bd]">
+        ← Pick another coin
+      </button>
+      {solana ? (
+        <>
+          <div className="mt-4 rounded-control border border-danger px-3 py-3 text-sm text-danger">
+            Simulated address. Sending real SOL here burns it. Nobody has the key.
+          </div>
+          <div className="mx-auto mt-5 w-full max-w-[320px] rounded-[24px] border border-[#e0b86a]/40 bg-[linear-gradient(180deg,#1d1710,#0e0c09)] p-4">
+            <div className="grid grid-cols-8 gap-1 rounded-[18px] bg-[#f6f0e3] p-3">
+              {Array.from({ length: 64 }, (_, index) => {
+                const code = address.charCodeAt(index % Math.max(address.length, 1)) || 0;
+                const on = (code + index) % 3 !== 0;
+                return <span key={index} className={`h-4 ${on ? "bg-[#15130f]" : "bg-transparent"}`} />;
+              })}
+            </div>
+          </div>
+          <p className="mt-5 text-center font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Your simulated Solana address</p>
+          <p className="mt-2 font-mono text-xs break-all text-center text-muted">{address}</p>
+          <div className="mt-4 grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              className={`flex h-12 items-center justify-center rounded-full px-4 text-[15px] ${engravedGoldButton}`}
+              onClick={() => {
+                void navigator.clipboard?.writeText(address);
+                setToast("Copied a simulated address. Do not fund it.");
+              }}
+            >
+              Copy address
+            </button>
+            <button
+              type="button"
+              className="flex h-12 items-center justify-center rounded-full border border-[#e0b86a]/45 px-4 text-[15px] font-bold text-[#f3e3bd]"
+              onClick={() => setToast("Practice address — sharing stays off so nobody funds it.")}
+            >
+              Share
+            </button>
+          </div>
+          <p className="mt-4 text-center text-xs text-muted">Works for SOL, tokens and NFTs in Practice. USDC on Solana uses this address · USDC on Ethereum does not.</p>
+          <div className="mt-2">
+            <GhostButton onClick={receiveNft}>Simulate a friend sending you an NFT</GhostButton>
+          </div>
+        </>
+      ) : (
+        <p className="mt-5 rounded-2xl border border-dashed border-[#e0b86a]/40 bg-black/35 px-4 py-4 text-sm leading-relaxed text-[#f3e3bd]">
+          {picked.symbol} on {picked.network} receive lives on the mainnet wallet{picked.network === "TON" ? " and in Telegram" : ""}. Practice only simulates the Solana address, so there is no {picked.network} address to show here — and never send {picked.network} assets to a Solana address.
+        </p>
+      )}
     </Overlay>
   );
 }
@@ -326,6 +387,8 @@ function SendSheet({ mint }: { mint?: string }) {
   const setSheet = useVela((state) => state.setSheet);
   const cancelToHome = useVela((state) => state.cancelToHome);
   const [symbol, setSymbol] = useState(() => TOKENS.find((t) => t.mint === mint)?.symbol ?? "SOL");
+  // Design 2 Vault Treasury twin: no preselected mint = picker first.
+  const [picking, setPicking] = useState(!mint);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const token = tokenBySymbol(symbol);
@@ -349,6 +412,44 @@ function SendSheet({ mint }: { mint?: string }) {
       warnings: to.trim().length < 32 ? [{ level: "warn", title: "Address looks short", detail: "A real Solana address is 32 bytes, base58." }] : [],
     };
     setSheet({ kind: "sign", intent });
+  }
+
+  if (picking) {
+    const items: SendPickerItem[] = [
+      ...TOKENS.map((token): SendPickerItem => {
+        const balance = holdings[token.symbol] ?? 0;
+        return {
+          id: token.mint, symbol: token.symbol, name: token.name, network: "Solana",
+          balance, usd: token.priceUsd > 0 ? balance * token.priceUsd : null,
+          image: token.image ?? null, gatedReason: null,
+        };
+      }),
+      { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: null,
+        gatedReason: "ETH sending is coming, with its own signer and proof. Practice sends Solana coins only." },
+      { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null,
+        gatedReason: "USDC on Ethereum sending is coming. It is a different coin from USDC on Solana." },
+      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: null,
+        gatedReason: "BNB sending is coming after Ethereum, with its own signer and proof." },
+      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: null,
+        gatedReason: "BTC sending is coming last, with its own signer and proof." },
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: null,
+        gatedReason: "GRAM sending lives in Telegram today. Open SolPortal in Telegram to send GRAM." },
+    ];
+    return (
+      <Overlay label="Send" onClose={cancelToHome}>
+        <SendPicker
+          practice
+          items={items}
+          onCancel={cancelToHome}
+          onPick={(item) => {
+            const token = TOKENS.find((t) => t.mint === item.id);
+            if (!token) return; // gated ids never route
+            setSymbol(token.symbol);
+            setPicking(false);
+          }}
+        />
+      </Overlay>
+    );
   }
 
   return (

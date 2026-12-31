@@ -1470,10 +1470,10 @@ function WalletScreen({
 
         {error ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-        {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} chains={solanaReceiveChains(telegram)} /> : null}
+        {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} solBalanceLamports={balance} chains={solanaReceiveChains(telegram)} /> : null}
 
         {sending ? (
-          <SplSendPanel address={address} initialMint={null} onBusyChange={setSendBusy} onClose={() => { setSending(false); cancelToHome(); }} onFinished={() => { setSending(false); void refresh(); cancelToHome(); }} solPanel={(
+          <SplSendPanel address={address} initialMint={null} solBalanceLamports={balance} onBusyChange={setSendBusy} onClose={() => { setSending(false); cancelToHome(); }} onFinished={() => { setSending(false); void refresh(); cancelToHome(); }} solPanel={(
           <SendPanel
             address={address}
             balance={balance}
@@ -1500,6 +1500,7 @@ function WalletScreen({
             <ReceivePanel
               solAddress={address}
               onCopySol={copy}
+              solBalanceLamports={balance}
               chains={homeReceiveChain && homeReceiveChain !== "sol" ? undefined : solanaReceiveChains(telegram)}
               initial={homeReceiveChain}
             />
@@ -1508,7 +1509,7 @@ function WalletScreen({
 
         {homeSheet === "send" ? (
           <Overlay label="Send" surface="plain" onClose={closeHomeSheet}>
-            <SplSendPanel address={address} initialMint={homeSendMint} onBusyChange={setSendBusy} onClose={closeHomeSheet} onFinished={() => { closeHomeSheet(); void refresh(); }} solPanel={(
+            <SplSendPanel address={address} initialMint={homeSendMint} solBalanceLamports={balance} onBusyChange={setSendBusy} onClose={closeHomeSheet} onFinished={() => { closeHomeSheet(); void refresh(); }} solPanel={(
             <SendPanel
               address={address}
               balance={balance}
