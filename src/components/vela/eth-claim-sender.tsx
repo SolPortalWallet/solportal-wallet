@@ -10,7 +10,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Copy, RefreshCw, Undo2 } from "lucide-react";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { engravedGoldButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
+import { engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray } from "@/components/vela/ui";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { claimRowAge } from "@/lib/vela/claim-design";
+import { ETH_CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-envelope-asset";
 import { useCopy } from "@/components/vela/copy-fallback";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
@@ -34,6 +37,43 @@ import {
 
 const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
 const SERIF = { fontFamily: "Georgia, 'Times New Roman', serif" } as const;
+const ETH_HONESTY =
+  "Anyone with the link can claim it \u00b7 0.04 ETH + 0.5 SOL value cap \u00b7 0.5% fee on top \u00b7 Private DM only.";
+const ETH_PRESETS = ["0.001", "0.005", "0.01"] as const;
+
+function LedgerRule({ left, right }: { left: string; right?: React.ReactNode }) {
+  return (
+    <div className="mt-5 flex items-center gap-3">
+      <span className="font-mono text-[11px] tracking-[0.18em] text-[#e0b86a] uppercase">{left}</span>
+      <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-[#e0b86a]/50 via-[#e0b86a]/20 to-transparent" />
+      <span aria-hidden className="text-[8px] text-[#e0b86a]">{"\u25c6"}</span>
+      {right}
+    </div>
+  );
+}
+
+/** ETH variant of the Sealed Dispatch envelope: same mail art, ETH stamp, amount stamps on after a tap. */
+function EthEnvelopePhoto({ amountLabel, className = "" }: { amountLabel?: string | null; className?: string }) {
+  return (
+    <div className={`relative ${className}`} data-testid="eth-claim-envelope-photo">
+      <img
+        src={ETH_CLAIM_ENVELOPE_DATA_URL}
+        alt="Black envelope sealed with a gold flame wax seal"
+        className="w-full [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]"
+        draggable={false}
+      />
+      <span aria-hidden className="absolute top-[5%] right-[4%] flex flex-col items-center border border-[#e0b86a] bg-black/70 px-2.5 py-1.5 font-mono text-[11px] font-bold tracking-[0.18em] text-[#f3e3bd]">
+        <span className="text-[8px]">{"\u25c6"}</span>ETH
+      </span>
+      {amountLabel ? (
+        <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">
+          {amountLabel}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 type Prepared = Awaited<ReturnType<Awaited<ReturnType<typeof loadMainnet>>["prepareEthClaimFund"]>>;
 
 async function sealFragment(fragment: string, envelopeAddress: string): Promise<EthClaimSecret> {
@@ -52,6 +92,7 @@ export function EthClaimSender() {
   const { keypair, vault } = useWalletNetwork();
   const { copy, copyLater, fallbackUi } = useCopy();
   const [amount, setAmount] = useState("");
+  const [custom, setCustom] = useState(false);
   const [expiryDays, setExpiryDays] = useState<number>(7);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const pendingRef = useRef<{ fragment: string; record: EthClaimRecord } | null>(null);
@@ -275,20 +316,25 @@ export function EthClaimSender() {
     }
   }
 
+  const amountValid = parseEth(amount) !== null;
   return (
     <div>
-      <p className={engravedKicker}>SolPortal Dispatch · Ethereum</p>
-      <h2 style={SERIF} className="mt-2 text-[32px] leading-[1.08] font-normal text-[#f3ead8]">
-        Seal <em className="text-[#e0b86a]">ETH</em> in a link.
-      </h2>
-      <p className="mt-2 text-sm text-pretty text-muted">
-        Anyone with the link can claim it · 0.001 ETH minimum · up to 0.04 ETH including gas reserve · 0.5 SOL of value beta cap · 0.5% fee on top, kept on take-back · private DM only.
-      </p>
+      <section className="pt-2" data-testid="eth-claim-hero">
+        <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch · Ethereum</p>
+        <h2 style={SERIF} className="mt-2 text-center text-[34px] leading-[1.08] font-normal text-balance text-[#f3ead8]">
+          Seal <em className="text-[#e0b86a]">ETH</em> in a link.
+        </h2>
+        <p className="mx-auto mt-2 max-w-72 text-center text-sm text-pretty text-muted">
+          DM it to one person. Anyone with the link can claim it.
+        </p>
+        <EthEnvelopePhoto amountLabel={amountValid ? `${amount.trim()} ETH` : null} className="mx-auto mt-1 w-full max-w-[248px]" />
+      </section>
       {!vault || !keypair ? (
         <p className="mt-4 text-sm text-pretty">Unlock your SolPortal wallet first. ETH links send from your Ethereum address; companion addresses are in Security.</p>
       ) : made ? (
         <section className={`${engravedGoldCard} mt-5 p-5`}>
-          <h3 style={SERIF} className="text-2xl text-[#f3ead8]">Sealed. This link is the money.</h3>
+          <EthEnvelopePhoto amountLabel={`${made.amount} ETH`} className="mx-auto w-full max-w-[240px]" />
+          <h3 style={SERIF} className="text-center text-2xl text-[#f3ead8]">Sealed. This link is the money.</h3>
           <p className="mt-2 text-sm text-pretty text-muted">{made.amount} ETH on Ethereum. DM it privately — anyone with it can claim it. Take it back until it's claimed.</p>
           <button type="button" className={`${stampedPrimary} mt-4`}
             onClick={() => void copy(buildEthClaimUrl(made.fragment), "Your ETH claim link", "ETH claim link copied", { sensitive: true })}>
@@ -318,28 +364,49 @@ export function EthClaimSender() {
           <button type="button" disabled={busy === "seal"} className="mt-2 w-full text-sm font-semibold text-muted underline" onClick={() => { setPrepared(null); pendingRef.current = null; }}>Cancel — nothing sent</button>
         </section>
       ) : (
-        <section className={`${engravedGoldCard} mt-5 p-5`}>
-          <label className="block text-sm font-semibold" htmlFor="eth-claim-amount">Amount (ETH)</label>
-          <input id="eth-claim-amount" value={amount} onChange={(e) => setAmount(e.target.value)}
-            inputMode="decimal" placeholder="0.001" autoComplete="off"
-            className="mt-1 h-12 w-full rounded-control border border-line bg-black/40 px-3 text-base tabular-nums" />
-          <div className="mt-3 flex gap-2">
-            {["0.001", "0.005", "0.01"].map((v) => (
-              <button key={v} type="button" onClick={() => setAmount(v)}
-                className="h-9 rounded-full border border-[#e0b86a]/50 px-3 text-sm font-semibold text-[#e0b86a]">{v} ETH</button>
+        <section>
+          <LedgerRule left="Amount" right={<span className="text-sm font-semibold text-[#f3e3bd]">ETH</span>} />
+          <p className="mt-3 text-sm text-muted">From: SolPortal Ethereum address</p>
+          <p className="mt-1 text-xs text-pretty text-muted">0.001 ETH minimum · cap includes the gas reserve · fee kept on take-back.</p>
+          <div className="mt-3 grid grid-cols-4 gap-2" aria-label="ETH amount presets">
+            {ETH_PRESETS.map((v) => (
+              <button key={v} type="button" aria-pressed={amount === v && !custom}
+                onClick={() => { setAmount(v); setCustom(false); }}
+                className={`h-12 rounded-control text-sm tabular-nums ${amount === v && !custom ? engravedGoldButton : engravedGhostButton}`}>
+                {v}
+              </button>
             ))}
+            <button type="button" aria-pressed={custom}
+              onClick={() => { setCustom(true); setAmount(""); }}
+              className={`h-12 rounded-control text-sm ${custom ? engravedGoldButton : engravedGhostButton}`}>
+              Custom
+            </button>
           </div>
-          <p className="mt-4 text-sm font-semibold">Take-back reminder</p>
-          <div className="mt-1 flex gap-2" role="group" aria-label="Expiry reminder days">
+          {custom ? (
+            <>
+              <label className="mt-3 block text-xs text-muted" htmlFor="eth-claim-amount">Amount (ETH)</label>
+              <input id="eth-claim-amount" value={amount} onChange={(e) => setAmount(e.target.value.replace(",", "."))}
+                inputMode="decimal" placeholder="0.001" autoComplete="off" autoFocus
+                className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`} />
+            </>
+          ) : null}
+          {amount && !amountValid ? <p className="mt-2 text-xs text-danger">Enter an ETH amount like 0.001. Nothing was sent.</p> : null}
+          <LedgerRule left="Take-back reminder" />
+          <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Take-back reminder">
             {ETH_CLAIM_EXPIRY_DAYS.map((d) => (
-              <button key={d} type="button" aria-pressed={expiryDays === d} onClick={() => setExpiryDays(d)}
-                className={`h-9 rounded-full px-3 text-sm ${expiryDays === d ? engravedGoldButton : "border border-line text-muted"}`}>{d}d</button>
+              <button key={d} type="button" role="radio" aria-checked={expiryDays === d} onClick={() => setExpiryDays(d)}
+                className={`h-11 rounded-control text-sm ${expiryDays === d ? engravedGoldButton : engravedGhostButton}`}>
+                {d} day{d === 1 ? "" : "s"}
+              </button>
             ))}
           </div>
-          <p className="mt-2 text-xs text-pretty text-muted">{ETH_CLAIM_EXPIRY_COPY}</p>
-          <button type="button" disabled={busy === "review" || corrupt} className={`${stampedPrimary} mt-4 disabled:opacity-40`} onClick={() => void review()}>
-            {busy === "review" ? "Checking Ethereum…" : "Review ETH claim link"}
+          <p className="mt-2 text-xs text-pretty text-muted">After that, it shows Take back now first. It never returns by itself — you tap take-back.</p>
+          <button type="button" disabled={busy === "review" || corrupt || !amountValid}
+            className={`${stampedPrimary} mt-4 ${!amountValid ? "grayscale opacity-40 saturate-0" : ""} disabled:opacity-40`}
+            onClick={() => void review()}>
+            {busy === "review" ? "Checking Ethereum\u2026" : amountValid ? `Seal ${amount.trim()} ETH` : "Choose an amount"}
           </button>
+          <p className="mt-3 text-center text-xs text-muted">{ETH_HONESTY}</p>
         </section>
       )}
       {error ? <p className="mt-3 text-sm text-red-300" role="alert">{error}</p> : null}
@@ -359,14 +426,24 @@ export function EthClaimSender() {
         </section>
       ) : null}
       <section className="mt-6">
-        <h3 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Your ETH dispatches</h3>
-        {corrupt ? <p className="text-sm">Saved ETH links can't be shown yet. The saved data was left exactly as it is.</p>
-          : records.length === 0 ? <p className="px-1 text-sm text-muted">No ETH dispatches yet.</p>
+        <h3 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Your dispatches</h3>
+        {corrupt || records.length === 0 ? (
+          <div className={`${engravedGoldCard} flex items-center gap-4 p-5`} data-testid="eth-claim-dispatches-empty">
+            <ClaimEnvelope state="open" className="w-20 shrink-0" />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold">{corrupt ? "Saved ETH links can't be shown yet" : "No dispatches yet"}</p>
+              <p className="mt-1 text-sm text-pretty text-muted">
+                {corrupt ? "The saved data was left exactly as it is. Nothing was deleted." : "Links you make show up here, on this device."}
+              </p>
+            </div>
+          </div>
+        )
           : records.map((r) => (
             <div key={r.id} className={`${engravedGoldCard} mb-2 p-4`}>
               <p className="font-semibold tabular-nums">{formatEth(BigInt(r.amountWei))} ETH · Ethereum</p>
               <p className="mt-0.5 text-xs text-muted">
                 {r.takenBack ? "Taken back" : r.funding === "pending" ? "Funding unconfirmed — link not revealed" : "Waiting to be claimed"}
+                {" · "}{claimRowAge(r.createdAt, Date.now())}
                 {Date.now() >= r.expiresAt && !r.takenBack ? " · Take back now" : ""}
               </p>
               {status[r.id] ? <p className="mt-1 text-xs text-muted" role="status">{status[r.id]}</p> : null}
@@ -392,10 +469,16 @@ export function EthClaimSender() {
               </div>
             </div>
           ))}
-        <button type="button" disabled={corrupt || !sender} onClick={() => void restoreWithWallet()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>
-          Restore ETH take-back with my wallet
-        </button>
-        <p className="mt-2 text-xs text-pretty text-muted">Same wallet on a new phone re-derives the key locally. SolPortal only holds the encrypted copy.</p>
+      </section>
+      <section className="mt-6">
+        <h3 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Restore take-back</h3>
+        <div className={`${engravedGoldCard} p-5`}>
+          <p className="text-sm text-pretty text-muted">Switched devices or cleared browser data? Unlock the same wallet you made the links with, then restore. Signing does not move money.</p>
+          <button type="button" disabled={corrupt || !sender} onClick={() => void restoreWithWallet()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>
+            Restore with my wallet
+          </button>
+          <p className="mt-3 text-xs text-pretty text-muted">Encrypted copy only — SolPortal cannot open it. Same wallet on a new phone re-derives the key locally.</p>
+        </div>
       </section>
       {fallbackUi}
     </div>
