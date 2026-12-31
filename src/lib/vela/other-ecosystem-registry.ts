@@ -78,6 +78,12 @@ export function isXchainBuyableRegistryCoinId(v: unknown): v is Extract<OtherEco
   return v === "eth.usdc" || v === "eth.usdt";
 }
 
+/** Joe 2026-12-31: BNB Chain Send is BNB only for now. BSC stable signer code stays hidden/gated; Receive and held Home rows remain truthful. */
+export function isSendVisibleOtherEcosystemCoinId(v: unknown): v is Extract<OtherEcosystemCoinId, "eth.usdc" | "eth.usdt"> {
+  return v === "eth.usdc" || v === "eth.usdt";
+}
+export const SEND_VISIBLE_OTHER_ECOSYSTEM_COINS = OTHER_ECOSYSTEM_COINS.filter((coin) => isSendVisibleOtherEcosystemCoinId(coin.id));
+
 export function otherEcosystemCoin(id: unknown): OtherEcosystemCoin | null {
   return OTHER_ECOSYSTEM_COINS.find((c) => c.id === id) ?? null;
 }
@@ -97,7 +103,7 @@ export function isPinnedOtherEcosystemRow(network: unknown, contract: unknown, i
 export function otherEcosystemGasWarning(id: unknown): string {
   const coin = otherEcosystemCoin(id);
   if (coin?.chain === "bsc")
-    return "You need BNB in this wallet to pay gas when you send USDC/USDT on BNB Chain later. These are Binance-Peg tokens on BNB Chain, not USDC/USDT on Solana or Ethereum. Sending is beta-capped at 50 per send and 1 SOL of value including the gas maximum.";
+    return "You need BNB in this wallet to pay gas when you send USDC/USDT on BNB Chain later. These are Binance-Peg tokens on BNB Chain, not USDC/USDT on Solana or Ethereum. Sending those stablecoins is not offered for now; BNB sending is beta-capped at 0.2 BNB and 1 SOL of value including the gas maximum.";
   return "You need ETH in this wallet to pay gas when you send USDC/USDT on Ethereum later. Sending is beta-capped at 50 per send and 1 SOL of value including the gas maximum.";
 }
 export const OTHER_ECOSYSTEM_GAS_WARNING = otherEcosystemGasWarning("eth.usdc");

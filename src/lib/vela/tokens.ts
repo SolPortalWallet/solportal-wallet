@@ -183,7 +183,7 @@ export const INCOMING_NFTS: Nft[] = [
  * `symbol` is the holdings key and is unique in the wallet; on a clash with a known
  * symbol it carries a mint suffix ("USDC-Ab12").
  */
-export type CustomToken = Token & { image: string | null; verified?: boolean };
+export type CustomToken = Token & { image: string | null; verified?: boolean; priceAtMs?: number };
 
 const customRegistry = new Map<string, CustomToken>();
 
