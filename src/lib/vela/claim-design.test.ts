@@ -87,7 +87,7 @@ test("Copy DM message is clipboard-only, never rendered or shared", () => {
   assert.ok(!/I sent you/.test(page), "template text is never rendered on the ready card");
 });
 
-test("row age is a local reminder, never expiry or auto-return", () => {
+test("row age is a local reminder; expiry is take-back-now, never auto-return", () => {
   const now = Date.UTC(2026, 11, 16, 12);
   assert.equal(claimRowAge(now, now), "made just now");
   assert.equal(claimRowAge(now - 2 * 3_600_000, now), "made 2h ago");
@@ -97,7 +97,10 @@ test("row age is a local reminder, never expiry or auto-return", () => {
   assert.equal(claimTakeBackReminder(now - 3 * 86_400_000, now, true), "Still waiting — take it back?");
   assert.equal(claimTakeBackReminder(now - 3 * 86_400_000, now, false), null);
   assert.equal(claimTakeBackReminder(now - 86_400_000, now, true), null);
-  for (const src of [page, view]) assert.ok(!/expires|auto-return|automatically returned/i.test(src.replace(/no expiry/gi, "")));
+  // Honest expiry v1: a sender-side deadline may surface "Take back now", but no
+  // surface may claim the money returns by itself.
+  for (const src of [page, view]) assert.ok(!/auto-return|automatically returned|returns by itself/i.test(src.replace(/does not return by itself/gi, "")));
+  assert.match(page, /Expired — take back now\. It does not return by itself\./);
 });
 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
