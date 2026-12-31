@@ -93,6 +93,7 @@ import { Route as GiveawayIdRouteImport } from './routes/giveaway.$id'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
 import { Route as ApiClaimLinksOgRouteImport } from './routes/api/claim-links_.og'
+import { Route as ApiClaimRequestOgRouteImport } from './routes/api/claim-request_.og'
 import { Route as ApiClaimTonOgRouteImport } from './routes/api/claim-ton_.og'
 import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
@@ -542,6 +543,11 @@ const ApiClaimLinksOgRoute = ApiClaimLinksOgRouteImport.update({
   path: '/api/claim-links/og',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiClaimRequestOgRoute = ApiClaimRequestOgRouteImport.update({
+  id: '/api/claim-request_/og',
+  path: '/api/claim-request/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiClaimTonOgRoute = ApiClaimTonOgRouteImport.update({
   id: '/api/claim-ton_/og',
   path: '/api/claim-ton/og',
@@ -758,6 +764,7 @@ export interface FileRoutesByFullPath {
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
+  '/api/claim-request/og': typeof ApiClaimRequestOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
@@ -870,6 +877,7 @@ export interface FileRoutesByTo {
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
+  '/api/claim-request/og': typeof ApiClaimRequestOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
@@ -983,6 +991,7 @@ export interface FileRoutesById {
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links_/og': typeof ApiClaimLinksOgRoute
+  '/api/claim-request_/og': typeof ApiClaimRequestOgRoute
   '/api/claim-ton_/og': typeof ApiClaimTonOgRoute
   '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
@@ -1097,6 +1106,7 @@ export interface FileRouteTypes {
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-links/og'
+    | '/api/claim-request/og'
     | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
@@ -1209,6 +1219,7 @@ export interface FileRouteTypes {
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-links/og'
+    | '/api/claim-request/og'
     | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
@@ -1321,6 +1332,7 @@ export interface FileRouteTypes {
     | '/partner_/link'
     | '/api/checkup/token'
     | '/api/claim-links_/og'
+    | '/api/claim-request_/og'
     | '/api/claim-ton_/og'
     | '/api/claim_/og'
     | '/api/cron/checkup'
@@ -1434,6 +1446,7 @@ export interface RootRouteChildren {
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
   ApiClaimLinksOgRoute: typeof ApiClaimLinksOgRoute
+  ApiClaimRequestOgRoute: typeof ApiClaimRequestOgRoute
   ApiClaimTonOgRoute: typeof ApiClaimTonOgRoute
   ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
@@ -2052,6 +2065,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiClaimLinksOgRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/claim-request_/og': {
+      id: '/api/claim-request_/og'
+      path: '/api/claim-request/og'
+      fullPath: '/api/claim-request/og'
+      preLoaderRoute: typeof ApiClaimRequestOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/claim-ton_/og': {
       id: '/api/claim-ton_/og'
       path: '/api/claim-ton/og'
@@ -2322,6 +2342,7 @@ const rootRouteChildren: RootRouteChildren = {
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
   ApiClaimLinksOgRoute: ApiClaimLinksOgRoute,
+  ApiClaimRequestOgRoute: ApiClaimRequestOgRoute,
   ApiClaimTonOgRoute: ApiClaimTonOgRoute,
   ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
