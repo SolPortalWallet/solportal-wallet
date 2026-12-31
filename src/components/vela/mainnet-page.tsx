@@ -109,6 +109,7 @@ import { PhraseQuiz } from "@/components/vela/phrase-quiz";
 import { WalletSwitcher } from "@/components/vela/mainnet-wallet-switcher";
 import { markBackupPending } from "@/lib/vela/backup-pending";
 import { SplSendPanel } from "@/components/vela/spl-send-panel";
+import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
 import { shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
 
@@ -1962,7 +1963,7 @@ function SendPanel({
   /** Set by "Send all"; cleared when the amount is edited. Review then re-reads the balance and the real fee. */
   const [sendAll, setSendAll] = useState(false);
   /** Which % chip filled the amount; cleared when the amount is edited. */
-  const [pctChip, setPctChip] = useState<number | null>(null);
+  const [, setPctChip] = useState<number | null>(null);
   const sendingRef = useRef(false);
   useEffect(() => {
     onBusyChange?.(stage.kind === "sending");
@@ -2048,106 +2049,56 @@ function SendPanel({
 
   const overCapNow = lamports !== null && overCap(lamports);
   const reviewDisabled = !validTo || !check.ok || exists === null || stage.kind === "preparing";
+  const solCoin: SendTemplateCoin = {
+    symbol: "SOL", network: "Solana", mode: "Mainnet",
+    image: market.tokens.SOL?.image ?? null,
+    identityLabel: "Native coin", identity: null,
+  };
+  const solUsd = (sol: number | null) => (sol === null || solPrice <= 0 ? null : (sol * solPrice).toLocaleString("en-US", { style: "currency", currency: "USD" }));
 
-  return (
-    <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[radial-gradient(circle_at_50%_0%,rgba(224,184,106,0.12),transparent_46%),linear-gradient(180deg,#171410,#0d0c0a_62%)] p-5 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]">
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="font-serif text-[28px] leading-none font-semibold text-[#f7f1e3]" style={{ fontFamily: "Georgia, 'Times New Roman', serif" }}>
-          Send SOL
-        </h3>
-        <span className="rounded-full border border-[#e0b86a]/55 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Mainnet</span>
-      </div>
-
-      {stage.kind === "form" || stage.kind === "preparing" ? (
-        <>
-          <div aria-hidden className="relative my-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.55),transparent)]">
-            <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#e0b86a]/80 bg-[#14110c]" />
+  if (stage.kind === "form" || stage.kind === "preparing") {
+    return (
+      <div className="mt-4">
+        <SendAmountTemplate
+          coin={solCoin}
+          balanceLabel={balance === null ? "—" : `${formatSol(balance)} SOL`}
+          balanceUsdLabel={solUsd(balance === null ? null : balance / 1e9)}
+          amount={amount}
+          onAmount={(v) => { setSendAll(false); setPctChip(null); setAmount(v); }}
+          amountUsdLabel={lamports !== null && lamports > 0 ? solUsd(lamports / 1e9) : null}
+          percentDisabled={balance === null}
+          onPercent={(pct) => {
+            if (balance === null) return;
+            setPctChip(pct);
+            setSendAll(pct === 100);
+            setAmount(lamportsToInput(percentSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin, pct)));
+          }}
+          recipient={to}
+          onRecipient={setTo}
+          recipientPlaceholder="Destination Solana address"
+          warning="Solana only — sending SOL to other networks will result in permanent loss."
+          capLine={`Beta cap: up to ${MAINNET_SEND_CAP_SOL} SOL per send. SolPortal fee: $0.`}
+          error={error ?? (amount && !check.ok ? check.reason : null)}
+          reviewDisabled={reviewDisabled}
+          reviewLabel={stage.kind === "preparing" ? "Simulating…" : overCapNow ? "Over limit" : "Review send"}
+          onReview={() => void review()}
+          onCancel={onClose}
+        >
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <p className="text-[13px] leading-relaxed text-[#f7f1e3]/80">
+              {sendAll ? "MAX: sends everything minus the network fee. This wallet ends at 0 SOL." : `Partial sends must leave at least ${formatSol(rentMin)} SOL, or tap MAX.`}
+            </p>
+            <button type="button" aria-expanded={picking} disabled={!book.length} onClick={() => setPicking((v) => !v)}
+              className={`h-10 shrink-0 rounded-full px-4 text-sm font-bold whitespace-nowrap disabled:opacity-40 ${picking ? "border border-[#e0b86a] bg-[#e0b86a]/20 text-[#f3e3bd]" : "border border-[#e0b86a]/45 bg-[#e0b86a]/10 text-[#f3e3bd]"}`}>
+              Saved{book.length ? ` (${book.length})` : ""}
+            </button>
           </div>
-          {/* Option 4 (Joe 2026-12-25): amount is the hero, recipient below. */}
-          <div data-send-hero="amount" className="relative px-2 pt-1 pb-2 text-center">
-            <span aria-hidden className="pointer-events-none absolute inset-x-0 top-7 h-28 rounded-[50%] border border-[#e0b86a]/25" />
-            <span aria-hidden className="pointer-events-none absolute inset-x-6 top-10 h-24 rounded-[50%] border border-[#e0b86a]/15" />
-            <label htmlFor="send-sol-amount" className="relative font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">
-              Amount (SOL)
-            </label>
-            <input
-              id="send-sol-amount"
-              inputMode="decimal"
-              value={amount}
-              onChange={(e) => {
-                setSendAll(false);
-                setPctChip(null);
-                setAmount(e.target.value.replace(/[^0-9.]/g, ""));
-              }}
-              placeholder="0.00"
-              className={`relative mt-2 w-full bg-transparent text-center font-semibold tracking-tight text-[#fffaf0] tabular-nums caret-[#e0b86a] outline-none placeholder:text-[#fffaf0]/85 ${
-                amount.length > 9 ? "text-4xl" : amount.length > 6 ? "text-5xl" : "text-6xl"
-              }`}
-            />
-            <span aria-hidden className="relative mx-auto mt-3 block h-px w-44 bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.85),transparent)]" />
-            <div className="relative mt-5 grid grid-cols-4 gap-2">
-              {[25, 50, 75, 100].map((pct) => {
-                const on = pctChip === pct;
-                return (
-                  <button
-                    key={pct}
-                    type="button"
-                    disabled={balance === null}
-                    aria-pressed={on}
-                    aria-label={pct === 100 ? "Send all (100%)" : `Send ${pct}%`}
-                    onClick={() => {
-                      if (balance === null) return;
-                      setPctChip(pct);
-                      setSendAll(pct === 100);
-                      setAmount(lamportsToInput(percentSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin, pct)));
-                    }}
-                    className={`h-12 rounded-full border text-[15px] font-bold tabular-nums transition-colors disabled:opacity-40 ${
-                      on ? "border-[#e0b86a] bg-[#e0b86a]/20 text-[#f3e3bd]" : "border-[#e0b86a]/35 bg-black/35 text-[#f7f1e3] active:bg-[#e0b86a]/15"
-                    }`}
-                  >
-                    {pct}%
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <Field label="Recipient">
-            <div className="flex gap-2">
-              <input
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-                placeholder="Solana address"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                className="h-14 min-w-0 flex-1 rounded-2xl border border-[#e0b86a]/35 bg-black/50 px-4 font-mono text-[14px] text-[#f7f1e3] outline-none placeholder:text-[#f7f1e3]/55 focus:border-[#e0b86a]/80"
-              />
-              <button
-                type="button"
-                aria-expanded={picking}
-                disabled={!book.length}
-                onClick={() => setPicking((v) => !v)}
-                className={`h-14 shrink-0 rounded-2xl px-4 text-sm font-bold whitespace-nowrap disabled:opacity-40 ${
-                  picking ? "border border-[#e0b86a] bg-[#e0b86a]/20 text-[#f3e3bd]" : "border border-[#e0b86a]/45 bg-[#e0b86a]/10 text-[#f3e3bd]"
-                }`}
-              >
-                Saved{book.length ? ` (${book.length})` : ""}
-              </button>
-            </div>
-          </Field>
           {picking && book.length ? (
             <ul className="mt-2 max-h-56 divide-y divide-white/10 overflow-y-auto rounded-control bg-[#0E0E10]">
               {book.map((e) => (
                 <li key={e.address}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTo(e.address);
-                      setPicking(false);
-                    }}
-                    className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm active:bg-surface"
-                  >
+                  <button type="button" onClick={() => { setTo(e.address); setPicking(false); }}
+                    className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm active:bg-surface">
                     <span className="truncate font-medium">{e.name ?? "Unnamed"}</span>
                     <span className="shrink-0 font-mono text-xs text-muted">{shortAddr(e.address)}</span>
                   </button>
@@ -2160,80 +2111,49 @@ function SendPanel({
           {validTo && exists === false ? (
             <p className="mt-1.5 text-xs text-amber-300">New address: it has never held SOL, so the first send must be at least {formatSol(rentMin)} SOL.</p>
           ) : null}
+        </SendAmountTemplate>
+      </div>
+    );
+  }
 
-          <p className="mt-4 border-l-2 border-[#e0b86a]/70 pl-3 text-[13px] leading-relaxed text-[#f7f1e3]/80">
-            {sendAll ? "100%: sends everything minus the network fee. This wallet ends at 0 SOL." : `Partial sends must leave at least ${formatSol(rentMin)} SOL, or tap 100%.`}
-          </p>
-
-          {amount && !check.ok ? (
-            <p className={`mt-2 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p>
-          ) : null}
-          {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
-
-          <div aria-hidden className="relative mt-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.5),transparent)]">
-            <span className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#e0b86a]/80 bg-[#14110c]" />
-          </div>
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <GhostButton plain className="h-14 rounded-2xl border border-white/10 text-[15px] font-bold" style={{ backgroundColor: "#17171a" }} onClick={onClose}>Cancel</GhostButton>
-            <button type="button" disabled={reviewDisabled} onClick={() => void review()} className={`flex h-14 w-full items-center justify-center rounded-2xl px-4 text-[15px] ${engravedGoldButton}`}>
-              {stage.kind === "preparing" ? "Simulating…" : overCapNow ? "Over limit" : "Review"}
-            </button>
-          </div>
-        </>
-      ) : null}
-
-      {stage.kind === "confirm" ? (
-        <>
-          <dl className="mt-3 space-y-2.5 rounded-control bg-bg px-3 py-3 text-sm">
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">Amount</dt>
-              <dd className="font-semibold tabular-nums">{formatSol(stage.lamports)} SOL</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="shrink-0 text-muted">To</dt>
-              <dd className="min-w-0 text-right">
-                {/* PR0 review ledger: full recipient always, never truncated. */}
-                <span className="font-mono text-xs break-all text-fg" data-testid="send-review-full-recipient">{stage.to}</span>
-              </dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">Network fee</dt>
-              <dd className="tabular-nums">{formatSol(stage.p.feeLamports)} SOL</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">SolPortal fee</dt>
-              <dd className="tabular-nums">$0</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">Left in this wallet</dt>
-              <dd className="tabular-nums">{formatSol(stage.remaining)} SOL</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">Network</dt>
-              <dd className="font-medium text-[#e0b86a]">Solana Mainnet</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">Simulation</dt>
-              <dd className={stage.p.sim.ok ? "text-emerald-300" : "text-danger"}>{stage.p.sim.ok ? "Will succeed" : "Would fail"}</dd>
-            </div>
-          </dl>
-          {!stage.p.sim.ok ? <p className="mt-2 text-xs text-danger">{stage.p.sim.error}</p> : null}
-          <p className="mt-2 text-xs text-muted">Mainnet transactions are final once sent.</p>
-          <div className="mt-3">
+  if (stage.kind === "confirm") {
+    const capShare = Math.min(100, (stage.lamports / (MAINNET_SEND_CAP_SOL * 1e9)) * 100);
+    return (
+      <div className="mt-4">
+        <SendReviewTemplate
+          coin={solCoin}
+          amountLabel={`${formatSol(stage.lamports)} SOL`}
+          amountUsdLabel={solUsd(stage.lamports / 1e9)}
+          rows={[
+            { label: "You send", value: `${formatSol(stage.lamports)} SOL` },
+            { label: "Recipient gets", value: `${formatSol(stage.lamports)} SOL` },
+            { label: "Network", value: "Solana Mainnet" },
+            { label: "Native coin", value: "SOL on Solana" },
+            { label: "Recipient wallet address", value: <span data-testid="send-review-full-recipient">{stage.to}</span>, mono: true },
+            { label: "Network fee (max)", value: `${formatSol(stage.p.feeLamports)} SOL` },
+            { label: "Beta cap share", value: `${capShare.toFixed(capShare < 1 ? 2 : 0)}% of ${MAINNET_SEND_CAP_SOL} SOL` },
+            { label: "Left in wallet", value: `${formatSol(stage.remaining)} SOL` },
+            { label: "SolPortal fee", value: "$0" },
+            { label: "Simulation", value: stage.p.sim.ok ? "Will succeed" : "Would fail" },
+          ]}
+          finality="Please check the address. Solana sends are final and cannot be reversed."
+          error={error ?? (!stage.p.sim.ok ? stage.p.sim.error : null)}
+          onBack={() => setStage({ kind: "form" })}
+          swipe={(
             <SwipeToConfirm
-              label={`Swipe to send ${formatSol(stage.lamports)} SOL. Press Enter or Space to send.`}
+              label={`Swipe to send ${formatSol(stage.lamports)} SOL on Solana. Press Enter or Space to send.`}
               disabled={!stage.p.sim.ok || overCap(stage.lamports)}
               onConfirm={() => void send(stage.p, stage.to, stage.lamports)}
             />
-          </div>
-          <div className="mt-2">
-            <GhostButton onClick={() => setStage({ kind: "form" })} className="h-10 text-sm">
-              Back
-            </GhostButton>
-          </div>
-        </>
-      ) : null}
+          )}
+        />
+      </div>
+    );
+  }
 
+  return (
+    <div className="mt-4 rounded-[28px] border border-[#e0b86a]/25 bg-[radial-gradient(circle_at_50%_0%,rgba(224,184,106,0.12),transparent_46%),linear-gradient(180deg,#171410,#0d0c0a_62%)] p-5 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]">
+      <h3 className="font-serif text-[28px] leading-none font-semibold text-[#f7f1e3]">Send SOL</h3>
       {stage.kind === "sending" ? (
         <div className="mt-3 text-sm">
           <p className="flex items-center gap-2">

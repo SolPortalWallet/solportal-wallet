@@ -6,7 +6,7 @@ import { useVela } from "@/lib/vela/store";
 import { OutLink } from "@/components/vela/out-link";
 import { engravedGoldButton, engravedInsetTray, TokenMark, medallionRing } from "@/components/vela/ui";
 import { SendPicker } from "@/components/vela/send-picker";
-import type { SendPickerItem } from "@/lib/vela/send-picker";
+import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { getTokenAccounts } from "@/lib/vela/mainnet";
 import { TOKENS } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
@@ -127,11 +127,11 @@ export function ReceivePanel({
       { id: usdcToken.mint, symbol: "USDC", name: "USD Coin", network: "Solana", balance: usdcBalance,
         usd: usdcBalance === null || !quote("USDC", usdcToken.mint) ? null : usdcBalance * quote("USDC", usdcToken.mint)!.priceUsd,
         image: quote("USDC", usdcToken.mint)?.image ?? null, gatedReason: null, pinHeld: true },
-      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: null, gatedReason: null, note: "Bitcoin address" },
-      { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Ethereum address" },
-      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: null, gatedReason: null, note: "BNB Chain address" },
+      { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: null, usd: null, image: sendPickerNativeLogo("btc.native"), gatedReason: null, note: "Bitcoin address" },
+      { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
+      { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: null, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
       { id: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", network: "Ethereum", balance: null, usd: null, image: null, gatedReason: null, note: "Not Solana USDC" },
-      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: null, gatedReason: null, note: "Receive in Telegram" },
+      { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: null, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];
     const items = allItems.filter((item) => {
       const chainOf: Record<string, ReceiveChain> = { Solana: "sol", Ethereum: "eth", BNB: "bsc", Bitcoin: "btc", TON: "ton" };
