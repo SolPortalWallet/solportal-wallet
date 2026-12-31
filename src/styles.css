@@ -1244,26 +1244,3 @@
     animation: none;
   }
 }
-
-/* Solomon miner staking hero: contained art, gentle pickaxe-swing sway and
-   spark pulse. Transform/opacity only; still under Reduce Motion. */
-@keyframes miner-swing {
-  0%, 100% { transform: scale(1.04); }
-  45% { transform: scale(1.04) translate(-0.5%, 0.35%); }
-  60% { transform: scale(1.045) translate(0.35%, -0.25%); }
-}
-.miner-swing {
-  animation: miner-swing 2.6s ease-in-out infinite;
-  transform-origin: 62% 42%;
-}
-@keyframes miner-spark {
-  0%, 100% { opacity: 0.25; transform: scale(0.8); }
-  55% { opacity: 0.9; transform: scale(1.15); }
-}
-.miner-spark {
-  animation: miner-spark 2.6s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .miner-swing,
-  .miner-spark { animation: none; }
-}

@@ -93,10 +93,10 @@ export function StakeMinerHero({
         <img
           src="/more-art/solomon-miner-v2.svg"
           alt="Solomon, the golden dragon, in a crown and mining helmet with a lit headlamp, pickaxe striking glowing gold ore beside a cart of gold"
-          className="miner-swing block aspect-[688/476] w-full object-cover"
+          className="block aspect-[688/476] w-full origin-[62%_42%] scale-[1.04] object-cover"
           draggable={false}
         />
-        <span aria-hidden="true" className="miner-spark pointer-events-none absolute top-[38%] right-[16%] size-16 rounded-full bg-[radial-gradient(circle,rgb(255_214_130/0.55),transparent_65%)]" />
+        <span aria-hidden="true" className="pointer-events-none absolute top-[38%] right-[16%] size-16 rounded-full bg-[radial-gradient(circle,rgb(255_214_130/0.55),transparent_65%)] opacity-25" />
       </div>
 
       <div className="mt-3 rounded-card border border-[#e0b86a]/40 bg-surface px-4 py-3">
