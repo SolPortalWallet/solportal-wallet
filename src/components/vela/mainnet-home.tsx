@@ -34,6 +34,7 @@ import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { BackupReminder } from "@/components/vela/backup-reminder";
 import { BackupNowFlow } from "@/components/vela/mainnet-reveal";
 import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
+import { useStakeMarket } from "@/lib/vela/use-stake";
 
 
 /**
@@ -107,6 +108,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     evidenced: otherChains.evidenced,
   });
   const market = useMarket();
+  const stakeMarket = useStakeMarket();
   const held = tokens.filter((t) => t.amountRaw !== "0");
   const meta = useTokenMeta([...held.map((t) => t.mint), ...MAINNET_PINNED.map((p) => p.mint)]);
   // Only a live quote: the fallback snapshot carries placeholder prices, never shown as real money.
@@ -121,6 +123,9 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         pinned: MAINNET_PINNED,
         pinnedQuotes: pinnedQuotes(market),
         otherChains: otherInput,
+        lstSolPerTokenByMint: Object.fromEntries(
+          stakeMarket.lsts.map((lst) => [lst.mint, lst.solPerTokenLive ? lst.solPerToken : null]),
+        ),
         otherTokens: OTHER_ECOSYSTEM_COINS.map((coin) => {
           const q = mintQuotes[coin.priceMint];
           return { id: coin.id, amount: otherChains.tokenAmounts[coin.id], quote: q ? { priceUsd: q.priceUsd, change24hPct: q.change24hPct, icon: null, delayed: "delayed" in q && q.delayed === true } : null };
@@ -128,7 +133,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       }),
     // held/meta are rebuilt every render; key on their content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput), JSON.stringify(otherChains.tokenAmounts), JSON.stringify(mintQuotes)],
+    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput), JSON.stringify(otherChains.tokenAmounts), JSON.stringify(mintQuotes), JSON.stringify(stakeMarket.lsts.map((l) => [l.mint, l.solPerTokenLive ? l.solPerToken : null]))],
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
@@ -157,8 +162,10 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   }
 
   const amount = total !== null ? formatUsd(total) : error && !loading ? "—" : loading || solLamports === null ? "…" : "—";
-  const change = showChart
-    ? describeChange(history, range)
+  const change = portfolio.unpricedHeld.length > 0 && total !== null
+    ? { text: `Partial total · ${portfolio.unpricedHeld.join(", ")} not priced`, up: null }
+    : showChart
+      ? describeChange(history, range)
     : solLamports === null
       ? loading
         ? { text: "Loading balance…", up: null }

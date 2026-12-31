@@ -216,7 +216,9 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
       </div>
 
       <StakeMinerHero
-        positions={held.map((p) => ({ solValue: p.solValue, apyPct: p.row.apyPct }))}
+        positions={held.map((p) => ({ id: p.row.mint, solValue: p.solValue, apyPct: p.row.apyPct }))}
+        counterScope={address}
+        counterReady={holdings.address === address && holdings.tokensComplete && !holdings.error}
         solPriceUsd={solPriceUsd}
         simulated={false}
       />
