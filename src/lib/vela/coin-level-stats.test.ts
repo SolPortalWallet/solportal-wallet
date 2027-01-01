@@ -118,6 +118,7 @@ describe("coin-level detail stats (Jupiter exact mint)", () => {
       parseCoinLevelStatsBody({ tokens: [{ mint: WSOL, verified: true, marketCapUsd: "5", volume24hUsd: -2 }] }, WSOL),
       NO_COIN_LEVEL_STATS,
     );
+    assert.deepEqual(parseCoinLevelStatsBody({ ...body, stale: true }, WSOL), NO_COIN_LEVEL_STATS);
   });
 
   it("explain sheets name Jupiter coin-level scope for Solana", () => {

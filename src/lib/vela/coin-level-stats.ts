@@ -101,6 +101,10 @@ export function parseJupiterCoinLevelStats(row: unknown, mint: string): CoinLeve
  */
 export function parseCoinLevelStatsBody(body: unknown, mint: string): CoinLevelStats {
   if (!body || typeof body !== "object" || Array.isArray(body)) return NO_COIN_LEVEL_STATS;
+  // The token-search route serves an unbounded-age cache hit flagged
+  // stale on rate-limit/upstream error; stale coin-level numbers
+  // dash rather than pose as current.
+  if ((body as { stale?: unknown }).stale === true) return NO_COIN_LEVEL_STATS;
   const tokens = (body as { tokens?: unknown }).tokens;
   if (!Array.isArray(tokens)) return NO_COIN_LEVEL_STATS;
   const exact = tokens.filter(
