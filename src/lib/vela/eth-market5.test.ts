@@ -72,7 +72,7 @@ describe("ETH Market 5 registry identity", () => {
     assert.equal(row.enabled, true);
     assert.equal(row.valueCapSol, 1);
     assert.deepEqual(SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((c) => c.id),
-      ["eth.usdc", "eth.usdt", ...FIVE.map((c) => c.id)], "picker send rows; BSC stables stay hidden");
+      OTHER_ECOSYSTEM_COINS.map((c) => c.id), "picker send rows: every registry coin (ETH + BNB Market 5)");
   });
 
   it("Market Buy/Sell gated: not xchain-buyable anywhere", () => {
@@ -178,7 +178,7 @@ describe("ETH Market 5 Home / Market / doors", () => {
     assert.equal(row.amount, 2.5);
     assert.equal(row.usd, null, "unpriced never fake $0");
     assert.equal(row.name, "Chainlink on Ethereum");
-    assert.ok(held.unpricedHeld.includes("LINK"), "partial total names it");
+    assert.ok(held.unpricedHeld.includes("Chainlink on Ethereum"), "partial total names it");
     assert.equal(held.totalUsd, 60);
     assert.ok(!held.rows.some((r) => r.xchain === "eth.pepe"), "known zero hides");
   });

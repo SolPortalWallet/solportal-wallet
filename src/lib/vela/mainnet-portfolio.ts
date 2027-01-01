@@ -6,6 +6,7 @@
  */
 import type { NativePriceId } from "@/lib/vela/native-prices";
 import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { otherChainRowVisible } from "./other-chain-visibility.ts";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const LAMPORTS_PER_SOL = 1_000_000_000;
@@ -28,6 +29,23 @@ export type OtherChainId = "eth" | "bsc" | "btc" | "ton";
 
 /** Chart holding ids for natively-priced coins (no mint history to replay; flat at today's price). */
 export const NATIVE_CHART_IDS: Partial<Record<OtherChainId, string>> = { bsc: "native-bnb", ton: "native-gram" };
+
+/**
+ * Flat chart ids for registry tokens with no Solana price mint
+ * (ASTER/CAKE/TWT): each rides flat at today's exact-contract price
+ * under its OWN id — never merged into the BNB native row, which
+ * would replay ASTER value at BNB's amount/price.
+ */
+export const OTHER_TOKEN_CHART_IDS: Partial<Record<OtherEcosystemCoinId, string>> = {
+  "bsc.aster": "flat-bsc-aster",
+  "bsc.cake": "flat-bsc-cake",
+  "bsc.twt": "flat-bsc-twt",
+};
+/** Every flat (no-history) chart id the history route may accept. */
+export const FLAT_CHART_IDS: ReadonlySet<string> = new Set([
+  ...Object.values(NATIVE_CHART_IDS),
+  ...Object.values(OTHER_TOKEN_CHART_IDS),
+]);
 
 /**
  * Native coins on other chains, always listed on mainnet Home (Joe, 2026-12-22: the big
@@ -79,7 +97,7 @@ export type OtherChainInput = {
   evidencedHold?: boolean;
 };
 
-export { otherChainRowVisible } from "./other-chain-visibility.ts";
+export { otherChainRowVisible };
 
 export type MainnetPinnedQuote = {
   priceUsd: number | null;
@@ -169,8 +187,13 @@ export function mainnetPortfolio(input: {
   pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
   /** Native coins on other chains, always listed. Priced held amounts count in the total and chart; zero/unknown never do. */
   otherChains?: OtherChainInput[];
-  /** Pinned registry token balances (USDC/USDT Ethereum), read-only; unknown stays null/out of total. */
-  otherTokens?: Array<{ id: OtherEcosystemCoinId; amount: number | null; quote: MainnetPinnedQuote | null | undefined }>;
+  /**
+   * Pinned registry token balances, read-only. Held (>0) lists and totals when priced;
+   * known 0 lists nothing; unknown lists ONLY with an evidenced hold (locked/loading/
+   * failed must not turn the registry into Home fixtures, incl. Market-only BSC
+   * USDT/USDC — PR #586 Medium). Unknown stays null/out of total either way.
+   */
+  otherTokens?: Array<{ id: OtherEcosystemCoinId; amount: number | null; quote: MainnetPinnedQuote | null | undefined; evidencedHold?: boolean }>;
   /** Live SOL-per-LST by EXACT mint only; a copycat symbol never inherits a rate. */
   lstSolPerTokenByMint?: Record<string, number | null | undefined>;
 }): MainnetPortfolio {
@@ -248,10 +271,10 @@ export function mainnetPortfolio(input: {
   }
 
   if (input.solLamports !== null && input.otherTokens) {
-    for (const coin of OTHER_ECOSYSTEM_COINS) { // Other stables held/unread only, labeled network; Solana USDC stays
+    for (const coin of OTHER_ECOSYSTEM_COINS) { // Registry coins held only, labeled network; no zero/unknown fixtures (Joe 2027-01-01)
       const got = input.otherTokens.find((c) => c.id === coin.id);
       const amount = got && typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
-      if (amount === 0) continue; // Other-ecosystem stables held/unread only; zero duplicates removed, held value visible + totalled
+      if (!otherChainRowVisible(amount, got?.evidencedHold === true)) continue; // 0 hides; unknown hides without evidenced hold
       const price = priced(got?.quote?.priceUsd);
       rows.push({
         key: `token:${coin.id}`,
@@ -305,7 +328,13 @@ export function mainnetPortfolio(input: {
   const chartByMint = new Map<string, { mint: string; amount: number; price: number }>();
   for (const row of rows) {
     if ((row.amount ?? 0) <= 0 || row.priceUsd === null || row.priceDelayed) continue;
-    const chartId = row.mint || (row.chain ? (NATIVE_CHART_IDS[row.chain] ?? "") : "");
+    const chartId =
+      row.mint ||
+      (row.xchain && row.key.startsWith("token:")
+        ? (OTHER_TOKEN_CHART_IDS[row.xchain as OtherEcosystemCoinId] ?? "")
+        : row.chain
+          ? (NATIVE_CHART_IDS[row.chain] ?? "")
+          : "");
     if (!chartId) continue;
     const got = chartByMint.get(chartId);
     if (got) got.amount += row.amount!;
@@ -315,8 +344,9 @@ export function mainnetPortfolio(input: {
   const unpricedHeld = [
     ...new Set([
       ...tokenRows.filter((row) => (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.symbol),
-      // Held registry coins with no price leg (ETH Market 5): amount shows, total is partial and says so.
-      ...rows.filter((row) => row.key.startsWith("token:") && (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.symbol),
+      // Held registry coin with no live price (unpriced or delayed-only) is out of the
+      // total, so the total must say Partial and name it by network (PR #586 Low2).
+      ...rows.filter((row) => row.key.startsWith("token:") && (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.name),
     ]),
   ];
   return { totalUsd, rows, chartHoldings, unpricedHeld };
@@ -347,6 +377,27 @@ export function mergeEvidencedHolds(prev: EvidencedHolds | null, sameAddresses: 
   return out;
 }
 
+export type EvidencedTokenHolds = Record<OtherEcosystemCoinId, boolean>;
+
+export const NO_EVIDENCED_TOKEN_HOLDS: EvidencedTokenHolds = Object.fromEntries(
+  OTHER_ECOSYSTEM_COINS.map((coin) => [coin.id, false]),
+) as EvidencedTokenHolds;
+
+/** Same session-evidence rule as mergeEvidencedHolds, per exact registry coin id. */
+export function mergeEvidencedTokenHolds(
+  prev: EvidencedTokenHolds | null,
+  sameAddresses: boolean,
+  fresh: Record<OtherEcosystemCoinId, number | null>,
+): EvidencedTokenHolds {
+  const out = { ...NO_EVIDENCED_TOKEN_HOLDS };
+  for (const coin of OTHER_ECOSYSTEM_COINS) {
+    const amount = fresh[coin.id];
+    if (typeof amount === "number" && Number.isFinite(amount) && amount >= 0) out[coin.id] = amount > 0;
+    else out[coin.id] = Boolean(sameAddresses && prev?.[coin.id]);
+  }
+  return out;
+}
+
 /**
  * The one honest line Home shows under Assets about other-chain balances, or null when there is
  * nothing to explain. The big four always list: locked and private-key wallets keep their
@@ -362,11 +413,17 @@ export function otherChainHomeNote(input: {
   /** Other chains with a fresh price right now; held BNB/GRAM missing here are amount-only. */
   quotedChains?: OtherChainId[];
   evidenced?: EvidencedHolds;
+  /** Registry token amounts; a settled failed read is named even though its row hides without evidence. */
+  tokenAmounts?: Partial<Record<OtherEcosystemCoinId, number | null>>;
 }): string | null {
   if (input.status === "no-phrase") return NO_PHRASE_NOTE;
   if (input.status === "locked") return "Unlock with your SolPortal password to see your ETH, BNB, BTC and GRAM balances here.";
   if (input.status === null || input.loading) return null;
-  const unknown = MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null).map((c) => c.symbol);
+  const unknown = [
+    ...MAINNET_OTHER_CHAINS.filter((c) => input.amounts[c.chain] === null).map((c) => c.symbol),
+    ...OTHER_ECOSYSTEM_COINS.filter((c) => input.tokenAmounts && c.id in input.tokenAmounts && input.tokenAmounts[c.id] === null)
+      .map((c) => `${c.symbol} on ${c.chain === "bsc" ? "BNB Chain" : "Ethereum"}`),
+  ];
   if (unknown.length > 0) return `Couldn't read your ${unknown.join(", ")} balance${unknown.length > 1 ? "s" : ""} just now. Tap refresh to try again.`;
   const amountOnly = MAINNET_OTHER_CHAINS.filter(
     (c) => c.nativePrice && (input.amounts[c.chain] ?? 0) > 0 && !(input.quotedChains ?? []).includes(c.chain),

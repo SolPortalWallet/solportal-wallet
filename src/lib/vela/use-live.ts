@@ -2,10 +2,13 @@
 import { useEffect, useRef, useState } from "react";
 import { staleMemeFeed, type MemeFeed } from "@/lib/vela/memecoins";
 import {
+  BSC_TOKEN_PRICE_IDS,
   displayNativeQuote,
   mergeNativeWireQuotes,
+  mergeWireQuotes,
   BIG_FOUR_PRICE_IDS,
   type BigFourPriceId,
+  type BscTokenPriceId,
   type DisplayNativeQuote,
   type NativeWireQuote,
 } from "@/lib/vela/native-prices";
@@ -76,6 +79,8 @@ export type HomeOtherChainPrices = {
   mintQuotes: Record<string, LiveQuote & { delayed: boolean }>;
   /** Big-four quotes, state-checked: fresh, bounded delayed, or unknown (dash). */
   nativeQuotes: Record<BigFourPriceId, HomeNativeQuote>;
+  /** BNB Market 5 token quotes by registry id, same freshness treatment. */
+  bscTokenQuotes: Record<BscTokenPriceId, HomeNativeQuote>;
 };
 
 /**
@@ -91,6 +96,7 @@ export type HomeOtherChainPrices = {
 export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOtherChainPrices {
   const [mintWire, setMintWire] = useState<Record<string, NativeWireQuote>>({});
   const [native, setNative] = useState<Record<BigFourPriceId, NativeWireQuote> | null>(null);
+  const [bscTokens, setBscTokens] = useState<Record<BscTokenPriceId, NativeWireQuote> | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const key = mints.join(",");
   useVisiblePoll(
@@ -99,7 +105,7 @@ export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOther
       if (!key) return;
       const load = (retry: boolean) =>
         void fetch(`/api/prices?mints=${encodeURIComponent(key)}&native=1`)
-          .then((res) => (res.ok ? (res.json() as Promise<{ prices?: Record<string, LiveQuote>; at?: number; native?: Record<BigFourPriceId, NativeWireQuote> }>) : null))
+          .then((res) => (res.ok ? (res.json() as Promise<{ prices?: Record<string, LiveQuote>; at?: number; native?: Record<BigFourPriceId, NativeWireQuote> & { bscTokens?: Record<BscTokenPriceId, NativeWireQuote> } }>) : null))
           .then((body) => {
             const at = typeof body?.at === "number" ? body.at : Date.now();
             if (body?.prices) {
@@ -114,6 +120,8 @@ export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOther
               });
             }
             if (body?.native) setNative((prev) => mergeNativeWireQuotes(prev, body.native, Date.now()));
+            if (body?.native?.bscTokens)
+              setBscTokens((prev) => mergeWireQuotes(BSC_TOKEN_PRICE_IDS, prev, body.native!.bscTokens, Date.now()));
             setNow(Date.now());
             // One bounded retry when ANY leg missed (BNB/GRAM dashing
             // beside priced ETH/BTC was Joe's screenshot); the server's
@@ -145,6 +153,9 @@ export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOther
       bnb: displayNativeQuote(native?.bnb, now),
       gram: displayNativeQuote(native?.gram, now),
     },
+    bscTokenQuotes: Object.fromEntries(
+      BSC_TOKEN_PRICE_IDS.map((id) => [id, displayNativeQuote(bscTokens?.[id], now)]),
+    ) as Record<BscTokenPriceId, HomeNativeQuote>,
   };
 }
 

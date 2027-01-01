@@ -8,7 +8,7 @@ const ids = (q: string) => matchTonCoins(q).map((t) => t.id);
 
 describe("xchain targets whitelist", () => {
   it("is exactly the verified Instaswap ids, with GRAM the default", () => {
-    assert.deepEqual([...XCHAIN_TARGET_IDS], ["ton.gram", "ton.ton", "ton.usdt", "eth.eth", "eth.usdc", "eth.usdt", "bsc.bnb", "bsc.usdt", "bsc.usdc", "btc.btc"]);
+    assert.deepEqual([...XCHAIN_TARGET_IDS], ["ton.gram", "ton.ton", "ton.usdt", "eth.eth", "eth.usdc", "eth.usdt", "bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt", "btc.btc"]);
     for (const id of XCHAIN_TARGET_IDS) assert.equal(XCHAIN_TARGETS[id].chain, id.split(".")[0], id);
     assert.equal(DEFAULT_XCHAIN_TARGET, "ton.gram");
     assert.equal(XCHAIN_TO, "ton.gram", "back-compat export unchanged");
@@ -61,7 +61,7 @@ describe("xchain targets whitelist", () => {
 
   it("groups targets by network", () => {
     assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
-    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"]);
+    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt"]);
     assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"], "Telegram chips unchanged");
     assert.deepEqual(targetsOnChain("btc").map((t) => t.id), ["btc.btc"]);
@@ -101,14 +101,19 @@ describe("matchTonCoins", () => {
 
 describe("matchOtherChainCoins", () => {
   const other = (q: string) => matchOtherChainCoins(q).map((t) => t.id);
-  it("finds big natives plus pinned registry stables, labelled by network", () => {
+  it("finds big natives plus pinned registry coins, labelled by network", () => {
     assert.deepEqual(other("eth"), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(other("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
-    assert.deepEqual(other("bnb"), ["bsc.bnb"]);
+    assert.deepEqual(other("bnb"), ["bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt"]);
     assert.deepEqual(other("btc"), ["btc.btc"]);
     assert.deepEqual(other("Bitcoin"), ["btc.btc"]);
-    assert.deepEqual(other("usdt"), ["eth.usdt"], "only pinned Ethereum USDT offered");
-    assert.deepEqual(other("usdc"), ["eth.usdc"]);
+    assert.deepEqual(other("usdt"), ["eth.usdt", "bsc.usdt"], "pinned Ethereum + BNB Chain USDT, labelled by network");
+    assert.deepEqual(other("usdc"), ["eth.usdc", "bsc.usdc"]);
+    assert.deepEqual(other("aster"), ["bsc.aster"]);
+    assert.deepEqual(other("cake"), ["bsc.cake"]);
+    assert.deepEqual(other("pancakeswap"), ["bsc.cake"]);
+    assert.deepEqual(other("twt"), ["bsc.twt"]);
+    assert.deepEqual(other("trust wallet"), ["bsc.twt"]);
     assert.deepEqual(other("base"), [], "Base removed: no search row");
   });
   it("never returns TON coins and ignores short or unrelated queries", () => {

@@ -37,9 +37,9 @@ const bepArgs = {
   nowMs: NOW, expiresAtMs: NOW + 60_000,
 };
 
-describe("PR5 pinned BEP-20 identity (18 decimals, Binance-Peg)", () => {
+describe("PR5 + BNB Market 5 pinned BEP-20 identity (18 decimals)", () => {
   it("exact contracts only; registry + send-contract rows cannot drift", () => {
-    assert.equal(USDC.contract, "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d");
+    assert.equal(USDC.contract, "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d");
     assert.equal(USDT.contract, "0x55d398326f99059fF775485246999027B3197955");
     assert.deepEqual(BEP20_SEND_ASSETS.map((a) => [a.id, a.contract, a.decimals]),
       OTHER_ECOSYSTEM_COINS.filter((c) => c.chain === "bsc").map((c) => [c.id, c.contract, c.decimals]));
@@ -177,9 +177,9 @@ describe("PR5 signer (keystore)", () => {
     assert.throws(() => signBep20TransferFromPhrase(PHRASE, { ...bepArgs, amountUnits: BEP20_SEND_CAP_UNITS + 1n }), /50 USDT/);
     assert.throws(() => signBep20TransferFromPhrase(PHRASE, { ...bepArgs, tokenPrices: [null, null] }), /price/i);
     assert.throws(() => signBep20TransferFromPhrase(PHRASE,
-      { ...bepArgs, assetId: "bsc.dai" as typeof bepArgs.assetId }), /Only USDC and USDT on BNB Chain/);
+      { ...bepArgs, assetId: "bsc.dai" as typeof bepArgs.assetId }), /Only the pinned BNB Chain coins/);
     assert.throws(() => signBep20TransferFromPhrase(PHRASE,
-      { ...bepArgs, assetId: "eth.usdt" as typeof bepArgs.assetId }), /Only USDC and USDT on BNB Chain/);
+      { ...bepArgs, assetId: "eth.usdt" as typeof bepArgs.assetId }), /Only the pinned BNB Chain coins/);
     assert.throws(() => signBep20TransferFromPhrase(PHRASE, { ...bepArgs, destination: USDT.contract }), /contract itself/);
     assert.throws(() => signBep20TransferFromPhrase(PHRASE, { ...bepArgs, maxFeePerGas: BNB_MAX_FEE_PER_GAS_CEILING + 1n }), /ceiling/);
   });
@@ -261,5 +261,116 @@ describe("PR5 server guards + lock proof", () => {
     const price = readFileSync(new URL("./eth-send-price.server.ts", import.meta.url), "utf8");
     assert.match(price, /loadBnbSendPrices/);
     assert.match(price, /0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c/, "WBNB pinned for BNB price");
+  });
+});
+
+describe("BNB Market 5: ASTER/CAKE/TWT exact identity + per-coin caps", () => {
+  const ASTER = bep20SendAsset("bsc.aster")!;
+  const CAKE = bep20SendAsset("bsc.cake")!;
+  const TWT = bep20SendAsset("bsc.twt")!;
+  const cheap = [{ solPerUnit: 0.001, atMs: NOW }, { solPerUnit: 0.001, atMs: NOW }] as const;
+  const capFor = (asset: typeof ASTER, amountUnits: bigint, tokenPrices: readonly [{ solPerUnit: number; atMs: number } | null, { solPerUnit: number; atMs: number } | null] = cheap) =>
+    checkBep20SendCap({ asset, amountUnits, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
+      gasLimit: BEP20_GAS_LIMIT, tokenPrices, bnbPrices: BNB_PRICES, nowMs: NOW });
+
+  it("exact task contracts, 18 decimals, caps 250/50/400 drift-pinned to registry + send-contract", () => {
+    assert.equal(ASTER.contract, "0x000ae314e2a2172a039b26378814c252734f556a");
+    assert.equal(CAKE.contract, "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82");
+    assert.equal(TWT.contract, "0x4b0f1812e5df2a09796481ff14017e6005508003");
+    for (const asset of BEP20_SEND_ASSETS) {
+      const reg = OTHER_ECOSYSTEM_COINS.find((c) => c.id === asset.id)!;
+      assert.equal(asset.contract, reg.contract, asset.id);
+      assert.equal(asset.decimals, 18, asset.id);
+      assert.equal(asset.capUnits, BigInt(reg.unitCap) * 10n ** 18n, asset.id);
+      const row = sendCapRow(asset.id === "bsc.usdc" || asset.id === "bsc.usdt" ? "bnb.bep20-stable" : `bnb.${asset.symbol.toLowerCase()}`)!;
+      assert.equal(row.unitCeiling, asset.capUnits, asset.id);
+      assert.equal(row.valueCapSol, 1, asset.id);
+      assert.equal(row.enabled, true, asset.id);
+    }
+    assert.equal(ASTER.capUnits, 250n * 10n ** 18n);
+    assert.equal(CAKE.capUnits, 50n * 10n ** 18n);
+    assert.equal(TWT.capUnits, 400n * 10n ** 18n);
+  });
+
+  it("copycat contracts and symbol ids resolve to nothing", () => {
+    assert.equal(bep20SendAsset("bsc.aster2"), null);
+    assert.equal(bep20SendAsset("ASTER"), null);
+    assert.equal(bep20AssetByContract("0x0000000000000000000000000000000000000001"), null);
+    // Same symbol, wrong contract (Ethereum CAKE-lookalike shape) gets nothing.
+    assert.equal(bep20AssetByContract("0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce83"), null);
+    assert.equal(bep20AssetByContract(ASTER.contract)?.id, "bsc.aster");
+    assert.equal(bep20AssetByContract(CAKE.contract.toUpperCase().replace("0X", "0x"))?.id, "bsc.cake");
+  });
+
+  it("per-coin unit cap passes at cap, cap+1 base unit refuses with the coin's own cap", () => {
+    for (const asset of [ASTER, CAKE, TWT]) {
+      assert.equal(capFor(asset, asset.capUnits).ok, true, asset.id);
+      const over = capFor(asset, asset.capUnits + 1n);
+      assert.equal(over.ok, false, asset.id);
+      if (!over.ok) assert.match(over.reason, new RegExp(`${asset.capUnits / 10n ** 18n} ${asset.symbol}`));
+      assert.throws(() => bep20TransferCalldata(DEST, asset.capUnits + 1n, asset), /Beta cap/);
+      assert.equal(bep20TransferCalldata(DEST, asset.capUnits, asset).length, 68);
+    }
+    // ASTER/TWT amounts above the old global 50 build calldata only under their own asset.
+    assert.throws(() => bep20TransferCalldata(DEST, 100n * 10n ** 18n), /Beta cap: up to 50/);
+    assert.equal(bep20TransferCalldata(DEST, 100n * 10n ** 18n, ASTER).length, 68);
+  });
+
+  it("value cap lower-wins: under unit cap but over 1 SOL incl. gas maximum refuses; unpriced refuses", () => {
+    const rich = [{ solPerUnit: 0.01, atMs: NOW }, { solPerUnit: 0.01, atMs: NOW }] as const;
+    // 250 ASTER * 0.01 = 2.5 SOL: unit cap passes, value cap refuses.
+    assert.equal(capFor(ASTER, ASTER.capUnits, rich).ok, false);
+    assert.equal(capFor(TWT, 100n * 10n ** 18n, rich).ok, false);
+    // Gas maximum alone can push it over: rich BNB price at fee ceiling.
+    const richBnb = [{ solPerUnit: 2000, atMs: NOW }, { solPerUnit: 2000, atMs: NOW }] as const;
+    assert.equal(checkBep20SendCap({ asset: CAKE, amountUnits: 10n ** 18n,
+      maxFeePerGas: BNB_MAX_FEE_PER_GAS_CEILING, maxPriorityFeePerGas: BNB_MAX_FEE_PER_GAS_CEILING,
+      gasLimit: BEP20_GAS_LIMIT, tokenPrices: cheap, bnbPrices: richBnb, nowMs: NOW }).ok, false);
+    assert.equal(capFor(ASTER, 10n ** 18n, [null, cheap[1]]).ok, false, "unpriced token refuses");
+    assert.equal(checkBep20SendCap({ asset: TWT, amountUnits: 10n ** 18n, maxFeePerGas: FEE,
+      maxPriorityFeePerGas: FEE, gasLimit: BEP20_GAS_LIMIT, tokenPrices: cheap,
+      bnbPrices: [null, BNB_PRICES[1]], nowMs: NOW }).ok, false, "unpriced BNB gas leg refuses");
+    assert.equal(capFor(CAKE, 10n ** 18n,
+      [{ solPerUnit: 0.001, atMs: NOW - 120_001 }, cheap[1]]).ok, false, "stale refuses");
+    assert.equal(capFor(CAKE, 10n ** 18n,
+      [{ solPerUnit: 0.001, atMs: NOW }, { solPerUnit: 0.002, atMs: NOW }]).ok, false, "divergent refuses");
+  });
+
+  it("signer: ASTER/TWT sign chainId 56 exact contract; relay guard per-coin cap + wrong chain + copycat null", () => {
+    const aster = signBep20TransferFromPhrase(PHRASE, { ...bepArgs, assetId: "bsc.aster",
+      amountUnits: 100n * 10n ** 18n, tokenPrices: cheap });
+    assert.equal(aster.contract, ASTER.contract);
+    assert.deepEqual(parseBep20RawTx(aster.rawTx),
+      { assetId: "bsc.aster", contract: ASTER.contract, destination: DEST, amountUnits: 100n * 10n ** 18n });
+    const twt = signBep20TransferFromPhrase(PHRASE, { ...bepArgs, assetId: "bsc.twt",
+      amountUnits: 399n * 10n ** 18n, tokenPrices: cheap });
+    assert.equal(parseBep20RawTx(twt.rawTx)?.assetId, "bsc.twt");
+    assert.throws(() => signBep20TransferFromPhrase(PHRASE, { ...bepArgs, assetId: "bsc.cake",
+      amountUnits: CAKE.capUnits + 1n, tokenPrices: cheap }), /50 CAKE/);
+    assert.throws(() => signBep20TransferFromPhrase(PHRASE, { ...bepArgs, assetId: "bsc.aster",
+      amountUnits: ASTER.capUnits, tokenPrices: [{ solPerUnit: 0.01, atMs: NOW }, { solPerUnit: 0.01, atMs: NOW }] }), /1 SOL of value/);
+    // Relay guard: forged raw txs.
+    const tx: EthTxFields = { chainId: 56n, nonce: 0n, maxPriorityFeePerGas: FEE, maxFeePerGas: FEE,
+      gasLimit: BEP20_GAS_LIMIT, to: ASTER.contract, value: 0n,
+      data: bep20TransferCalldata(DEST, ASTER.capUnits, ASTER), accessList: [] };
+    assert.equal(parseBep20RawTx(bytesHex(ethTxRaw(tx, 0, 12345n, 6789n)))?.amountUnits, ASTER.capUnits);
+    const overData = Uint8Array.from(tx.data);
+    overData[67] = overData[67]! + 1; // cap + 1 base unit
+    assert.equal(parseBep20RawTx(bytesHex(ethTxRaw({ ...tx, data: overData }, 0, 12345n, 6789n))), null, "over per-coin cap");
+    assert.equal(parseBep20RawTx(bytesHex(ethTxRaw({ ...tx, chainId: 1n }, 0, 12345n, 6789n))), null, "wrong chain");
+    assert.equal(parseBep20RawTx(bytesHex(ethTxRaw({ ...tx, chainId: 97n }, 0, 12345n, 6789n))), null, "testnet");
+    assert.equal(parseBep20RawTx(bytesHex(ethTxRaw({ ...tx, to: "0x1111111111111111111111111111111111111111" }, 0, 12345n, 6789n))), null, "copycat contract");
+    assert.equal(parseBep20RawTx(bytesHex(ethTxRaw({ ...tx, value: 1n }, 0, 12345n, 6789n))), null, "nonzero BNB value");
+  });
+
+  it("eth_call guard enforces each contract's own cap; copycat/decimals shapes refuse", () => {
+    const simAster = bytesHex(bep20TransferCalldata(DEST, 100n * 10n ** 18n, ASTER));
+    assert.equal(bep20EthCallOk({ from: FROM, to: ASTER.contract, data: simAster, value: "0x0" }), true);
+    assert.equal(bep20EthCallOk({ to: ASTER.contract, data: "0x313ce567" }), true, "decimals read");
+    assert.equal(bep20EthCallOk({ to: CAKE.contract, data: bep20BalanceOfCalldata(FROM) }), true);
+    // 100 units against the 50-cap CAKE contract refuses even though ASTER allows it.
+    assert.equal(bep20EthCallOk({ from: FROM, to: CAKE.contract, data: simAster, value: "0x0" }), false);
+    assert.equal(bep20EthCallOk({ from: FROM, to: "0x1111111111111111111111111111111111111111", data: simAster, value: "0x0" }), false, "copycat");
+    assert.equal(bep20EthCallOk({ from: FROM, to: TWT.contract, data: simAster, value: "0x1" }), false, "value must be 0");
   });
 });
