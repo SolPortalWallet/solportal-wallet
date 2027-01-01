@@ -6,7 +6,7 @@
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
-import { OTHER_ECOSYSTEM_COINS, isEthMarketGatedCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, isEthMarketGatedCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import { geckoPoolDisplayStats } from "@/lib/vela/token-check";
 import type { WatchItem } from "@/lib/vela/store";
 
@@ -211,7 +211,12 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     // Big natives pass; registry coins pass ONLY on exact pinned contract (copycat symbol refused).
     // ETH Market 5 rows list for viewing/Send/Receive; Buy/Sell stays gated in coin-detail.
     if (!isBigXchainId(decorated.xchainTarget) && !((isXchainBuyableRegistryCoinId(decorated.xchainTarget) || isEthMarketGatedCoinId(decorated.xchainTarget)) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
-    out.push(decorated);
+    // ETH Market 5 wear their pinned local logo, never the feed's
+    // remote art: identity is already exact-contract proven above, so
+    // a copycat row (dropped) can never borrow the real mark, and a
+    // feed-miss day cannot drop the coin to a letter.
+    const pinnedIcon = isEthMarketGatedCoinId(decorated.xchainTarget) ? otherEcosystemCoin(decorated.xchainTarget)?.icon : null;
+    out.push(pinnedIcon ? { ...decorated, image: pinnedIcon } : decorated);
   }
   return out;
 }

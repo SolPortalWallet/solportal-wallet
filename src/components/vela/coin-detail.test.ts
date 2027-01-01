@@ -42,7 +42,7 @@ describe("Option 2 coin detail page (source guards)", () => {
     assert.match(detail, /min-h-14/);
     assert.match(detail, /min-h-\[84px\]/);
     assert.match(detail, /motion-safe:transition-\[left,transform\]/);
-    assert.match(detail, /parseCoinDetailLeverSide\(window\.localStorage\.getItem\(leverKey\)\)/);
+    assert.match(detail, /coinDetailLeverInitialSide\(coin, window\.localStorage\.getItem\(leverKey\)\)/);
     assert.match(detail, /window\.localStorage\.setItem\(leverKey, next\)/);
   });
   it("MOVE doors are labeled words with direct actions, never icon-only", () => {

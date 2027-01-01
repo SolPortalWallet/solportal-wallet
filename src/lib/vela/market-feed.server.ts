@@ -311,10 +311,12 @@ async function build(network: string, tab: MarketTab, board: string | null): Pro
         const before = rows[i]!;
         if (c === before) return;
         const gtChange24h = c.xchainTarget ? stats[c.xchainTarget]?.change24hPct ?? null : null;
+        const cgQuote = c.xchainTarget ? quotes[c.xchainTarget] ?? null : null;
         if (
-          c.priceUsd !== before.priceUsd || c.marketCapUsd !== before.marketCapUsd ||
+          (cgQuote && (c.priceUsd !== before.priceUsd || c.marketCapUsd !== before.marketCapUsd)) ||
           (c.change24hPct !== before.change24hPct && gtChange24h === null)
         ) sources.add("coingecko");
+        if (!cgQuote && c.marketCapUsd !== before.marketCapUsd && c.xchainTarget && stats[c.xchainTarget]?.tokenMarketCapUsd) sources.add("geckoterminal");
         if (
           c.volume1hUsd !== before.volume1hUsd || c.volume24hUsd !== before.volume24hUsd ||
           c.change1hPct !== before.change1hPct ||

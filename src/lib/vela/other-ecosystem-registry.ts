@@ -12,6 +12,10 @@
  * Solana price mint (priceMint null — Home shows the held amount with
  * an honest dash, never a symbol-matched price), and their Market
  * Buy/Sell stays gated: no cross-chain route is proven for them.
+ * Polish (Joe, 2027-01-01): each of the five carries its real local
+ * logo (SVG carrying the exact raster mark, hash-pinned in
+ * eth-market-polish.test.ts) so a feed-miss day
+ * never drops them to letter marks.
  * unitCap is the whole-coin beta send ceiling (dual cap with
  * 1 SOL-equivalent incl. gas, lower wins; signer copy in eth-send.ts
  * is test-pinned equal).
@@ -78,7 +82,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     name: "Chainlink on Ethereum",
     contract: "0x514910771AF9Ca656af840dff83E8264EcF986CA",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/link-v1.svg",
     priceMint: null,
     unitCap: 15,
     native: false,
@@ -91,7 +95,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     name: "Uniswap on Ethereum",
     contract: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/uni-v1.svg",
     priceMint: null,
     unitCap: 25,
     native: false,
@@ -104,7 +108,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     name: "Pepe on Ethereum",
     contract: "0x6982508145454Ce325dDbE47a25d4ec3d2311933",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/pepe-v1.svg",
     priceMint: null,
     unitCap: 30_000_000,
     native: false,
@@ -117,7 +121,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     name: "Aave on Ethereum",
     contract: "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/aave-v1.svg",
     priceMint: null,
     unitCap: 1.5,
     native: false,
@@ -130,7 +134,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     name: "Shiba Inu on Ethereum",
     contract: "0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/shib-v1.svg",
     priceMint: null,
     unitCap: 30_000_000,
     native: false,

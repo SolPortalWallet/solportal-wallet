@@ -11,7 +11,7 @@
  */
 import { cleanCoinCandles, type CoinCandle, type CoinTimeframe } from "@/lib/telegram/coin-chart";
 
-export type BigFourChartId = "btc" | "eth" | "bnb" | "gram" | "usdt-eth" | "usdc-eth";
+export type BigFourChartId = "btc" | "eth" | "bnb" | "gram" | "usdt-eth" | "usdc-eth" | "link-eth" | "uni-eth" | "pepe-eth" | "aave-eth" | "shib-eth";
 
 const TARGET_IDS: Record<string, BigFourChartId> = {
   "btc.btc": "btc",
@@ -21,6 +21,13 @@ const TARGET_IDS: Record<string, BigFourChartId> = {
   "ton.ton": "gram",
   "eth.usdt": "usdt-eth",
   "eth.usdc": "usdc-eth",
+  // ETH Market 5 (Joe, 2027-01-01 polish): exact pinned ERC-20 ids
+  // only — a same-symbol copycat target charts nothing.
+  "eth.link": "link-eth",
+  "eth.uni": "uni-eth",
+  "eth.pepe": "pepe-eth",
+  "eth.aave": "aave-eth",
+  "eth.shib": "shib-eth",
 };
 
 /** Exact target id -> chart coin, or null (no chart door for that coin). */
@@ -29,7 +36,7 @@ export function bigFourChartId(targetId: string | null | undefined): BigFourChar
 }
 
 export function isBigFourChartId(value: unknown): value is BigFourChartId {
-  return value === "btc" || value === "eth" || value === "bnb" || value === "gram" || value === "usdt-eth" || value === "usdc-eth";
+  return value === "btc" || value === "eth" || value === "bnb" || value === "gram" || value === "usdt-eth" || value === "usdc-eth" || value === "link-eth" || value === "uni-eth" || value === "pepe-eth" || value === "aave-eth" || value === "shib-eth";
 }
 
 /** Honest source line under the chart: what actually traded to draw it. */
@@ -40,6 +47,13 @@ export const BIG_FOUR_CHART_SOURCE: Record<BigFourChartId, string> = {
   gram: "Chart: real GeckoTerminal candles for GRAM's pinned DeDust pool on TON. Swap shows a live quote before anything moves.",
   "usdt-eth": "Chart: real GeckoTerminal candles for the pinned USDT contract on Ethereum. Swap shows a live quote before anything moves.",
   "usdc-eth": "Chart: real GeckoTerminal candles for the pinned USDC contract on Ethereum. Swap shows a live quote before anything moves.",
+  // ETH Market 5 trade doors are gated until the ETH swap lands, so
+  // their source line must never claim a live swap quote.
+  "link-eth": "Chart: real GeckoTerminal candles for the pinned LINK contract on Ethereum. ETH swap coming — Send and Receive work today.",
+  "uni-eth": "Chart: real GeckoTerminal candles for the pinned UNI contract on Ethereum. ETH swap coming — Send and Receive work today.",
+  "pepe-eth": "Chart: real GeckoTerminal candles for the pinned PEPE contract on Ethereum. ETH swap coming — Send and Receive work today.",
+  "aave-eth": "Chart: real GeckoTerminal candles for the pinned AAVE contract on Ethereum. ETH swap coming — Send and Receive work today.",
+  "shib-eth": "Chart: real GeckoTerminal candles for the pinned SHIB contract on Ethereum. ETH swap coming — Send and Receive work today.",
 };
 
 export type BigFourChartAnswer = {

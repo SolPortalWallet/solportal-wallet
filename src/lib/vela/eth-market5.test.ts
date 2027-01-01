@@ -226,7 +226,7 @@ describe("ETH Market 5 Home / Market / doors", () => {
       practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5,
     });
     assert.match(print, /beta cap 1\.5 AAVE/);
-    assert.match(print, /no cross-chain route is proven/);
+    assert.match(print, /ETH swap coming/);
   });
 
   it("surfaces wiring: picker/receive/practice read the registry, caps interpolate", () => {

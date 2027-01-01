@@ -34,6 +34,7 @@ import { COIN_TIMEFRAME_QUERY, isCoinTimeframe, parseCoinCandles, type CoinCandl
 import { loadPinnedCoinCandles } from "@/lib/telegram/ton-sparklines.server";
 import { isBigFourChartId, parseBigFourChart, type BigFourChartAnswer, type BigFourChartId } from "@/lib/vela/big-four-chart";
 import { parseGeckoTopPools, type GeckoPoolRef } from "@/lib/vela/sparklines";
+import { otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import { NATIVE_EVM_SPARK_SOURCES, getSolanaGeckoJson, type NativeEvmSparkId, type SolanaGeckoResult } from "@/lib/vela/sparklines.server";
 
 /** Shared last-good store: public candle answers + proven pool refs, nothing about a user. */
@@ -64,11 +65,30 @@ const EVM_IDS: Partial<Record<BigFourChartId, NativeEvmSparkId>> = {
   bnb: "native-bnb",
   btc: "native-btc",
 };
-/** Pinned registry stable contracts (exact identity, never symbol). */
-const STABLE_SOURCES: Partial<Record<BigFourChartId, { network: string; address: string }>> = {
-  "usdt-eth": { network: "eth", address: "0xdAC17F958D2ee523a2206206994597C13D831ec7" },
-  "usdc-eth": { network: "eth", address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" },
-};
+/**
+ * Pinned registry ERC-20 contracts (exact identity, never symbol):
+ * Ethereum stables + ETH Market 5. Addresses read from the registry
+ * itself so chart identity can never drift from Send/Home identity.
+ * Pool discovery is the same proven-side GeckoTerminal path the
+ * stables already ride — one shared budget door, write-on-fresh
+ * Redis, labelled stale <=6h, 429 hard stop untouched.
+ */
+const PINNED_ERC20_SOURCES: Partial<Record<BigFourChartId, { network: string; address: string }>> = Object.fromEntries(
+  (
+    [
+      ["usdt-eth", "eth.usdt"],
+      ["usdc-eth", "eth.usdc"],
+      ["link-eth", "eth.link"],
+      ["uni-eth", "eth.uni"],
+      ["pepe-eth", "eth.pepe"],
+      ["aave-eth", "eth.aave"],
+      ["shib-eth", "eth.shib"],
+    ] as const
+  ).map(([chartId, registryId]) => {
+    const coin = otherEcosystemCoin(registryId)!;
+    return [chartId, { network: coin.chain, address: coin.contract }];
+  }),
+);
 
 type Entry = { at: number; answer: BigFourChartAnswer };
 const candleCache = new Map<string, Entry>();
@@ -232,7 +252,7 @@ export async function loadBigFourChart(
       return keepFresh(answer);
     }
 
-    const source = STABLE_SOURCES[coin] ?? NATIVE_EVM_SPARK_SOURCES[EVM_IDS[coin]!];
+    const source = PINNED_ERC20_SOURCES[coin] ?? NATIVE_EVM_SPARK_SOURCES[EVM_IDS[coin]!];
     const gecko = `https://api.geckoterminal.com/api/v2/networks/${source.network}`;
     const get = deps.get ?? ((url: string, deadline: number, i?: string) => getSolanaGeckoJson(url, deadline, {}, i));
     const deadline = now() + BUDGET_MS;
@@ -297,7 +317,7 @@ export async function handleBigFourChart(request: Request, deps: BigFourChartDep
   const tfs = params.getAll("tf");
   if (coins.length !== 1 || !isBigFourChartId(coins[0]) || tfs.length !== 1 || !isCoinTimeframe(tfs[0])) {
     return Response.json(
-      { error: "Send one chart coin (btc, eth, bnb, gram, usdt-eth or usdc-eth) and one timeframe (15m, 1H, 4H or 1D)." },
+      { error: "Send one chart coin (btc, eth, bnb, gram, usdt-eth, usdc-eth, link-eth, uni-eth, pepe-eth, aave-eth or shib-eth) and one timeframe (15m, 1H, 4H or 1D)." },
       { status: 400, headers: { "cache-control": "no-store" } },
     );
   }

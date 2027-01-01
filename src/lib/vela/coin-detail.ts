@@ -392,9 +392,10 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
       return { move, sell: on(), swap: on(), buy: on(), stake };
     }
     if (isEthMarketGatedCoinId(coin.targetId)) {
-      // ETH Market 5: Home/Send/Receive open, Buy/Sell/Swap gated —
-      // no cross-chain route is proven for these coins yet.
-      const gated = `Buying or selling ${coin.symbol} with SOL isn't offered yet — no cross-chain route is proven for it. Send and Receive on Ethereum work today.`;
+      // ETH Market 5: Home/Send/Receive open, Buy/Sell/Swap gated.
+      // Joe, 2027-01-01: the swap for these is ETH for the coin, not
+      // SOL — doors say ETH swap coming until that route is proven.
+      const gated = `ETH swap coming: buying or selling ${coin.symbol} with ETH isn't offered yet. Send and Receive on Ethereum work today.`;
       return { move, sell: off(gated), swap: off(gated), buy: off(gated), stake };
     }
     if (bep20SendAssetId(coin)) {
@@ -432,6 +433,56 @@ export function coinDetailLeverKey(coin: CoinDetailCoin): string {
 /** First visit opens MOVE (the wallet words were the missing ones); junk reads MOVE. */
 export function parseCoinDetailLeverSide(value: string | null | undefined): CoinDetailLeverSide {
   return value === "trade" ? "trade" : "move";
+}
+
+/**
+ * ETH Market 5 lever always opens on MOVE (Joe, 2027-01-01): TRADE
+ * is gated there, so a remembered TRADE side must not greet the user
+ * with three dead doors. Flipping to TRADE in-visit still works for
+ * the tap-why sheets; it just never becomes the opening side.
+ */
+export function coinDetailLeverInitialSide(coin: CoinDetailCoin, stored: string | null | undefined): CoinDetailLeverSide {
+  if (coin.kind === "other" && isEthMarketGatedCoinId(coin.targetId)) return "move";
+  return parseCoinDetailLeverSide(stored);
+}
+
+/**
+ * ETH Market 5 gated TRADE door words: every door names the coming
+ * ETH swap (never SOL), none wears gold. Null for every other coin,
+ * whose labels stay route-driven in the component.
+ */
+export function ethMarketGatedTradeLabels(
+  coin: CoinDetailCoin,
+): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: false }> | null {
+  if (coin.kind !== "other" || !isEthMarketGatedCoinId(coin.targetId)) return null;
+  const sublabel = "ETH swap coming";
+  return {
+    sell: { sublabel, ariaLabel: `Sell ${coin.symbol} for ETH — ETH swap coming`, gold: false },
+    swap: { sublabel, ariaLabel: `Swap ETH to ${coin.symbol} — ETH swap coming`, gold: false },
+    buy: { sublabel, ariaLabel: `Buy ${coin.symbol} with ETH — ETH swap coming`, gold: false },
+  };
+}
+
+/**
+ * ETH Market 5 detail balance from the same Home detection read
+ * (useOtherChainBalances tokenAmounts): held amount when read, USD
+ * only when priced, Locked/— when locked, dash when unread or
+ * no-phrase — a dash is never a fake zero. Practice holds no ETH
+ * Market 5 balance model, so it dashes instead of inventing one;
+ * Practice doors stay simulated.
+ */
+export function ethMarketDetailBalance(input: {
+  targetId: string | null | undefined;
+  amount: number | null | undefined;
+  status: string | null | undefined;
+  priceUsd: number | null | undefined;
+  practice: boolean;
+}): { amount: number | null; usd: number | null; amountText: string | null } {
+  if (!isEthMarketGatedCoinId(input.targetId) || input.practice) return { amount: null, usd: null, amountText: null };
+  if (input.status === "locked") return { amount: null, usd: null, amountText: "Locked" };
+  const amount = typeof input.amount === "number" && Number.isFinite(input.amount) && input.amount >= 0 ? input.amount : null;
+  const price = typeof input.priceUsd === "number" && Number.isFinite(input.priceUsd) && input.priceUsd > 0 ? input.priceUsd : null;
+  return { amount, usd: amount !== null && price !== null ? amount * price : null, amountText: null };
 }
 
 /**
@@ -490,7 +541,7 @@ export function coinDetailSmallPrint(input: {
             ? `Send: ${coin.symbol} on BNB Chain from your own balance, beta cap 50 ${coin.symbol} and 1 SOL of value per send including the gas maximum, lower wins. You need BNB for gas. It is a Binance-Peg token, a different coin from ${coin.symbol} on Solana or Ethereum. `
             : "";
     if (isEthMarketGatedCoinId(coin.targetId))
-      return `${send}Buying or selling ${coin.symbol} with SOL isn't offered yet — no cross-chain route is proven for it. No fake native Buy/Sell.`;
+      return `${send}ETH swap coming: buying or selling ${coin.symbol} with ETH isn't offered yet. Send and Receive on Ethereum work today.`;
     if (bep20SendAssetId(coin))
       return `${send}Cross-chain buying of ${coin.symbol} on BNB Chain isn't offered yet. No fake native Buy/Sell.`;
     const route = coinDetailTradeRoute(coin);
@@ -579,6 +630,7 @@ export function coinDetailStatExplain(
   const pool = coin.poolName ? `the ${coin.poolName} pool` : "one proven pool";
   const poolAddr = coin.poolAddress ? ` Pool address: ${coin.poolAddress}.` : "";
   const bigNative = coin.kind === "other" && coin.targetId !== null && BIG_NATIVE_TARGETS.has(coin.targetId);
+  const ethMarket = coin.kind === "other" && isEthMarketGatedCoinId(coin.targetId);
   const wrapped = coin.targetId ? WRAPPED_NAME[coin.targetId] : undefined;
   switch (id) {
     case "market-cap":
@@ -591,7 +643,9 @@ export function coinDetailStatExplain(
             : `Source: CoinGecko's global market cap for ${coin.symbol}. The wrapped token used for the chart has its own much smaller cap — that number is never shown here.`
           : coin.kind === "solana"
             ? "Source: Jupiter coin-level market cap for this exact verified mint — the same scope as the Ecosystem board, never a same-symbol coin and never a wrapped token's or one pool's cap."
-            : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
+            : ethMarket
+              ? `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price — never one pool's cap or FDV, and never a same-symbol coin.`
+              : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
         dash: "A dash means we could not read a trustworthy market cap right now. It never means zero.",
       };
     case "pool-liquidity":
@@ -616,7 +670,9 @@ export function coinDetailStatExplain(
             : `Source: GeckoTerminal trading volume for ${wrapped ?? coin.symbol}. That is DEX volume, not every exchange in the world.`
           : coin.kind === "solana"
             ? "Source: Jupiter coin-level buy plus sell volume for this exact verified mint, past 24 hours — the same scope as the Ecosystem board, not one pool's volume."
-            : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
+            : ethMarket
+              ? `Source: GeckoTerminal trading volume for the exact pinned ${coin.symbol} contract on Ethereum. That is DEX volume, not every exchange in the world.`
+              : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
         dash: "A dash means volume could not be read right now. It never means zero trades.",
       };
     case "transactions-24h":
