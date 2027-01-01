@@ -1,5 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Messages between inpage <-> content <-> service worker <-> extension pages. */
+import { isSignInInput, type SignInInput } from "./sign-in.ts";
+export type { SignInInput };
 
 export { DEVNET_RPC, MAINNET_RPC } from "./networks.ts";
 export const DEVNET_CHAIN = "solana:devnet" as const;
@@ -18,6 +20,7 @@ export const DAPP_METHODS = [
   "solana:signTransaction",
   "solana:signAllTransactions",
   "solana:signAndSendTransaction",
+  "solana:signIn",
 ] as const;
 export type DappMethod = (typeof DAPP_METHODS)[number];
 
@@ -45,6 +48,7 @@ export type DappParams =
       transactions: string[];
       chain?: string;
     }
+  | { method: "solana:signIn"; input: SignInInput }
   | {
       method: "solana:signAndSendTransaction";
       transaction: string;
@@ -108,6 +112,8 @@ export function isDappParams(value: unknown): value is DappParams {
       );
     case "solana:signAndSendTransaction":
       return typeof p.transaction === "string" && p.transaction.length < 10_000;
+    case "solana:signIn":
+      return isSignInInput(p.input);
     default:
       return true;
   }

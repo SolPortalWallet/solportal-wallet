@@ -55,3 +55,20 @@ w.__signAndSend = async (txB64: string, chain: string) => {
     return err(e);
   }
 };
+
+w.__signIn = async (input: Record<string, unknown>) => {
+  try {
+    const [out] = (await feat()["solana:signIn"].signIn(input)) as {
+      account: { address: string };
+      signedMessage: Uint8Array;
+      signature: Uint8Array;
+    }[];
+    return {
+      account: out!.account.address,
+      sigLen: out!.signature.length,
+      message: new TextDecoder().decode(out!.signedMessage),
+    };
+  } catch (e) {
+    return err(e);
+  }
+};

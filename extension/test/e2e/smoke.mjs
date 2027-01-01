@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Connection, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dist = resolve(here, "../../dist");
@@ -113,12 +113,15 @@ try {
   const sp = wallets.find((w) => w.name.startsWith("SolPortal"));
   check("dApp sees wallet via getWallets()", !!sp, JSON.stringify(wallets));
   check("chains = solana:mainnet + solana:devnet", JSON.stringify(sp?.chains) === '["solana:mainnet","solana:devnet"]', JSON.stringify(sp?.chains));
-  const need = ["standard:connect", "standard:disconnect", "standard:events", "solana:signMessage", "solana:signTransaction", "solana:signAndSendTransaction", "solana:signAllTransactions"];
+  const need = ["standard:connect", "standard:disconnect", "standard:events", "solana:signMessage", "solana:signTransaction", "solana:signAndSendTransaction", "solana:signAllTransactions", "solana:signIn"];
   check("all required features present", need.every((f) => sp?.features.includes(f)), sp?.features.join(","));
   const globals = await dapp.evaluate(() => window.__hasWindowSolana());
   check("does not define window.solana / window.phantom", !globals.solana && !globals.phantom, JSON.stringify(globals));
 
   const nextApproval = () => ctx.waitForEvent("page", { predicate: (p) => p.url().includes("/approve.html"), timeout: 15000 });
+  // Audit L1: a rejected origin waits out a cooldown before the next window.
+  // The cooldown rules are unit-tested; here clearing the record simulates it expiring.
+  const clearCooldown = () => sw.evaluate(async () => chrome.storage.session.remove("rejectionCooldowns"));
 
   // silent connect before approval -> no accounts, no popup
   const silent = await dapp.evaluate(() => window.__connect(true));
@@ -135,6 +138,7 @@ try {
   check("reject returns 4001 User rejected", r.error?.code === 4001, JSON.stringify(r));
 
   // connect -> close window
+  await clearCooldown();
   ap = nextApproval();
   call = dapp.evaluate(() => window.__connect());
   win = await ap;
@@ -148,6 +152,7 @@ try {
   check("signing before connect is refused", !!r.error, JSON.stringify(r));
 
   // connect -> approve
+  await clearCooldown();
   ap = nextApproval();
   call = dapp.evaluate(() => window.__connect());
   win = await ap;
@@ -164,30 +169,46 @@ try {
   r = await call;
   check("signMessage approved returns a 64-byte signature", r.sigLen === 64, JSON.stringify(r).slice(0, 80));
 
+  // signIn (SIWS): a spoofed domain is refused before any window opens
+  r = await dapp.evaluate(() => window.__signIn({ domain: "evil.example", nonce: "smoke-nonce-123" }));
+  check("signIn for another domain is refused, nothing signed", !!r.error && /log in as you at evil\.example/.test(r.error.message), JSON.stringify(r));
+
+  // signIn after disconnect: approval shows the exact text, approving signs and reconnects
+  await dapp.evaluate(() => window.__disconnect());
+  ap = nextApproval();
+  call = dapp.evaluate(() =>
+    window.__signIn({ statement: "Sign in to the smoke test.", nonce: "smoke-nonce-123", chainId: "solana:devnet" }),
+  );
+  win = await ap;
+  await win.getByText("Sign in to this site").waitFor();
+  const signInBody = await win.locator("body").innerText();
+  check("sign-in approval shows exact SIWS text (domain, address, Chain ID, nonce)",
+    signInBody.includes("smoke-dapp.test wants you to sign in with your Solana account:") &&
+      signInBody.includes(address) && signInBody.includes("Chain ID: solana:devnet") && signInBody.includes("Nonce: smoke-nonce-123"),
+    signInBody.replace(/\s+/g, " ").slice(0, 300));
+  await win.getByRole("button", { name: "Approve" }).click();
+  r = await call;
+  check("signIn approved returns account, 64-byte signature and the signed text",
+    r.account === address && r.sigLen === 64 && r.message?.includes("smoke-dapp.test wants you to sign in"), JSON.stringify(r).slice(0, 200));
+  r = await dapp.evaluate(() => window.__connect(true));
+  check("approving sign-in reconnected the site (silent connect returns the address)", r.accounts?.[0] === address, JSON.stringify(r));
+
   // mainnet request while the wallet is on devnet: refused without any popup
   r = await dapp.evaluate(() => window.__signAndSend("AA==", "solana:mainnet"));
   check("on Devnet, a solana:mainnet request is refused (4901, switch hint)", r.error?.code === 4901 && /SolPortal is on Devnet, switch to Mainnet/.test(r.error.message), JSON.stringify(r));
   r = await dapp.evaluate(() => window.__signTx("AA==", "solana:testnet"));
   check("unknown chain solana:testnet refused (4901)", r.error?.code === 4901, JSON.stringify(r));
 
-  // transaction preview (simulated on devnet), then reject. Nothing is signed or sent.
-  const conn = new Connection("https://api.devnet.solana.com", "confirmed");
-  const { blockhash } = await conn.getLatestBlockhash();
+  // Devnet sign-only is refused (security batch 1: the signature could be
+  // replayed on Mainnet), without any window. Tx preview coverage is the
+  // Mainnet section below, where sign-only keeps full cap enforcement.
   const me = new PublicKey(address);
   const dest = new PublicKey("11111111111111111111111111111112");
-  const tx = new Transaction({ feePayer: me, recentBlockhash: blockhash }).add(SystemProgram.transfer({ fromPubkey: me, toPubkey: dest, lamports: 1000 }));
+  const tx = new Transaction({ feePayer: me, recentBlockhash: "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k" }).add(SystemProgram.transfer({ fromPubkey: me, toPubkey: dest, lamports: 1000 }));
   const txB64 = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
-  ap = nextApproval();
-  call = dapp.evaluate((t) => window.__signTx(t, "solana:devnet"), txB64);
-  win = await ap;
-  await win.getByText("Sign a transaction").waitFor();
-  await win.waitForFunction(() => !document.body.innerText.includes("Simulating on Devnet"), null, { timeout: 20000 });
-  const preview = await win.locator("body").innerText();
-  check("tx preview shows destination + simulation result", /Sends 0\.000001 SOL to/.test(preview) && /(SOL|Simulation failed)/.test(preview), preview.replace(/\s+/g, " ").slice(0, 300));
-  await win.screenshot({ path: join(here, "approve-tx.png") });
-  await win.getByRole("button", { name: "Reject" }).click();
-  r = await call;
-  check("tx reject returns 4001", r.error?.code === 4001, JSON.stringify(r));
+  r = await dapp.evaluate((t) => window.__signTx(t, "solana:devnet"), txB64);
+  check("Devnet sign-only transaction is refused (replay guard), nothing signed",
+    !!r.error && /will not sign-only on Devnet/.test(r.error.message), JSON.stringify(r));
 
   // ---- MAINNET: one-time warning, badge, balance, send cap
   const badge = () => popup.getByTestId("network-badge").textContent();
@@ -246,6 +267,7 @@ try {
     .serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
   const settle = (w) => w.waitForFunction(() => !document.body.innerText.includes("Simulating on Mainnet"), null, { timeout: 25000 });
 
+  await clearCooldown();
   ap = nextApproval();
   call = dapp.evaluate((t) => window.__signTx(t, "solana:mainnet"), mkTx(1_000_000));
   win = await ap;
@@ -270,6 +292,7 @@ try {
   r = await call;
   check("mainnet tx reject returns 4001 (nothing signed)", r.error?.code === 4001 && !r.signed, JSON.stringify(r));
 
+  await clearCooldown();
   ap = nextApproval();
   call = dapp.evaluate((t) => window.__signTx(t, "solana:mainnet"), mkTx(600_000_000));
   win = await ap;
@@ -327,6 +350,7 @@ try {
   await popup.getByText("Wrong password").waitFor({ timeout: 10000 }).then(() => check("wrong password rejected", true), () => check("wrong password rejected", false));
 
   // locked wallet: request opens approval with unlock form
+  await clearCooldown();
   ap = nextApproval();
   call = dapp.evaluate(() => window.__signMessage("locked test"));
   win = await ap;

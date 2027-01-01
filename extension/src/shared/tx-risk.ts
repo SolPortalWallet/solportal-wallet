@@ -110,18 +110,41 @@ function hostOfOrigin(origin: string): string {
 /** Why this SIWS message must not be signed for this requester, or null when it binds. */
 export function siwsMismatch(siws: SiwsFields, ctx: MessageContext): string | null {
   const named = siws.domain.replace(/\.$/, "");
+  // The SIWS domain may carry a port (localhost:5173). A named port must be a
+  // real port and must match the requester's effective port: another service
+  // on the same host must not collect a login for this port.
+  const portMatch = /^(.*):(\d{1,5})$/.exec(named);
+  const namedHost = (portMatch ? portMatch[1]! : named).replace(/^\[|\]$/g, "");
+  const namedPort = portMatch ? Number(portMatch[2]) : null;
+  if ((named.includes(":") && !portMatch && !named.startsWith("[")) || (namedPort !== null && (namedPort < 1 || namedPort > 65535)))
+    return `Refused: this sign-in message names an unreadable domain ${named}. Nothing was signed.`;
   if (ctx.origin) {
     const host = hostOfOrigin(ctx.origin);
+    let originPort: number | null = null;
+    try {
+      const u = new URL(ctx.origin);
+      originPort = u.port ? Number(u.port) : u.protocol === "https:" ? 443 : u.protocol === "http:" ? 80 : null;
+    } catch { /* hostOfOrigin fallback; port unknown */ }
     // The named domain must be the requesting host or a parent of it (app.example.com
     // may sign in to example.com); anything else is a login for a different site.
-    if (host !== named && !host.endsWith(`.${named}`))
+    // A parent-domain sign-in may not name a different port than the requester.
+    if (host !== namedHost && !host.endsWith(`.${namedHost}`))
       return `Refused: this is a sign-in message for ${named}, but ${host} is asking you to sign it. Signing would let ${host} log in as you at ${named}. Nothing was signed.`;
+    if (namedPort !== null && originPort !== null && namedPort !== originPort)
+      return `Refused: this is a sign-in message for ${named}, but a different port on ${host} is asking you to sign it. Nothing was signed.`;
   }
   if (siws.uri) {
     let uriHost = "";
-    try { uriHost = new URL(siws.uri).hostname.toLowerCase(); } catch { /* unparseable URI binds to nothing */ }
-    if (!uriHost || (uriHost !== named && !uriHost.endsWith(`.${named}`)))
+    let uriPort: number | null = null;
+    try {
+      const u = new URL(siws.uri);
+      uriHost = u.hostname.toLowerCase();
+      uriPort = u.port ? Number(u.port) : u.protocol === "https:" ? 443 : u.protocol === "http:" ? 80 : null;
+    } catch { /* unparseable URI binds to nothing */ }
+    if (!uriHost || (uriHost !== namedHost && !uriHost.endsWith(`.${namedHost}`)))
       return `Refused: this sign-in message names ${named} but its URI points at ${uriHost || "an unreadable address"}. Nothing was signed.`;
+    if (namedPort !== null && uriPort !== null && namedPort !== uriPort)
+      return `Refused: this sign-in message names ${named} but its URI points at a different port. Nothing was signed.`;
   }
   if (ctx.address && siws.address !== ctx.address)
     return "Refused: this sign-in message names a different wallet address than the one that would sign it. Nothing was signed.";

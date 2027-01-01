@@ -24,6 +24,7 @@ type GetResult = {
   mainnetAck?: boolean;
   domainRisk?: DomainRisk;
   message?: MessageCheck | null;
+  signIn?: { ok: true; text: string; domain: string; chainId: string } | { ok: false; error: string } | null;
 };
 
 const TITLES: Record<DappParams["method"], string> = {
@@ -33,6 +34,7 @@ const TITLES: Record<DappParams["method"], string> = {
   "solana:signTransaction": "Sign a transaction",
   "solana:signAllTransactions": "Sign transactions",
   "solana:signAndSendTransaction": "Sign and send a transaction",
+  "solana:signIn": "Sign in to this site",
 };
 
 const KNOWN_PROGRAMS: Record<string, string> = {
@@ -194,7 +196,8 @@ function App() {
   const network: Network = p.network ?? "devnet";
   const net = NETWORKS[network];
   const isMainnet = network === "mainnet";
-  const isTx = p.params.method !== "standard:connect" && p.params.method !== "solana:signMessage";
+  const isTx =
+    p.params.method !== "standard:connect" && p.params.method !== "solana:signMessage" && p.params.method !== "solana:signIn";
   // The background computes the checks with token prices; fall back to SOL-only + risks locally.
   const caps = Array.isArray(summaries)
     ? summaries.map((s, i) => checks?.[i] ?? betaCheck({ ...s, batchSize: summaries.length, signOnly: p.params.method !== "solana:signAndSendTransaction" }, network))
@@ -207,13 +210,15 @@ function App() {
   const unknownPrograms = [...new Set(caps.flatMap((c) => c.unknownPrograms ?? []))];
   const msg = data.message ?? null;
   const msgRefused = p.params.method === "solana:signMessage" && (!msg || !msg.ok);
+  const signIn = data.signIn ?? null;
+  const signInRefused = p.params.method === "solana:signIn" && (!signIn || !signIn.ok);
   const domainBlocked = isMainnet && !!data.domainRisk && domainBlocksOnMainnet(data.domainRisk);
   const termsBlocked = mainnetTermsPrompt(network, data.mainnetAck === true);
   const networkChanged = !!data.currentNetwork && data.currentNetwork !== network;
   // Mainnet transactions: wait for the preview, and refuse when the beta limit cannot be checked.
   const mainnetTxBlocked = isMainnet && isTx && (summaries === "loading" || summaries === null);
   const approveDisabled =
-    busy || termsBlocked || !data.unlocked || networkChanged || overCap || blocked || mainnetTxBlocked || msgRefused || domainBlocked || (needsSimAck && !ackSim) || (needsProgramAck && !ackPrograms);
+    busy || termsBlocked || !data.unlocked || networkChanged || overCap || blocked || mainnetTxBlocked || msgRefused || signInRefused || domainBlocked || (needsSimAck && !ackSim) || (needsProgramAck && !ackPrograms);
   return (
     <Shell network={network}>
       <div className={`netbanner ${network}`} data-testid="network-banner">
@@ -271,6 +276,21 @@ function App() {
         ) : (
           <div className="card warn" data-testid="msg-refused">
             <p className="limit">{msg && !msg.ok ? msg.error : "Could not read this message."}</p>
+          </div>
+        ))}
+      {p.params.method === "solana:signIn" &&
+        (signIn?.ok ? (
+          <div className="card" data-testid="signin-card">
+            <p className="muted">
+              Signing in proves this wallet is yours to {signIn.domain}. It does not move funds. Approving also
+              connects this site, so it can ask you to approve transactions later. This is the exact text you will
+              sign:
+            </p>
+            <pre className="mono" style={{ whiteSpace: "pre-wrap", margin: 0, maxHeight: 260, overflow: "auto" }}>{signIn.text}</pre>
+          </div>
+        ) : (
+          <div className="card warn" data-testid="signin-refused">
+            <p className="limit">{signIn && !signIn.ok ? signIn.error : "Could not read this sign-in request."}</p>
           </div>
         ))}
       {isTx &&
