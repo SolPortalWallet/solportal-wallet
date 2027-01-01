@@ -18,7 +18,7 @@ import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 import { SendPicker } from "@/components/vela/send-picker";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-amount-review";
-import { OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { otherEcosystemNote, OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 
 export function Sheets() {
@@ -326,7 +326,7 @@ function ReceiveSheet({ coinId }: { coinId?: string }) {
         id: coin.id, symbol: coin.symbol, name: coin.name,
         network: coin.chain === "bsc" ? "BNB" : "Ethereum",
         balance: null, usd: null, image: coin.icon, gatedReason: null,
-        note: coin.chain === "bsc" ? `Binance-Peg · not Solana ${coin.symbol}` : `Not Solana ${coin.symbol}`,
+        note: otherEcosystemNote(coin),
       })),
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: practiceChainHoldings["ton.gram"]?.amount ?? practiceChainHoldings["ton.ton"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];
@@ -511,7 +511,7 @@ function SendSheet({ mint }: { mint?: string }) {
         id: coin.id, symbol: coin.symbol, name: coin.name,
         network: coin.chain === "bsc" ? "BNB" : "Ethereum", balance: null, usd: null,
         image: coin.icon, gatedReason: null,
-        note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
+        note: otherEcosystemNote(coin),
       })),
       { id: "btc.native", symbol: "BTC", name: "Bitcoin", network: "Bitcoin", balance: practiceChainHoldings["btc.btc"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("btc.native"),
         gatedReason: null },
@@ -677,7 +677,9 @@ function SendSheet({ mint }: { mint?: string }) {
             recipientPlaceholder={`Destination ${network} address (0x…)`}
             warning={erc20
               ? isBnb
-                ? `Practice only — simulated Binance-Peg ${symbol} on BNB Chain, not ${symbol} on Solana or Ethereum. No real money moves, and never send real ${symbol} to a Practice address.`
+                ? erc20.binancePeg
+                  ? `Practice only — simulated Binance-Peg ${symbol} on BNB Chain, not ${symbol} on Solana or Ethereum. No real money moves, and never send real ${symbol} to a Practice address.`
+                  : `Practice only — simulated ${symbol} on BNB Chain at its exact pinned contract. No real money moves, and never send real ${symbol} to a Practice address.`
                 : `Practice only — simulated ${symbol} on Ethereum, not ${symbol} on Solana. No real money moves, and never send real ${symbol} to a Practice address.`
               : `Practice only — simulated ${symbol} on ${network}. No real money moves, and never send real ${symbol} to a Practice address.`}
             capLine={erc20

@@ -1808,7 +1808,7 @@ export function signErc20TransferFromPhrase(phrase: string, args: Erc20SendArgs)
  * the signer builds the exact type-2 bytes itself (empty data
  * native / signer-built transfer calldata for pinned BEP-20,
  * value 0 for tokens, empty access list, fixed gas) and enforces
- * dual caps (0.2 BNB / 50 units AND 1 SOL-equivalent including the
+ * dual caps (0.2 BNB / per-coin BEP-20 unit ceiling AND 1 SOL-equivalent including the
  * gas maximum) with fresh two-source prices fetched by the caller
  * at sign time. BSC base fee is pinned at 0 (BEP-226), so the
  * reader sets maxFee == maxPriority; the signer ceilings here are
@@ -1853,14 +1853,14 @@ export function signBep20TransferWithKey(privateKey: Uint8Array, args: Bep20Send
   const asset = bep20SendAsset(args.assetId);
   return signTokenEvmTransferWithKey(privateKey, args, {
     chainId: BNB_CHAIN_ID, gasLimit: BEP20_GAS_LIMIT, network: "BNB Chain",
-    onlyMessage: "Only USDC and USDT on BNB Chain can be sent here. Nothing was sent.",
+    onlyMessage: "Only the pinned BNB Chain coins (USDT, USDC, ASTER, CAKE, TWT) can be sent here. Nothing was sent.",
     asset, validate: validateBnbDestination,
     checkCap: () => asset ? checkBep20SendCap({
       asset, amountUnits: args.amountUnits, maxFeePerGas: args.maxFeePerGas,
       maxPriorityFeePerGas: args.maxPriorityFeePerGas, gasLimit: BEP20_GAS_LIMIT,
       tokenPrices: args.tokenPrices, bnbPrices: args.bnbPrices, nowMs: args.nowMs,
-    }) : { ok: false as const, reason: "Only USDC and USDT on BNB Chain can be sent here. Nothing was sent." },
-    calldata: bep20TransferCalldata, checkRaw: checkBep20RawTx,
+    }) : { ok: false as const, reason: "Only the pinned BNB Chain coins (USDT, USDC, ASTER, CAKE, TWT) can be sent here. Nothing was sent." },
+    calldata: (destination, amountUnits) => bep20TransferCalldata(destination, amountUnits, asset ?? undefined), checkRaw: checkBep20RawTx,
   });
 }
 

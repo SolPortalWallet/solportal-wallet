@@ -1,24 +1,29 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pinned other-ecosystem coins (Batch 0+1, Joe 2026-12-30; ETH Market 5,
- * Joe 2027-01-01: LINK/UNI/PEPE/AAVE/SHIB, no cbBTC): exact contract
+ * Pinned other-ecosystem coins (Batch 0+1 stables, Joe 2026-12-30;
+ * BNB Market 5 + ETH Market 5, Joe 2027-01-01): exact contract
  * identity, never symbol-matched. A coin only lists on Market when Home
- * can already read its balance at the user's derived address.
- * No signer lives here — sending is the pinned ERC-20/BEP-20 signer in
- * eth-send.ts/mainnet-multichain.ts (PR4 Ethereum, PR5 BNB Chain),
- * keyed by these exact ids. BSC stables are Binance-Peg tokens with
- * 18 decimals (read from the contracts), not 6 like Ethereum. The ETH
- * five are 18 decimals, re-read on-chain 2027-01-01; they carry no
- * Solana price mint (priceMint null — Home shows the held amount with
- * an honest dash, never a symbol-matched price), and their Market
- * Buy/Sell stays gated: no cross-chain route is proven for them.
- * Polish (Joe, 2027-01-01): each of the five carries its real local
- * logo (SVG carrying the exact raster mark, hash-pinned in
- * eth-market-polish.test.ts) so a feed-miss day
- * never drops them to letter marks.
- * unitCap is the whole-coin beta send ceiling (dual cap with
- * 1 SOL-equivalent incl. gas, lower wins; signer copy in eth-send.ts
- * is test-pinned equal).
+ * can already read its balance at the user's derived address. No signer
+ * lives here — sending is the pinned ERC-20/BEP-20 signer in
+ * eth-send.ts/mainnet-multichain.ts, keyed by these exact ids and
+ * drift-test-pinned to this registry. BSC stables are Binance-Peg
+ * tokens with 18 decimals, not 6 like Ethereum; ASTER/CAKE/TWT and
+ * LINK/UNI/PEPE/AAVE/SHIB are 18 decimals, re-read on-chain before
+ * every send. ETH five + ASTER/CAKE/TWT carry no Solana price mint
+ * (priceMint null — never a symbol-matched price); ETH five Market
+ * Buy/Sell stays gated (no proven cross-chain route), BNB five buy
+ * via Instaswap exact-contract catalog. unitCap is the whole-coin
+ * beta send ceiling (dual cap with 1 SOL-equivalent incl. gas,
+ * lower wins; signer copy in eth-send.ts is test-pinned equal).
+ * Polish (Joe, 2027-01-01): each ETH five coin carries its real
+ * local logo (SVG carrying the exact raster mark, hash-pinned in
+ * eth-market-polish.test.ts) so a feed-miss day never drops them
+ * to letter marks.
+ *
+ * Home rule (Joe 2027-01-01): no zero/unknown Home fixtures for any
+ * registry coin (USDT/USDC are Market coins, not Home fixtures);
+ * held lists labelled by network and totals, unknown lists only
+ * with an evidenced hold, so a bought coin is never invisible.
  */
 export const OTHER_ECOSYSTEM_COINS = [
   {
@@ -34,6 +39,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
     unitCap: 50,
     native: false,
+    binancePeg: false,
   },
   {
     id: "eth.usdt",
@@ -47,6 +53,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
     unitCap: 50,
     native: false,
+    binancePeg: false,
   },
   {
     id: "bsc.usdc",
@@ -54,12 +61,13 @@ export const OTHER_ECOSYSTEM_COINS = [
     chainId: 56,
     symbol: "USDC",
     name: "USD Coin on BNB Chain",
-    contract: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d",
+    contract: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
     decimals: 18,
     icon: null,
     priceMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
     unitCap: 50,
     native: false,
+    binancePeg: true,
   },
   {
     id: "bsc.usdt",
@@ -73,6 +81,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
     unitCap: 50,
     native: false,
+    binancePeg: true,
   },
   {
     id: "eth.link",
@@ -86,6 +95,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: null,
     unitCap: 15,
     native: false,
+    binancePeg: false,
   },
   {
     id: "eth.uni",
@@ -99,6 +109,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: null,
     unitCap: 25,
     native: false,
+    binancePeg: false,
   },
   {
     id: "eth.pepe",
@@ -112,6 +123,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: null,
     unitCap: 30_000_000,
     native: false,
+    binancePeg: false,
   },
   {
     id: "eth.aave",
@@ -125,6 +137,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: null,
     unitCap: 1.5,
     native: false,
+    binancePeg: false,
   },
   {
     id: "eth.shib",
@@ -138,6 +151,52 @@ export const OTHER_ECOSYSTEM_COINS = [
     priceMint: null,
     unitCap: 30_000_000,
     native: false,
+    binancePeg: false,
+  },
+  {
+    id: "bsc.aster",
+    chain: "bsc",
+    chainId: 56,
+    symbol: "ASTER",
+    name: "Aster on BNB Chain",
+    contract: "0x000ae314e2a2172a039b26378814c252734f556a",
+    decimals: 18,
+    icon: null,
+    /** No Solana price mint: Home prices the exact BSC contract (native-prices.ts). */
+    priceMint: null,
+    native: false,
+    binancePeg: false,
+    // Sized near 1 SOL of value at 2027-01-01 prices (~$0.39); the
+    // 1 SOL-equivalent value cap still binds first if price rises.
+    unitCap: 250,
+  },
+  {
+    id: "bsc.cake",
+    chain: "bsc",
+    chainId: 56,
+    symbol: "CAKE",
+    name: "PancakeSwap on BNB Chain",
+    contract: "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+    decimals: 18,
+    icon: null,
+    priceMint: null,
+    native: false,
+    binancePeg: false,
+    unitCap: 50, // ~$1.48 at 2027-01-01; value cap lower-wins
+  },
+  {
+    id: "bsc.twt",
+    chain: "bsc",
+    chainId: 56,
+    symbol: "TWT",
+    name: "Trust Wallet Token on BNB Chain",
+    contract: "0x4b0f1812e5df2a09796481ff14017e6005508003",
+    decimals: 18,
+    icon: null,
+    priceMint: null,
+    native: false,
+    binancePeg: false,
+    unitCap: 400, // ~$0.24 at 2027-01-01; value cap lower-wins
   },
 ] as const;
 
@@ -149,19 +208,33 @@ export function isOtherEcosystemCoinId(v: unknown): v is OtherEcosystemCoinId {
 }
 
 /**
- * Cross-chain BUY eligibility is narrower than the registry: Batch
- * 0+1 opened buys for the Ethereum stables only. PR5 adds the BSC
- * stables for Home balance detection + sending; opening BSC stable
- * buys is a separate batch decision, so resolve/chips/search/Market
- * pinned rows keep refusing bsc.usdc/bsc.usdt until then.
+ * Cross-chain BUY eligibility (SOL -> coin via the existing Instaswap
+ * route): the Ethereum stables (Batch 1) plus the BNB Market 5
+ * (Joe 2027-01-01). Every id here was verified in Instaswap's catalog
+ * under its exact pinned contract before opening; the Market feed,
+ * resolve/chips/search and the server quote gate all key off this
+ * one predicate, and a catalog delisting refuses at resolve time.
+ * Sell (coin -> SOL) is NOT opened by this: reverse stays big-native
+ * only, and coin-detail gates Sell with the reason.
  */
-export function isXchainBuyableRegistryCoinId(v: unknown): v is Extract<OtherEcosystemCoinId, "eth.usdc" | "eth.usdt"> {
-  return v === "eth.usdc" || v === "eth.usdt";
+export function isXchainBuyableRegistryCoinId(
+  v: unknown,
+): v is Extract<OtherEcosystemCoinId, "eth.usdc" | "eth.usdt" | "bsc.usdc" | "bsc.usdt" | "bsc.aster" | "bsc.cake" | "bsc.twt"> {
+  return (
+    v === "eth.usdc" || v === "eth.usdt" ||
+    v === "bsc.usdc" || v === "bsc.usdt" ||
+    v === "bsc.aster" || v === "bsc.cake" || v === "bsc.twt"
+  );
 }
 
-/** Joe 2026-12-31: BNB Chain Send is BNB only for now. BSC stable signer code stays hidden/gated; Receive and held Home rows remain truthful. ETH Market 5 (2027-01-01) join Send/Receive on Ethereum. */
-export function isSendVisibleOtherEcosystemCoinId(v: unknown): v is Extract<OtherEcosystemCoinId, "eth.usdc" | "eth.usdt" | "eth.link" | "eth.uni" | "eth.pepe" | "eth.aave" | "eth.shib"> {
-  return v === "eth.usdc" || v === "eth.usdt" || isEthMarketGatedCoinId(v);
+/**
+ * Send-picker visibility: every pinned registry coin is sendable
+ * (Ethereum stables + ETH Market 5; BNB Market 5 unlocks the BSC
+ * signer door). The signer re-pins contract and per-coin cap by
+ * id; a copycat has no id here.
+ */
+export function isSendVisibleOtherEcosystemCoinId(v: unknown): v is OtherEcosystemCoinId {
+  return isOtherEcosystemCoinId(v);
 }
 
 /**
@@ -190,11 +263,20 @@ export function isPinnedOtherEcosystemRow(network: unknown, contract: unknown, i
   return contract.toLowerCase() === coin.contract.toLowerCase();
 }
 
-/** Shown before any buy of a registry coin: the gas trap, named plainly per chain. */
+/** Picker/receive note naming the network trap per coin, never a generic peg claim. */
+export function otherEcosystemNote(coin: OtherEcosystemCoin): string {
+  if (coin.binancePeg) return `Binance-Peg · not ${coin.symbol} on Solana`;
+  if (coin.chain === "bsc") return `${coin.symbol} on BNB Chain · exact contract`;
+  return `Not ${coin.symbol} on Solana`;
+}
+
+/** Shown before any buy of a registry coin: the gas trap, named plainly per chain/coin. */
 export function otherEcosystemGasWarning(id: unknown): string {
   const coin = otherEcosystemCoin(id);
+  if (coin?.chain === "bsc" && coin.binancePeg)
+    return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain later. This is a Binance-Peg token on BNB Chain, not ${coin.symbol} on Solana or Ethereum. Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} and 1 SOL of value including the gas maximum, lower wins.`;
   if (coin?.chain === "bsc")
-    return "You need BNB in this wallet to pay gas when you send USDC/USDT on BNB Chain later. These are Binance-Peg tokens on BNB Chain, not USDC/USDT on Solana or Ethereum. Sending those stablecoins is not offered for now; BNB sending is beta-capped at 0.2 BNB and 1 SOL of value including the gas maximum.";
+    return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain later. Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} and 1 SOL of value including the gas maximum, lower wins.`;
   if (coin && isEthMarketGatedCoinId(coin.id))
     return `You need ETH in this wallet to pay gas when you send ${coin.symbol} on Ethereum. Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} per send and 1 SOL of value including the gas maximum. Buying ${coin.symbol} with SOL isn't offered yet.`;
   return "You need ETH in this wallet to pay gas when you send USDC/USDT on Ethereum later. Sending is beta-capped at 50 per send and 1 SOL of value including the gas maximum.";

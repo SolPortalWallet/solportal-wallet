@@ -122,22 +122,22 @@ describe("TON network section", () => {
 
 describe("Other networks section", () => {
   const ids = (q: string, side: "in" | "out" = "out") => otherChainPickerRows(side, q).map((t) => t.id);
-  it("shows big natives plus pinned Ethereum USDC/USDT on the receive side (Batch 1)", () => {
+  it("shows big natives plus pinned Ethereum/BNB registry coins on the receive side", () => {
     assert.deepEqual(ids("btc"), ["btc.btc"]);
     assert.deepEqual(ids("bitcoin"), ["btc.btc"]);
     assert.deepEqual(ids("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(ids("eth"), ["eth.eth", "eth.usdc", "eth.usdt"], "no Base row");
     assert.deepEqual(ids("base"), []);
     assert.equal(ids("bnb")[0], "bsc.bnb");
-    assert.deepEqual(ids("usdt"), ["eth.usdt"], "pinned Ethereum USDT only, never BNB");
-    assert.deepEqual(ids("usdc"), ["eth.usdc"], "pinned Ethereum USDC only, never BNB");
+    assert.deepEqual(ids("usdt"), ["eth.usdt", "bsc.usdt"], "pinned Ethereum + BNB Chain USDT only");
+    assert.deepEqual(ids("usdc"), ["eth.usdc", "bsc.usdc"], "pinned Ethereum + BNB Chain USDC only");
     assert.deepEqual(ids("eth", "in"), [], "the pay side is always SOL");
     assert.deepEqual(ids("ton"), [], "TON coins stay in their own section");
     assert.deepEqual(ids("bonk"), []);
   });
   it("usdt shows the TON section and the other networks side by side", () => {
     assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), []);
-    assert.deepEqual(ids("usdt"), ["eth.usdt"]);
+    assert.deepEqual(ids("usdt"), ["eth.usdt", "bsc.usdt"]);
   });
 });
 

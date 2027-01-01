@@ -144,9 +144,14 @@ export const SEND_CAPS_REGISTRY: readonly SendCapRow[] = Object.freeze(([
   // ETH Market 5: per-coin unit ceilings live in eth-send.ts ERC20_SEND_ASSETS, value cap here.
   { key: "ethereum.erc20", chain: "ethereum", label: "Coin on Ethereum", unitCeiling: 0n, decimals: 18, valueCapSol: 1, enabled: true },
   { key: "bnb.native", chain: "bnb", label: "BNB", unitCeiling: 200_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true }, // PR5: native BNB signer in mainnet-multichain.ts
-  // PR5: pinned Binance-Peg USDC/USDT only. 18 decimals on BSC (not 6
-  // like Ethereum) — 50 units is 50e18 base units, verified on-chain.
+  // PR5 + BNB Market 5: pinned BEP-20 only, 18 decimals on BSC (not 6
+  // like Ethereum). Per-coin ceilings mirror BEP20_SEND_ASSETS capUnits
+  // and the registry unitCap (drift-tested); 1 SOL value incl. gas
+  // maximum binds first when price rises.
   { key: "bnb.bep20-stable", chain: "bnb", label: "Stablecoin on BNB Chain", unitCeiling: 50_000_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true },
+  { key: "bnb.aster", chain: "bnb", label: "ASTER on BNB Chain", unitCeiling: 250_000_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true },
+  { key: "bnb.cake", chain: "bnb", label: "CAKE on BNB Chain", unitCeiling: 50_000_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true },
+  { key: "bnb.twt", chain: "bnb", label: "TWT on BNB Chain", unitCeiling: 400_000_000_000_000_000_000n, decimals: 18, valueCapSol: 1, enabled: true },
   { key: "bitcoin.native", chain: "bitcoin", label: "BTC", unitCeiling: 200_000n, decimals: 8, valueCapSol: 1, enabled: true }, // PR6: native BTC P2WPKH signer in mainnet-multichain.ts
 ] as SendCapRow[]).map((row) => Object.freeze(row)));
 
