@@ -229,7 +229,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       const prepared: PreparedEvmSend = coin
         ? coin.chain === "bsc"
           ? await prepareBep20Send({ assetId: coin.id as "bsc.usdc" | "bsc.usdt", destination: to.trim(), amountUnits: units, expiresAtMs })
-          : await prepareErc20Send({ assetId: coin.id as "eth.usdc" | "eth.usdt", destination: to.trim(), amountUnits: units, expiresAtMs })
+          : await prepareErc20Send({ assetId: coin.id as Parameters<typeof prepareErc20Send>[0]["assetId"], destination: to.trim(), amountUnits: units, expiresAtMs })
         : sel.kind === "native" && sel.chain === "bnb"
           ? await prepareBnbSend({ destination: to.trim(), amountWei: units, expiresAtMs })
           : await prepareEthSend({ destination: to.trim(), amountWei: units, expiresAtMs });
@@ -464,8 +464,8 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
             percentDisabled={balanceNum === null || balanceNum <= 0}
             onPercent={(pct) => {
               if (balanceNum === null) return;
-              const target = Math.min((balanceNum * pct) / 100, coin ? 50 : isBnb ? 0.2 : 0.04);
-              setAmount(target.toFixed(coin ? 6 : 9).replace(/\.?0+$/, ""));
+              const target = Math.min((balanceNum * pct) / 100, coin ? coin.unitCap : isBnb ? 0.2 : 0.04);
+              setAmount(target.toFixed(coin ? Math.min(coin.decimals, 9) : 9).replace(/\.?0+$/, ""));
             }}
             recipient={to}
             onRecipient={setTo}
@@ -476,7 +476,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
                 : `Ethereum only — this is ${symbol} on Ethereum, not ${symbol} on Solana. Sending to other networks will result in permanent loss. You need ETH for gas.`
               : `${network} only — sending ${symbol} to other networks will result in permanent loss.`}
             capLine={coin
-              ? `Beta cap: up to 50 ${symbol} and 1 SOL of value per send including the gas maximum, lower wins. SolPortal fee: $0.`
+              ? `Beta cap: up to ${coin.unitCap.toLocaleString("en-US")} ${symbol} and 1 SOL of value per send including the gas maximum, lower wins. SolPortal fee: $0.`
               : `Beta cap: up to ${isBnb ? "0.2 BNB" : "0.04 ETH"} and 1 SOL of value per send, lower wins. SolPortal fee: $0.`}
             error={error}
             reviewDisabled={stage.kind === "evm-preparing" || !amount || !to.trim() || !ethAddress}
