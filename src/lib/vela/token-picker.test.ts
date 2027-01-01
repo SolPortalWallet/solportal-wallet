@@ -22,7 +22,7 @@ describe("mapJupiterSearch", () => {
       { id: "y", symbol: "Y" },
     ]);
     assert.equal(tokens.length, 2);
-    assert.deepEqual(tokens[0], { mint: BONK, symbol: "Bonk", name: "Bonk", decimals: 5, icon: "https://x/bonk.webp", verified: true, priceUsd: 0.0000022, token2022: false });
+    assert.deepEqual(tokens[0], { mint: BONK, symbol: "Bonk", name: "Bonk", decimals: 5, icon: "https://x/bonk.webp", verified: true, priceUsd: 0.0000022, marketCapUsd: null, volume24hUsd: null, txns24h: null, token2022: false });
     assert.equal(tokens[1]!.verified, false);
     assert.equal(tokens[1]!.icon, null, "non-https icons are dropped");
     assert.equal(tokens[1]!.token2022, true);

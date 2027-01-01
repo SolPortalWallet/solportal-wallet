@@ -62,6 +62,7 @@ import {
   type SolanaCoinChartAnswer,
 } from "@/lib/vela/solana-coin-sheet";
 import { NO_OTHER_COIN_STATS, otherCoinStatsNetwork, parseOtherCoinStats, type OtherCoinStats } from "@/lib/vela/other-coin-stats";
+import { NO_COIN_LEVEL_STATS, parseCoinLevelStatsBody, type CoinLevelStats } from "@/lib/vela/coin-level-stats";
 import { CopyAddressButton } from "@/components/vela/address-actions";
 import { SolanaCoinChartPanel, type SolanaCoinSheetChart, type SolanaCoinSheetPrice } from "@/components/vela/solana-coin-sheet";
 import { TokenCheckSheet, useTokenCheck, type TokenCheckState } from "@/components/vela/token-check-ui";
@@ -140,6 +141,30 @@ export function CoinDetail({
       .catch(() => null)
       .then((body: unknown) => {
         if (live) setPrice(parseJupiterCoinPrice(body, mint));
+      });
+    return () => {
+      live = false;
+      ctrl.abort();
+    };
+  }, [mint]);
+
+  // Coin-level market cap / volume for this exact mint (Jupiter via
+  // the budgeted token-search route). Held doors carry none; pool
+  // numbers never substitute under coin-level labels. Identity is
+  // captured before the await; a late answer is dropped.
+  const [coinLevel, setCoinLevel] = useState<{ mint: string | null; stats: CoinLevelStats }>({
+    mint: null,
+    stats: NO_COIN_LEVEL_STATS,
+  });
+  useEffect(() => {
+    if (!mint) return;
+    const ctrl = new AbortController();
+    let live = true;
+    void fetch(`/api/token-search?mints=${encodeURIComponent(mint)}`, { signal: ctrl.signal })
+      .then((r) => r.json().catch(() => null))
+      .catch(() => null)
+      .then((body: unknown) => {
+        if (live) setCoinLevel({ mint, stats: parseCoinLevelStatsBody(body, mint) });
       });
     return () => {
       live = false;
@@ -248,6 +273,7 @@ export function CoinDetail({
       onMode={setMode}
       onRetryChart={() => setAttempt((n) => n + 1)}
       otherStats={otherStats.target === otherTarget ? otherStats.stats : NO_OTHER_COIN_STATS}
+      coinLevelStats={coinLevel.mint === mint ? coinLevel.stats : NO_COIN_LEVEL_STATS}
       tokenCheck={tokenCheck}
       onRetryCheck={tokenCheck.retry}
       {...cb}
@@ -271,6 +297,7 @@ export function CoinDetailView({
   onRetryChart,
   tokenCheck,
   otherStats = NO_OTHER_COIN_STATS,
+  coinLevelStats = NO_COIN_LEVEL_STATS,
   onRetryCheck,
   onClose,
   onMove,
@@ -293,6 +320,7 @@ export function CoinDetailView({
   onRetryChart: () => void;
   tokenCheck: TokenCheckState;
   otherStats?: OtherCoinStats;
+  coinLevelStats?: CoinLevelStats;
   onRetryCheck: () => void;
 } & CoinDetailCallbacks) {
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -320,13 +348,24 @@ export function CoinDetailView({
   const change = header.change24hPct;
   const balanceUsd =
     balance.usd ?? (balance.amount !== null && header.priceUsd !== null ? balance.amount * header.priceUsd : null);
+  // Solana market cap / volume are coin-level only: the fetched
+  // Jupiter exact-mint row, else the door value (top-30/search doors
+  // already carry coin-level numbers; held doors carry none). Token
+  // Check's pool cap and the chart pool's volume never fill these
+  // labels — that scope mix showed wSOL's cap as SOL's.
   const stats = coinDetailStats({
     kind: coin.kind,
-    marketCapUsd: coin.marketCapUsd ?? checkData?.marketCapUsd ?? otherStats.marketCapUsd,
+    marketCapUsd:
+      coin.kind === "solana"
+        ? coinLevelStats.marketCapUsd ?? coin.marketCapUsd
+        : coin.marketCapUsd ?? otherStats.marketCapUsd,
     poolLiquidityUsd: answer?.liquidityUsd ?? otherStats.liquidityUsd,
-    volume24hUsd: coin.volume24hUsd ?? answer?.volume24hUsd ?? otherStats.volume24hUsd,
+    volume24hUsd:
+      coin.kind === "solana"
+        ? coinLevelStats.volume24hUsd ?? coin.volume24hUsd
+        : coin.volume24hUsd ?? otherStats.volume24hUsd,
     holderCount: checkData?.holderCount ?? otherStats.holderCount,
-    txns24h: coin.txns24h ?? otherStats.txns24h,
+    txns24h: coin.txns24h ?? coinLevelStats.txns24h ?? otherStats.txns24h,
   });
   const creditedPool =
     coin.kind === "solana" && answer?.pool ? checkData?.pools.find((p) => p.address === answer.pool) : undefined;
@@ -436,7 +475,7 @@ export function CoinDetailView({
         </div>
         {coin.kind === "solana" && answer?.pool ? (
           <p className="mt-2 text-[11px] text-pretty text-muted" data-testid="coin-detail-source">
-            Chart: {answer.candleSource === "birdeye" ? "Birdeye candles for this exact mint (GeckoTerminal pool chart unavailable)" : "one credited GeckoTerminal pool for this exact mint"}. Liquidity and volume are {answer.poolSource === "dexscreener" ? "DexScreener" : "CoinGecko"}-reported for that pool. Jupiter may route
+            Chart: {answer.candleSource === "birdeye" ? "Birdeye candles for this exact mint (GeckoTerminal pool chart unavailable)" : "one credited GeckoTerminal pool for this exact mint"}. Liquidity is {answer.poolSource === "dexscreener" ? "DexScreener" : "CoinGecko"}-reported for that pool; market cap and volume are Jupiter coin-level for this exact mint. Jupiter may route
             elsewhere, so your quote can differ. A dash means unread, never 0.
           </p>
         ) : bigFour && answer?.candles.length ? (

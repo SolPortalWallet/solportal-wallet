@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure helpers for the Swap token picker: Jupiter search mapping and row ordering. */
 import { jupiterAuditIsSus, validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
+import { parseJupiterCoinLevelStats } from "@/lib/vela/coin-level-stats";
 import { TICKER_COINS } from "@/lib/vela/market-tickers";
 import { holdingKeyFor, type CustomToken, type Token } from "@/lib/vela/tokens";
 import { TON_ONLY_XCHAIN_ID, XCHAIN_TARGETS, matchOtherChainCoins, matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
@@ -13,6 +14,10 @@ export type PickerToken = {
   icon: string | null;
   verified: boolean;
   priceUsd: number | null;
+  /** Jupiter coin-level stats, exact verified mint only; null = dash. */
+  marketCapUsd?: number | null;
+  volume24hUsd?: number | null;
+  txns24h?: number | null;
   token2022?: boolean;
 };
 
@@ -59,6 +64,7 @@ export function mapJupiterSearch(body: unknown, limit = SEARCH_LIMIT): PickerTok
     seen.add(mint);
     const tags = Array.isArray(row.tags) ? (row.tags as unknown[]).filter((tag): tag is string => typeof tag === "string") : [];
     const price = typeof row.usdPrice === "number" && row.usdPrice > 0 ? row.usdPrice : null;
+    const coinLevel = parseJupiterCoinLevelStats(row, mint);
     out.push({
       mint,
       symbol: symbol.slice(0, 16),
@@ -67,6 +73,9 @@ export function mapJupiterSearch(body: unknown, limit = SEARCH_LIMIT): PickerTok
       icon: typeof row.icon === "string" && /^https:\/\//.test(row.icon) ? row.icon : null,
       verified: row.isVerified === true || tags.includes("verified"),
       priceUsd: price,
+      marketCapUsd: coinLevel.marketCapUsd,
+      volume24hUsd: coinLevel.volume24hUsd,
+      txns24h: coinLevel.txns24h,
       // Real Token-2022 program id (spl-lite.ts); display flag only, never signer identity.
       token2022: tags.includes("token-2022") || row.tokenProgram === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
     });
