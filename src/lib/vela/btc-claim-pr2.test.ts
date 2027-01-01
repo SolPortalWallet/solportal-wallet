@@ -256,4 +256,16 @@ describe("BTC claim skin guards (PR2)", () => {
     assert.doesNotMatch(receiver, /bscscan|etherscan|solscan/);
     assert.match(receiver, /noindex|Claim BTC/);
   });
+  it("take-back confirm binds the reviewed envelope state (review Medium)", () => {
+    const sender = read("../../components/vela/btc-claim-sender.tsx");
+    // Review stores the exact state it displayed...
+    assert.match(sender, /setBackReview\(\{ record: r, state,/);
+    // ...and confirm passes that reviewed state, never a fresh read,
+    // so sweepBtcEnvelope's changed-set / higher-fee refusal can fire.
+    assert.match(sender, /reviewed: review\.state/);
+    assert.doesNotMatch(sender, /reviewed: state/);
+    const takeBack = sender.slice(sender.indexOf("async function takeBack"), sender.indexOf("async function startDirectPay"));
+    assert.doesNotMatch(takeBack, /readBtcEnvelope/);
+    assert.match(takeBack, /review\.record\.id !== r\.id/);
+  });
 });

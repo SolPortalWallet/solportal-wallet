@@ -27,7 +27,7 @@ import {
   btcClaimExpiryMs, newBtcClaimKey,
 } from "@/lib/vela/btc-claim-link";
 import { formatBtc, parseBtc, planBtcClaimSweep } from "@/lib/vela/btc-send";
-import { buildBtcClaimUrl, btcEnvelopeAddress, readBtcEnvelope, resumeBtcClaimFunding, sweepBtcEnvelope } from "@/lib/vela/btc-claim-client";
+import { buildBtcClaimUrl, btcEnvelopeAddress, readBtcEnvelope, resumeBtcClaimFunding, sweepBtcEnvelope, type BtcEnvelopeState } from "@/lib/vela/btc-claim-client";
 import { decodeBtcClaimFragment } from "@/lib/vela/btc-claim-link";
 import {
   addBtcClaimRecord, addBtcClaimRecordsBatch, assertBtcClaimStoreWritable,
@@ -129,7 +129,7 @@ export function BtcClaimSender({ requestFrom = null, requestPreviewMismatch = fa
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [backReview, setBackReview] = useState<{ record: BtcClaimRecord; confirmedSats: bigint; feeSats: bigint; outputSats: bigint } | null>(null);
+  const [backReview, setBackReview] = useState<{ record: BtcClaimRecord; state: BtcEnvelopeState; confirmedSats: bigint; feeSats: bigint; outputSats: bigint } | null>(null);
   const sender = keypair?.publicKey.toBase58() ?? null;
 
   const load = useCallback(() => {
@@ -257,21 +257,23 @@ export function BtcClaimSender({ requestFrom = null, requestPreviewMismatch = fa
         utxos: state.utxos, feeRateSatVb: state.feeRateSatVb,
       });
       if (!sweep.ok) throw new Error(sweep.reason);
-      setBackReview({ record: r, confirmedSats: state.confirmedSats, feeSats: sweep.value.feeSats, outputSats: sweep.value.outputSats });
+      setBackReview({ record: r, state, confirmedSats: state.confirmedSats, feeSats: sweep.value.feeSats, outputSats: sweep.value.outputSats });
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally { setBusy(null); }
   }
 
   async function takeBack(r: BtcClaimRecord) {
+    const review = backReview;
+    if (!review || review.record.id !== r.id || review.state.envelopeAddress !== r.id)
+      return setError("Review the take-back again. Nothing was sent.");
     setBusy(`back:${r.id}`); setError(null);
     try {
       const fragment = await openFragment(r.secret, r.id);
-      const state = await readBtcEnvelope(r.id);
-      if (state.confirmedSats === 0n) throw new Error(state.unconfirmedSats > 0n
-        ? "Sealing — waiting for Bitcoin confirmation. Take-back opens after it confirms."
-        : "This envelope is already empty — claimed or taken back.");
-      const result = await sweepBtcEnvelope({ fragment, destination: r.senderAddress, reviewed: state });
+      // Bind to the exact reviewed state: sweepBtcEnvelope re-reads
+      // and refuses a changed UTXO set or a fee above the reviewed
+      // rate, so confirm can never sign different numbers.
+      const result = await sweepBtcEnvelope({ fragment, destination: r.senderAddress, reviewed: review.state });
       updateBtcClaimRecord(localStorage, r.id, { takenBack: result.leftoverSats === 0n, sweepTxid: result.txid });
       setMsg(result.leftoverSats > 0n
         ? `Take-back of ${formatBtc(result.outputSats)} BTC broadcast — first to confirm lands. ${formatBtc(result.leftoverSats)} BTC remains in the envelope.`
