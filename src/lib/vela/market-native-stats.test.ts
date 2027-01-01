@@ -208,6 +208,22 @@ describe("enrichment scope", () => {
     assert.equal(eth!.marketCapUsd, null);
     assert.equal(eth!.volume24hUsd, null);
   });
+
+  it("L3: same exact address on the wrong network enriches nothing", () => {
+    // Identity is network + contract: a BSC row carrying LINK's Ethereum
+    // contract string and eth.link target is a different coin.
+    const link = BIG_NATIVE_STAT_SOURCES["eth.link"]!;
+    const row = (network: string): MarketCoin => coin({
+      id: `${network}:${link.address}`, network, address: link.address, symbol: "LINK",
+      name: "Chainlink", priceUsd: 20, xchainTarget: "eth.link", native: false,
+    });
+    const linkStats = { "eth.link": { volume1hUsd: 1, volume24hUsd: 2, change1hPct: 0.1, change24hPct: -0.2, txns24h: 3, poolLiquidityUsd: 4, poolName: null, poolAddress: null, tokenMarketCapUsd: 14_000_000_000 } };
+    const [wrongNetwork, rightNetwork] = enrichBigNativeCoins([row("bsc"), row("eth")], linkStats, {});
+    assert.equal(wrongNetwork!.volume24hUsd, null);
+    assert.equal(wrongNetwork!.marketCapUsd, null);
+    assert.equal(rightNetwork!.volume24hUsd, 2);
+    assert.equal(rightNetwork!.marketCapUsd, 14_000_000_000);
+  });
 });
 
 describe("price freshness (catalog lag vs proven CoinGecko quote)", () => {
@@ -492,6 +508,49 @@ describe("server loader (budget, cache, stale bounds)", () => {
     fail = true;
     const later = await loadBigNativeStats(["eth.eth"], prices, deps(NOW + 10 * 60_000));
     assert.equal(later.quotes["eth.eth"]?.marketCapUsd ?? null, null);
+  });
+
+  it("#590 Medium: Gecko 429 spends once and calls once — no retry inside one budget spend", async () => {
+    clearBigNativeStatsCache();
+    // Real default fetch path (no injected fetchJson): stub global fetch
+    // so attempts inside defaultFetchJson are what gets counted. A 429
+    // storm must not turn one shared-budget spend into 3 upstream calls.
+    const realFetch = globalThis.fetch;
+    let geckoSpends = 0;
+    let geckoCalls = 0;
+    let cgSpends = 0;
+    let cgCalls = 0;
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      if (url.includes("geckoterminal")) geckoCalls += 1;
+      else cgCalls += 1;
+      return new Response("rate limited", { status: 429 });
+    }) as typeof fetch;
+    const deps = (at: number) => ({
+      now: () => at,
+      config: { plan: "demo" as const, baseUrl: "https://cg.test/api/v3", headers: {} },
+      spendGecko: async () => { geckoSpends += 1; return true; },
+      spendCoinGecko: async () => { cgSpends += 1; return true; },
+    });
+    try {
+      const out = await loadBigNativeStats(["eth.eth"], prices, deps(NOW));
+      assert.equal(geckoSpends, 1);
+      assert.equal(geckoCalls, 1, "one Gecko budget spend = one upstream call, even on 429");
+      assert.equal(cgSpends, 1);
+      assert.equal(cgCalls, 1);
+      assert.equal(out.stats["eth.eth"]!.volume24hUsd, null); // honest dash, never invented
+      assert.equal(out.quotes["eth.eth"], null);
+      // Fail-retry preserved: inside 60s no new spend or call on either leg.
+      await loadBigNativeStats(["eth.eth"], prices, deps(NOW + 30_000));
+      assert.deepEqual([geckoSpends, geckoCalls, cgSpends, cgCalls], [1, 1, 1, 1]);
+      // Past the Gecko 60s fail-retry exactly one more spend + one call;
+      // CoinGecko still rides its 20m backoff.
+      await loadBigNativeStats(["eth.eth"], prices, deps(NOW + 61_000));
+      assert.deepEqual([geckoSpends, geckoCalls, cgSpends, cgCalls], [2, 2, 1, 1]);
+    } finally {
+      globalThis.fetch = realFetch;
+      clearBigNativeStatsCache();
+    }
   });
 
   it("L2: enrichment is time-boxed — a hung upstream dashes instead of blocking the feed", async () => {

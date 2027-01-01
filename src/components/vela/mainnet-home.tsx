@@ -140,7 +140,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
-  const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null } | null>(null);
+  const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null; amountText?: string | null } | null>(null);
   const backupPending = useBackupPending(address);
   const [backingUp, setBackingUp] = useState(false);
   // Locked Home unlocks in place (Joe 2027-01-01): no tab detour to Swap/More
@@ -320,6 +320,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                     setDetail({
                       amount: row.amount,
                       usd: row.usd,
+                      amountText: display.amountText === "Locked" ? "Locked" : null,
                       coin: {
                         kind: "other",
                         targetId: row.xchain,
@@ -428,7 +429,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           key={detail.coin.kind === "solana" ? detail.coin.mint : detail.coin.targetId ?? detail.coin.symbol}
           eyebrow="HOME"
           coin={detail.coin}
-          balance={{ amount: detail.amount, usd: detail.usd }}
+          balance={{ amount: detail.amount, usd: detail.usd, amountText: detail.amountText ?? null }}
           onClose={() => setDetail(null)}
           onMove={(action) => {
             if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice: false, toast: setToast }); return; }

@@ -19,7 +19,10 @@
  * on the shared CoinGecko budget. A failed refresh backs off 20 minutes
  * (not 60s), the call is not retried (one budget spend = one upstream
  * call), and a cg:marketmc day sub-ceiling bounds total spends across
- * instances even if every per-instance cache is cold.
+ * instances even if every per-instance cache is cold. The GeckoTerminal
+ * stats leg obeys the same one-spend-one-call rule (PR #590 review
+ * Medium): a 429/5xx there dashes until the 60s fail-retry, never
+ * retries inside one spend against the shared Gecko budget.
  */
 import { getRateStore, type RateConsume } from "@/lib/rate-store";
 import { withTransientRetry } from "@/lib/retry-429.server";
@@ -139,11 +142,15 @@ async function loadStats(target: string, deps: BigNativeStatsDeps, now: number):
     try {
       const spend = deps.spendGecko ?? ((u: string) => spendUpstream(u));
       if (!(await spend(url))) throw new Error("budget");
-      const payload = await (deps.fetchJson ?? defaultFetchJson)(url, { accept: "application/json" });
+      // No retries: one budget spend must equal one upstream call (mirror
+      // the CoinGecko leg). A 429/5xx dashes until the 60s fail-retry
+      // instead of multiplying calls against the shared Gecko budget.
+      const fetchJson = deps.fetchJson ?? ((u: string, h: Record<string, string>) => defaultFetchJson(u, h, 1));
+      const payload = await fetchJson(url, { accept: "application/json" });
       const value = source.pinnedPoolAddress && source.pinnedPoolBaseAddress && source.pinnedPoolQuoteAddress
         ? parseGeckoPinnedPoolStats(payload, { poolAddress: source.pinnedPoolAddress, baseAddress: source.pinnedPoolBaseAddress, quoteAddress: source.pinnedPoolQuoteAddress })
-        : parseGeckoTokenStats(payload, source.address);
-      if (value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null) throw new Error("empty");
+        : parseGeckoTokenStats(payload, source.address, source.tokenCap ? { supplyMin: source.supplyMin, supplyMax: source.supplyMax } : undefined);
+      if (value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null && !value.tokenMarketCapUsd) throw new Error("empty");
       statsCache.set(target, { at: now, value, failAt: 0 });
       return value;
     } catch {
