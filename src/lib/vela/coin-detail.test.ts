@@ -325,16 +325,15 @@ describe("coin detail lever footer (exactly one line per coin class)", () => {
     kind: "other", targetId, symbol, name: symbol, networkName, icon: null, priceUsd: null, change24hPct: null,
   });
   const count = (text: string, needle: string) => text.split(needle).length - 1;
-  const ETH_LINE = "ETH swap coming — Send and Receive on Ethereum work today. This page opens on MOVE.";
   const BNB_LINE = "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
 
-  it("ETH five: the ETH line once, never the BNB line or the generic line", () => {
+  it("ETH five: Uniswap ETH line + generic line, each once, never gated copy", () => {
     for (const [id, symbol] of [["eth.link", "LINK"], ["eth.uni", "UNI"], ["eth.pepe", "PEPE"], ["eth.aave", "AAVE"], ["eth.shib", "SHIB"]] as const) {
       for (const side of ["move", "trade"] as const) {
         const footer = coinDetailLeverFooter(other(id, symbol, "Ethereum"), side, "Send · Receive");
-        assert.equal(footer, ETH_LINE, `${id} ${side}`);
-        assert.equal(count(footer, "swap coming"), 1, id);
-        assert.doesNotMatch(footer, /BNB|Slide the lever/, id);
+        assert.equal(count(footer, `Buy and Sell swap ${symbol} with ETH on Uniswap — never SOL.`), 1, `${id} ${side}`);
+        assert.equal(count(footer, "Slide the lever"), 1, id);
+        assert.doesNotMatch(footer, /swap coming|BNB/, id);
       }
     }
   });

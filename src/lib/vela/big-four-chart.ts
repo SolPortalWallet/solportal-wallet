@@ -54,13 +54,13 @@ export const BIG_FOUR_CHART_SOURCE: Record<BigFourChartId, string> = {
   gram: "Chart: real GeckoTerminal candles for GRAM's pinned DeDust pool on TON. Swap shows a live quote before anything moves.",
   "usdt-eth": "Chart: real GeckoTerminal candles for the pinned USDT contract on Ethereum. Swap shows a live quote before anything moves.",
   "usdc-eth": "Chart: real GeckoTerminal candles for the pinned USDC contract on Ethereum. Swap shows a live quote before anything moves.",
-  // ETH Market 5 trade doors are gated until the ETH swap lands, so
+  // ETH Market 5 trade doors open the direct Uniswap ETH swap, so
   // their source line must never claim a live swap quote.
-  "link-eth": "Chart: real GeckoTerminal candles for the pinned LINK contract on Ethereum. ETH swap coming — Send and Receive work today.",
-  "uni-eth": "Chart: real GeckoTerminal candles for the pinned UNI contract on Ethereum. ETH swap coming — Send and Receive work today.",
-  "pepe-eth": "Chart: real GeckoTerminal candles for the pinned PEPE contract on Ethereum. ETH swap coming — Send and Receive work today.",
-  "aave-eth": "Chart: real GeckoTerminal candles for the pinned AAVE contract on Ethereum. ETH swap coming — Send and Receive work today.",
-  "shib-eth": "Chart: real GeckoTerminal candles for the pinned SHIB contract on Ethereum. ETH swap coming — Send and Receive work today.",
+  "link-eth": "Chart: real GeckoTerminal candles for the pinned LINK contract on Ethereum. Swap with ETH on Uniswap in-wallet; Send and Receive work too.",
+  "uni-eth": "Chart: real GeckoTerminal candles for the pinned UNI contract on Ethereum. Swap with ETH on Uniswap in-wallet; Send and Receive work too.",
+  "pepe-eth": "Chart: real GeckoTerminal candles for the pinned PEPE contract on Ethereum. Swap with ETH on Uniswap in-wallet; Send and Receive work too.",
+  "aave-eth": "Chart: real GeckoTerminal candles for the pinned AAVE contract on Ethereum. Swap with ETH on Uniswap in-wallet; Send and Receive work too.",
+  "shib-eth": "Chart: real GeckoTerminal candles for the pinned SHIB contract on Ethereum. Swap with ETH on Uniswap in-wallet; Send and Receive work too.",
   // BNB Market 5 trade doors gate until the BNB swap lands, so their
   // source line must never claim a live swap quote.
   "usdt-bsc": "Chart: real GeckoTerminal candles for the pinned USDT contract on BNB Chain. BNB swap coming — Send and Receive work today.",

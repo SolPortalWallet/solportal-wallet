@@ -6,7 +6,7 @@
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
-import { OTHER_ECOSYSTEM_COINS, isBnbMarketGatedCoinId, isEthMarketGatedCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId, otherEcosystemCoin, otherEcosystemDisplayName } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, isBnbMarketGatedCoinId, isEthMarketCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId, otherEcosystemCoin, otherEcosystemDisplayName } from "@/lib/vela/other-ecosystem-registry";
 import { geckoPoolDisplayStats } from "@/lib/vela/token-check";
 import type { WatchItem } from "@/lib/vela/store";
 
@@ -175,11 +175,11 @@ export function parseDexPairs(payload: unknown, network: string): MarketCoin[] {
   return [...best.values()].sort((a, b) => a.coin.rank - b.coin.rank).map((entry) => entry.coin);
 }
 
-/** Swap-sheet destination for a market coin, or null when the tap must fall back to the toast. ETH Market 5 coins have no proven route, so they never become a swap destination. */
+/** Swap-sheet destination for a market coin, or null when the tap must fall back to the toast. ETH Market 5 coins swap with ETH on Uniswap, so they never become an Instaswap/SOL destination. */
 export function xchainDestinationForCoin(coin: MarketCoin): XchainDestination | null {
-  // Gated Market 5 coins (ETH + BNB) have no proven swap route, so
-  // they never become a SOL-in swap destination.
-  if (!coin.xchainTarget || isEthMarketGatedCoinId(coin.xchainTarget) || isBnbMarketGatedCoinId(coin.xchainTarget)) return null;
+  // ETH Market 5 swaps with ETH on Uniswap and BNB Market 5 is
+  // gated: neither ever becomes a SOL-in swap destination.
+  if (!coin.xchainTarget || isEthMarketCoinId(coin.xchainTarget) || isBnbMarketGatedCoinId(coin.xchainTarget)) return null;
   const chain = chainForXchainId(coin.xchainTarget);
   if (!chain) return null;
   return { id: coin.xchainTarget, chain, symbol: coin.symbol, name: coin.name, native: coin.native };
@@ -212,14 +212,15 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     const decorated = decorate(coin, hit);
     if (!decorated.xchainTarget) continue;
     // Big natives pass; registry coins pass ONLY on exact pinned contract (copycat symbol refused).
-    // ETH/BNB Market 5 rows list for viewing/Send/Receive; Buy/Sell stays gated in coin-detail.
-    if (!isBigXchainId(decorated.xchainTarget) && !((isXchainBuyableRegistryCoinId(decorated.xchainTarget) || isEthMarketGatedCoinId(decorated.xchainTarget) || isBnbMarketGatedCoinId(decorated.xchainTarget)) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
+    // ETH Market 5 rows list for the Uniswap ETH swap doors; BNB
+    // Market 5 rows list for viewing/Send/Receive, doors gated.
+    if (!isBigXchainId(decorated.xchainTarget) && !((isXchainBuyableRegistryCoinId(decorated.xchainTarget) || isEthMarketCoinId(decorated.xchainTarget) || isBnbMarketGatedCoinId(decorated.xchainTarget)) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
     // ETH/BNB Market 5 wear their pinned local logo + short display
     // name, never the feed's remote art or long name: identity is
     // already exact-contract proven above, so a copycat row (dropped)
     // can never borrow the real mark, and a feed-miss day cannot drop
     // the coin to a letter or a truncated "Aster on B…".
-    const pinned = isEthMarketGatedCoinId(decorated.xchainTarget) || isBnbMarketGatedCoinId(decorated.xchainTarget) ? otherEcosystemCoin(decorated.xchainTarget) : null;
+    const pinned = isEthMarketCoinId(decorated.xchainTarget) || isBnbMarketGatedCoinId(decorated.xchainTarget) ? otherEcosystemCoin(decorated.xchainTarget) : null;
     out.push(pinned ? { ...decorated, image: pinned.icon, name: otherEcosystemDisplayName(pinned) } : decorated);
   }
   return out;
@@ -276,7 +277,7 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
 export function pinnedOtherEcosystemCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 600;
-  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id) || isEthMarketGatedCoinId(coin.id) || isBnbMarketGatedCoinId(coin.id))) {
+  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id) || isEthMarketCoinId(coin.id) || isBnbMarketGatedCoinId(coin.id))) {
     if (pin.chain !== network) continue;
     const hit = index.byContract.get(`${network}:${pin.contract.toLowerCase()}`);
     // Buyable rows inject only on an exact-contract index match (the buy
@@ -357,7 +358,7 @@ export function watchItemForCoin(coin: MarketCoin, image: string | null): Omit<W
   return {
     ...base,
     network: coin.network,
-    xchain: xchainDestinationForCoin(coin) ?? (isEthMarketGatedCoinId(coin.xchainTarget)
+    xchain: xchainDestinationForCoin(coin) ?? (isEthMarketCoinId(coin.xchainTarget)
       ? { id: coin.xchainTarget, chain: "eth" as const, symbol: coin.symbol, name: coin.name, native: false }
       : isBnbMarketGatedCoinId(coin.xchainTarget)
         ? { id: coin.xchainTarget, chain: "bsc" as const, symbol: coin.symbol, name: coin.name, native: false }
@@ -407,5 +408,5 @@ export function coinFromWatchItem(item: WatchItem, live?: { priceUsd: number | n
  */
 export function isBigWatchItem(item: WatchItem): boolean {
   if (!item.network || item.network === "sol") return true;
-  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isXchainBuyableRegistryCoinId(item.xchain.id) || isEthMarketGatedCoinId(item.xchain.id) || isBnbMarketGatedCoinId(item.xchain.id)));
+  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isXchainBuyableRegistryCoinId(item.xchain.id) || isEthMarketCoinId(item.xchain.id) || isBnbMarketGatedCoinId(item.xchain.id)));
 }

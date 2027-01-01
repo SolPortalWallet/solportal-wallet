@@ -39,6 +39,10 @@ import {
   ethTxSigningPayload, validateBnbDestination, validateEthDestination,
   type Bep20SendAssetId, type BnbClaimFundIntent, type BnbClaimFundPlan, type Erc20SendAssetId, type EthClaimFundIntent, type EthClaimFundPlan, type EthTxFields,
   bnbClaimSweep, ethClaimSweep, isBnbClaimKey, isEthClaimKey, BNB_CLAIM_FEE_WALLET,
+  ETH_SWAP_APPROVE_GAS_LIMIT, ETH_SWAP_FEE_WALLET, ETH_SWAP_GAS_LIMIT, UNISWAP_SWAP_ROUTER02,
+  checkEthSwapApproveRawTx, checkEthSwapPlan, checkEthSwapRawTx,
+  ethSwapApproveCalldata, ethSwapMulticallCalldata,
+  type EthSwapIntent, type EthSwapPlan,
 } from "./eth-send.ts";
 import {
   BTC_DUST_SATS, BTC_MAX_FEE_RATE_SAT_VB, BTC_MAX_INPUTS, BTC_MIN_INPUT_SATS,
@@ -1799,6 +1803,109 @@ export function signErc20TransferWithKey(privateKey: Uint8Array, args: Erc20Send
 /** Derive the EVM key from the phrase (m/44'/60'/0'/0/0), sign once, wipe. */
 export function signErc20TransferFromPhrase(phrase: string, args: Erc20SendArgs): SignedErc20Transfer {
   return signWithEvmPhrase(phrase, (key) => signErc20TransferWithKey(key, args));
+}
+
+/* ---------------- ETH Uniswap V3 swap (ETH <-> ETH Market 5) ---------------- */
+
+/**
+ * Structured intent only: the caller names a pinned asset id +
+ * direction + amount + quote, never a contract, pool, router, or
+ * calldata. The signer re-derives the whole plan itself
+ * (checkEthSwapPlan: dual caps, 0.85% fee leg to the pinned fee
+ * wallet, 1% min-out bound, deadline, stale-quote refusal) with
+ * fresh two-source prices fetched by the caller at sign time, then
+ * builds the exact bytes: [exact-amount approve to the pinned
+ * router (sells only, only when allowance < amountIn)] + swap
+ * multicall to SwapRouter02 + plain-ETH fee leg. Nonce order is
+ * approve, swap, fee; the caller broadcasts the fee leg only after
+ * the swap receipt succeeds, so a reverted swap never pays it.
+ * Every leg is decode-checked exact bytes before it can broadcast.
+ * Recipient is always the sender — output cannot be redirected.
+ */
+export type EthSwapArgs = {
+  intent: EthSwapIntent;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  /** Expected sender (companion/phrase EVM address); mismatch refuses. */
+  expectedFrom: string;
+  /** Current router allowance read by the caller (sells); signer
+   *  approves exact-amount only when this is below amountIn. The
+   *  cap counts approve gas worst-case either way. */
+  allowanceUnits: bigint;
+  tokenPrices: readonly [PriceQuote | null, PriceQuote | null];
+  ethPrices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+};
+export type SignedEthSwapLeg = { rawTx: string; hash: string; nonce: bigint };
+export type SignedEthSwap = {
+  approve: SignedEthSwapLeg | null;
+  swap: SignedEthSwapLeg;
+  fee: SignedEthSwapLeg;
+  plan: EthSwapPlan;
+  from: string;
+};
+
+function signEthSwapTx(privateKey: Uint8Array, tx: EthTxFields, checkRaw: (raw: Uint8Array) => void): SignedEthSwapLeg {
+  const digest = keccak_256(ethTxSigningPayload(tx));
+  const sig = secp256k1.sign(digest, privateKey, { prehash: false, format: "recovered" });
+  const raw = ethTxRaw(tx, sig[0]!, BigInt(bytesHex(sig.subarray(1, 33))), BigInt(bytesHex(sig.subarray(33, 65))));
+  checkRaw(raw); // decode-check exact bytes before they can broadcast
+  return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), nonce: tx.nonce };
+}
+
+export function signEthSwapWithKey(privateKey: Uint8Array, args: EthSwapArgs): SignedEthSwap {
+  if (privateKey.length !== 32) throw new Error("Bad Ethereum key. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xfffffffffffffffcn) throw new Error("Bad Ethereum nonce. Nothing was sent.");
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
+    throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
+  const checked = checkEthSwapPlan({
+    intent: args.intent, senderAddress: from,
+    maxFeePerGas: args.maxFeePerGas, maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    tokenPrices: args.tokenPrices, ethPrices: args.ethPrices, nowMs: args.nowMs,
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  const plan = checked.value;
+  const base = {
+    chainId: BigInt(ETH_CHAIN_ID),
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    maxFeePerGas: args.maxFeePerGas,
+    accessList: [] as const,
+  };
+  let nonce = args.nonce;
+  let approve: SignedEthSwapLeg | null = null;
+  if (plan.direction === "sell" && args.allowanceUnits < plan.amountIn) {
+    const tx: EthTxFields = {
+      ...base, nonce, gasLimit: ETH_SWAP_APPROVE_GAS_LIMIT,
+      to: plan.asset.contract, value: 0n,
+      data: ethSwapApproveCalldata(plan.asset, plan.amountIn),
+    };
+    approve = signEthSwapTx(privateKey, tx, (raw) => checkEthSwapApproveRawTx(raw, tx, plan.asset, plan.amountIn));
+    nonce += 1n;
+  }
+  const swapTx: EthTxFields = {
+    ...base, nonce, gasLimit: ETH_SWAP_GAS_LIMIT,
+    to: UNISWAP_SWAP_ROUTER02,
+    value: plan.direction === "buy" ? plan.amountIn : 0n,
+    data: ethSwapMulticallCalldata(plan, from),
+  };
+  const swap = signEthSwapTx(privateKey, swapTx, (raw) => checkEthSwapRawTx(raw, swapTx, plan, from));
+  nonce += 1n;
+  // Fee leg: plain ETH to the pinned fee wallet. Fee-owner
+  // exemption: when the sender IS the pinned fee wallet the leg
+  // pays himself; checkEthRawTx binds the exact bytes either way.
+  const feeTx: EthTxFields = {
+    ...base, nonce, gasLimit: ETH_GAS_LIMIT,
+    to: ETH_SWAP_FEE_WALLET, value: plan.feeWei, data: new Uint8Array(0),
+  };
+  const fee = signEthSwapTx(privateKey, feeTx, (raw) => checkEthRawTx(raw, feeTx));
+  return { approve, swap, fee, plan, from };
+}
+
+/** Derive the EVM key from the phrase (m/44'/60'/0'/0/0), sign once, wipe. */
+export function signEthSwapFromPhrase(phrase: string, args: EthSwapArgs): SignedEthSwap {
+  return signWithEvmPhrase(phrase, (key) => signEthSwapWithKey(key, args));
 }
 
 /* ---------------- BNB Chain native + BEP-20 stable sending (PR5) ---------------- */

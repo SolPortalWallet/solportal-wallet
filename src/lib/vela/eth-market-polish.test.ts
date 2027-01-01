@@ -4,9 +4,10 @@
  * UNI/SHIB letter logos + dashed MC/Vol/change, PEPE detail chart
  * unavailable with false "Swap shows a live quote" copy, Balance —,
  * gated Sell/Swap/Buy dressed gold with SOL sublabels. Joe: "the
- * swap for these should be eth for Pepe not sol" — polish doors say
- * ETH swap coming, muted, lever opens MOVE; the Uniswap swap itself
- * is a separate PR. No signer/caps/fees change here.
+ * swap for these should be eth for Pepe not sol" — polish doors said
+ * ETH swap coming, muted, lever opens MOVE. The Uniswap ETH swap PR
+ * (Joe, 2027-01-01) opened the doors: Buy gold with ETH, Sell for
+ * ETH, Swap ETH -> coin, remembered lever side stands.
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -16,7 +17,7 @@ import { BIG_FOUR_CHART_SOURCE, bigFourChartId, isBigFourChartId } from "@/lib/v
 import { clearBigFourChartCache, handleBigFourChart, loadBigFourChart, type BigFourChartStore } from "@/lib/vela/big-four-chart.server";
 import {
   coinDetailDoors, coinDetailLeverInitialSide, coinDetailSmallPrint,
-  ethMarketDetailBalance, ethMarketGatedTradeLabels, type CoinDetailCoin,
+  ethMarketDetailBalance, ethMarketTradeLabels, type CoinDetailCoin,
 } from "@/lib/vela/coin-detail";
 import { indexInstaswap } from "@/lib/vela/instaswap-match";
 import { filterSwappable, pinnedOtherEcosystemCoins, type MarketCoin } from "@/lib/vela/market-coins";
@@ -190,7 +191,7 @@ describe("ETH Market polish chart", () => {
       assert.equal(bigFourChartId(want.id), want.chart);
       assert.equal(isBigFourChartId(want.chart), true);
       const source = BIG_FOUR_CHART_SOURCE[want.chart as keyof typeof BIG_FOUR_CHART_SOURCE];
-      assert.match(source, /ETH swap coming/);
+      assert.match(source, /Swap with ETH on Uniswap/);
       assert.doesNotMatch(source, /Swap shows a live quote/);
       assert.match(source, new RegExp(`pinned ${want.symbol} contract on Ethereum`));
     }
@@ -279,31 +280,31 @@ describe("ETH Market polish chart", () => {
 });
 
 describe("ETH Market polish doors + balance", () => {
-  it("gated doors say ETH swap coming, never SOL, never gold; lever opens MOVE", () => {
+  it("open doors say Buy with ETH / Sell for ETH, never SOL; Buy gold; lever remembers", () => {
     for (const want of FIVE) {
       const coin = detailCoin(want.id, want.symbol);
-      const labels = ethMarketGatedTradeLabels(coin)!;
-      for (const door of [labels.sell, labels.swap, labels.buy]) {
-        assert.equal(door.sublabel, "ETH swap coming");
-        assert.equal(door.gold, false);
+      const labels = ethMarketTradeLabels(coin)!;
+      assert.equal(labels.sell.sublabel, "for ETH");
+      assert.equal(labels.swap.sublabel, `ETH → ${want.symbol}`);
+      assert.equal(labels.buy.sublabel, "with ETH");
+      assert.equal(labels.buy.gold, true, "gold only because the route is open");
+      assert.equal(labels.sell.gold, false);
+      for (const door of [labels.sell, labels.swap, labels.buy])
         assert.doesNotMatch(door.ariaLabel, /SOL/);
-      }
-      assert.equal(coinDetailLeverInitialSide(coin, "trade"), "move", `${want.id} remembered TRADE never greets`);
+      assert.equal(coinDetailLeverInitialSide(coin, "trade"), "trade", `${want.id} remembered TRADE stands`);
       for (const practice of [false, true]) {
         const doors = coinDetailDoors(coin, practice);
-        for (const door of [doors.sell, doors.swap, doors.buy]) {
-          assert.equal(door.enabled, false);
-          assert.match(door.reason!, /ETH swap coming/);
-          assert.doesNotMatch(door.reason!, /with SOL/);
-        }
+        for (const door of [doors.sell, doors.swap, doors.buy])
+          assert.equal(door.enabled, true, "ETH swap door open");
         assert.equal(doors.move[0]?.enabled, true, "Send stays open");
       }
     }
     const eth = detailCoin("eth.eth", "ETH");
-    assert.equal(ethMarketGatedTradeLabels(eth), null);
+    assert.equal(ethMarketTradeLabels(eth), null);
     assert.equal(coinDetailLeverInitialSide(eth, "trade"), "trade", "other coins keep remembered side");
     const print = coinDetailSmallPrint({ coin: detailCoin("eth.pepe", "PEPE"), practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5 });
-    assert.match(print, /ETH swap coming/);
+    assert.match(print, /Uniswap V3/);
+    assert.match(print, /0\.85% SolPortal fee/);
     assert.doesNotMatch(print, /with SOL/);
   });
 
@@ -347,9 +348,9 @@ describe("ETH Market polish doors + balance", () => {
   it("component wiring: gold only when enabled, honest chart copy, balance read gated to the open door", () => {
     const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
     const detail = read("../../components/vela/coin-detail.tsx");
-    assert.match(detail, /gold: doors\.buy\.enabled/);
+    assert.match(detail, /gold: tradeLabels \? tradeLabels\.buy\.gold && doors\.buy\.enabled : doors\.buy\.enabled/);
     assert.doesNotMatch(detail, /Swap shows a live quote before anything moves/);
-    assert.match(detail, /ethMarketGatedTradeLabels\(coin\)/);
+    assert.match(detail, /ethMarketTradeLabels\(coin, practice\)/);
     assert.match(detail, /coinDetailLeverInitialSide\(coin,/);
     const marketView = read("../../components/vela/market-view.tsx");
     assert.match(marketView, /useOtherChainBalances\(/);

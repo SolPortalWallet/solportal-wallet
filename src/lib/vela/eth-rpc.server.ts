@@ -9,7 +9,10 @@
  * the signer enforces caps/fees on exact fields. No arbitrary RPC,
  * no caller-supplied URL/contract call: eth_call forwards ONLY
  * balanceOf/transfer-simulation against the pinned USDC/USDT
- * contracts (erc20EthCallOk); eth_estimateGas stays absent — the
+ * contracts (erc20EthCallOk) plus the pinned Uniswap V3 swap
+ * shapes (ethSwapEthCallOk: factory/pool/quoter identity reads,
+ * pinned-tier quotes, exact approve/swap simulations);
+ * eth_estimateGas stays absent — the
  * signer gas limit is fixed, never estimated. PR5 reuses the same
  * handler for BNB Chain (handleBnbRpc, /api/bnb-rpc) with its own
  * pinned endpoints, rate buckets and exact-shape guards — chain
@@ -41,19 +44,20 @@ export type EvmRpcChainConfig = {
   ratePrefix: string;
   /** Per-IP bucket name (ETH name predates PR5; keep it stable). */
   perIpBucket: string;
-  /** Exact eth_call shape guard from eth-send.ts (dynamic import). */
-  callGuard: "erc20EthCallOk" | "bep20EthCallOk";
+  /** Exact eth_call shape guards from eth-send.ts (dynamic import). */
+  callGuards: readonly ("erc20EthCallOk" | "bep20EthCallOk" | "ethSwapEthCallOk")[];
   /** Exact relay shape guards from eth-send.ts (dynamic import). */
-  relayGuards: readonly ("parsePlainEthRawTx" | "parseErc20RawTx" | "parsePlainBnbRawTx" | "parseBep20RawTx")[];
+  relayGuards: readonly ("parsePlainEthRawTx" | "parseErc20RawTx" | "parsePlainBnbRawTx" | "parseBep20RawTx" | "parseEthSwapRawTx" | "parseEthSwapApproveRawTx")[];
 };
 
 export const ETH_RPC_CHAIN: EvmRpcChainConfig = {
   label: "Ethereum", endpoints: ENDPOINTS, ratePrefix: "ethrpc", perIpBucket: "eth-rpc",
-  callGuard: "erc20EthCallOk", relayGuards: ["parsePlainEthRawTx", "parseErc20RawTx"],
+  callGuards: ["erc20EthCallOk", "ethSwapEthCallOk"],
+  relayGuards: ["parsePlainEthRawTx", "parseErc20RawTx", "parseEthSwapRawTx", "parseEthSwapApproveRawTx"],
 };
 export const BNB_RPC_CHAIN: EvmRpcChainConfig = {
   label: "BNB Chain", endpoints: BNB_ENDPOINTS, ratePrefix: "bnbrpc", perIpBucket: "bnb-rpc",
-  callGuard: "bep20EthCallOk", relayGuards: ["parsePlainBnbRawTx", "parseBep20RawTx"],
+  callGuards: ["bep20EthCallOk"], relayGuards: ["parsePlainBnbRawTx", "parseBep20RawTx"],
 };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -85,12 +89,13 @@ export function ethRpcParamsOk(method: string, params: unknown): boolean {
       const call = params[0] as Record<string, unknown> | null;
       return Boolean(call && typeof call === "object" && !Array.isArray(call) &&
         typeof call.to === "string" && ADDRESS.test(call.to) &&
-        typeof call.data === "string" && /^0x[0-9a-f]+$/.test(call.data) && call.data.length <= 2 + 2 * 68);
+        typeof call.data === "string" && /^0x[0-9a-f]+$/.test(call.data) && call.data.length <= 2 + 2 * 640);
     }
     case "eth_sendRawTransaction":
-      // Type-2 only, bounded: plain/ERC-20 sends are ~120-190 bytes.
+      // Type-2 only, bounded: plain/ERC-20 sends are ~120-190 bytes,
+      // the Uniswap swap multicall raw tx is ~700 bytes.
       return params.length === 1 && typeof params[0] === "string" && HEX.test(params[0]) &&
-        params[0].startsWith("0x02") && params[0].length <= 2 + 2 * 512;
+        params[0].startsWith("0x02") && params[0].length <= 2 + 2 * 1024;
     default:
       return false;
   }
@@ -132,7 +137,7 @@ export async function handleEvmRpc(request: Request, deps: EthRpcDeps, chain: Ev
   if (method === "eth_call" || method === "eth_sendRawTransaction") {
     const guard = await import("@/lib/vela/eth-send");
     const ok = method === "eth_call"
-      ? guard[chain.callGuard]((body.params as unknown[])[0])
+      ? chain.callGuards.some((name) => guard[name]((body.params as unknown[])[0]))
       : chain.relayGuards.some((name) => Boolean(guard[name]((body.params as string[])[0]!)));
     if (!ok) return json({ error: `Unsupported ${chain.label} request.` }, 400);
   }
