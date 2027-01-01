@@ -453,8 +453,9 @@ export type CoinDetailStatId = "market-cap" | "pool-liquidity" | "volume-24h" | 
 export type CoinDetailStat = { id: CoinDetailStatId; label: string; value: number | null; kind: "usd" | "count" };
 
 /**
- * Stats grid from real fields only. Market cap / volume prefer the
- * exact-mint feed or Token Check value the caller proved; liquidity is
+ * Stats grid from real fields only. Solana market cap / volume are
+ * Jupiter coin-level for the exact mint (never Token Check's pool
+ * cap or the chart pool's volume); liquidity is
  * the one credited/proven pool's, never a summed guess. Solana keeps
  * Holders (Token Check only, value logic unchanged); other-ecosystem
  * coins have no holders feed, so their fourth box is Transactions 24h
@@ -498,8 +499,9 @@ const WRAPPED_NAME: Record<string, string> = {
  * named exactly as the feed proves them — big natives' market cap is
  * CoinGecko's true global cap (never the wrapped token's), volume /
  * liquidity / transactions are GeckoTerminal's for the pinned
- * identity's one proven pool; Solana liquidity/volume ride the one
- * credited chart pool and holders come from Token Check.
+ * identity's one proven pool; Solana market cap/volume are Jupiter
+ * coin-level for the exact mint, liquidity rides the one credited
+ * chart pool, and holders come from Token Check.
  */
 export function coinDetailStatExplain(
   id: CoinDetailStatId,
@@ -526,7 +528,7 @@ export function coinDetailStatExplain(
             ? `Source: CoinGecko's global market cap for ${coin.symbol}.`
             : `Source: CoinGecko's global market cap for ${coin.symbol}. The wrapped token used for the chart has its own much smaller cap — that number is never shown here.`
           : coin.kind === "solana"
-            ? "Source: the Market feed / Token Check for this exact mint, never a same-symbol coin."
+            ? "Source: Jupiter coin-level market cap for this exact verified mint — the same scope as the Ecosystem board, never a same-symbol coin and never a wrapped token's or one pool's cap."
             : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
         dash: "A dash means we could not read a trustworthy market cap right now. It never means zero.",
       };
@@ -551,7 +553,7 @@ export function coinDetailStatExplain(
             ? `Source: GeckoTerminal trading volume in ${pool}, SolPortal's pinned DeDust GRAM/USDT pool. That is one pool's DEX volume, not every exchange in the world.${poolAddr}`
             : `Source: GeckoTerminal trading volume for ${wrapped ?? coin.symbol}. That is DEX volume, not every exchange in the world.`
           : coin.kind === "solana"
-            ? "Source: reported for the one credited chart pool for this exact mint."
+            ? "Source: Jupiter coin-level buy plus sell volume for this exact verified mint, past 24 hours — the same scope as the Ecosystem board, not one pool's volume."
             : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
         dash: "A dash means volume could not be read right now. It never means zero trades.",
       };
