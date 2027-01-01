@@ -47,6 +47,13 @@ export type BigNativeStatSource = {
   /** Real circulating-supply range; cap/price outside it is a wrapped pose or junk. */
   supplyMin: number;
   supplyMax: number;
+  /**
+   * The pinned contract IS the coin (ETH Market 5 ERC-20s), so the
+   * GeckoTerminal token-level market_cap_usd may fill MC under the
+   * implied-supply guard. Wrapped natives never set this: WETH's cap
+   * is not ETH's. FDV is never read either way.
+   */
+  tokenCap?: boolean;
 };
 
 const ETH: BigNativeStatSource = {
@@ -98,6 +105,58 @@ const USDC_ETH: BigNativeStatSource = {
   supplyMax: 300_000_000_000,
 };
 
+/**
+ * ETH Market 5 (Joe, 2027-01-01 polish): the pinned ERC-20 contracts
+ * themselves are the identity — GeckoTerminal token stats for the
+ * exact contract (volume/change/txns/one proven pool, spoof-guarded)
+ * and CoinGecko's coin-level market cap under the same implied-supply
+ * guard. A pool's cap field is never read as market cap, and a
+ * same-symbol copycat contract enriches nothing (exact address gate
+ * in enrichBigNativeCoins + the feed caller). Supply ranges are the
+ * coins' real circulating ranges, wide enough for issuance drift,
+ * narrow enough to refuse a wrong-coin quote.
+ */
+const LINK_ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0x514910771AF9Ca656af840dff83E8264EcF986CA",
+  coinGeckoId: "chainlink",
+  tokenCap: true,
+  supplyMin: 100_000_000,
+  supplyMax: 1_100_000_000,
+};
+const UNI_ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984",
+  coinGeckoId: "uniswap",
+  tokenCap: true,
+  supplyMin: 100_000_000,
+  supplyMax: 1_100_000_000,
+};
+const PEPE_ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0x6982508145454Ce325dDbE47a25d4ec3d2311933",
+  coinGeckoId: "pepe",
+  tokenCap: true,
+  supplyMin: 100_000_000_000_000,
+  supplyMax: 500_000_000_000_000,
+};
+const AAVE_ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9",
+  coinGeckoId: "aave",
+  tokenCap: true,
+  supplyMin: 1_000_000,
+  supplyMax: 20_000_000,
+};
+const SHIB_ETH: BigNativeStatSource = {
+  geckoNetwork: "eth",
+  address: "0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE",
+  coinGeckoId: "shiba-inu",
+  tokenCap: true,
+  supplyMin: 100_000_000_000_000,
+  supplyMax: 1_100_000_000_000_000,
+};
+
 /** Keyed by Instaswap target id; ton.ton is the same native coin as ton.gram. */
 export const BIG_NATIVE_STAT_SOURCES: Record<string, BigNativeStatSource> = {
   "eth.eth": ETH,
@@ -107,6 +166,11 @@ export const BIG_NATIVE_STAT_SOURCES: Record<string, BigNativeStatSource> = {
   "ton.ton": GRAM,
   "eth.usdt": USDT_ETH,
   "eth.usdc": USDC_ETH,
+  "eth.link": LINK_ETH,
+  "eth.uni": UNI_ETH,
+  "eth.pepe": PEPE_ETH,
+  "eth.aave": AAVE_ETH,
+  "eth.shib": SHIB_ETH,
 };
 
 export type BigNativeStats = {
@@ -121,6 +185,8 @@ export type BigNativeStats = {
   /** The exact pool those two numbers came from, for the explain sheet. */
   poolName: string | null;
   poolAddress: string | null;
+  /** Token-level MC (ETH Market 5 only, supply-guarded); absent/null = dash. */
+  tokenMarketCapUsd?: number | null;
 };
 
 export const NO_BIG_NATIVE_STATS: BigNativeStats = {
@@ -175,7 +241,11 @@ const sameAddress = (a: string | null, b: string): boolean =>
  * fdv_usd/market_cap_usd are deliberately never read: that is the wrapped
  * supply's cap, not the native coin's.
  */
-export function parseGeckoTokenStats(payload: unknown, address: string): BigNativeStats {
+export function parseGeckoTokenStats(
+  payload: unknown,
+  address: string,
+  capGuard?: { supplyMin: number; supplyMax: number },
+): BigNativeStats {
   const root = asRecord(payload);
   const included = new Map<string, Record<string, unknown>>();
   for (const item of asArray(root?.included)) {
@@ -191,6 +261,19 @@ export function parseGeckoTokenStats(payload: unknown, address: string): BigNati
   if (!token) return NO_BIG_NATIVE_STATS;
   const attrs = asRecord(token.attributes);
   const volume24hUsd = volume(asRecord(attrs?.volume_usd)?.h24);
+  // Token-level market cap, ETH Market 5 only (capGuard set): the
+  // exact contract's own cap, accepted only when cap / its own price
+  // implies the coin's real supply. fdv_usd is never read — FDV is
+  // not market cap — and a pool's cap field never reaches here.
+  let tokenMarketCapUsd: number | null = null;
+  if (capGuard) {
+    const cap = decimal(attrs?.market_cap_usd);
+    const price = decimal(attrs?.price_usd);
+    if (cap !== null && price !== null && price > 0 && cap >= MIN_MARKET_CAP_USD && cap <= MAX_MARKET_CAP_USD) {
+      const impliedSupply = cap / price;
+      if (impliedSupply >= capGuard.supplyMin && impliedSupply <= capGuard.supplyMax) tokenMarketCapUsd = cap;
+    }
+  }
 
   const sideAddress = (pool: Record<string, unknown>, key: string): string | null => {
     const id = asString(asRecord(asRecord(asRecord(pool.relationships)?.[key])?.data)?.id);
@@ -247,7 +330,7 @@ export function parseGeckoTokenStats(payload: unknown, address: string): BigNati
     }
   }
   if (volume1hUsd !== null && volume24hUsd !== null && volume1hUsd > volume24hUsd) volume1hUsd = null;
-  return { volume1hUsd, volume24hUsd, change1hPct, change24hPct, txns24h, poolLiquidityUsd, poolName, poolAddress };
+  return { volume1hUsd, volume24hUsd, change1hPct, change24hPct, txns24h, poolLiquidityUsd, poolName, poolAddress, ...(capGuard ? { tokenMarketCapUsd } : {}) };
 }
 
 /**
@@ -385,7 +468,12 @@ export function enrichBigNativeCoins(
       change24hPct: coin.change24hPct ?? stats?.change24hPct ?? quote?.change24hPct ?? null,
       volume1hUsd: coin.volume1hUsd ?? stats?.volume1hUsd ?? null,
       volume24hUsd: pinnedStats ? pinnedStats.volume24hUsd : coin.volume24hUsd ?? stats?.volume24hUsd ?? null,
-      marketCapUsd: coin.marketCapUsd ?? quote?.marketCapUsd ?? null,
+      // ETH Market 5: MC is coin-level only — proven CoinGecko quote,
+      // else the supply-guarded token cap, else dash. A feed pool
+      // row's cap/FDV field never survives under the Market cap label.
+      marketCapUsd: src.tokenCap
+        ? quote?.marketCapUsd ?? stats?.tokenMarketCapUsd ?? null
+        : coin.marketCapUsd ?? quote?.marketCapUsd ?? null,
       txns24h: pinnedStats ? pinnedStats.txns24h : coin.txns24h ?? stats?.txns24h ?? null,
       liquidityUsd: pinnedStats ? pinnedStats.poolLiquidityUsd : coin.liquidityUsd ?? stats?.poolLiquidityUsd ?? null,
       poolAddress: pinnedStats ? pinnedStats.poolAddress : coin.poolAddress ?? stats?.poolAddress ?? null,

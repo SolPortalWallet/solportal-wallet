@@ -9,6 +9,9 @@
  * fourth box is Transactions 24h. Zero/missing = null = honest dash.
  */
 export type OtherCoinStats = {
+  /** Feed price/change for the exact target row; header fallback when the door carried none (Home ETH Market 5 rows are unpriced there). */
+  priceUsd: number | null;
+  change24hPct: number | null;
   marketCapUsd: number | null;
   volume24hUsd: number | null;
   liquidityUsd: number | null;
@@ -19,6 +22,8 @@ export type OtherCoinStats = {
 };
 
 export const NO_OTHER_COIN_STATS: OtherCoinStats = {
+  priceUsd: null,
+  change24hPct: null,
   marketCapUsd: null,
   volume24hUsd: null,
   liquidityUsd: null,
@@ -61,7 +66,10 @@ export function parseOtherCoinStats(body: unknown, targetId: string | null | und
     return r.xchainTarget === targetId;
   });
   if (!row) return NO_OTHER_COIN_STATS;
+  const change = typeof row.change24hPct === "number" && Number.isFinite(row.change24hPct) && Math.abs(row.change24hPct) <= 1_000 ? row.change24hPct : null;
   return {
+    priceUsd: pos(row.priceUsd),
+    change24hPct: change,
     marketCapUsd: pos(row.marketCapUsd),
     volume24hUsd: pos(row.volume24hUsd),
     liquidityUsd: pos(row.liquidityUsd),

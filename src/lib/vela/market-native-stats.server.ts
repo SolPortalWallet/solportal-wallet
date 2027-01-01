@@ -142,8 +142,8 @@ async function loadStats(target: string, deps: BigNativeStatsDeps, now: number):
       const payload = await (deps.fetchJson ?? defaultFetchJson)(url, { accept: "application/json" });
       const value = source.pinnedPoolAddress && source.pinnedPoolBaseAddress && source.pinnedPoolQuoteAddress
         ? parseGeckoPinnedPoolStats(payload, { poolAddress: source.pinnedPoolAddress, baseAddress: source.pinnedPoolBaseAddress, quoteAddress: source.pinnedPoolQuoteAddress })
-        : parseGeckoTokenStats(payload, source.address);
-      if (value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null) throw new Error("empty");
+        : parseGeckoTokenStats(payload, source.address, source.tokenCap ? { supplyMin: source.supplyMin, supplyMax: source.supplyMax } : undefined);
+      if (value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null && !value.tokenMarketCapUsd) throw new Error("empty");
       statsCache.set(target, { at: now, value, failAt: 0 });
       return value;
     } catch {

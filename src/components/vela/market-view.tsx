@@ -24,7 +24,9 @@ import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, mark
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import { coinDetailTradeRoute, type CoinDetailCoin, type CoinDetailMoveAction } from "@/lib/vela/coin-detail";
+import { coinDetailTradeRoute, ethMarketDetailBalance, type CoinDetailCoin, type CoinDetailMoveAction } from "@/lib/vela/coin-detail";
+import { isEthMarketGatedCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { xchainDestinationForCoin, type MarketCoin } from "@/lib/vela/market-coins";
 import { practiceChartAllowed, practiceCoinSheetBalances } from "@/lib/vela/practice-pitch";
@@ -65,6 +67,16 @@ export function MarketView() {
   // only, once per mount, no polling and never a read per row; locked,
   // sandbox and watched wallets read nothing (the resolver says what shows).
   const holdings = useMainnetHoldings(net.ready && net.network === "mainnet" && net.unlocked && !watching ? net.mainnetAddress : null);
+  // ETH Market 5 detail balance rides the same Home detection read
+  // (useOtherChainBalances), enabled only while one of those detail
+  // pages is open on mainnet — never a read per board row, never in
+  // Practice or watch mode.
+  const ethMarketDoor = otherDoor && isEthMarketGatedCoinId(otherDoor.xchainTarget) ? otherDoor : null;
+  const otherBalances = useOtherChainBalances(
+    net.mainnetAddress ?? "",
+    0,
+    Boolean(ethMarketDoor && net.ready && net.network === "mainnet" && !watching),
+  );
   const solBalance = (coin: SolMarketCoin) =>
     solMarketBalanceForWallet(coin, { ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, holdings });
   const solana = network === ALL_NETWORK || network === "sol";
@@ -183,7 +195,17 @@ export function MarketView() {
           eyebrow="ECOSYSTEM"
           practice={practice}
           coin={otherCoinDetail(otherDoor)}
-          balance={{ amount: null, usd: null }}
+          balance={
+            ethMarketDoor
+              ? ethMarketDetailBalance({
+                  targetId: ethMarketDoor.xchainTarget,
+                  amount: isEthMarketGatedCoinId(ethMarketDoor.xchainTarget) ? otherBalances.tokenAmounts[ethMarketDoor.xchainTarget] : null,
+                  status: otherBalances.status,
+                  priceUsd: ethMarketDoor.priceUsd,
+                  practice,
+                })
+              : { amount: null, usd: null }
+          }
           onClose={() => { setToast(null); setOtherDoor(null); cancelToHome(); }}
           onMove={(action) => {
             if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice, toast: setToast }); return; }
