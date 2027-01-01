@@ -112,7 +112,7 @@ test("generic sealed-envelope preview takes no input and carries nothing persona
   assert.match(route, /\bCLAIM_OG_PATH\b/);
   assert.ok(!/searchParams|request\.url|headers/.test(senderOgRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "sender preview request is never read");
   assert.match(og, /export function claimLinksCardElement\(\): OgElement/);
-  assert.equal(og.match(/(?<!ETH_CLAIM_)(?<!BNB_CLAIM_)OG_ENVELOPE_DATA_URL/g)?.length, 3, "import plus both previews use the premium Solomon card");
+  assert.equal(og.match(/(?<!ETH_CLAIM_)(?<!BNB_CLAIM_)(?<!BTC_CLAIM_)OG_ENVELOPE_DATA_URL/g)?.length, 3, "import plus both previews use the premium Solomon card");
   assert.match(og, /export function claimRequestCardElement\(card: ClaimRequestCard\)/, "only public request preview is personalised");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);

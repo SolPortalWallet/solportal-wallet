@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
 import { Route as ClaimBnbRouteImport } from './routes/claim-bnb'
+import { Route as ClaimBtcRouteImport } from './routes/claim-btc'
 import { Route as ClaimEthRouteImport } from './routes/claim-eth'
 import { Route as ClaimLinksRouteImport } from './routes/claim-links'
 import { Route as ClaimTonRouteImport } from './routes/claim-ton'
@@ -96,6 +97,7 @@ import { Route as GiveawayIdRouteImport } from './routes/giveaway.$id'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
 import { Route as ApiClaimBnbOgRouteImport } from './routes/api/claim-bnb_.og'
+import { Route as ApiClaimBtcOgRouteImport } from './routes/api/claim-btc_.og'
 import { Route as ApiClaimEthOgRouteImport } from './routes/api/claim-eth_.og'
 import { Route as ApiClaimLinksOgRouteImport } from './routes/api/claim-links_.og'
 import { Route as ApiClaimRequestOgRouteImport } from './routes/api/claim-request_.og'
@@ -144,6 +146,11 @@ const ClaimRoute = ClaimRouteImport.update({
 const ClaimBnbRoute = ClaimBnbRouteImport.update({
   id: '/claim-bnb',
   path: '/claim-bnb',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClaimBtcRoute = ClaimBtcRouteImport.update({
+  id: '/claim-btc',
+  path: '/claim-btc',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ClaimEthRoute = ClaimEthRouteImport.update({
@@ -563,6 +570,11 @@ const ApiClaimBnbOgRoute = ApiClaimBnbOgRouteImport.update({
   path: '/api/claim-bnb/og',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiClaimBtcOgRoute = ApiClaimBtcOgRouteImport.update({
+  id: '/api/claim-btc_/og',
+  path: '/api/claim-btc/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiClaimEthOgRoute = ApiClaimEthOgRouteImport.update({
   id: '/api/claim-eth_/og',
   path: '/api/claim-eth/og',
@@ -714,6 +726,7 @@ export interface FileRoutesByFullPath {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/claim-bnb': typeof ClaimBnbRoute
+  '/claim-btc': typeof ClaimBtcRoute
   '/claim-eth': typeof ClaimEthRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
@@ -797,6 +810,7 @@ export interface FileRoutesByFullPath {
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-bnb/og': typeof ApiClaimBnbOgRoute
+  '/api/claim-btc/og': typeof ApiClaimBtcOgRoute
   '/api/claim-eth/og': typeof ApiClaimEthOgRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-request/og': typeof ApiClaimRequestOgRoute
@@ -832,6 +846,7 @@ export interface FileRoutesByTo {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/claim-bnb': typeof ClaimBnbRoute
+  '/claim-btc': typeof ClaimBtcRoute
   '/claim-eth': typeof ClaimEthRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
@@ -915,6 +930,7 @@ export interface FileRoutesByTo {
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-bnb/og': typeof ApiClaimBnbOgRoute
+  '/api/claim-btc/og': typeof ApiClaimBtcOgRoute
   '/api/claim-eth/og': typeof ApiClaimEthOgRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-request/og': typeof ApiClaimRequestOgRoute
@@ -951,6 +967,7 @@ export interface FileRoutesById {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/claim-bnb': typeof ClaimBnbRoute
+  '/claim-btc': typeof ClaimBtcRoute
   '/claim-eth': typeof ClaimEthRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
@@ -1034,6 +1051,7 @@ export interface FileRoutesById {
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-bnb_/og': typeof ApiClaimBnbOgRoute
+  '/api/claim-btc_/og': typeof ApiClaimBtcOgRoute
   '/api/claim-eth_/og': typeof ApiClaimEthOgRoute
   '/api/claim-links_/og': typeof ApiClaimLinksOgRoute
   '/api/claim-request_/og': typeof ApiClaimRequestOgRoute
@@ -1071,6 +1089,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/claim-bnb'
+    | '/claim-btc'
     | '/claim-eth'
     | '/claim-links'
     | '/claim-ton'
@@ -1154,6 +1173,7 @@ export interface FileRouteTypes {
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-bnb/og'
+    | '/api/claim-btc/og'
     | '/api/claim-eth/og'
     | '/api/claim-links/og'
     | '/api/claim-request/og'
@@ -1189,6 +1209,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/claim-bnb'
+    | '/claim-btc'
     | '/claim-eth'
     | '/claim-links'
     | '/claim-ton'
@@ -1272,6 +1293,7 @@ export interface FileRouteTypes {
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-bnb/og'
+    | '/api/claim-btc/og'
     | '/api/claim-eth/og'
     | '/api/claim-links/og'
     | '/api/claim-request/og'
@@ -1307,6 +1329,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/claim-bnb'
+    | '/claim-btc'
     | '/claim-eth'
     | '/claim-links'
     | '/claim-ton'
@@ -1390,6 +1413,7 @@ export interface FileRouteTypes {
     | '/partner_/link'
     | '/api/checkup/token'
     | '/api/claim-bnb_/og'
+    | '/api/claim-btc_/og'
     | '/api/claim-eth_/og'
     | '/api/claim-links_/og'
     | '/api/claim-request_/og'
@@ -1426,6 +1450,7 @@ export interface RootRouteChildren {
   BurnRoute: typeof BurnRoute
   ClaimRoute: typeof ClaimRoute
   ClaimBnbRoute: typeof ClaimBnbRoute
+  ClaimBtcRoute: typeof ClaimBtcRoute
   ClaimEthRoute: typeof ClaimEthRoute
   ClaimLinksRoute: typeof ClaimLinksRoute
   ClaimTonRoute: typeof ClaimTonRoute
@@ -1509,6 +1534,7 @@ export interface RootRouteChildren {
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
   ApiClaimBnbOgRoute: typeof ApiClaimBnbOgRoute
+  ApiClaimBtcOgRoute: typeof ApiClaimBtcOgRoute
   ApiClaimEthOgRoute: typeof ApiClaimEthOgRoute
   ApiClaimLinksOgRoute: typeof ApiClaimLinksOgRoute
   ApiClaimRequestOgRoute: typeof ApiClaimRequestOgRoute
@@ -1568,6 +1594,13 @@ declare module '@tanstack/react-router' {
       path: '/claim-bnb'
       fullPath: '/claim-bnb'
       preLoaderRoute: typeof ClaimBnbRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/claim-btc': {
+      id: '/claim-btc'
+      path: '/claim-btc'
+      fullPath: '/claim-btc'
+      preLoaderRoute: typeof ClaimBtcRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/claim-eth': {
@@ -2151,6 +2184,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiClaimBnbOgRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/claim-btc_/og': {
+      id: '/api/claim-btc_/og'
+      path: '/api/claim-btc/og'
+      fullPath: '/api/claim-btc/og'
+      preLoaderRoute: typeof ApiClaimBtcOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/claim-eth_/og': {
       id: '/api/claim-eth_/og'
       path: '/api/claim-eth/og'
@@ -2362,6 +2402,7 @@ const rootRouteChildren: RootRouteChildren = {
   BurnRoute: BurnRoute,
   ClaimRoute: ClaimRoute,
   ClaimBnbRoute: ClaimBnbRoute,
+  ClaimBtcRoute: ClaimBtcRoute,
   ClaimEthRoute: ClaimEthRoute,
   ClaimLinksRoute: ClaimLinksRoute,
   ClaimTonRoute: ClaimTonRoute,
@@ -2445,6 +2486,7 @@ const rootRouteChildren: RootRouteChildren = {
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
   ApiClaimBnbOgRoute: ApiClaimBnbOgRoute,
+  ApiClaimBtcOgRoute: ApiClaimBtcOgRoute,
   ApiClaimEthOgRoute: ApiClaimEthOgRoute,
   ApiClaimLinksOgRoute: ApiClaimLinksOgRoute,
   ApiClaimRequestOgRoute: ApiClaimRequestOgRoute,

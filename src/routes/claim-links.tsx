@@ -14,7 +14,7 @@ import {
 
 const SITE = "https://app.solportalwallet.com";
 
-type Search = { v?: string | number; request?: string | number; card?: string; ref?: string; chain?: "eth" | "bnb" };
+type Search = { v?: string | number; request?: string | number; card?: string; ref?: string; chain?: "eth" | "bnb" | "btc" };
 
 function cardFromSearch(search: Search): ClaimRequestCard | null {
   if (!(search.request === "1" || search.request === 1) || !search.card) return null;
@@ -25,7 +25,7 @@ function ClaimLinksRoutePage() {
   const search = Route.useSearch();
   return (
     <main className="safe-page-top mx-auto min-h-dvh max-w-md" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2", minHeight: "100dvh" }} data-testid="claim-links-lifeboat">
-      <ClaimLinksPage initialChain={search.chain === "eth" ? "ethereum" : search.chain === "bnb" ? "bnb" : undefined} />
+      <ClaimLinksPage initialChain={search.chain === "eth" ? "ethereum" : search.chain === "bnb" ? "bnb" : search.chain === "btc" ? "btc" : undefined} />
     </main>
   );
 }
@@ -36,7 +36,7 @@ export const Route = createFileRoute("/claim-links")({
     ...(search.request === "1" || search.request === 1 ? { request: search.request } : {}),
     ...(typeof search.card === "string" && search.card.length <= 64 ? { card: search.card } : {}),
     ...(typeof search.ref === "string" && search.ref ? { ref: search.ref } : {}),
-    // Allowlist only: chain=eth/bnb or nothing. Unknown values are
+    // Allowlist only: chain=eth/bnb/btc or nothing. Unknown values are
     // dropped, never reflected into meta; the page falls back to SOL.
     ...(claimLinksChainFromSearch(search) ? { chain: claimLinksChainFromSearch(search) } : {}),
   }),

@@ -149,6 +149,7 @@ export function MarketView() {
               else if (action.kind === "send-by-link") setMore("claim-links");
               else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
             else if (action.kind === "send-by-link-bnb") openClaimLinks("BNB");
+            else if (action.kind === "send-by-link-btc") openClaimLinks("BTC");
               return;
             }
             if (action.kind === "send") openMainnetAction("send");
@@ -162,6 +163,7 @@ export function MarketView() {
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
             else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
             else if (action.kind === "send-by-link-bnb") openClaimLinks("BNB");
+            else if (action.kind === "send-by-link-btc") openClaimLinks("BTC");
           }}
           onBuySol={() => {
             setToast(null);
@@ -199,6 +201,11 @@ export function MarketView() {
             if (action.kind === "send-by-link-bnb") {
               setToast(null); setOtherDoor(null);
               openClaimLinks("BNB");
+              return;
+            }
+            if (action.kind === "send-by-link-btc") {
+              setToast(null); setOtherDoor(null);
+              openClaimLinks("BTC");
               return;
             }
             if (practice || action.kind !== "receive") return;
