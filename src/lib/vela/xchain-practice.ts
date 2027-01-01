@@ -113,6 +113,9 @@ const ILLUSTRATIVE_USD: Record<string, number> = {
   TON: 1.5,
   USDC: 1,
   USDT: 1,
+  ASTER: 0.4,
+  CAKE: 1.5,
+  TWT: 0.25,
 };
 
 /** Simulated local estimate: 1% illustrative fee, no network, no minimum. */
@@ -235,8 +238,8 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
       native: true,
     };
   });
-  // Registry coins (USDC/USDT Ethereum) always list too, zero included — Home detection first.
-  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.filter((coin) => (holdings[coin.id]?.amount ?? 0) > 0).map((coin) => { // BSC stables: held-only Home truth, Send hidden for now
+  // Registry coins list when held (no zero rows, Joe 2027-01-01) — Home detection first.
+  const registryRows: PracticeChainHomeRow[] = OTHER_ECOSYSTEM_COINS.filter((coin) => (holdings[coin.id]?.amount ?? 0) > 0).map((coin) => { // held-only Home truth; zero registry coins list nothing
     const held = holdings[coin.id];
     const amount = held && Number.isFinite(held.amount) && held.amount > 0 ? held.amount : 0;
     return { targetId: coin.id, chain: coin.chain, symbol: coin.symbol, name: coin.name, amount, usd: amount > 0 && Number.isFinite(held?.usd) && held!.usd >= 0 ? held!.usd : 0, icon: coin.icon ?? CHAIN_ICON[coin.chain], native: false };
@@ -312,7 +315,7 @@ export function applyPracticeXchainCredit(
   const check = checkPracticeAmount(credit.amountSol, state.sol);
   if (!check.ok || check.amount !== credit.amountSol) return unchanged("refused");
   const targetId = practiceCreditTargetId(credit.target.id);
-  if (!isBigXchainId(targetId) && !isXchainBuyableRegistryCoinId(targetId)) return unchanged("refused"); // big + buyable registry coins only; PR5 BSC stables send-only here not just in the panel
+  if (!isBigXchainId(targetId) && !isXchainBuyableRegistryCoinId(targetId)) return unchanged("refused"); // big + buyable registry coins only (BNB Market 5 included); copycats refused here not just in the panel
   if (chainForXchainId(targetId) !== credit.target.chain) return unchanged("refused");
   if (!/^[A-Za-z0-9]{1,16}$/.test(credit.target.symbol)) return unchanged("refused");
   if (!credit.target.name || credit.target.name.length > 64 || hasControlChar(credit.target.name)) return unchanged("refused");

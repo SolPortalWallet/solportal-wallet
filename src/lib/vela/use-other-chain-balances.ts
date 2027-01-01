@@ -6,10 +6,13 @@ import type { MultichainResult } from "@/lib/vela/mainnet";
 import {
   MAINNET_OTHER_CHAINS,
   mergeEvidencedHolds,
+  mergeEvidencedTokenHolds,
   NO_EVIDENCED_HOLDS,
+  NO_EVIDENCED_TOKEN_HOLDS,
   NO_OTHER_CHAIN_AMOUNTS,
   parseChainAmount,
   type EvidencedHolds,
+  type EvidencedTokenHolds,
   type OtherChainAmounts,
   type OtherChainId,
 } from "@/lib/vela/mainnet-portfolio";
@@ -28,6 +31,8 @@ export type OtherChainBalances = {
   evidenced: EvidencedHolds;
   /** Pinned registry token balances (USDC/USDT Ethereum); null = unknown, never fake 0 in state. */
   tokenAmounts: Record<OtherEcosystemCoinId, number | null>;
+  /** Registry coins this session has seen held (>0) by this exact wallet; gates unknown Home rows. */
+  tokenEvidenced: EvidencedTokenHolds;
   /** True while the current wallet's balances are still being read. */
   loading: boolean;
 };
@@ -50,7 +55,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number, en
   const addresses = enabled && multi?.kind === "ok" ? multi.addresses : null;
   const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.btcChange}|${addresses.ton}` : "";
   const key = `${addrKey}|${refreshKey}`;
-  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; tokenAmounts: Record<OtherEcosystemCoinId, number | null>; evidenced: EvidencedHolds; settled: boolean } | null>(null);
+  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; tokenAmounts: Record<OtherEcosystemCoinId, number | null>; evidenced: EvidencedHolds; tokenEvidenced: EvidencedTokenHolds; settled: boolean } | null>(null);
 
   // Lock / no-phrase / wallet switch DROPS the stored amounts+evidence, not just masks them:
   // unlocking or switching back must re-earn evidence from a fresh known >0 read, never
@@ -89,7 +94,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number, en
     const publish = (amounts: OtherChainAmounts, tokenAmounts: Record<OtherEcosystemCoinId, number | null>, settled: boolean) =>
       setState((prev) => {
         const sameAddresses = Boolean(prev && addrKey && prev.key.startsWith(`${addrKey}|`));
-        return { key, amounts, tokenAmounts, settled, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, amounts) };
+        return { key, amounts, tokenAmounts, settled, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, amounts), tokenEvidenced: mergeEvidencedTokenHolds(sameAddresses ? prev!.tokenEvidenced : null, sameAddresses, tokenAmounts) };
       });
     void (async () => {
       const [fresh, freshTokens] = await Promise.all([read(MAINNET_OTHER_CHAINS), readTokens()]);
@@ -122,6 +127,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number, en
     amounts: current ? current.amounts : NO_OTHER_CHAIN_AMOUNTS,
     tokenAmounts: current ? current.tokenAmounts : Object.fromEntries(OTHER_ECOSYSTEM_COINS.map((coin) => [coin.id, null])) as Record<OtherEcosystemCoinId, number | null>,
     evidenced: current ? current.evidenced : NO_EVIDENCED_HOLDS,
+    tokenEvidenced: current ? current.tokenEvidenced : NO_EVIDENCED_TOKEN_HOLDS,
     loading: multi?.kind === "ok" && (!current || current.key !== key || !current.settled),
   };
 }

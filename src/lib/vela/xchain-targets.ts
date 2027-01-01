@@ -2,7 +2,8 @@
 /**
  * Coins on other chains SolPortal can deliver through the Instaswap SOL -> X route ("Swap to other chains").
  *
- * Big coins only (Joe, 2026-12-22; Batch 1 2026-12-30 adds pinned USDC/USDT on Ethereum):
+ * Big coins only (Joe, 2026-12-22; Batch 1 2026-12-30 adds pinned USDC/USDT on Ethereum;
+ * BNB Market 5 2027-01-01 adds pinned USDT/USDC/ASTER/CAKE/TWT on BNB Chain):
  * web/Practice lists and buy paths carry the big natives below (BIG_XCHAIN_IDS) — ETH, BNB, BTC, GRAM — plus registry coins. Base was removed the same day
  * ("Just get rid of base"): its native coin is ETH, so it only duplicated the ETH row.
  * A held Base balance is hidden, not moved — EVM derivation/keys are untouched and the
@@ -26,6 +27,9 @@ export const XCHAIN_TARGET_IDS = [
   "bsc.bnb",
   "bsc.usdt",
   "bsc.usdc",
+  "bsc.aster",
+  "bsc.cake",
+  "bsc.twt",
   "btc.btc",
 ] as const;
 export type XchainTargetId = (typeof XCHAIN_TARGET_IDS)[number];
@@ -108,6 +112,9 @@ export const XCHAIN_TARGETS: Record<XchainTargetId, XchainTarget> = {
   "bsc.bnb": { id: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB", icon: "/tokens/bnb-v2.svg", aliases: ["bnb", "binance", "bsc", "bnb chain"], native: true },
   "bsc.usdt": { id: "bsc.usdt", chain: "bsc", symbol: "USDT", name: "Tether USD on BNB Chain", icon: USDT_ICON, aliases: ["usdt", "tether", "bsc", "bnb chain", "usdt on bnb", "usdt bsc"], native: false },
   "bsc.usdc": { id: "bsc.usdc", chain: "bsc", symbol: "USDC", name: "USD Coin on BNB Chain", icon: null, aliases: ["usdc", "usd coin", "bsc", "bnb chain", "usdc on bnb", "usdc bsc"], native: false },
+  "bsc.aster": { id: "bsc.aster", chain: "bsc", symbol: "ASTER", name: "Aster on BNB Chain", icon: null, aliases: ["aster", "bsc", "bnb chain", "aster on bnb", "aster bsc"], native: false },
+  "bsc.cake": { id: "bsc.cake", chain: "bsc", symbol: "CAKE", name: "PancakeSwap on BNB Chain", icon: null, aliases: ["cake", "pancakeswap", "pancake", "bsc", "bnb chain", "cake on bnb", "cake bsc"], native: false },
+  "bsc.twt": { id: "bsc.twt", chain: "bsc", symbol: "TWT", name: "Trust Wallet Token on BNB Chain", icon: null, aliases: ["twt", "trust wallet", "trust", "bsc", "bnb chain", "twt on bnb", "twt bsc"], native: false },
   "btc.btc": { id: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp", aliases: ["btc", "bitcoin"], native: true },
 };
 

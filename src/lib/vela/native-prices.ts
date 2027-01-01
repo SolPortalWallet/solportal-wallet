@@ -29,6 +29,21 @@ export const NATIVE_PRICE_SOURCES: Record<NativePriceId, { network: string; addr
   gram: { network: "ton", address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c" },
 };
 
+/**
+ * BNB Market 5 native tokens (ASTER/CAKE/TWT) have no Solana price
+ * mint, so Home prices the exact pinned BSC contract through the
+ * same GeckoTerminal simple-price + DexScreener exact-contract legs,
+ * freshness and bounded-delayed rules as BNB/GRAM. Contracts mirror
+ * other-ecosystem-registry.ts (drift-tested); never symbol-priced.
+ */
+export const BSC_TOKEN_PRICE_IDS = ["bsc.aster", "bsc.cake", "bsc.twt"] as const;
+export type BscTokenPriceId = (typeof BSC_TOKEN_PRICE_IDS)[number];
+export const BSC_TOKEN_PRICE_SOURCES: Record<BscTokenPriceId, { network: string; address: string }> = {
+  "bsc.aster": { network: "bsc", address: "0x000ae314e2a2172a039b26378814c252734f556a" },
+  "bsc.cake": { network: "bsc", address: "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82" },
+  "bsc.twt": { network: "bsc", address: "0x4b0f1812e5df2a09796481ff14017e6005508003" },
+};
+
 export type NativeQuote = { priceUsd: number | null; change24hPct: number | null };
 
 export const NO_NATIVE_QUOTE: NativeQuote = { priceUsd: null, change24hPct: null };
@@ -149,13 +164,14 @@ export function displayNativeQuote(wire: NativeWireQuote | null | undefined, now
  * Past the bound the kept quote dashes through displayNativeQuote, so
  * keeping it here can never pose stale as live.
  */
-export function mergeNativeWireQuotes(
-  prev: Partial<Record<BigFourPriceId, NativeWireQuote>> | null | undefined,
-  next: Partial<Record<BigFourPriceId, NativeWireQuote>> | null | undefined,
+export function mergeWireQuotes<Id extends string>(
+  ids: readonly Id[],
+  prev: Partial<Record<Id, NativeWireQuote>> | null | undefined,
+  next: Partial<Record<Id, NativeWireQuote>> | null | undefined,
   now: number,
-): Record<BigFourPriceId, NativeWireQuote> {
-  const out = {} as Record<BigFourPriceId, NativeWireQuote>;
-  for (const id of BIG_FOUR_PRICE_IDS) {
+): Record<Id, NativeWireQuote> {
+  const out = {} as Record<Id, NativeWireQuote>;
+  for (const id of ids) {
     const before = prev?.[id];
     const incoming = next?.[id];
     const beforeState = nativeQuoteState(before, before?.at, now);
@@ -169,4 +185,12 @@ export function mergeNativeWireQuotes(
     }
   }
   return out;
+}
+
+export function mergeNativeWireQuotes(
+  prev: Partial<Record<BigFourPriceId, NativeWireQuote>> | null | undefined,
+  next: Partial<Record<BigFourPriceId, NativeWireQuote>> | null | undefined,
+  now: number,
+): Record<BigFourPriceId, NativeWireQuote> {
+  return mergeWireQuotes(BIG_FOUR_PRICE_IDS, prev, next, now);
 }

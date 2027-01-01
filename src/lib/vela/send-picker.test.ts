@@ -71,7 +71,7 @@ test("receive twin: picker+detail, exact-network QR/copy/share, no sample addres
   assert.ok(receive.includes("Pick a coin and network. Check both before sharing."));
   assert.ok(receive.includes("Receive on other networks"));
   assert.ok(receive.includes("OTHER_ECOSYSTEM_COINS"), "pinned registry receive rows, exact network each");
-  assert.ok(receive.includes("Binance-Peg"), "BSC stable receive rows named Binance-Peg");
+  assert.ok(receive.includes("otherEcosystemNote(coin)"), "receive rows use registry note (Binance-Peg only for BSC stables)");
   assert.ok(receive.includes('"Receive in Telegram"'), "GRAM Telegram row");
   assert.ok(receive.includes("<QrSvg value={address} />"), "QR encodes exact selected address");
   assert.ok(receive.includes("navigator.share"), "share door");
