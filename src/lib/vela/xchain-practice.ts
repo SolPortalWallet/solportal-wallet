@@ -315,7 +315,7 @@ export function applyPracticeXchainCredit(
   const check = checkPracticeAmount(credit.amountSol, state.sol);
   if (!check.ok || check.amount !== credit.amountSol) return unchanged("refused");
   const targetId = practiceCreditTargetId(credit.target.id);
-  if (!isBigXchainId(targetId) && !isXchainBuyableRegistryCoinId(targetId)) return unchanged("refused"); // big + buyable registry coins only (BNB Market 5 included); copycats refused here not just in the panel
+  if (!isBigXchainId(targetId) && !isXchainBuyableRegistryCoinId(targetId)) return unchanged("refused"); // big + buyable registry coins only (ETH stables; BNB Market 5 gated out, BNB swap coming); copycats refused here not just in the panel
   if (chainForXchainId(targetId) !== credit.target.chain) return unchanged("refused");
   if (!/^[A-Za-z0-9]{1,16}$/.test(credit.target.symbol)) return unchanged("refused");
   if (!credit.target.name || credit.target.name.length > 64 || hasControlChar(credit.target.name)) return unchanged("refused");

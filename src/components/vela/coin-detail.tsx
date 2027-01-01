@@ -30,6 +30,7 @@ import {
   coinDetailDoors,
   bnbMarketGatedTradeLabels,
   coinDetailKey,
+  coinDetailLeverFooter,
   coinDetailLeverInitialSide,
   coinDetailLeverKey,
   ethMarketGatedTradeLabels,
@@ -905,8 +906,7 @@ function VaultLever({
       )}
       <p className="mt-2 text-center text-[11px] text-muted">
         {practice ? "Practice — no real money. " : ""}
-        {gatedLabels ? "ETH swap coming — Send and Receive on Ethereum work today. This page opens on MOVE." : `${side === "move" ? "Slide the lever or tap TRADE for Sell · Swap · Buy." : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}.`} Each coin remembers your last side.`}
-        {gatedLabels ? "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE." : `${side === "move" ? "Slide the lever or tap TRADE for Sell · Swap · Buy." : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}.`} Each coin remembers your last side.`}
+        {coinDetailLeverFooter(coin, side, moveNames)}
       </p>
       {explain ? (
         <div

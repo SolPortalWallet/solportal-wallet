@@ -496,6 +496,27 @@ export function bnbMarketGatedTradeLabels(
 }
 
 /**
+ * The ONE Vault Lever footer line, keyed by which gated set applies
+ * (eth / bnb / null): ETH five hear only the ETH line, BNB five only
+ * the BNB line, every other coin the generic lever line once. The
+ * #590/#591 union left both lanes' footer ternaries rendering side
+ * by side (both gated lines, or the generic line twice) — this pure
+ * rule plus its guard test pin exactly one line per coin class.
+ */
+export function coinDetailLeverFooter(coin: CoinDetailCoin, side: CoinDetailLeverSide, moveNames: string): string {
+  const gated =
+    coin.kind !== "other" ? null
+    : isEthMarketGatedCoinId(coin.targetId) ? "eth"
+    : isBnbMarketGatedCoinId(coin.targetId) ? "bnb"
+    : null;
+  if (gated === "eth") return "ETH swap coming — Send and Receive on Ethereum work today. This page opens on MOVE.";
+  if (gated === "bnb") return "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
+  return side === "move"
+    ? "Slide the lever or tap TRADE for Sell · Swap · Buy. Each coin remembers your last side."
+    : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}. Each coin remembers your last side.`;
+}
+
+/**
  * ETH/BNB Market 5 detail balance from the same Home detection read
  * (useOtherChainBalances tokenAmounts): held amount when read, USD
  * only when priced, Locked/— when locked, dash when unread or
