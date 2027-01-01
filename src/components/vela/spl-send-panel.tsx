@@ -14,7 +14,7 @@ import { SendPicker } from "@/components/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
-import { otherEcosystemNote, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { otherEcosystemDisplayName, otherEcosystemNote, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 /** UI asset = pinned registry coin; signer re-pins contract by id (eth-send.ts, test-pinned equal). */
 type Erc20SendAsset = OtherEcosystemCoin;
@@ -344,7 +344,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       ...SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => {
         const balance = erc20Balances[coin.id] ?? null;
         return {
-          id: coin.id, symbol: coin.symbol, name: coin.name,
+          id: coin.id, symbol: coin.symbol, name: otherEcosystemDisplayName(coin),
           network: coin.chain === "bsc" ? "BNB" : "Ethereum",
           balance: balance === null ? null : Number(balance),
           usd: balance === null || market.tokens[coin.symbol]?.mint !== coin.priceMint || !(market.tokens[coin.symbol]?.priceUsd > 0) ? null : Number(balance) * market.tokens[coin.symbol]!.priceUsd,

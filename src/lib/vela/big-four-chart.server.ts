@@ -66,14 +66,15 @@ const EVM_IDS: Partial<Record<BigFourChartId, NativeEvmSparkId>> = {
   btc: "native-btc",
 };
 /**
- * Pinned registry ERC-20 contracts (exact identity, never symbol):
- * Ethereum stables + ETH Market 5. Addresses read from the registry
+ * Pinned registry contracts (exact identity, never symbol):
+ * Ethereum stables + ETH Market 5 ERC-20s + BNB Market 5 BEP-20s.
+ * Addresses read from the registry
  * itself so chart identity can never drift from Send/Home identity.
  * Pool discovery is the same proven-side GeckoTerminal path the
  * stables already ride — one shared budget door, write-on-fresh
  * Redis, labelled stale <=6h, 429 hard stop untouched.
  */
-const PINNED_ERC20_SOURCES: Partial<Record<BigFourChartId, { network: string; address: string }>> = Object.fromEntries(
+const PINNED_REGISTRY_SOURCES: Partial<Record<BigFourChartId, { network: string; address: string }>> = Object.fromEntries(
   (
     [
       ["usdt-eth", "eth.usdt"],
@@ -83,6 +84,11 @@ const PINNED_ERC20_SOURCES: Partial<Record<BigFourChartId, { network: string; ad
       ["pepe-eth", "eth.pepe"],
       ["aave-eth", "eth.aave"],
       ["shib-eth", "eth.shib"],
+      ["usdt-bsc", "bsc.usdt"],
+      ["usdc-bsc", "bsc.usdc"],
+      ["aster-bsc", "bsc.aster"],
+      ["cake-bsc", "bsc.cake"],
+      ["twt-bsc", "bsc.twt"],
     ] as const
   ).map(([chartId, registryId]) => {
     const coin = otherEcosystemCoin(registryId)!;
@@ -252,7 +258,7 @@ export async function loadBigFourChart(
       return keepFresh(answer);
     }
 
-    const source = PINNED_ERC20_SOURCES[coin] ?? NATIVE_EVM_SPARK_SOURCES[EVM_IDS[coin]!];
+    const source = PINNED_REGISTRY_SOURCES[coin] ?? NATIVE_EVM_SPARK_SOURCES[EVM_IDS[coin]!];
     const gecko = `https://api.geckoterminal.com/api/v2/networks/${source.network}`;
     const get = deps.get ?? ((url: string, deadline: number, i?: string) => getSolanaGeckoJson(url, deadline, {}, i));
     const deadline = now() + BUDGET_MS;
@@ -317,7 +323,7 @@ export async function handleBigFourChart(request: Request, deps: BigFourChartDep
   const tfs = params.getAll("tf");
   if (coins.length !== 1 || !isBigFourChartId(coins[0]) || tfs.length !== 1 || !isCoinTimeframe(tfs[0])) {
     return Response.json(
-      { error: "Send one chart coin (btc, eth, bnb, gram, usdt-eth, usdc-eth, link-eth, uni-eth, pepe-eth, aave-eth or shib-eth) and one timeframe (15m, 1H, 4H or 1D)." },
+      { error: "Send one chart coin (btc, eth, bnb, gram, usdt-eth, usdc-eth, link-eth, uni-eth, pepe-eth, aave-eth, shib-eth, usdt-bsc, usdc-bsc, aster-bsc, cake-bsc or twt-bsc) and one timeframe (15m, 1H, 4H or 1D)." },
       { status: 400, headers: { "cache-control": "no-store" } },
     );
   }

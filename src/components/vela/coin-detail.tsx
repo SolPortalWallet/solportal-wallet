@@ -28,7 +28,9 @@ import type { CoinTimeframe } from "@/lib/telegram/coin-chart";
 import {
   coinDetailAbout,
   coinDetailDoors,
+  bnbMarketGatedTradeLabels,
   coinDetailKey,
+  coinDetailLeverFooter,
   coinDetailLeverInitialSide,
   coinDetailLeverKey,
   ethMarketGatedTradeLabels,
@@ -343,7 +345,7 @@ export function CoinDetailView({
       : coinSheetHeaderPrice(
           { priceUsd: null, change24hPct: null },
           // Door price first; the exact-target feed row fills price/
-          // change the door could not carry (Home ETH Market 5 rows).
+          // change the door could not carry (Home ETH/BNB Market 5 rows).
           { priceUsd: coin.priceUsd ?? otherStats.priceUsd, change24hPct: coin.change24hPct ?? otherStats.change24hPct },
           answer?.candles.at(-1)?.c,
         );
@@ -438,6 +440,9 @@ export function CoinDetailView({
               <span className="min-w-0 truncate font-serif text-[28px] leading-none font-bold text-[#f7efdd]">{coin.name}</span>
               <span className="shrink-0 text-sm font-bold text-[#e0b86a]">{coin.symbol}</span>
             </h2>
+            {coin.kind === "other" ? (
+              <p className="mt-1 text-[11px] font-bold tracking-[0.18em] text-[#e0b86a]/80 uppercase" data-testid="coin-detail-network">{coin.networkName}</p>
+            ) : null}
             <p className={`mt-2 leading-none font-semibold whitespace-nowrap tabular-nums text-[#f7efdd] ${priceText.length > 12 ? "text-3xl" : "text-[40px]"}`} data-testid="coin-detail-price">
               {priceText}
             </p>
@@ -740,7 +745,7 @@ function VaultLever({
   const moveNames = doors.move.map((door) => door.label).join(" · ");
   const route = coinDetailTradeRoute(coin);
   const externalSell = route?.sellDirection === "other_to_sol";
-  const gatedLabels = ethMarketGatedTradeLabels(coin);
+  const gatedLabels = ethMarketGatedTradeLabels(coin) ?? bnbMarketGatedTradeLabels(coin);
   const tradeDoors = [
     {
       id: "sell" as const,
@@ -901,7 +906,7 @@ function VaultLever({
       )}
       <p className="mt-2 text-center text-[11px] text-muted">
         {practice ? "Practice — no real money. " : ""}
-        {gatedLabels ? "ETH swap coming — Send and Receive on Ethereum work today. This page opens on MOVE." : `${side === "move" ? "Slide the lever or tap TRADE for Sell · Swap · Buy." : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}.`} Each coin remembers your last side.`}
+        {coinDetailLeverFooter(coin, side, moveNames)}
       </p>
       {explain ? (
         <div

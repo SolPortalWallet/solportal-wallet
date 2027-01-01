@@ -6,7 +6,7 @@ import { useVela } from "@/lib/vela/store";
 import { OutLink } from "@/components/vela/out-link";
 import { engravedGoldButton, engravedInsetTray, TokenMark, medallionRing } from "@/components/vela/ui";
 import { SendPicker } from "@/components/vela/send-picker";
-import { otherEcosystemNote, OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
+import { otherEcosystemDisplayName, otherEcosystemNote, OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { getTokenAccounts } from "@/lib/vela/mainnet";
 import { TOKENS } from "@/lib/vela/tokens";
@@ -150,7 +150,7 @@ export function ReceivePanel({
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: otherBalances.amounts.eth, usd: otherBalances.amounts.eth === null || !(market.tokens.ETH?.priceUsd > 0) ? null : otherBalances.amounts.eth * market.tokens.ETH.priceUsd, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: otherBalances.amounts.bsc, usd: otherBalances.amounts.bsc === null || !(market.tokens.BNB?.priceUsd > 0) ? null : otherBalances.amounts.bsc * market.tokens.BNB.priceUsd, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
       ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
-        id: coin.id, symbol: coin.symbol, name: coin.name,
+        id: coin.id, symbol: coin.symbol, name: otherEcosystemDisplayName(coin),
         network: coin.chain === "bsc" ? "BNB" : "Ethereum",
         balance: otherBalances.tokenAmounts[coin.id], usd: otherBalances.tokenAmounts[coin.id] === null || market.tokens[coin.symbol]?.mint !== coin.priceMint || !(market.tokens[coin.symbol]?.priceUsd > 0) ? null : otherBalances.tokenAmounts[coin.id]! * market.tokens[coin.symbol]!.priceUsd, image: coin.icon, gatedReason: null,
         note: otherEcosystemNote(coin),

@@ -253,7 +253,7 @@ describe("/api/xchain handlers", () => {
     const okStable = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "eth.usdc" }), { fetch: f, env, now: 4 });
     assert.equal(okStable.status, 200, "pinned Ethereum USDC quotes (Batch 1)");
     const okBsc = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "bsc.usdt" }), { fetch: f, env, now: 5 });
-    assert.equal(okBsc.status, 200, "pinned BNB Chain USDT quotes (BNB Market 5)");
+    assert.equal(okBsc.status, 400, "BNB Market 5 SOL-in gated server-side too (BNB swap coming)");
   });
 
   it("swap: creates a USDT-on-TON order with the same ref, refund and sub-affiliate handling, and logs the target", async () => {
