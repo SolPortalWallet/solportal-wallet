@@ -63,6 +63,7 @@ import {
   sealedSignBtcTransfer,
   sealedSignErc20Transfer,
   sealedSignBnbClaimFunding,
+  sealedSignBtcClaimFunding,
   sealedSignEthClaimFunding,
   sealedSignEthTransfer,
   sealedSignTonProof,
@@ -86,7 +87,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signBnbClaimFundingFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type BnbClaimFundingArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedBnbClaimFunding, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signBnbClaimFundingFromPhrase, signBtcClaimFundingFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type BnbClaimFundingArgs, type BtcClaimFundingArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedBnbClaimFunding, type SignedBtcClaimFunding, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -134,8 +135,9 @@ import {
 } from "@/lib/vela/eth-send";
 import { buildSendReviewLedger, sendLockBlocks, sendLockReduce, type PriceQuote, type SendLockState, type SendReviewLedger } from "@/lib/vela/send-contract";
 import {
-  BTC_MIN_INPUT_SATS, checkBtcSendCap, formatBtc, parseBtc, selectBtcUtxos, validateBtcDestination,
-  type BtcSendIntent, type BtcUtxo,
+  BTC_MIN_INPUT_SATS, checkBtcSendCap, formatBtc, parseBtc, planBtcClaimFunding,
+  selectBtcUtxos, validateBtcDestination,
+  type BtcClaimFundIntent, type BtcClaimFundingPlan, type BtcSendIntent, type BtcUtxo,
 } from "@/lib/vela/btc-send";
 export { formatBtc, parseBtc };
 import { isBlockhashExpired } from "@/lib/vela/tx-landing";
@@ -3400,6 +3402,155 @@ export async function signAndSendBtc(p: PreparedBtcSend, onSent?: (txid: string)
     writeBtcLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.txid });
     onSent?.(signed.txid);
     return pollBtcOutcome(p, signed.txid);
+  } catch (error) {
+    if (!broadcast) {
+      writeBtcLockFor(p.intentId, { kind: "idle" });
+      usedBtcIntents.delete(p.intentId);
+    }
+    throw error;
+  } finally {
+    btcInFlight = null;
+  }
+}
+
+/* ---------------- BTC claim link funding (PR2, fee-free v1) ---------------- */
+
+export type PreparedBtcClaimFund = {
+  intent: BtcClaimFundIntent;
+  from: string;
+  change: string;
+  inputs: BtcUtxo[];
+  feeSats: bigint;
+  changeSats: bigint;
+  feeRateSatVb: number;
+  balanceSats: bigint;
+  plan: BtcClaimFundingPlan;
+  intentId: string;
+};
+
+type BtcClaimFundState = {
+  plan: BtcClaimFundingPlan; feeRateSatVb: number; balanceSats: bigint;
+};
+
+/** Two-source cross-checked funding read: UTXO intersection, higher fee rate. */
+async function readBtcClaimFundState(from: string, change: string, intent: BtcClaimFundIntent): Promise<BtcClaimFundState> {
+  const readUtxos = async (source: "primary" | "secondary"): Promise<BtcUtxo[]> => {
+    const out: BtcUtxo[] = [];
+    for (const [address, owner] of [[from, "external"], [change, "change"]] as const) {
+      const r = await btcApi(source, "utxos", { address });
+      const rows = r.utxos as Array<{ txid: string; vout: number; value: number; confirmed: boolean }> | undefined;
+      if (!Array.isArray(rows)) throw new Error("Bitcoin balance couldn't be read. Nothing was sent.");
+      out.push(...rows.map((u) => ({ txid: u.txid, vout: u.vout, valueSats: BigInt(u.value), confirmed: u.confirmed, owner })));
+    }
+    return out;
+  };
+  const [a, b, feeA, feeB] = await Promise.all([
+    readUtxos("primary"), readUtxos("secondary"),
+    btcApi("primary", "fees"), btcApi("secondary", "fees"),
+  ]);
+  const key = (u: BtcUtxo) => `${u.owner}:${u.txid}:${u.vout}:${u.valueSats}:${u.confirmed}`;
+  const bKeys = new Set(b.map(key));
+  const agreed = a.filter((u) => bKeys.has(key(u)));
+  const rateA = feeA.feeRateSatVb, rateB = feeB.feeRateSatVb;
+  if (typeof rateA !== "number" || typeof rateB !== "number" || !(rateA > 0) || !(rateB > 0))
+    throw new Error("Bitcoin fee rate couldn't be read. Nothing was sent.");
+  const feeRateSatVb = Math.max(rateA, rateB);
+  const prices = await fetchBtcPrices();
+  const planned = planBtcClaimFunding({
+    intent, senderAddress: from, changeAddress: change,
+    utxos: agreed, feeRateSatVb, prices, nowMs: Date.now(),
+  });
+  if (!planned.ok) throw new Error(planned.reason);
+  const balanceSats = agreed.filter((u) => u.confirmed && u.valueSats > BTC_MIN_INPUT_SATS)
+    .reduce((n, u) => n + u.valueSats, 0n);
+  return { plan: planned.value, feeRateSatVb, balanceSats };
+}
+
+export async function prepareBtcClaimFund(intent: BtcClaimFundIntent): Promise<PreparedBtcClaimFund> {
+  if (sendLockBlocks(readBtcLock()))
+    throw new Error("A previous BTC send is still unconfirmed. Check activity before sending again. Nothing was sent.");
+  const addresses = await getMultichainAddresses();
+  if (addresses.kind !== "ok")
+    throw new Error("Add companion other-chain addresses in Security first. Nothing was sent.");
+  const from = addresses.addresses.btc;
+  const change = addresses.addresses.btcChange;
+  const state = await readBtcClaimFundState(from, change, intent);
+  return {
+    intent, from, change,
+    inputs: state.plan.selection.inputs,
+    feeSats: state.plan.selection.feeSats,
+    changeSats: state.plan.selection.changeSats,
+    feeRateSatVb: state.feeRateSatVb,
+    balanceSats: state.balanceSats,
+    plan: state.plan,
+    intentId: `btc-claim:${from}:${intent.envelopeAddress.toLowerCase()}:${intent.amountSats}:${intent.reviewExpiresAtMs}`,
+  };
+}
+
+async function signBtcClaimFunding(args: Omit<BtcClaimFundingArgs, "prices" | "nowMs">): Promise<SignedBtcClaimFunding> {
+  const prices = await fetchBtcPrices();
+  const full: BtcClaimFundingArgs = { ...args, prices, nowMs: Date.now() };
+  return tonSign((mk, sealed) => sealedSignBtcClaimFunding(mk, sealed, full),
+    async (phrase) => signBtcClaimFundingFromPhrase(phrase, full));
+}
+
+/**
+ * Signs and broadcasts one reviewed BTC claim funding transaction.
+ * Re-reads chain state (plan must match review exactly), arms the
+ * BTC unknown-outcome lock BEFORE signing, hands the signed public
+ * bytes to onSigned BEFORE broadcast (rebroadcast-identical
+ * recovery, same txid, no double-fund), and reveals success on
+ * broadcast acceptance — the receiver page stays "sealing" until
+ * 1 confirmation. The lock clears only on two-source confirmation
+ * (recheckBtcSendLock), exactly like a plain BTC send.
+ */
+export async function signAndSendBtcClaimFund(
+  p: PreparedBtcClaimFund,
+  onSigned?: (signed: { fundingRaw: string; fundingTxid: string }) => void,
+): Promise<{ txid: string; confirmed: boolean }> {
+  if (usedBtcIntents.has(p.intentId)) throw new Error("This link was already submitted. Nothing was sent again.");
+  if (sendLockBlocks(readBtcLock())) throw new Error("A previous BTC send is still unconfirmed. Nothing was sent.");
+  if (btcInFlight !== null) throw new Error("Another BTC send is in flight. Nothing was sent.");
+  usedBtcIntents.add(p.intentId);
+  btcInFlight = p.intentId;
+  let broadcast = false;
+  try {
+    const addresses = await getMultichainAddresses();
+    if (addresses.kind !== "ok" || addresses.addresses.btc !== p.from || addresses.addresses.btcChange !== p.change)
+      throw new Error("This wallet isn't the Bitcoin sender. Nothing was sent.");
+    const state = await readBtcClaimFundState(p.from, p.change, p.intent);
+    const inputs = state.plan.selection.inputs;
+    const sameInputs = inputs.length === p.inputs.length &&
+      inputs.every((u, i) => u.txid === p.inputs[i]!.txid && u.vout === p.inputs[i]!.vout &&
+        u.valueSats === p.inputs[i]!.valueSats && u.owner === p.inputs[i]!.owner);
+    if (!sameInputs || state.plan.selection.feeSats !== p.feeSats ||
+        state.plan.selection.changeSats !== p.changeSats || state.feeRateSatVb !== p.feeRateSatVb ||
+        state.plan.reserveSats !== p.plan.reserveSats ||
+        state.plan.envelopeValueSats !== p.plan.envelopeValueSats)
+      throw new Error("Bitcoin fee or coins changed since review. Review again. Nothing was sent.");
+    const armed = sendLockReduce(readBtcLock(), { type: "arm", intentId: p.intentId });
+    if (armed.kind !== "armed" || armed.intentId !== p.intentId || !writeBtcLock(armed))
+      throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
+    const signed = await signBtcClaimFunding({
+      intent: p.intent, inputs: p.inputs, feeSats: p.feeSats, changeSats: p.changeSats,
+      feeRateSatVb: p.feeRateSatVb, expectedFrom: p.from, expectedChange: p.change,
+    });
+    touch();
+    onSigned?.({ fundingRaw: signed.rawTx, fundingTxid: signed.txid });
+    broadcast = true;
+    try {
+      const result = await btcApi("primary", "broadcast", { rawTx: signed.rawTx });
+      if (result.txid !== signed.txid)
+        throw new Error("Bitcoin broadcast answer didn't match the signed funding. Check the dispatch before trying again.");
+    } catch (error) {
+      const text = errText(error);
+      writeBtcLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.txid });
+      if (/already|in block chain|txn-already/i.test(text))
+        return { txid: signed.txid, confirmed: false };
+      throw error;
+    }
+    writeBtcLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.txid });
+    return { txid: signed.txid, confirmed: false };
   } catch (error) {
     if (!broadcast) {
       writeBtcLockFor(p.intentId, { kind: "idle" });

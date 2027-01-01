@@ -76,9 +76,10 @@ import {
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
 import { buildClaimRequestUrl, claimRequestMessage, claimRequestPostOnXUrl, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
-import { bnbClaimRequestCardFromRequest, claimRequestCardFromRequest, encodeClaimRequestCard, ethClaimRequestCardFromRequest, parseClaimRequestCard } from "@/lib/vela/claim-request-og";
+import { bnbClaimRequestCardFromRequest, btcClaimRequestCardFromRequest, claimRequestCardFromRequest, encodeClaimRequestCard, ethClaimRequestCardFromRequest, parseClaimRequestCard } from "@/lib/vela/claim-request-og";
 import { decodeEthClaimRequestHash, type EthClaimRequest } from "@/lib/vela/eth-claim-request";
 import { decodeBnbClaimRequestHash, type BnbClaimRequest } from "@/lib/vela/bnb-claim-request";
+import { decodeBtcClaimRequestHash, type BtcClaimRequest } from "@/lib/vela/btc-claim-request";
 import { claimAskHeadline, claimBrowserRoom } from "@/lib/vela/claim-presentation";
 import { ClaimStampRail, ClaimTicketButton } from "@/components/vela/claim-stamp-controls";
 import { claimProofText, classifyClaimTxs, solscanTxUrl, type ClaimAccountTx } from "@/lib/vela/claim-proof";
@@ -94,14 +95,15 @@ import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { PasswordField } from "@/components/vela/password-field";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { decryptRecallBackup, encryptRecallBackup, requestStoragePersist } from "@/lib/vela/claim-recall-backup";
-import { claimBackupCodeFromFragment, encodeClaimBackupCode, isBnbClaimBackupCodeText, isEthClaimBackupCodeText, parseClaimBackupCode, restoredClaimRecord } from "@/lib/vela/claim-backup-code";
+import { claimBackupCodeFromFragment, encodeClaimBackupCode, isBnbClaimBackupCodeText, isBtcClaimBackupCodeText, isEthClaimBackupCodeText, parseClaimBackupCode, restoredClaimRecord } from "@/lib/vela/claim-backup-code";
 import { base58Encode } from "@/lib/vela/crypto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { RECALL_DEFAULT_EXPIRY_DAYS, RECALL_EXPIRY_DAYS, decryptRecallEntry, encryptRecallEntry, recallAuthMessage, recallB64, recallKeyMessage, sortRecallFirst, validRecallEntry } from "@/lib/vela/claim-recall-index";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
-// Lazy: ETH/BNB senders pull eth-send (keystore chunk); startup must not.
+// Lazy: ETH/BNB/BTC senders pull signer rules (keystore chunk); startup must not.
 const EthClaimSender = lazy(() => import("@/components/vela/eth-claim-sender").then((m) => ({ default: m.EthClaimSender })));
 const BnbClaimSender = lazy(() => import("@/components/vela/bnb-claim-sender").then((m) => ({ default: m.BnbClaimSender })));
+const BtcClaimSender = lazy(() => import("@/components/vela/btc-claim-sender").then((m) => ({ default: m.BtcClaimSender })));
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
@@ -412,6 +414,8 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   const [ethRequestPreviewMismatch, setEthRequestPreviewMismatch] = useState(false);
   const [bnbRequestFrom, setBnbRequestFrom] = useState<BnbClaimRequest | null>(null);
   const [bnbRequestPreviewMismatch, setBnbRequestPreviewMismatch] = useState(false);
+  const [btcRequestFrom, setBtcRequestFrom] = useState<BtcClaimRequest | null>(null);
+  const [btcRequestPreviewMismatch, setBtcRequestPreviewMismatch] = useState(false);
   const [requestPreviewMismatch, setRequestPreviewMismatch] = useState(false);
   const [reqToken, setReqToken] = useState<ClaimToken>("SOL");
   const [reqAmount, setReqAmount] = useState("");
@@ -430,8 +434,8 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
   const [token, setToken] = useState<ClaimToken>(() => claimLinkToken === "USDC" ? "USDC" : "SOL");
-  // chain=eth/bnb deep link opens that tab; otherwise the coin-detail door token decides.
-  const [claimChain, setClaimChain] = useState<ClaimLinksChain>(() => claimLinksInitialChain(initialChain === "ethereum" ? "eth" : initialChain === "bnb" ? "bnb" : undefined, claimLinkToken));
+  // chain=eth/bnb/btc deep link opens that tab; otherwise the coin-detail door token decides.
+  const [claimChain, setClaimChain] = useState<ClaimLinksChain>(() => claimLinksInitialChain(initialChain === "ethereum" ? "eth" : initialChain === "bnb" ? "bnb" : initialChain === "btc" ? "btc" : undefined, claimLinkToken));
   useEffect(() => {
     if (claimLinkToken) clearClaimLinkToken();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -530,8 +534,18 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     });
     loadLinks();
     if (window.location.hash === "#request") setTab("request");
-    // Request hash beats the chain= deep link: a BNB request opens BNB
+    // Request hash beats the chain= deep link: a BTC request opens BTC
     // even on a chain=eth URL, and vice versa.
+    const btcDecoded = decodeBtcClaimRequestHash(window.location.hash);
+    if (btcDecoded.kind === "ok") {
+      const preview = parseClaimRequestCard(new URLSearchParams({ v: "1", card: new URLSearchParams(window.location.search).get("card") ?? "" }));
+      setBtcRequestPreviewMismatch(Boolean(preview && encodeClaimRequestCard(preview) !== encodeClaimRequestCard(btcClaimRequestCardFromRequest(btcDecoded.request))));
+      setBtcRequestFrom(btcDecoded.request);
+      setClaimChain("btc");
+    } else if (btcDecoded.kind === "invalid") {
+      setClaimChain("btc");
+      setError("That BTC request link isn't valid. Nothing was filled in — check it with the person who sent it.");
+    }
     const bnbDecoded = decodeBnbClaimRequestHash(window.location.hash);
     if (bnbDecoded.kind === "ok") {
       const preview = parseClaimRequestCard(new URLSearchParams({ v: "1", card: new URLSearchParams(window.location.search).get("card") ?? "" }));
@@ -843,7 +857,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       assertClaimStoreWritable(localStorage);
       if (!sender) return setRestoreMsg("Unlock or connect the wallet that made your links first.");
       const { entries } = await recallApi("list");
-      const valid = (entries ?? []).filter(validRecallEntry).filter((e) => e.network !== "ethereum" && e.network !== "bnb-chain");
+      const valid = (entries ?? []).filter(validRecallEntry).filter((e) => e.network !== "ethereum" && e.network !== "bnb-chain" && e.network !== "bitcoin");
       if (!valid.length) return setRestoreMsg("No saved take-back copies for this wallet yet. Links saved with Save to my wallet will show here.");
       const keySignature = await signRecallMessage(recallKeyMessage(sender));
       const sealed: ClaimLinkRecord[] = [];
@@ -879,6 +893,10 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       if (isBnbClaimBackupCodeText(restoreCode)) {
         setRestoreCode("");
         return setRestoreMsg("That's a BNB take-back code — use the BNB tab above. Nothing was restored.");
+      }
+      if (isBtcClaimBackupCodeText(restoreCode)) {
+        setRestoreCode("");
+        return setRestoreMsg("That's a BTC take-back code — use the BTC tab above. Nothing was restored.");
       }
       const parsed = parseClaimBackupCode(restoreCode);
       if (!parsed) return setRestoreMsg("That code could not be read. Check every group and try again. Nothing was restored.");
@@ -1090,17 +1108,20 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     <ClaimStampRail selected={claimChain} onSelect={setClaimChain}
       onGram={() => openGramClaimEnvelope({ practice: false, toast: setToast })} />
   );
-  if (claimChain === "ethereum" || claimChain === "bnb") {
+  if (claimChain === "ethereum" || claimChain === "bnb" || claimChain === "btc") {
     const isBnb = claimChain === "bnb";
+    const isBtc = claimChain === "btc";
     return (
       <div className="pb-10">
         <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
         <div className="px-4">
           {chainSelector}
           {error ? <p className="mt-3 text-sm text-red-300" role="alert">{error}</p> : null}
-          <div className="mt-4"><Suspense fallback={<p className="text-sm text-muted">Loading {isBnb ? "BNB Chain" : "Ethereum"}…</p>}>{isBnb
-            ? <BnbClaimSender requestFrom={bnbRequestFrom} requestPreviewMismatch={bnbRequestPreviewMismatch} />
-            : <EthClaimSender requestFrom={ethRequestFrom} requestPreviewMismatch={ethRequestPreviewMismatch} />}</Suspense></div>
+          <div className="mt-4"><Suspense fallback={<p className="text-sm text-muted">Loading {isBtc ? "Bitcoin" : isBnb ? "BNB Chain" : "Ethereum"}…</p>}>{isBtc
+            ? <BtcClaimSender requestFrom={btcRequestFrom} requestPreviewMismatch={btcRequestPreviewMismatch} />
+            : isBnb
+              ? <BnbClaimSender requestFrom={bnbRequestFrom} requestPreviewMismatch={bnbRequestPreviewMismatch} />
+              : <EthClaimSender requestFrom={ethRequestFrom} requestPreviewMismatch={ethRequestPreviewMismatch} />}</Suspense></div>
         </div>
       </div>
     );
@@ -1774,7 +1795,7 @@ export default function ClaimLinksPage({ initialChain }: { initialChain?: ClaimL
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
       <p className="text-base text-pretty text-fg">Claim links aren&apos;t available in Telegram.</p>
-      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL, USDC, ETH or BNB with a sealed link. GRAM claim links live in Telegram.</p>
+      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL, USDC, ETH, BNB or BTC with a sealed link. GRAM claim links live in Telegram.</p>
       <a href="/" className="flex h-12 items-center justify-center rounded-control bg-accent px-6 text-base font-bold text-on-accent">
         Back to wallet
       </a>

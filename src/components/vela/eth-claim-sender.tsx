@@ -40,7 +40,7 @@ import {
   validateEthClaimRequest, type EthClaimRequest,
 } from "@/lib/vela/eth-claim-request";
 import {
-  ethClaimBackupCodeFromFragment, isBnbClaimBackupCodeText, isSolanaClaimBackupCodeText,
+  ethClaimBackupCodeFromFragment, isBnbClaimBackupCodeText, isBtcClaimBackupCodeText, isSolanaClaimBackupCodeText,
   parseEthClaimBackupCode, restoredEthClaimRecord,
 } from "@/lib/vela/eth-claim-backup-code";
 
@@ -413,6 +413,8 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
         return setRestoreMsg("That's a Solana take-back code — use the Solana tab above. Nothing was restored.");
       if (isBnbClaimBackupCodeText(restoreCode))
         return setRestoreMsg("That's a BNB take-back code — use the BNB tab above. Nothing was restored.");
+      if (isBtcClaimBackupCodeText(restoreCode))
+        return setRestoreMsg("That's a BTC take-back code — use the BTC tab above. Nothing was restored.");
       const parsed = parseEthClaimBackupCode(restoreCode);
       if (!parsed) return setRestoreMsg("That code could not be read. Check every group and try again. Nothing was restored.");
       try {
