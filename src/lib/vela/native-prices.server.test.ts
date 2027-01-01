@@ -182,7 +182,7 @@ test("per-coin windows are independent: a slow GRAM failure does not hold or fre
   // 45s after BNB's attempt, only 35s after GRAM's failed attempt.
   s.state.now = 1_000_000 + 45_000;
   await loadNativePrices(s.d);
-  assert.equal(s.count("/bsc/"), 5, "BNB retries on its own window (token legs recorded with the slow GRAM attempt)");
+  assert.equal(s.count("0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"), 2, "BNB retries on its own window");
   assert.equal(s.count("/ton/"), 1, "GRAM still negative-cached on its own window");
 });
 
