@@ -26,8 +26,8 @@ test("Dex fallback is exact contract + liquidity only", () => {
   assert.equal(parseDexExactPrice([{ baseToken: { address: wbnb }, priceUsd: "650", liquidity: { usd: 99_999 } }], wbnb, 100_000), null);
 });
 
-test("BNB Send visible registry is Ethereum stables only; BSC stable Home held-only", () => {
-  assert.deepEqual(SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((c) => c.id), ["eth.usdc", "eth.usdt"]);
+test("BNB Send visible registry is Ethereum coins only; BSC stable Home held-only", () => {
+  assert.deepEqual(SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((c) => c.id), ["eth.usdc", "eth.usdt", "eth.link", "eth.uni", "eth.pepe", "eth.aave", "eth.shib"]);
   assert.equal(practiceChainHomeRows({}).some((r) => r.targetId.startsWith("bsc.")), true); // BNB native
   assert.equal(practiceChainHomeRows({}).some((r) => r.targetId === "bsc.usdt"), false);
   assert.equal(practiceChainHomeRows({}).some((r) => r.targetId === "eth.usdt" || r.targetId === "eth.usdc"), false);

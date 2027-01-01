@@ -127,7 +127,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           stakeMarket.lsts.map((lst) => [lst.mint, lst.solPerTokenLive ? lst.solPerToken : null]),
         ),
         otherTokens: OTHER_ECOSYSTEM_COINS.map((coin) => {
-          const q = mintQuotes[coin.priceMint];
+          const q = coin.priceMint ? mintQuotes[coin.priceMint] : undefined;
           return { id: coin.id, amount: otherChains.tokenAmounts[coin.id], quote: q ? { priceUsd: q.priceUsd, change24hPct: q.change24hPct, icon: null, delayed: "delayed" in q && q.delayed === true } : null };
         }),
       }),
@@ -507,7 +507,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   );
 }
 
-const OTHER_PRICE_MINTS = [...new Set([...MAINNET_OTHER_CHAINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : [])), ...OTHER_ECOSYSTEM_COINS.map((coin) => coin.priceMint)])];
+const OTHER_PRICE_MINTS = [...new Set([...MAINNET_OTHER_CHAINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : [])), ...OTHER_ECOSYSTEM_COINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : []))])];
 
 /** Live market quotes for the pinned coins, keyed by mint. Fallback (placeholder) prices are skipped. */
 function pinnedQuotes(market: ReturnType<typeof useMarket>): Record<string, { priceUsd: number | null; icon: string | null; change24hPct: number | null }> {

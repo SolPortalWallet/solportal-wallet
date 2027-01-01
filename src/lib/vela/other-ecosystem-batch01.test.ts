@@ -44,11 +44,11 @@ describe("other-ecosystem Batch 0+1 registry", () => {
     assert.equal(filterSwappable([coin(USDC.contract)], index).length, 1);
     assert.equal(filterSwappable([coin("0x1111111111111111111111111111111111111111")], index).length, 0, "copycat contract never lists");
     // Feed omitted the row: pinned injection lists it only on exact-contract index match.
-    assert.deepEqual(pinnedOtherEcosystemCoins(index, "eth").map((c) => c.xchainTarget), ["eth.usdc"]);
+    assert.deepEqual(pinnedOtherEcosystemCoins(index, "eth").map((c) => c.xchainTarget), ["eth.usdc", "eth.link", "eth.uni", "eth.pepe", "eth.aave", "eth.shib"], "buyable stable on exact index + ETH Market 5 gated rows");
     assert.equal(withNatives([], index, "eth").filter((c) => c.xchainTarget === "eth.usdc").length, 1);
     assert.equal(withNatives([coin(USDC.contract)], index, "eth").filter((c) => c.address?.toLowerCase() === USDC.contract.toLowerCase()).length, 1, "no duplicate row");
     const copycatIndex = indexInstaswap([{ id: "eth.usdc", network: "eth", networkName: "Ethereum", symbol: "USDC", name: "USD Coin", contract: "0x1111111111111111111111111111111111111111", decimals: 6, native: false, usdPrice: 1 }]);
-    assert.equal(pinnedOtherEcosystemCoins(copycatIndex, "eth").length, 0, "copycat index contract never injects");
+    assert.ok(!pinnedOtherEcosystemCoins(copycatIndex, "eth").some((c) => c.xchainTarget === "eth.usdc"), "copycat index contract never injects the buyable stable");
   });
 
   it("Home rows: known balance totals, unknown stays null and out of total", () => {

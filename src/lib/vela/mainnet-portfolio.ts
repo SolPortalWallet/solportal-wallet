@@ -257,7 +257,7 @@ export function mainnetPortfolio(input: {
         key: `token:${coin.id}`,
         chain: coin.chain,
         xchain: coin.id,
-        mint: coin.priceMint,
+        mint: coin.priceMint ?? "",
         symbol: coin.symbol,
         name: coin.name,
         icon: coin.icon,
@@ -313,9 +313,11 @@ export function mainnetPortfolio(input: {
   }
   const chartHoldings = [...chartByMint.values()];
   const unpricedHeld = [
-    ...new Set(
-      tokenRows.filter((row) => (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.symbol),
-    ),
+    ...new Set([
+      ...tokenRows.filter((row) => (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.symbol),
+      // Held registry coins with no price leg (ETH Market 5): amount shows, total is partial and says so.
+      ...rows.filter((row) => row.key.startsWith("token:") && (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.symbol),
+    ]),
   ];
   return { totalUsd, rows, chartHoldings, unpricedHeld };
 }

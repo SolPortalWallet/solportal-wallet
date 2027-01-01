@@ -121,17 +121,25 @@ async function loadSendPrices<A extends string>(
   try { return await state.inFlight; } finally { state.inFlight = null; }
 }
 
-const ethPriceState: SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: Erc20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }> =
-  { cache: null, inFlight: null, windowStart: 0, windowCount: 0 };
+type EthPriceState = SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: Erc20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }>;
+// Per-asset state: a LINK send prices LINK only, never all seven
+// pinned ERC-20s (DexScreener/Gecko budget). Unknown asset = no legs.
+const ethPriceStates = new Map<string, EthPriceState>();
+function ethPriceStateFor(key: string): EthPriceState {
+  let state = ethPriceStates.get(key);
+  if (!state) { state = { cache: null, inFlight: null, windowStart: 0, windowCount: 0 }; ethPriceStates.set(key, state); }
+  return state;
+}
 const bnbPriceState: SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: Bep20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }> =
   { cache: null, inFlight: null, windowStart: 0, windowCount: 0 };
 
-export async function loadEthSendPrices(nowMs = Date.now()): Promise<EthSendPrices> {
-  const raw = await loadSendPrices(ethPriceState, {
+export async function loadEthSendPrices(nowMs = Date.now(), assetId?: string): Promise<EthSendPrices> {
+  const raw = await loadSendPrices(ethPriceStateFor(assetId ?? "all"), {
     dexChain: "ethereum", geckoNetwork: "eth", wrappedNative: WETH_CONTRACT,
     // Dynamic import: eth-send.ts is keystore-grouped; a static
     // server import would pull it into the startup graph.
-    loadAssets: () => import("@/lib/vela/eth-send").then(({ ERC20_SEND_ASSETS }) => ERC20_SEND_ASSETS),
+    loadAssets: () => import("@/lib/vela/eth-send").then(({ ERC20_SEND_ASSETS }) =>
+      assetId ? ERC20_SEND_ASSETS.filter((a) => a.id === assetId) : ERC20_SEND_ASSETS),
   }, nowMs);
   return {
     quotes: raw.quotes.map((q) => ({ source: q.source, solPerEth: q.solPerNative, ethUsd: q.nativeUsd, atMs: q.atMs })),
