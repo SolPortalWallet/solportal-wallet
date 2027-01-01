@@ -115,7 +115,7 @@ describe("fix 1: mainnet Home prices and USDT zero row", () => {
     };
     const first = await loadNativePrices(deps);
     assert.equal(first.bnb.priceUsd, 442.19);
-    assert.equal(spends, 2);
+    assert.equal(spends, 5, "BNB + GRAM + ASTER/CAKE/TWT legs each spend once");
     assert.ok(map.size >= 2, "quotes written to the shared store");
     // Cold instance (memory cleared), budget denied: shared last-good serves.
     clearNativePricesCache();

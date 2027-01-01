@@ -205,7 +205,7 @@ describe("PR4 surfaces wiring (source guards)", () => {
     assert.ok(panel.includes("OTHER_ECOSYSTEM_COINS.map"), "picker registry rows");
     assert.ok(!panel.includes("ERC-20 needs its own proof"), "stale gated copy gone");
     const sheets = read("../../components/vela/sheets.tsx");
-    assert.ok(sheets.includes("Mainnet beta cap: 50"), "Practice names mainnet cap");
+    assert.ok(sheets.includes("Mainnet beta cap: ${erc20.sendCapWhole}"), "Practice names per-coin mainnet cap");
     assert.ok(sheets.includes("Practice simulated — nothing broadcasts"));
     assert.ok(!sheets.includes("ERC-20 needs its own proof"));
     const mainnet = read("./mainnet.ts");
