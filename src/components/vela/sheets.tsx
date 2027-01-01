@@ -16,6 +16,7 @@ import { PlaygroundOnlySheet } from "@/components/vela/playground-prompt";
 import { DangerButton, engravedGoldButton, GhostButton, Overlay, percentAmount, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 import { SendPicker } from "@/components/vela/send-picker";
+import { PracticeEthSwapPanel } from "@/components/vela/practice-eth-swap-panel";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-amount-review";
 import { otherEcosystemNote, OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
@@ -30,11 +31,12 @@ export function Sheets() {
   // it was opened, so no Playground, dApp or coin sheet can appear in the Mini App.
   if (!sheetAllowed(sheet, telegram)) return null;
   // Simulated send / receive act on the Playground wallet; a mainnet-only device has none.
-  if ((sheet.kind === "send" || sheet.kind === "receive") && !hasPlayground) return <PlaygroundOnlySheet />;
+  if ((sheet.kind === "send" || sheet.kind === "receive" || sheet.kind === "eth-swap") && !hasPlayground) return <PlaygroundOnlySheet />;
   if (sheet.kind === "sign") return <SignSheet intent={sheet.intent} />;
   if (sheet.kind === "practice-swap-success") return <PracticeSwapSuccessSheet sheet={sheet} />;
   if (sheet.kind === "receive") return <ReceiveSheet coinId={sheet.coinId} />;
   if (sheet.kind === "send") return <SendSheet mint={sheet.mint} />;
+  if (sheet.kind === "eth-swap") return <PracticeEthSwapSheet assetId={sheet.assetId} direction={sheet.direction} />;
   if (sheet.kind === "url") return <UrlSheet />;
   if (sheet.kind === "connect") return <ConnectSheet dappId={sheet.dappId} next={sheet.next} />;
   if (sheet.kind === "wallets") return <WalletsSheet />;
@@ -921,6 +923,16 @@ function NftSheet({ id }: { id: string }) {
           <GhostButton onClick={() => setSheet({ kind: "receive" })}>Receive</GhostButton>
         </div>
       )}
+    </Overlay>
+  );
+}
+
+
+function PracticeEthSwapSheet({ assetId, direction }: { assetId: string; direction: "buy" | "sell" }) {
+  const setSheet = useVela((state) => state.setSheet);
+  return (
+    <Overlay label="Practice swap with ETH" surface="plain" onClose={() => setSheet(null)}>
+      <PracticeEthSwapPanel assetId={assetId} direction={direction} onClose={() => setSheet(null)} />
     </Overlay>
   );
 }

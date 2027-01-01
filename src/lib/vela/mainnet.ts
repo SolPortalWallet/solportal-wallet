@@ -62,6 +62,7 @@ import {
   sealedSignBnbTransfer,
   sealedSignBtcTransfer,
   sealedSignErc20Transfer,
+  sealedSignEthSwap,
   sealedSignBnbClaimFunding,
   sealedSignBtcClaimFunding,
   sealedSignEthClaimFunding,
@@ -87,7 +88,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signBnbClaimFundingFromPhrase, signBtcClaimFundingFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type BnbClaimFundingArgs, type BtcClaimFundingArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedBnbClaimFunding, type SignedBtcClaimFunding, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthSwapFromPhrase, signBnbClaimFundingFromPhrase, signBtcClaimFundingFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type EthSwapArgs, type SignedEthSwap, type BnbClaimFundingArgs, type BtcClaimFundingArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedBnbClaimFunding, type SignedBtcClaimFunding, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -129,9 +130,15 @@ import {
   BNB_CLAIM_FEE_WALLET, ERC20_GAS_LIMIT, ETH_CLAIM_FEE_WALLET, ETH_GAS_LIMIT, bep20BalanceOfCalldata, bep20SendAsset, bep20TransferCalldata,
   bytesHex, checkBep20SendCap, checkBnbClaimFund, checkBnbSendCap, checkErc20SendCap, checkEthClaimFund, checkEthSendCap,
   erc20BalanceOfCalldata, erc20SendAsset, erc20TransferCalldata, ethNotLandedProof,
+  checkEthSwapPlan, ethSwapAllowanceCalldata, ethSwapAsset, ethSwapGetPoolCalldata,
+  ethSwapMulticallCalldata, ethSwapQuoteCalldata,
+  ETH_SWAP_FEE_WALLET, UNISWAP_FACTORY_SELECTOR, UNISWAP_POOL_FEE_SELECTOR,
+  UNISWAP_POOL_LIQUIDITY_SELECTOR, UNISWAP_POOL_TOKEN0_SELECTOR, UNISWAP_POOL_TOKEN1_SELECTOR,
+  UNISWAP_QUOTER_V2, UNISWAP_SWAP_ROUTER02, UNISWAP_V3_FACTORY, UNISWAP_WETH9_SELECTOR, WETH_CONTRACT,
   formatBnb, formatEth, validateBnbDestination, validateEthDestination,
   type Bep20SendAsset, type Bep20SendIntent, type BnbClaimFundIntent, type BnbClaimFundPlan, type BnbSendIntent,
   type Erc20SendAsset, type Erc20SendIntent, type EthClaimFundIntent, type EthClaimFundPlan, type EthSendIntent,
+  type EthSwapAsset, type EthSwapAssetId, type EthSwapDirection, type EthSwapIntent, type EthSwapPlan,
 } from "@/lib/vela/eth-send";
 import { buildSendReviewLedger, sendLockBlocks, sendLockReduce, type PriceQuote, type SendLockState, type SendReviewLedger } from "@/lib/vela/send-contract";
 import {
@@ -2344,6 +2351,391 @@ export async function signAndSendErc20(p: PreparedErc20Send, onSent?: (hash: str
   }
 }
 
+
+
+/* ---------------- ETH Uniswap V3 swap (ETH <-> ETH Market 5) ---------------- */
+
+export type EthSwapLedger = {
+  title: string;
+  youSwap: string;
+  quotedOut: string;
+  minOut: string;
+  feeLine: string;
+  gasLine: string;
+  capLine: string;
+  leftLine: string;
+  checkResult: string;
+  finality: string;
+  swipeLabel: string;
+};
+
+export type PreparedEthSwap = {
+  intent: EthSwapIntent;
+  asset: EthSwapAsset;
+  from: string;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  allowanceUnits: bigint;
+  ethBalanceWei: bigint;
+  tokenBalanceUnits: bigint;
+  plan: EthSwapPlan;
+  ledger: EthSwapLedger;
+  intentId: string;
+};
+
+/**
+ * Sign the swap legs for the unlocked phrase/companion wallet
+ * only. Prices (token + ETH) fetched HERE, fresh, never caller-
+ * supplied; the signer re-derives caps, fee leg, min-out and
+ * deadline from the intent itself.
+ */
+async function signEthSwap(args: Omit<EthSwapArgs, "tokenPrices" | "ethPrices" | "nowMs">): Promise<SignedEthSwap> {
+  const prices = await fetchEthSendPrices(args.intent.assetId);
+  const full: EthSwapArgs = { ...args, tokenPrices: prices.token, ethPrices: prices.eth, nowMs: Date.now() };
+  return tonSign((mk, sealed) => sealedSignEthSwap(mk, sealed, full),
+    async (phrase) => signEthSwapFromPhrase(phrase, full));
+}
+
+type EthSwapChainState = {
+  nonce: bigint;
+  ethBalanceWei: bigint;
+  tokenBalanceUnits: bigint;
+  allowanceUnits: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  quotedOut: bigint;
+  quoteAtMs: number;
+};
+
+const wordAtHex = (hex: string, wordIndex: number): bigint | null => {
+  if (typeof hex !== "string" || !/^0x[0-9a-fA-F]+$/.test(hex)) return null;
+  const slice = hex.slice(2 + wordIndex * 64, 2 + (wordIndex + 1) * 64);
+  return slice.length === 64 ? BigInt(`0x${slice}`) : null;
+};
+const addrAtHex = (hex: string, wordIndex: number): string | null => {
+  if (typeof hex !== "string" || !/^0x[0-9a-fA-F]+$/.test(hex)) return null;
+  const slice = hex.slice(2 + wordIndex * 64, 2 + (wordIndex + 1) * 64).toLowerCase();
+  return /^0{24}[0-9a-f]{40}$/.test(slice) ? `0x${slice.slice(24)}` : null;
+};
+
+/** Simulated multicall return must prove amountOut >= minOut. */
+function ethSwapSimOut(result: unknown): bigint | null {
+  if (typeof result !== "string") return null;
+  // bytes[] return: offset, length 2, offset1, offset2, len1, data1…
+  if (wordAtHex(result, 0) !== 32n || wordAtHex(result, 1) !== 2n) return null;
+  const offset1 = wordAtHex(result, 2);
+  if (offset1 !== 64n) return null;
+  const tailWord = 2 + Number(offset1) / 32; // word index of len1
+  const len1 = wordAtHex(result, tailWord);
+  if (len1 !== 32n) return null; // exactInputSingle returns one uint256
+  return wordAtHex(result, tailWord + 1);
+}
+
+/**
+ * Two-endpoint cross-checked read for one swap. Both endpoints
+ * must agree on chainId 1 and pending nonce, prove the pinned
+ * pool through the factory (getPool, token0/token1, fee tier,
+ * liquidity > 0), prove router/quoter factory()+WETH9() getters,
+ * coin decimals 18, and quote within 2% of each other (lower
+ * quote wins). Balances take the lower read, fees the higher.
+ * Simulation runs when it can pass: buys always, sells only when
+ * allowance already covers amountIn (otherwise the approve leg
+ * lands first and the swap is simulated between broadcasts).
+ */
+async function readEthSwapState(
+  from: string,
+  asset: EthSwapAsset,
+  direction: EthSwapDirection,
+  amountIn: bigint,
+  simulate: { plan: EthSwapPlan } | null,
+): Promise<EthSwapChainState> {
+  const quoteAtMs = Date.now();
+  const read = async (source: "primary" | "secondary") => {
+    const [chainId, nonce, ethBalance, tokenBalance, allowance, block, priority,
+      pool, token0, token1, poolFee, liquidity, routerFactory, routerWeth, quoterFactory, quoterWeth,
+      decimals, quote] = await Promise.all([
+      ethRpc(source, "eth_chainId", []),
+      ethRpc(source, "eth_getTransactionCount", [from, "pending"]),
+      ethRpc(source, "eth_getBalance", [from, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.contract, data: erc20BalanceOfCalldata(from) }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.contract, data: ethSwapAllowanceCalldata(from) }, "latest"]),
+      ethRpc(source, "eth_getBlockByNumber", ["latest", false]),
+      ethRpc(source, "eth_maxPriorityFeePerGas", []),
+      ethRpc(source, "eth_call", [{ to: UNISWAP_V3_FACTORY, data: ethSwapGetPoolCalldata(asset) }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.pool, data: UNISWAP_POOL_TOKEN0_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.pool, data: UNISWAP_POOL_TOKEN1_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.pool, data: UNISWAP_POOL_FEE_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.pool, data: UNISWAP_POOL_LIQUIDITY_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: UNISWAP_SWAP_ROUTER02, data: UNISWAP_FACTORY_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: UNISWAP_SWAP_ROUTER02, data: UNISWAP_WETH9_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: UNISWAP_QUOTER_V2, data: UNISWAP_FACTORY_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: UNISWAP_QUOTER_V2, data: UNISWAP_WETH9_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: asset.contract, data: ERC20_DECIMALS_SELECTOR }, "latest"]),
+      ethRpc(source, "eth_call", [{ to: UNISWAP_QUOTER_V2, data: ethSwapQuoteCalldata(asset, direction, amountIn) }, "latest"]),
+    ]);
+    const baseFee = (block as { baseFeePerGas?: unknown } | null)?.baseFeePerGas;
+    return {
+      chainId: hexQuantity(chainId, "chain"),
+      nonce: hexQuantity(nonce, "nonce"),
+      ethBalance: hexQuantity(ethBalance, "balance"),
+      tokenBalance: hexQuantity(tokenBalance, `${asset.symbol} balance`),
+      allowance: hexQuantity(allowance, "allowance"),
+      baseFee: hexQuantity(baseFee, "base fee"),
+      priority: hexQuantity(priority, "priority fee"),
+      pool: addrAtHex(pool as string, 0),
+      token0: addrAtHex(token0 as string, 0),
+      token1: addrAtHex(token1 as string, 0),
+      poolFee: wordAtHex(poolFee as string, 0),
+      liquidity: wordAtHex(liquidity as string, 0),
+      routerFactory: addrAtHex(routerFactory as string, 0),
+      routerWeth: addrAtHex(routerWeth as string, 0),
+      quoterFactory: addrAtHex(quoterFactory as string, 0),
+      quoterWeth: addrAtHex(quoterWeth as string, 0),
+      decimals: wordAtHex(decimals as string, 0),
+      quotedOut: wordAtHex(quote as string, 0),
+    };
+  };
+  const [a, b] = await Promise.all([read("primary"), read("secondary")]);
+  if (a.chainId !== 1n || b.chainId !== 1n)
+    throw new Error("Ethereum network check failed (wrong chain). Nothing was sent.");
+  if (a.nonce !== b.nonce)
+    throw new Error("Ethereum reads disagree on the nonce, so swapping is paused. Nothing was sent.");
+  const pair = [WETH_CONTRACT.toLowerCase(), asset.contract.toLowerCase()].sort().join(",");
+  for (const r of [a, b]) {
+    if (r.pool !== asset.pool.toLowerCase() ||
+        [r.token0, r.token1].sort().join(",") !== pair ||
+        r.poolFee !== BigInt(asset.poolFee) || r.liquidity === null || r.liquidity <= 0n)
+      throw new Error(`The ${asset.symbol} Uniswap pool couldn't be verified on Ethereum. Nothing was sent.`);
+    if (r.routerFactory !== UNISWAP_V3_FACTORY.toLowerCase() || r.quoterFactory !== UNISWAP_V3_FACTORY.toLowerCase() ||
+        r.routerWeth !== WETH_CONTRACT.toLowerCase() || r.quoterWeth !== WETH_CONTRACT.toLowerCase())
+      throw new Error("The Uniswap router couldn't be verified on Ethereum. Nothing was sent.");
+    if (r.decimals !== 18n)
+      throw new Error(`The ${asset.symbol} contract couldn't be verified on Ethereum. Nothing was sent.`);
+    if (r.quotedOut === null || r.quotedOut <= 0n)
+      throw new Error(`No Uniswap quote for ${asset.symbol} right now. Nothing was sent.`);
+  }
+  const quotedOut = a.quotedOut! < b.quotedOut! ? a.quotedOut! : b.quotedOut!;
+  const quoteHi = a.quotedOut! > b.quotedOut! ? a.quotedOut! : b.quotedOut!;
+  if (quoteHi * 100n > quotedOut * 102n)
+    throw new Error("Ethereum reads disagree on the quote, so swapping is paused. Nothing was sent.");
+  const ethBalanceWei = a.ethBalance < b.ethBalance ? a.ethBalance : b.ethBalance;
+  const tokenBalanceUnits = a.tokenBalance < b.tokenBalance ? a.tokenBalance : b.tokenBalance;
+  const allowanceUnits = a.allowance < b.allowance ? a.allowance : b.allowance;
+  const baseFee = a.baseFee > b.baseFee ? a.baseFee : b.baseFee;
+  let priority = a.priority > b.priority ? a.priority : b.priority;
+  if (priority < 1_000_000n) priority = 1_000_000n; // 0.001 gwei floor
+  const maxFeePerGas = baseFee * 2n + priority;
+  if (simulate && (direction === "buy" || allowanceUnits >= amountIn)) {
+    const data = bytesHex(ethSwapMulticallCalldata(simulate.plan, from));
+    const call = direction === "buy"
+      ? { from, to: UNISWAP_SWAP_ROUTER02, data, value: `0x${amountIn.toString(16)}` }
+      : { from, to: UNISWAP_SWAP_ROUTER02, data, value: "0x0" };
+    const [simA, simB] = await Promise.all([
+      ethRpc("primary", "eth_call", [call, "latest"]),
+      ethRpc("secondary", "eth_call", [call, "latest"]),
+    ]);
+    const outA = ethSwapSimOut(simA);
+    const outB = ethSwapSimOut(simB);
+    if (outA === null || outB === null || outA < simulate.plan.minOut || outB < simulate.plan.minOut)
+      throw new Error(`This swap would fail on Ethereum (simulation refused it). Nothing was sent.`);
+  }
+  return {
+    nonce: a.nonce, ethBalanceWei, tokenBalanceUnits, allowanceUnits,
+    maxFeePerGas, maxPriorityFeePerGas: priority, quotedOut, quoteAtMs,
+  };
+}
+
+function ethSwapLedger(p: {
+  asset: EthSwapAsset; direction: EthSwapDirection; plan: EthSwapPlan;
+  from: string; ethBalanceWei: bigint; tokenBalanceUnits: bigint; allowanceUnits: bigint;
+}): EthSwapLedger {
+  const { asset, direction, plan } = p;
+  const buy = direction === "buy";
+  const inLabel = buy ? `${formatEth(plan.amountIn)} ETH` : `${formatUnits(plan.amountIn, asset.decimals)} ${asset.symbol} on Ethereum`;
+  const outLabel = (units: bigint) => buy
+    ? `${formatUnits(units, asset.decimals)} ${asset.symbol} on Ethereum`
+    : `${formatEth(units)} ETH`;
+  const needsApprove = !buy && p.allowanceUnits < plan.amountIn;
+  return {
+    title: buy ? `Buy ${asset.symbol} with ETH` : `Sell ${asset.symbol} for ETH`,
+    youSwap: inLabel,
+    quotedOut: `≈ ${outLabel(plan.quotedOut)} quoted on Uniswap V3 (${(asset.poolFee / 10000).toFixed(2)}% pool)`,
+    minOut: `At least ${outLabel(plan.minOut)} or the swap reverts (1% slippage bound)`,
+    feeLine: `0.85% SolPortal fee: ${formatEth(plan.feeWei)} ETH, charged only if the swap fills`,
+    gasLine: `Network fee up to ${formatEth(plan.gasMaxWei)} ETH maximum (${needsApprove ? "approval + swap + fee leg" : "swap + fee leg"})`,
+    capLine: `Beta cap: 0.04 ETH and ${asset.capLabel} ${asset.symbol} and 1 SOL of value per swap including the 0.85% fee and gas maximum, lower wins (uses ${plan.capSharePct.toFixed(1)}%)`,
+    leftLine: buy
+      ? `${formatEth(p.ethBalanceWei - plan.totalEthDebitWei)} ETH after the maximum`
+      : `${formatUnits(p.tokenBalanceUnits - plan.amountIn, asset.decimals)} ${asset.symbol} · ${formatEth(p.ethBalanceWei - plan.totalEthDebitWei)} ETH after the fee and gas maximum`,
+    checkResult: "Pinned pool, router, quote, balances and simulation checked on two Ethereum reads",
+    finality: "Swaps on Ethereum are final. If the price moves past your minimum, the swap reverts and no SolPortal fee is charged; network gas may still be charged.",
+    swipeLabel: buy ? `Swipe to buy ${asset.symbol} with ETH` : `Swipe to sell ${asset.symbol} for ETH`,
+  };
+}
+
+/**
+ * Prepare one reviewed swap: fresh two-endpoint quote + pool
+ * proof, plan checked against dual caps with fresh two-source
+ * prices, balances proven to cover every leg's maximum.
+ */
+export async function prepareEthSwap(input: {
+  assetId: EthSwapAssetId;
+  direction: EthSwapDirection;
+  amountIn: bigint;
+}): Promise<PreparedEthSwap> {
+  const asset = ethSwapAsset(input.assetId);
+  if (!asset) throw new Error("Only the pinned Ethereum coins can swap here. Nothing was sent.");
+  if (sendLockBlocks(readEthLock()))
+    throw new Error("A previous Ethereum send is still unconfirmed. Check activity before swapping. Nothing was sent.");
+  const addresses = await getMultichainAddresses();
+  if (addresses.kind !== "ok")
+    throw new Error("Add companion other-chain addresses in Security first. Nothing was sent.");
+  const from = addresses.addresses.evm;
+  const state = await readEthSwapState(from, asset, input.direction, input.amountIn, null);
+  const intent: EthSwapIntent = {
+    assetId: asset.id, direction: input.direction, amountIn: input.amountIn,
+    quotedOut: state.quotedOut, quoteAtMs: state.quoteAtMs,
+    reviewExpiresAtMs: state.quoteAtMs + 5 * 60_000,
+  };
+  const prices = await fetchEthSendPrices(asset.id);
+  const checked = checkEthSwapPlan({
+    intent, senderAddress: from,
+    maxFeePerGas: state.maxFeePerGas, maxPriorityFeePerGas: state.maxPriorityFeePerGas,
+    tokenPrices: prices.token, ethPrices: prices.eth, nowMs: Date.now(),
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  const plan = checked.value;
+  if (input.direction === "sell" && state.tokenBalanceUnits < input.amountIn)
+    throw new Error(`Not enough ${asset.symbol} on Ethereum: balance is ${formatUnits(state.tokenBalanceUnits, asset.decimals)} ${asset.symbol}. Nothing was sent.`);
+  if (state.ethBalanceWei < plan.totalEthDebitWei)
+    throw new Error(`Not enough ETH: this swap needs up to ${formatEth(plan.totalEthDebitWei)} ETH including the 0.85% fee and network fee maximum. Nothing was sent.`);
+  // Simulation with the exact reviewed plan (sells simulate only
+  // when allowance already covers; see readEthSwapState).
+  await readEthSwapState(from, asset, input.direction, input.amountIn, { plan });
+  return {
+    intent, asset, from, nonce: state.nonce,
+    maxFeePerGas: state.maxFeePerGas, maxPriorityFeePerGas: state.maxPriorityFeePerGas,
+    allowanceUnits: state.allowanceUnits, ethBalanceWei: state.ethBalanceWei,
+    tokenBalanceUnits: state.tokenBalanceUnits, plan,
+    ledger: ethSwapLedger({ asset, direction: input.direction, plan, from, ethBalanceWei: state.ethBalanceWei, tokenBalanceUnits: state.tokenBalanceUnits, allowanceUnits: state.allowanceUnits }),
+    intentId: `eth-swap:${asset.id}:${input.direction}:${from.toLowerCase()}:${input.amountIn}:${state.quotedOut}:${intent.reviewExpiresAtMs}`,
+  };
+}
+
+async function pollEthReceiptStatus(hash: string, from: string, to: string): Promise<"0x1" | "0x0" | null> {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const receipt = await readEthReceiptBoth(hash, from, to);
+    if (receipt) return receipt.status;
+  }
+  return null;
+}
+
+/**
+ * Signs and broadcasts one reviewed swap under the shared
+ * Ethereum lock/nonce lane: re-reads chain state (fresh quote
+ * must still clear the reviewed min-out), arms the unknown-
+ * outcome lock BEFORE signing, broadcasts approve (sells, exact
+ * amount) then swap, and broadcasts the 0.85% fee leg ONLY after
+ * the swap receipt succeeds on two endpoints. A reverted swap
+ * clears the lock and never pays the fee. Any unknown outcome
+ * keeps the lock on with the current leg's hash.
+ */
+export async function signAndSendEthSwap(
+  p: PreparedEthSwap,
+  onHash?: (hash: string) => void,
+): Promise<{ approveHash: string | null; swapHash: string; feeHash: string }> {
+  if (usedEthIntents.has(p.intentId)) throw new Error("This swap was already submitted. Nothing was sent again.");
+  if (sendLockBlocks(readEthLock())) throw new Error("A previous Ethereum send is still unconfirmed. Nothing was sent.");
+  if (ethNonceInFlight !== null) throw new Error("Another Ethereum send is in flight. Nothing was sent.");
+  usedEthIntents.add(p.intentId); // synchronous claim before any await
+  ethNonceInFlight = p.intentId;
+  let broadcast = false;
+  try {
+    const addresses = await getMultichainAddresses();
+    if (addresses.kind !== "ok" || addresses.addresses.evm.toLowerCase() !== p.from.toLowerCase())
+      throw new Error("This wallet isn't the Ethereum sender. Nothing was sent.");
+    const state = await readEthSwapState(p.from, p.asset, p.intent.direction, p.intent.amountIn, { plan: p.plan });
+    if (state.nonce !== p.nonce)
+      throw new Error("Ethereum nonce changed since review. Review again. Nothing was sent.");
+    if (state.maxFeePerGas > p.maxFeePerGas || state.maxPriorityFeePerGas > p.maxPriorityFeePerGas)
+      throw new Error("Ethereum fee rose above the reviewed maximum. Review again. Nothing was sent.");
+    if (state.quotedOut < p.plan.minOut)
+      throw new Error("The quote moved below your minimum. Review again for a fresh quote. Nothing was sent.");
+    if (p.intent.direction === "sell" && state.tokenBalanceUnits < p.intent.amountIn)
+      throw new Error(`Not enough ${p.asset.symbol} on Ethereum anymore. Nothing was sent.`);
+    if (state.ethBalanceWei < p.plan.totalEthDebitWei)
+      throw new Error("Not enough ETH anymore for this swap including fee and gas maximum. Nothing was sent.");
+    const armed = sendLockReduce(readEthLock(), { type: "arm", intentId: p.intentId });
+    if (armed.kind !== "armed" || armed.intentId !== p.intentId || !writeEthLock(armed))
+      throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
+    const signed = await signEthSwap({
+      intent: p.intent, nonce: p.nonce,
+      maxFeePerGas: p.maxFeePerGas, maxPriorityFeePerGas: p.maxPriorityFeePerGas,
+      expectedFrom: p.from, allowanceUnits: state.allowanceUnits,
+    });
+    if (signed.plan.feeWei !== p.plan.feeWei || signed.plan.minOut !== p.plan.minOut ||
+        signed.plan.deadlineSec !== p.plan.deadlineSec || signed.from.toLowerCase() !== p.from.toLowerCase())
+      throw new Error("Signed swap didn't match the review. Nothing was sent.");
+    touch();
+    const sendLeg = async (leg: { rawTx: string; hash: string }) => {
+      writeEthLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: leg.hash });
+      try {
+        const result = await ethRpc("primary", "eth_sendRawTransaction", [leg.rawTx]);
+        if (typeof result !== "string" || result.toLowerCase() !== leg.hash.toLowerCase())
+          throw new Error("Ethereum broadcast answer didn't match the signed swap. Check activity before sending again.");
+      } catch (error) {
+        if (/already known/i.test(errText(error))) return;
+        throw error;
+      }
+    };
+    broadcast = true;
+    if (signed.approve) {
+      await sendLeg(signed.approve);
+      const approveStatus = await pollEthReceiptStatus(signed.approve.hash, p.from, p.asset.contract);
+      if (approveStatus === "0x0") {
+        writeEthLockFor(p.intentId, sendLockReduce(readEthLock(), { type: "failed", intentId: p.intentId }));
+        throw new Error("The approval failed on Ethereum, so the swap was not sent and no fee was charged. Review again.");
+      }
+      if (approveStatus !== "0x1")
+        throw new Error("The approval is still unconfirmed, so the swap was not sent. Check activity before sending again.");
+      // Allowance now set: simulate the exact swap before broadcast.
+      try {
+        await readEthSwapState(p.from, p.asset, p.intent.direction, p.intent.amountIn, { plan: p.plan });
+      } catch (error) {
+        writeEthLockFor(p.intentId, sendLockReduce(readEthLock(), { type: "failed", intentId: p.intentId }));
+        throw new Error(`${errText(error)} The approval landed, so a fresh review will not need it again.`);
+      }
+    }
+    onHash?.(signed.swap.hash);
+    await sendLeg(signed.swap);
+    const swapStatus = await pollEthReceiptStatus(signed.swap.hash, p.from, UNISWAP_SWAP_ROUTER02);
+    if (swapStatus === "0x0") {
+      writeEthLockFor(p.intentId, sendLockReduce(readEthLock(), { type: "failed", intentId: p.intentId }));
+      throw new Error("The swap reverted on Ethereum (price moved past your minimum or the deadline passed). No SolPortal fee was charged; network gas may have been. Nothing was sent again.");
+    }
+    if (swapStatus !== "0x1")
+      throw new Error("The swap is still unconfirmed. Check activity before sending again — the send lock stays on and the fee leg was not broadcast.");
+    await sendLeg(signed.fee);
+    const feeStatus = await pollEthReceiptStatus(signed.fee.hash, p.from, ETH_SWAP_FEE_WALLET);
+    if (feeStatus !== "0x1")
+      throw new Error(feeStatus === "0x0"
+        ? "The swap filled, but the 0.85% fee leg failed on Ethereum. Check activity before sending again."
+        : "The swap filled, but the 0.85% fee leg is still unconfirmed. Check activity before sending again — the send lock stays on.");
+    writeEthLockFor(p.intentId, sendLockReduce(readEthLock(), { type: "confirmed", intentId: p.intentId }));
+    return { approveHash: signed.approve?.hash ?? null, swapHash: signed.swap.hash, feeHash: signed.fee.hash };
+  } catch (error) {
+    if (!broadcast) {
+      usedEthIntents.delete(p.intentId);
+      const lock = readEthLock();
+      if (lock.kind === "armed" && lock.intentId === p.intentId) writeEthLock({ kind: "idle" });
+    }
+    throw error;
+  } finally {
+    ethNonceInFlight = null;
+  }
+}
 
 /* ---------------- PR5 BNB Chain sends (native BNB + pinned BEP-20) ---------------- */
 

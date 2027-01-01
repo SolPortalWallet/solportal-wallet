@@ -1156,3 +1156,560 @@ export function bnbClaimSweep(input: {
   const valueWei = sweepableWei > BNB_SEND_CAP_WEI ? BNB_SEND_CAP_WEI : sweepableWei;
   return { ok: true, value: { destination: dest.value.address, valueWei, gasMaxWei, remainderWei: sweepableWei - valueWei } };
 }
+
+/* ---------------- ETH Uniswap V3 swap (ETH <-> ETH Market 5) ---------------- */
+
+/**
+ * Direct Uniswap V3 swap, Joe 2027-01-01: ETH <-> LINK/UNI/PEPE/
+ * AAVE/SHIB at the exact pinned contracts, never SOL, never a
+ * copycat. Router/quoter/factory are the official Ethereum mainnet
+ * deployments (Uniswap developers docs, verified 2027-01-01); each
+ * coin pins ONE WETH pool + fee tier, verified on-chain through the
+ * factory getPool on two endpoints at build time and re-verified by
+ * the client on every prepare (factory pool, token0/token1, fee,
+ * liquidity > 0, router/quoter factory()+WETH9() getters).
+ * LINK/UNI/AAVE use the 0.05% pool, PEPE/SHIB the 0.30% pool — the
+ * deepest/best-quoting tier per coin at verification; other tiers
+ * exist but are not signable here.
+ *
+ * Fee: 0.85% like Solana swaps, disclosed in review and enforced by
+ * the signer itself, never UI-only. The fee is its own plain-ETH
+ * leg to the pinned ETH fee wallet (the same wallet Joe confirmed
+ * for ETH claim links), signed in the same reviewed intent and
+ * broadcast only after the swap receipt succeeds — a reverted swap
+ * (min-out/deadline) never pays the fee, matching Solana swaps
+ * where the fee rides inside the fill. Buy: fee on top of the ETH
+ * swapped in (fee = amountIn * 85 / 9915, rounded up, so the fee
+ * is 0.85% of total ETH debit before gas). Sell: fee = 0.85% of
+ * the quoted ETH out, rounded up, paid from the ETH balance after
+ * the fill lands. A mutated UI/env cannot redirect or skip it:
+ * the destination and amount are re-derived here from the intent.
+ *
+ * Signed bytes bind everything: multicall(deadline, [exactInput-
+ * Single(tokenIn, tokenOut, pinned fee tier, recipient=self (buy)
+ * or router+unwrap-to-self (sell), amountIn, amountOutMinimum,
+ * sqrtPriceLimit 0), refundETH/unwrapWETH9(0, self)]). Min-out is
+ * quotedOut less the 1% slippage bound, recomputed here; the
+ * client re-quotes at sign time and refuses if the fresh quote
+ * fell below the reviewed min-out. Approvals are exact-amount to the pinned
+ * router only — unlimited approval is unrepresentable. Dual caps
+ * lower-wins: per-coin unit cap on BOTH legs, 0.04 ETH ceiling on
+ * the ETH leg, and 1 SOL-equivalent on total value including the
+ * gas maximum of every leg (approve worst-case counted on sells),
+ * fresh two-source prices for both legs, higher quote wins. The
+ * quoted rate must also sit within 8% of the two-source market
+ * rate, so a thin/manipulated pool quote refuses instead of
+ * filling far from market.
+ */
+export const UNISWAP_V3_FACTORY = "0x1F98431c8aD98523631AE4a59f267346ea31F984";
+export const UNISWAP_SWAP_ROUTER02 = "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45";
+export const UNISWAP_QUOTER_V2 = "0x61fFE014bA17989E743c5F6cB21bF9697530B21e";
+export const WETH_CONTRACT = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+export const ETH_SWAP_FEE_BPS = 85; // 0.85%, Joe 2027-01-01
+/** Same pinned wallet Joe confirmed for ETH claim-link fees. */
+export const ETH_SWAP_FEE_WALLET = ETH_CLAIM_FEE_WALLET;
+export const ETH_SWAP_SLIPPAGE_BPS = 100; // 1% min-out bound, signer-derived
+export const ETH_SWAP_VALUE_CAP_SOL = 1;
+export const ETH_SWAP_ETH_CAP_WEI = ETH_SEND_CAP_WEI; // 0.04 ETH leg ceiling
+export const ETH_SWAP_MIN_ETH_WEI = 100_000_000_000_000n; // 0.0001 ETH minimum buy
+/** Fixed signer gas limits: quoter estimates ~80-97k for the swap
+ *  leg alone; multicall+unwrap/refund fits in 220k with headroom,
+ *  unused gas refunds, cap counts the maximum. Approve ~46k. */
+export const ETH_SWAP_GAS_LIMIT = 220_000n;
+export const ETH_SWAP_APPROVE_GAS_LIMIT = 60_000n;
+export const ETH_SWAP_QUOTE_MAX_AGE_MS = 300_000; // review window; client re-quotes at sign and refuses below min-out
+
+/**
+ * The ONLY coins this swap can trade, pinned by exact contract +
+ * exact WETH pool + fee tier. Callers pass an asset id; a copycat
+ * contract, another pool, or another tier has no id here.
+ */
+export const ETH_SWAP_ASSETS = Object.freeze([
+  Object.freeze({ id: "eth.link", symbol: "LINK", name: "Chainlink on Ethereum", contract: "0x514910771AF9Ca656af840dff83E8264EcF986CA", decimals: 18, capUnits: 15_000_000_000_000_000_000n, capLabel: "15", poolFee: 500, pool: "0x5d4F3C6fA16908609BAC31Ff148Bd002AA6b8c83" }),
+  Object.freeze({ id: "eth.uni", symbol: "UNI", name: "Uniswap on Ethereum", contract: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984", decimals: 18, capUnits: 25_000_000_000_000_000_000n, capLabel: "25", poolFee: 500, pool: "0xfaA318479b7755b2dBfDD34dC306cb28B420Ad12" }),
+  Object.freeze({ id: "eth.pepe", symbol: "PEPE", name: "Pepe on Ethereum", contract: "0x6982508145454Ce325dDbE47a25d4ec3d2311933", decimals: 18, capUnits: 30_000_000_000_000_000_000_000_000n, capLabel: "30,000,000", poolFee: 3000, pool: "0x11950d141EcB863F01007AdD7D1A342041227b58" }),
+  Object.freeze({ id: "eth.aave", symbol: "AAVE", name: "Aave on Ethereum", contract: "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9", decimals: 18, capUnits: 1_500_000_000_000_000_000n, capLabel: "1.5", poolFee: 500, pool: "0x4674abc5796e1334B5075326b39B748bee9EaA34" }),
+  Object.freeze({ id: "eth.shib", symbol: "SHIB", name: "Shiba Inu on Ethereum", contract: "0x95aD61b0a150d79219dCF64E1E6Cc01f0B64C4cE", decimals: 18, capUnits: 30_000_000_000_000_000_000_000_000n, capLabel: "30,000,000", poolFee: 3000, pool: "0x2F62f2B4c5fcd7570a709DeC05D68EA19c82A9ec" }),
+] as const);
+export type EthSwapAsset = (typeof ETH_SWAP_ASSETS)[number];
+export type EthSwapAssetId = EthSwapAsset["id"];
+export type EthSwapDirection = "buy" | "sell";
+
+/** Resolve by exact asset id only. Unknown/copycat ids refuse. */
+export function ethSwapAsset(id: unknown): EthSwapAsset | null {
+  return ETH_SWAP_ASSETS.find((a) => a.id === id) ?? null;
+}
+
+export type EthSwapIntent = {
+  assetId: EthSwapAssetId;
+  /** buy = ETH -> coin, sell = coin -> ETH. Never SOL. */
+  direction: EthSwapDirection;
+  /** Buy: wei of ETH swapped in. Sell: coin units swapped in. */
+  amountIn: bigint;
+  /** QuoterV2 exact-input output for amountIn at the pinned tier. */
+  quotedOut: bigint;
+  quoteAtMs: number;
+  reviewExpiresAtMs: number;
+};
+
+export type EthSwapPlan = {
+  asset: EthSwapAsset;
+  direction: EthSwapDirection;
+  amountIn: bigint;
+  quotedOut: bigint;
+  /** quotedOut less the 1% slippage bound; bound in signed bytes. */
+  minOut: bigint;
+  /** 0.85% SolPortal fee in wei, to the pinned fee wallet. */
+  feeWei: bigint;
+  deadlineSec: number;
+  /** Gas maximum across every leg (approve worst-case on sells). */
+  gasMaxWei: bigint;
+  /** Total ETH leaving the wallet at most (buy: in+fee+gas; sell: fee+gas). */
+  totalEthDebitWei: bigint;
+  valueSol: number;
+  capSharePct: number;
+};
+
+/** 0.85% fee in wei. Buy: on top of amountIn. Sell: of quoted ETH out. Rounded up, never zero on a real swap. */
+export function ethSwapFeeWei(direction: EthSwapDirection, amountIn: bigint, quotedOut: bigint): bigint {
+  if (direction === "buy") {
+    if (amountIn <= 0n) return 0n;
+    // fee / (amountIn + fee) = 85 / 10000  =>  fee = amountIn * 85 / 9915
+    return (amountIn * BigInt(ETH_SWAP_FEE_BPS) + 9_914n) / 9_915n;
+  }
+  if (quotedOut <= 0n) return 0n;
+  return (quotedOut * BigInt(ETH_SWAP_FEE_BPS) + 9_999n) / 10_000n;
+}
+
+/** Min-out bound in signed bytes: quotedOut less 1% slippage, floored. */
+export function ethSwapMinOut(quotedOut: bigint): bigint {
+  if (quotedOut <= 0n) return 0n;
+  return (quotedOut * BigInt(10_000 - ETH_SWAP_SLIPPAGE_BPS)) / 10_000n;
+}
+
+const unitsToNumber = (units: bigint, decimals: number): number => {
+  const scale = 10n ** BigInt(decimals);
+  return Number(units / scale) + Number(units % scale) / Number(scale);
+};
+
+/**
+ * Dual cap + fee + quote sanity on the exact reviewed intent.
+ * The signer calls this itself with fresh two-source prices; the
+ * UI copy is never the enforcement. Any stale/unpriced/divergent
+ * price, stale quote, over-cap leg, or off-market quote refuses.
+ */
+export function checkEthSwapPlan(input: {
+  intent: EthSwapIntent;
+  senderAddress: string;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  tokenPrices: readonly [PriceQuote | null, PriceQuote | null];
+  ethPrices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+}): SendResult<EthSwapPlan> {
+  const { intent } = input;
+  const asset = ethSwapAsset(intent.assetId);
+  if (!asset) return sendRefuse("unsupported", "Only the pinned Ethereum coins can swap here. Nothing was sent.");
+  if (intent.direction !== "buy" && intent.direction !== "sell")
+    return sendRefuse("unsupported", "That swap direction isn't offered. Nothing was sent.");
+  const sender = validateEthDestination(input.senderAddress);
+  if (!sender.ok) return sendRefuse("bad-address", "The sender address isn't valid. Nothing was sent.");
+  if (!Number.isFinite(input.nowMs) || !Number.isFinite(intent.reviewExpiresAtMs) ||
+      intent.reviewExpiresAtMs <= input.nowMs || intent.reviewExpiresAtMs > input.nowMs + 600_000)
+    return sendRefuse("unsupported", "This swap review expired. Review again before swapping. Nothing was sent.");
+  if (!Number.isFinite(intent.quoteAtMs) || input.nowMs - intent.quoteAtMs > ETH_SWAP_QUOTE_MAX_AGE_MS ||
+      intent.quoteAtMs > input.nowMs + 30_000)
+    return sendRefuse("stale-price", "That quote is stale. Review again for a fresh quote. Nothing was sent.");
+  if (input.maxFeePerGas <= 0n || input.maxPriorityFeePerGas < 0n || input.maxPriorityFeePerGas > input.maxFeePerGas)
+    return sendRefuse("unsupported", "Gas price is invalid. Nothing was sent.");
+  if (input.maxFeePerGas > ETH_MAX_FEE_PER_GAS_CEILING || input.maxPriorityFeePerGas > ETH_MAX_PRIORITY_FEE_CEILING)
+    return sendRefuse("over-cap", "Network gas is above the beta ceiling right now. Nothing was sent.");
+  const buy = intent.direction === "buy";
+  if (intent.amountIn <= 0n || intent.quotedOut <= 0n)
+    return sendRefuse("over-cap", "Enter an amount above zero. Nothing was sent.");
+  if (buy && intent.amountIn < ETH_SWAP_MIN_ETH_WEI)
+    return sendRefuse("over-cap", "Minimum buy is 0.0001 ETH. Nothing was sent.");
+  if (buy && intent.amountIn > ETH_SWAP_ETH_CAP_WEI)
+    return sendRefuse("over-cap", "Beta cap: up to 0.04 ETH per swap. Nothing was sent.");
+  if (!buy && intent.amountIn > asset.capUnits)
+    return sendRefuse("over-cap", `Beta cap: up to ${asset.capLabel} ${asset.symbol} per swap. Nothing was sent.`);
+  if (buy && intent.quotedOut > asset.capUnits)
+    return sendRefuse("over-cap", `Beta cap: up to ${asset.capLabel} ${asset.symbol} per swap — swap less ETH. Nothing was sent.`);
+  if (!buy && intent.quotedOut > ETH_SWAP_ETH_CAP_WEI)
+    return sendRefuse("over-cap", "Beta cap: up to 0.04 ETH of value out per swap — sell less. Nothing was sent.");
+  const feeWei = ethSwapFeeWei(intent.direction, intent.amountIn, intent.quotedOut);
+  if (feeWei <= 0n) return sendRefuse("over-cap", "That swap is too small. Nothing was sent.");
+  const minOut = ethSwapMinOut(intent.quotedOut);
+  if (minOut <= 0n) return sendRefuse("unsupported", "That quote can't be protected. Nothing was sent.");
+  const tokenPrice = freshEthPrice(input.tokenPrices[0], input.tokenPrices[1], input.nowMs, `${asset.symbol} on Ethereum`);
+  if (!tokenPrice.ok) return tokenPrice;
+  const ethPrice = freshEthPrice(input.ethPrices[0], input.ethPrices[1], input.nowMs, "ETH");
+  if (!ethPrice.ok) return ethPrice;
+  const gasLimitTotal = ETH_SWAP_GAS_LIMIT + ETH_GAS_LIMIT + (buy ? 0n : ETH_SWAP_APPROVE_GAS_LIMIT);
+  const gasMaxWei = gasLimitTotal * input.maxFeePerGas;
+  const inValueSol = buy
+    ? unitsToNumber(intent.amountIn, 18) * ethPrice.value
+    : unitsToNumber(intent.amountIn, asset.decimals) * tokenPrice.value;
+  const outValueSol = buy
+    ? unitsToNumber(intent.quotedOut, asset.decimals) * tokenPrice.value
+    : unitsToNumber(intent.quotedOut, 18) * ethPrice.value;
+  // Off-market quote guard: pool rate vs two-source market rate.
+  if (!Number.isFinite(inValueSol) || !Number.isFinite(outValueSol) || inValueSol <= 0 || outValueSol <= 0)
+    return sendRefuse("unpriced", "That quote can't be valued, so the beta cap can't be checked. Nothing was sent.");
+  const ratio = outValueSol / inValueSol;
+  if (ratio < 0.92 || ratio > 1.08)
+    return sendRefuse("price-divergence", "The pool quote is far from the market price, so swapping is paused. Nothing was sent.");
+  const gasValueSol = unitsToNumber(gasMaxWei, 18) * ethPrice.value;
+  const feeValueSol = unitsToNumber(feeWei, 18) * ethPrice.value;
+  const valueSol = Math.max(inValueSol, outValueSol) + feeValueSol + gasValueSol;
+  if (!Number.isFinite(valueSol) || valueSol > ETH_SWAP_VALUE_CAP_SOL)
+    return sendRefuse("over-cap", "Beta cap: up to 1 SOL of value per swap, including the 0.85% fee and gas maximum. Nothing was sent.");
+  const unitShare = buy
+    ? Math.max(Number((intent.amountIn * 10_000n) / ETH_SWAP_ETH_CAP_WEI) / 100,
+        Number((intent.quotedOut * 10_000n) / asset.capUnits) / 100)
+    : Math.max(Number((intent.amountIn * 10_000n) / asset.capUnits) / 100,
+        Number((intent.quotedOut * 10_000n) / ETH_SWAP_ETH_CAP_WEI) / 100);
+  const capSharePct = Math.min(100, Math.max(valueSol * 100, unitShare));
+  return {
+    ok: true,
+    value: {
+      asset, direction: intent.direction, amountIn: intent.amountIn, quotedOut: intent.quotedOut,
+      minOut, feeWei, deadlineSec: Math.floor(intent.reviewExpiresAtMs / 1000),
+      gasMaxWei, totalEthDebitWei: (buy ? intent.amountIn : 0n) + feeWei + gasMaxWei,
+      valueSol, capSharePct,
+    },
+  };
+}
+
+/* ---- swap calldata: signer-built only, exact shapes ---- */
+
+export const ETH_SWAP_EXACT_INPUT_SELECTOR = "0x04e45aaf"; // exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))
+export const ETH_SWAP_MULTICALL_SELECTOR = "0x5ae401dc"; // multicall(uint256,bytes[])
+export const ETH_SWAP_UNWRAP_SELECTOR = "0x49404b7c"; // unwrapWETH9(uint256,address)
+export const ETH_SWAP_REFUND_SELECTOR = "0x12210e8a"; // refundETH()
+export const ERC20_APPROVE_SELECTOR = "0x095ea7b3"; // approve(address,uint256)
+export const ERC20_ALLOWANCE_SELECTOR = "0xdd62ed3e"; // allowance(address,address)
+export const UNISWAP_GET_POOL_SELECTOR = "0x1698ee82"; // getPool(address,address,uint24)
+export const UNISWAP_QUOTE_SELECTOR = "0xc6a5026a"; // quoteExactInputSingle((address,address,uint256,uint24,uint160))
+export const UNISWAP_FACTORY_SELECTOR = "0xc45a0155"; // factory()
+export const UNISWAP_WETH9_SELECTOR = "0x4aa4a4fc"; // WETH9()
+export const UNISWAP_POOL_TOKEN0_SELECTOR = "0x0dfe1681";
+export const UNISWAP_POOL_TOKEN1_SELECTOR = "0xd21220a7";
+export const UNISWAP_POOL_FEE_SELECTOR = "0xddca3f43";
+export const UNISWAP_POOL_LIQUIDITY_SELECTOR = "0x1a686502";
+
+const word = (value: bigint): string => value.toString(16).padStart(64, "0");
+const addrWord = (address: string): string => pad32(address.slice(2));
+
+function exactInputSingleCalldata(asset: EthSwapAsset, direction: EthSwapDirection, recipient: string, amountIn: bigint, minOut: bigint): string {
+  const tokenIn = direction === "buy" ? WETH_CONTRACT : asset.contract;
+  const tokenOut = direction === "buy" ? asset.contract : WETH_CONTRACT;
+  return `${ETH_SWAP_EXACT_INPUT_SELECTOR}${addrWord(tokenIn)}${addrWord(tokenOut)}${word(BigInt(asset.poolFee))}${addrWord(recipient)}${word(amountIn)}${word(minOut)}${word(0n)}`;
+}
+
+/**
+ * Signer-built swap calldata: multicall(deadline, [exactInputSingle,
+ * refundETH (buy) | unwrapWETH9(0, self) (sell)]). Recipient is
+ * always the sender; there is no parameter that can redirect the
+ * output, widen slippage, or extend the deadline.
+ */
+export function ethSwapMulticallCalldata(plan: EthSwapPlan, senderAddress: string): Uint8Array {
+  const sender = validateEthDestination(senderAddress);
+  if (!sender.ok) throw new Error("The sender address isn't valid. Nothing was sent.");
+  const inner1 = exactInputSingleCalldata(
+    plan.asset, plan.direction,
+    plan.direction === "buy" ? sender.value.address : UNISWAP_SWAP_ROUTER02,
+    plan.amountIn, plan.minOut,
+  ).slice(2);
+  const inner2 = (plan.direction === "buy"
+    ? ETH_SWAP_REFUND_SELECTOR
+    : `${ETH_SWAP_UNWRAP_SELECTOR}${word(0n)}${addrWord(sender.value.address)}`).slice(2);
+  const padData = (hex: string): string => hex.padEnd(Math.ceil(hex.length / 64) * 64, "0");
+  const tail1 = `${word(BigInt(inner1.length / 2))}${padData(inner1)}`;
+  const tail2 = `${word(BigInt(inner2.length / 2))}${padData(inner2)}`;
+  const offset1 = 64n;
+  const offset2 = offset1 + BigInt(tail1.length / 2);
+  const hex = `${ETH_SWAP_MULTICALL_SELECTOR}${word(BigInt(plan.deadlineSec))}${word(64n)}${word(2n)}${word(offset1)}${word(offset2)}${tail1}${tail2}`;
+  return hexBytes(hex);
+}
+
+/** Exact-amount approval to the pinned router only. Unlimited is unrepresentable. */
+export function ethSwapApproveCalldata(asset: EthSwapAsset, amountUnits: bigint): Uint8Array {
+  if (amountUnits <= 0n || amountUnits > asset.capUnits)
+    throw new Error(`Beta cap: up to ${asset.capLabel} ${asset.symbol} per swap. Nothing was sent.`);
+  return hexBytes(`${ERC20_APPROVE_SELECTOR}${addrWord(UNISWAP_SWAP_ROUTER02)}${word(amountUnits)}`);
+}
+
+/** QuoterV2 quoteExactInputSingle calldata for the pinned tier only. */
+export function ethSwapQuoteCalldata(asset: EthSwapAsset, direction: EthSwapDirection, amountIn: bigint): string {
+  const tokenIn = direction === "buy" ? WETH_CONTRACT : asset.contract;
+  const tokenOut = direction === "buy" ? asset.contract : WETH_CONTRACT;
+  return `${UNISWAP_QUOTE_SELECTOR}${addrWord(tokenIn)}${addrWord(tokenOut)}${word(amountIn)}${word(BigInt(asset.poolFee))}${word(0n)}`;
+}
+
+/** Factory getPool(WETH, coin, pinned tier) calldata. */
+export function ethSwapGetPoolCalldata(asset: EthSwapAsset): string {
+  return `${UNISWAP_GET_POOL_SELECTOR}${addrWord(WETH_CONTRACT)}${addrWord(asset.contract)}${word(BigInt(asset.poolFee))}`;
+}
+
+/** allowance(owner, pinned router) calldata. */
+export function ethSwapAllowanceCalldata(owner: string): string {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(owner)) throw new Error("That isn't a valid Ethereum address. Nothing was sent.");
+  return `${ERC20_ALLOWANCE_SELECTOR}${addrWord(owner)}${addrWord(UNISWAP_SWAP_ROUTER02)}`;
+}
+
+export type ParsedEthSwapMulticall = {
+  asset: EthSwapAsset;
+  direction: EthSwapDirection;
+  recipient: string;
+  amountIn: bigint;
+  minOut: bigint;
+  deadlineSec: bigint;
+};
+
+/**
+ * Parse exact swap multicall calldata; null on any other shape.
+ * Offsets, lengths, padding, selectors, token pair, fee tier and
+ * sqrtPriceLimit must all be the signer-built form — a hand-rolled
+ * multicall with an extra leg, a different pool tier, or a nonzero
+ * price limit does not parse.
+ */
+export function parseEthSwapMulticall(data: Uint8Array): ParsedEthSwapMulticall | null {
+  try {
+    const hex = bytesHex(data).slice(2);
+    if (!hex.startsWith(ETH_SWAP_MULTICALL_SELECTOR.slice(2))) return null;
+    const words: bigint[] = [];
+    const wordAt = (byteOffset: number): bigint | null => {
+      const slice = hex.slice(byteOffset * 2, byteOffset * 2 + 64);
+      if (slice.length !== 64) return null;
+      return BigInt(`0x${slice}`);
+    };
+    const deadlineSec = wordAt(4);
+    if (deadlineSec === null || wordAt(36) !== 64n || wordAt(68) !== 2n) return null;
+    const offset1 = wordAt(100);
+    const offset2 = wordAt(132);
+    if (offset1 !== 64n || offset2 === null) return null;
+    const tailStart = 164; // byte offset of first tail (after 2 offsets)
+    const readInner = (tailByteOffset: number): string | null => {
+      const len = wordAt(tailByteOffset);
+      if (len === null || len <= 0n || len > 512n) return null;
+      const start = (tailByteOffset + 32) * 2;
+      const inner = hex.slice(start, start + Number(len) * 2);
+      if (inner.length !== Number(len) * 2) return null;
+      const paddedLen = Math.ceil(Number(len) / 32) * 32;
+      const padding = hex.slice(start + Number(len) * 2, start + paddedLen * 2);
+      if (!/^0*$/.test(padding)) return null;
+      return inner;
+    };
+    const inner1 = readInner(tailStart);
+    if (!inner1 || !inner1.startsWith(ETH_SWAP_EXACT_INPUT_SELECTOR.slice(2))) return null;
+    const tail1Bytes = 32 + Math.ceil(inner1.length / 64) * 32;
+    if (offset2 !== offset1 + BigInt(tail1Bytes)) return null;
+    const inner2 = readInner(tailStart + tail1Bytes);
+    if (!inner2) return null;
+    const totalBytes = tailStart + tail1Bytes + 32 + Math.ceil(inner2.length / 64) * 32;
+    if (data.length !== totalBytes) return null;
+    // exactInputSingle struct: 7 words after the selector.
+    if (inner1.length !== (4 + 7 * 32) * 2) return null;
+    const field = (i: number): bigint => BigInt(`0x${inner1.slice(8 + i * 64, 8 + (i + 1) * 64)}`);
+    const addrField = (i: number): string | null => {
+      const raw = inner1.slice(8 + i * 64, 8 + (i + 1) * 64);
+      if (!/^0{24}[0-9a-f]{40}$/.test(raw)) return null;
+      return `0x${raw.slice(24)}`;
+    };
+    const tokenIn = addrField(0);
+    const tokenOut = addrField(1);
+    const feeTier = field(2);
+    const swapRecipient = addrField(3);
+    const amountIn = field(4);
+    const minOut = field(5);
+    if (!tokenIn || !tokenOut || !swapRecipient || field(6) !== 0n) return null;
+    if (amountIn <= 0n || minOut <= 0n) return null;
+    for (const asset of ETH_SWAP_ASSETS) {
+      if (feeTier !== BigInt(asset.poolFee)) continue;
+      if (tokenIn === WETH_CONTRACT.toLowerCase() && tokenOut === asset.contract.toLowerCase()) {
+        if (inner2 !== ETH_SWAP_REFUND_SELECTOR.slice(2)) return null;
+        return { asset, direction: "buy", recipient: swapRecipient, amountIn, minOut, deadlineSec };
+      }
+      if (tokenIn === asset.contract.toLowerCase() && tokenOut === WETH_CONTRACT.toLowerCase()) {
+        if (swapRecipient !== UNISWAP_SWAP_ROUTER02.toLowerCase()) return null;
+        const unwrap = `${ETH_SWAP_UNWRAP_SELECTOR.slice(2)}${word(0n)}`;
+        if (!inner2.startsWith(unwrap) || inner2.length !== (4 + 64) * 2) return null;
+        const recipientRaw = inner2.slice(8 + 64, 8 + 128);
+        if (!/^0{24}[0-9a-f]{40}$/.test(recipientRaw)) return null;
+        return { asset, direction: "sell", recipient: `0x${recipientRaw.slice(24)}`, amountIn, minOut, deadlineSec };
+      }
+    }
+    return null;
+  } catch { return null; }
+}
+
+/** Parse exact approve(router, amount) calldata; null otherwise. */
+export function parseEthSwapApproveCalldata(data: Uint8Array): { amountUnits: bigint } | null {
+  if (data.length !== 68) return null;
+  const hex = bytesHex(data);
+  if (!hex.startsWith(ERC20_APPROVE_SELECTOR)) return null;
+  if (hex.slice(10, 74) !== addrWord(UNISWAP_SWAP_ROUTER02)) return null;
+  const amountUnits = BigInt(`0x${hex.slice(74, 138)}`);
+  return amountUnits > 0n ? { amountUnits } : null;
+}
+
+/**
+ * Decode-check a signed swap raw tx against the reviewed plan:
+ * chainId 1, to = pinned router, gas exactly ETH_SWAP_GAS_LIMIT,
+ * value = amountIn on buys / 0 on sells, data byte-equal to the
+ * signer-built multicall, empty access list, exact nonce/fees.
+ */
+export function checkEthSwapRawTx(raw: Uint8Array, expected: EthTxFields, plan: EthSwapPlan, senderAddress: string): void {
+  const d = decodeType2(raw);
+  if (d.chainId !== 1n) throw new Error("Wrong Ethereum chain. Nothing was sent.");
+  if (d.nonce !== expected.nonce) throw new Error("Nonce changed since review. Nothing was sent.");
+  if (d.priority !== expected.maxPriorityFeePerGas || d.maxFee !== expected.maxFeePerGas)
+    throw new Error("Fee changed since review. Nothing was sent.");
+  if (d.gas !== ETH_SWAP_GAS_LIMIT) throw new Error(`Gas limit isn't the reviewed ${ETH_SWAP_GAS_LIMIT}. Nothing was sent.`);
+  if (d.to !== UNISWAP_SWAP_ROUTER02.toLowerCase() || expected.to.toLowerCase() !== UNISWAP_SWAP_ROUTER02.toLowerCase())
+    throw new Error("Router changed since review. Nothing was sent.");
+  const wantValue = plan.direction === "buy" ? plan.amountIn : 0n;
+  if (d.value !== wantValue || expected.value !== wantValue)
+    throw new Error("Swap value changed since review. Nothing was sent.");
+  const want = ethSwapMulticallCalldata(plan, senderAddress);
+  if (d.data.length !== want.length || d.data.some((b, i) => b !== want[i]))
+    throw new Error("Swap data changed since review. Nothing was sent.");
+  if (d.accessListLength !== 0) throw new Error("Swap carries no access list. Nothing was sent.");
+  checkSignatureRange(d);
+}
+
+/** Decode-check a signed exact-amount approve raw tx. */
+export function checkEthSwapApproveRawTx(raw: Uint8Array, expected: EthTxFields, asset: EthSwapAsset, amountUnits: bigint): void {
+  const d = decodeType2(raw);
+  if (d.chainId !== 1n) throw new Error("Wrong Ethereum chain. Nothing was sent.");
+  if (d.nonce !== expected.nonce) throw new Error("Nonce changed since review. Nothing was sent.");
+  if (d.priority !== expected.maxPriorityFeePerGas || d.maxFee !== expected.maxFeePerGas)
+    throw new Error("Fee changed since review. Nothing was sent.");
+  if (d.gas !== ETH_SWAP_APPROVE_GAS_LIMIT) throw new Error(`Gas limit isn't the reviewed ${ETH_SWAP_APPROVE_GAS_LIMIT}. Nothing was sent.`);
+  if (d.to !== asset.contract.toLowerCase() || expected.to.toLowerCase() !== asset.contract.toLowerCase())
+    throw new Error("Contract changed since review. Nothing was sent.");
+  if (d.value !== 0n || expected.value !== 0n) throw new Error("Approval carries no ETH value. Nothing was sent.");
+  const want = ethSwapApproveCalldata(asset, amountUnits);
+  if (d.data.length !== want.length || d.data.some((b, i) => b !== want[i]))
+    throw new Error("Approval data changed since review. Nothing was sent.");
+  if (d.accessListLength !== 0) throw new Error("Approval carries no access list. Nothing was sent.");
+  checkSignatureRange(d);
+}
+
+const swapDeadlineSane = (deadlineSec: bigint, nowMs: number): boolean => {
+  const nowSec = BigInt(Math.floor(nowMs / 1000));
+  return deadlineSec >= nowSec - 120n && deadlineSec <= nowSec + 900n;
+};
+
+/**
+ * Server relay guard: only the exact signer-built swap shape may
+ * broadcast — chainId 1, pinned router, fixed gas, fee ceilings,
+ * pinned token pair/tier, amount/min-out inside unit caps, sane
+ * deadline, recipient not a burn trap. Recipient == sender is
+ * signer-enforced (relay cannot recover the signer); a relayed
+ * swap to another recipient still needs that sender's signature
+ * over those exact bytes.
+ */
+export function parseEthSwapRawTx(rawHex: string, nowMs = Date.now()): ParsedEthSwapMulticall | null {
+  try {
+    if (!/^0x02[0-9a-fA-F]+$/.test(rawHex) || rawHex.length % 2) return null;
+    const d = decodeType2(hexBytes(rawHex));
+    if (d.chainId !== 1n || d.gas !== ETH_SWAP_GAS_LIMIT) return null;
+    if (d.to !== UNISWAP_SWAP_ROUTER02.toLowerCase()) return null;
+    if (d.maxFee <= 0n || d.maxFee > ETH_MAX_FEE_PER_GAS_CEILING || d.priority > ETH_MAX_PRIORITY_FEE_CEILING || d.priority > d.maxFee) return null;
+    if (d.accessListLength !== 0) return null;
+    const parsed = parseEthSwapMulticall(d.data);
+    if (!parsed || !swapDeadlineSane(parsed.deadlineSec, nowMs)) return null;
+    if (parsed.direction === "buy") {
+      if (d.value !== parsed.amountIn || parsed.amountIn > ETH_SWAP_ETH_CAP_WEI || parsed.minOut > parsed.asset.capUnits) return null;
+    } else if (d.value !== 0n || parsed.amountIn > parsed.asset.capUnits || parsed.minOut > ETH_SWAP_ETH_CAP_WEI) return null;
+    const burnTraps = [UNISWAP_SWAP_ROUTER02, UNISWAP_V3_FACTORY, UNISWAP_QUOTER_V2, WETH_CONTRACT, parsed.asset.contract, parsed.asset.pool]
+      .map((a) => a.toLowerCase());
+    if (!validateEthDestination(parsed.recipient).ok || burnTraps.includes(parsed.recipient)) return null;
+    return parsed;
+  } catch { return null; }
+}
+
+/** Server relay guard: exact-amount approve to the pinned router only. */
+export function parseEthSwapApproveRawTx(rawHex: string): { assetId: EthSwapAssetId; amountUnits: bigint } | null {
+  try {
+    if (!/^0x02[0-9a-fA-F]+$/.test(rawHex) || rawHex.length % 2) return null;
+    const d = decodeType2(hexBytes(rawHex));
+    const asset = ETH_SWAP_ASSETS.find((a) => a.contract.toLowerCase() === d.to);
+    if (!asset) return null;
+    if (d.chainId !== 1n || d.gas !== ETH_SWAP_APPROVE_GAS_LIMIT || d.value !== 0n || d.accessListLength !== 0) return null;
+    if (d.maxFee <= 0n || d.maxFee > ETH_MAX_FEE_PER_GAS_CEILING || d.priority > ETH_MAX_PRIORITY_FEE_CEILING || d.priority > d.maxFee) return null;
+    const parsed = parseEthSwapApproveCalldata(d.data);
+    if (!parsed || parsed.amountUnits > asset.capUnits) return null;
+    return { assetId: asset.id, amountUnits: parsed.amountUnits };
+  } catch { return null; }
+}
+
+/**
+ * Server eth_call guard for swap reads + simulations: ONLY the
+ * pinned factory/pool/quoter/router identity reads, pinned-tier
+ * quotes inside unit caps, allowance(owner, router), coin
+ * decimals(), and exact-shape approve/swap simulations from the
+ * reviewed sender. Anything else refuses before an endpoint.
+ */
+export function ethSwapEthCallOk(call: unknown, nowMs = Date.now()): boolean {
+  if (!call || typeof call !== "object" || Array.isArray(call)) return false;
+  const c = call as Record<string, unknown>;
+  const keys = Object.keys(c).sort().join(",");
+  if (typeof c.to !== "string" || typeof c.data !== "string") return false;
+  const data: string = c.data;
+  if (!/^0x[0-9a-f]+$/.test(data)) return false;
+  const to: string = c.to;
+  if (keys === "data,to") {
+    if (to === UNISWAP_V3_FACTORY)
+      return ETH_SWAP_ASSETS.some((asset) => data === ethSwapGetPoolCalldata(asset));
+    if (to === UNISWAP_SWAP_ROUTER02 || to === UNISWAP_QUOTER_V2)
+      return data === UNISWAP_FACTORY_SELECTOR || data === UNISWAP_WETH9_SELECTOR ||
+        (to === UNISWAP_QUOTER_V2 && ETH_SWAP_ASSETS.some((asset) =>
+          (["buy", "sell"] as const).some((direction) => {
+            const prefix = ethSwapQuoteCalldata(asset, direction, 0n);
+            if (data.length !== prefix.length) return false;
+            // Rebuild with the call's amount and compare byte-exact,
+            // so token pair/tier/price-limit are the pinned form.
+            const amount = BigInt(`0x${data.slice(2 + 8 + 128, 2 + 8 + 192)}`);
+            const cap = direction === "buy" ? ETH_SWAP_ETH_CAP_WEI : asset.capUnits;
+            return amount > 0n && amount <= cap && data === ethSwapQuoteCalldata(asset, direction, amount);
+          })));
+    const poolAsset = ETH_SWAP_ASSETS.find((asset) => asset.pool === to);
+    if (poolAsset)
+      return [UNISWAP_POOL_TOKEN0_SELECTOR, UNISWAP_POOL_TOKEN1_SELECTOR, UNISWAP_POOL_FEE_SELECTOR, UNISWAP_POOL_LIQUIDITY_SELECTOR]
+        .includes(data);
+    const coinAsset = ETH_SWAP_ASSETS.find((asset) => asset.contract === to);
+    if (coinAsset) {
+      if (data === ERC20_DECIMALS_SELECTOR) return true;
+      // allowance(owner, pinned router): exact spender word.
+      return data.length === 2 + 8 + 128 && data.startsWith(ERC20_ALLOWANCE_SELECTOR) &&
+        /^0{24}[0-9a-f]{40}$/.test(data.slice(10, 74)) && !/^0+$/.test(data.slice(34, 74)) &&
+        data.slice(74) === addrWord(UNISWAP_SWAP_ROUTER02);
+    }
+    return false;
+  }
+  if (keys === "data,from,to" || keys === "data,from,to,value") {
+    if (typeof c.from !== "string" || !validateEthDestination(c.from).ok) return false;
+    const from = (c.from as string).toLowerCase();
+    if (to === UNISWAP_SWAP_ROUTER02) {
+      let parsed: ParsedEthSwapMulticall | null;
+      try { parsed = parseEthSwapMulticall(hexBytes(data)); } catch { return false; }
+      if (!parsed || parsed.recipient !== from || !swapDeadlineSane(parsed.deadlineSec, nowMs)) return false;
+      if (parsed.direction === "buy")
+        return parsed.amountIn <= ETH_SWAP_ETH_CAP_WEI && parsed.minOut <= parsed.asset.capUnits &&
+          c.value === `0x${parsed.amountIn.toString(16)}`;
+      return parsed.amountIn <= parsed.asset.capUnits && parsed.minOut <= ETH_SWAP_ETH_CAP_WEI &&
+        (c.value === undefined || c.value === "0x0");
+    }
+    const coinAsset = ETH_SWAP_ASSETS.find((asset) => asset.contract === to);
+    if (coinAsset && (c.value === undefined || c.value === "0x0")) {
+      let parsed: { amountUnits: bigint } | null;
+      try { parsed = parseEthSwapApproveCalldata(hexBytes(data)); } catch { return false; }
+      return Boolean(parsed && parsed.amountUnits <= coinAsset.capUnits);
+    }
+    return false;
+  }
+  return false;
+}

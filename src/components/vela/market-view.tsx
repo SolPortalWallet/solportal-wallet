@@ -25,7 +25,7 @@ import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/sola
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { CoinDetail } from "@/components/vela/coin-detail";
 import { coinDetailTradeRoute, ethMarketDetailBalance, type CoinDetailCoin, type CoinDetailMoveAction } from "@/lib/vela/coin-detail";
-import { isEthMarketGatedCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { isEthMarketCoinId } from "@/lib/vela/other-ecosystem-registry";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { xchainDestinationForCoin, type MarketCoin } from "@/lib/vela/market-coins";
@@ -46,6 +46,7 @@ export function MarketView() {
   const setMore = useVela((state) => state.setMore);
   const setSheet = useVela((state) => state.setSheet);
   const openMainnetAction = useVela((state) => state.openMainnetAction);
+  const openMainnetEthSwap = useVela((state) => state.openMainnetEthSwap);
   const openClaimLinks = useVela((state) => state.openClaimLinks);
   const cancelToHome = useVela((state) => state.cancelToHome);
   const [door, setDoor] = useState<MarketDoorToken | null>(null);
@@ -71,7 +72,7 @@ export function MarketView() {
   // (useOtherChainBalances), enabled only while one of those detail
   // pages is open on mainnet — never a read per board row, never in
   // Practice or watch mode.
-  const ethMarketDoor = otherDoor && isEthMarketGatedCoinId(otherDoor.xchainTarget) ? otherDoor : null;
+  const ethMarketDoor = otherDoor && isEthMarketCoinId(otherDoor.xchainTarget) ? otherDoor : null;
   const otherBalances = useOtherChainBalances(
     net.mainnetAddress ?? "",
     0,
@@ -199,7 +200,7 @@ export function MarketView() {
             ethMarketDoor
               ? ethMarketDetailBalance({
                   targetId: ethMarketDoor.xchainTarget,
-                  amount: isEthMarketGatedCoinId(ethMarketDoor.xchainTarget) ? otherBalances.tokenAmounts[ethMarketDoor.xchainTarget] : null,
+                  amount: isEthMarketCoinId(ethMarketDoor.xchainTarget) ? otherBalances.tokenAmounts[ethMarketDoor.xchainTarget] : null,
                   status: otherBalances.status,
                   priceUsd: ethMarketDoor.priceUsd,
                   practice,
@@ -247,6 +248,14 @@ export function MarketView() {
             else if (action.kind === "receive") openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
           }}
           onSell={() => {
+            // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
+            if (isEthMarketCoinId(otherDoor.xchainTarget)) {
+              setToast(null);
+              setOtherDoor(null);
+              if (practice) setSheet({ kind: "eth-swap", assetId: otherDoor.xchainTarget, direction: "sell" });
+              else openMainnetEthSwap(otherDoor.xchainTarget, "sell");
+              return;
+            }
             // Exact big-native Sell only: reverse preselected (Practice simulated).
             const dest = xchainDestinationForCoin(otherDoor);
             const route = coinDetailTradeRoute(otherCoinDetail(otherDoor));
@@ -257,6 +266,14 @@ export function MarketView() {
             else openXchain(dest, null, route.sellDirection);
           }}
           onBuy={() => {
+            // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
+            if (isEthMarketCoinId(otherDoor.xchainTarget)) {
+              setToast(null);
+              setOtherDoor(null);
+              if (practice) setSheet({ kind: "eth-swap", assetId: otherDoor.xchainTarget, direction: "buy" });
+              else openMainnetEthSwap(otherDoor.xchainTarget, "buy");
+              return;
+            }
             // Exact big-native Buy with SOL only: same SOL -> coin route as Swap.
             const dest = xchainDestinationForCoin(otherDoor);
             const route = coinDetailTradeRoute(otherCoinDetail(otherDoor));
@@ -268,6 +285,14 @@ export function MarketView() {
           }}
           onStake={() => {}}
           onSwap={() => {
+            // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
+            if (isEthMarketCoinId(otherDoor.xchainTarget)) {
+              setToast(null);
+              setOtherDoor(null);
+              if (practice) setSheet({ kind: "eth-swap", assetId: otherDoor.xchainTarget, direction: "buy" });
+              else openMainnetEthSwap(otherDoor.xchainTarget, "buy");
+              return;
+            }
             const dest = xchainDestinationForCoin(otherDoor);
             if (!dest) return;
             setToast(null);

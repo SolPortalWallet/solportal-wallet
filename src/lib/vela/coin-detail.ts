@@ -29,7 +29,7 @@
  */
 import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { splSendEligible, splSendGatedReason } from "@/lib/vela/spl-send";
-import { isEthMarketGatedCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { isEthMarketCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 export type CoinDetailCoin =
   | {
@@ -78,7 +78,7 @@ export const isEthCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other
 /** Exact pinned ERC-20 identity (stables + ETH Market 5); any other ERC-20/copycat stays gated. */
 export type Erc20CoinDetailAssetId = "eth.usdc" | "eth.usdt" | "eth.link" | "eth.uni" | "eth.pepe" | "eth.aave" | "eth.shib";
 export const erc20SendAssetId = (coin: CoinDetailCoin): Erc20CoinDetailAssetId | null =>
-  coin.kind === "other" && (coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" || isEthMarketGatedCoinId(coin.targetId)) ? coin.targetId : null;
+  coin.kind === "other" && (coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" || isEthMarketCoinId(coin.targetId)) ? coin.targetId : null;
 
 /** Exact native BNB identity; a copycat wearing the BNB symbol gets no BNB doors. */
 export const isBnbCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "bsc.bnb";
@@ -403,12 +403,12 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
       // both open SOL → coin preselected. Practice twins simulated.
       return { move, sell: on(), swap: on(), buy: on(), stake };
     }
-    if (isEthMarketGatedCoinId(coin.targetId)) {
-      // ETH Market 5: Home/Send/Receive open, Buy/Sell/Swap gated.
-      // Joe, 2027-01-01: the swap for these is ETH for the coin, not
-      // SOL — doors say ETH swap coming until that route is proven.
-      const gated = `ETH swap coming: buying or selling ${coin.symbol} with ETH isn't offered yet. Send and Receive on Ethereum work today.`;
-      return { move, sell: off(gated), swap: off(gated), buy: off(gated), stake };
+    if (isEthMarketCoinId(coin.targetId)) {
+      // ETH Market 5: Buy/Sell/Swap open the direct Uniswap V3
+      // ETH <-> coin swap in-wallet (Joe, 2027-01-01). The swap
+      // for these is ETH for the coin, never SOL. Practice twin
+      // simulated; mainnet caps/fee enforced by the signer.
+      return { move, sell: on(), swap: on(), buy: on(), stake };
     }
     if (bep20SendAssetId(coin)) {
       // BNB Market 5: Swap opens the existing Instaswap SOL -> coin
@@ -456,30 +456,31 @@ export function parseCoinDetailLeverSide(value: string | null | undefined): Coin
 }
 
 /**
- * ETH Market 5 lever always opens on MOVE (Joe, 2027-01-01): TRADE
- * is gated there, so a remembered TRADE side must not greet the user
- * with three dead doors. Flipping to TRADE in-visit still works for
- * the tap-why sheets; it just never becomes the opening side.
+ * Lever opening side: first visit MOVE, then the remembered side
+ * per exact coin. ETH Market 5 TRADE doors are real now (Uniswap
+ * ETH swap), so a remembered TRADE side opens TRADE like any coin.
  */
 export function coinDetailLeverInitialSide(coin: CoinDetailCoin, stored: string | null | undefined): CoinDetailLeverSide {
-  if (coin.kind === "other" && isEthMarketGatedCoinId(coin.targetId)) return "move";
+  void coin;
   return parseCoinDetailLeverSide(stored);
 }
 
 /**
- * ETH Market 5 gated TRADE door words: every door names the coming
- * ETH swap (never SOL), none wears gold. Null for every other coin,
- * whose labels stay route-driven in the component.
+ * ETH Market 5 TRADE door words: every door names the ETH swap
+ * (never SOL) — Sell for ETH, Swap ETH -> coin, Buy with ETH.
+ * Buy wears gold because the route is open. Null for every other
+ * coin, whose labels stay route-driven in the component.
  */
-export function ethMarketGatedTradeLabels(
+export function ethMarketTradeLabels(
   coin: CoinDetailCoin,
-): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: false }> | null {
-  if (coin.kind !== "other" || !isEthMarketGatedCoinId(coin.targetId)) return null;
-  const sublabel = "ETH swap coming";
+  practice = false,
+): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: boolean }> | null {
+  if (coin.kind !== "other" || !isEthMarketCoinId(coin.targetId)) return null;
+  const practiceWord = practice ? "practice " : "";
   return {
-    sell: { sublabel, ariaLabel: `Sell ${coin.symbol} for ETH — ETH swap coming`, gold: false },
-    swap: { sublabel, ariaLabel: `Swap ETH to ${coin.symbol} — ETH swap coming`, gold: false },
-    buy: { sublabel, ariaLabel: `Buy ${coin.symbol} with ETH — ETH swap coming`, gold: false },
+    sell: { sublabel: "for ETH", ariaLabel: `Sell ${practiceWord}${coin.symbol} for ${practiceWord}ETH on Uniswap`, gold: false },
+    swap: { sublabel: `ETH → ${coin.symbol}`, ariaLabel: `Swap ${practiceWord}ETH to ${practiceWord}${coin.symbol} on Uniswap`, gold: false },
+    buy: { sublabel: "with ETH", ariaLabel: `Buy ${practiceWord}${coin.symbol} with ${practiceWord}ETH on Uniswap`, gold: true },
   };
 }
 
@@ -498,7 +499,7 @@ export function ethMarketDetailBalance(input: {
   priceUsd: number | null | undefined;
   practice: boolean;
 }): { amount: number | null; usd: number | null; amountText: string | null } {
-  if (!isEthMarketGatedCoinId(input.targetId) || input.practice) return { amount: null, usd: null, amountText: null };
+  if (!isEthMarketCoinId(input.targetId) || input.practice) return { amount: null, usd: null, amountText: null };
   if (input.status === "locked") return { amount: null, usd: null, amountText: "Locked" };
   const amount = typeof input.amount === "number" && Number.isFinite(input.amount) && input.amount >= 0 ? input.amount : null;
   const price = typeof input.priceUsd === "number" && Number.isFinite(input.priceUsd) && input.priceUsd > 0 ? input.priceUsd : null;
@@ -567,8 +568,10 @@ export function coinDetailSmallPrint(input: {
                 return `Send: ${coin.symbol} on BNB Chain from your own balance, beta cap ${cap} ${coin.symbol} and 1 SOL of value per send including the gas maximum, lower wins. You need BNB for gas. ${identity}`;
               })()
             : "";
-    if (isEthMarketGatedCoinId(coin.targetId))
-      return `${send}ETH swap coming: buying or selling ${coin.symbol} with ETH isn't offered yet. Send and Receive on Ethereum work today.`;
+    if (isEthMarketCoinId(coin.targetId)) {
+      const cap = (otherEcosystemCoin(coin.targetId)?.unitCap ?? 0).toLocaleString("en-US");
+      return `${send}Buy, Sell and Swap trade ${coin.symbol} with ETH directly on Uniswap V3 in this wallet — never SOL. Beta cap: 0.04 ETH and ${cap} ${coin.symbol} and 1 SOL of value per swap including the 0.85% SolPortal fee and gas maximum, lower wins. The fee is charged only if the swap fills; if the price moves past your minimum the swap reverts and no SolPortal fee is charged.`;
+    }
     if (bep20SendAssetId(coin))
       return `${send}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. Sell isn't offered yet: the reverse route supports big native coins only. No fake native Buy/Sell.`;
     const route = coinDetailTradeRoute(coin);
@@ -657,7 +660,7 @@ export function coinDetailStatExplain(
   const pool = coin.poolName ? `the ${coin.poolName} pool` : "one proven pool";
   const poolAddr = coin.poolAddress ? ` Pool address: ${coin.poolAddress}.` : "";
   const bigNative = coin.kind === "other" && coin.targetId !== null && BIG_NATIVE_TARGETS.has(coin.targetId);
-  const ethMarket = coin.kind === "other" && isEthMarketGatedCoinId(coin.targetId);
+  const ethMarket = coin.kind === "other" && isEthMarketCoinId(coin.targetId);
   const wrapped = coin.targetId ? WRAPPED_NAME[coin.targetId] : undefined;
   switch (id) {
     case "market-cap":

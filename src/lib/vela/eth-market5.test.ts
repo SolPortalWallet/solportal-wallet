@@ -16,7 +16,7 @@ import {
 import { signErc20TransferFromPhrase } from "@/lib/vela/mainnet-multichain";
 import {
   OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS,
-  isEthMarketGatedCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId,
+  isEthMarketCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId,
   otherEcosystemCoin, otherEcosystemGasWarning,
 } from "@/lib/vela/other-ecosystem-registry";
 import { mainnetPortfolio } from "@/lib/vela/mainnet-portfolio";
@@ -77,7 +77,7 @@ describe("ETH Market 5 registry identity", () => {
 
   it("Market Buy/Sell gated: not xchain-buyable anywhere", () => {
     for (const want of FIVE) {
-      assert.equal(isEthMarketGatedCoinId(want.id), true);
+      assert.equal(isEthMarketCoinId(want.id), true);
       assert.equal(isXchainBuyableRegistryCoinId(want.id), false);
       assert.equal(resolveXchainTo(want.id, null), null, "server quote gate refuses");
       assert.equal(resolveXchainTo(want.id, new Set([want.id])), null, "even if Instaswap lists it");
@@ -90,7 +90,7 @@ describe("ETH Market 5 registry identity", () => {
     });
     assert.equal(credit.outcome, "refused", "Practice buy credit refused too");
     assert.match(otherEcosystemGasWarning("eth.link"), /15 LINK/);
-    assert.match(otherEcosystemGasWarning("eth.link"), /isn't offered yet/);
+    assert.match(otherEcosystemGasWarning("eth.link"), /swaps with ETH on Uniswap/);
   });
 });
 
@@ -206,7 +206,7 @@ describe("ETH Market 5 Home / Market / doors", () => {
     assert.equal(isBigWatchItem({ ...watch, addedAt: 1 }), true, "starred gated coin still lists");
   });
 
-  it("coin doors: Send/Receive open, Buy/Sell/Swap gated with reason, both twins", () => {
+  it("coin doors: Send/Receive and Buy/Sell/Swap (ETH Uniswap) open, both twins", () => {
     for (const practice of [false, true]) {
       const coin: CoinDetailCoin = {
         kind: "other", targetId: "eth.aave", symbol: "AAVE", name: "Aave on Ethereum",
@@ -217,8 +217,7 @@ describe("ETH Market 5 Home / Market / doors", () => {
       assert.deepEqual(doors.move[0]!.action, { kind: "send-erc20", assetId: "eth.aave" });
       assert.equal(doors.move[1]!.enabled, true, "Receive open");
       for (const door of [doors.buy, doors.sell, doors.swap]) {
-        assert.equal(door.enabled, false);
-        assert.match(door.reason!, /isn't offered yet/);
+        assert.equal(door.enabled, true, "ETH swap door open");
       }
     }
     const print = coinDetailSmallPrint({
@@ -226,7 +225,8 @@ describe("ETH Market 5 Home / Market / doors", () => {
       practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5,
     });
     assert.match(print, /beta cap 1\.5 AAVE/);
-    assert.match(print, /ETH swap coming/);
+    assert.match(print, /Uniswap V3/);
+    assert.match(print, /0\.85% SolPortal fee/);
   });
 
   it("surfaces wiring: picker/receive/practice read the registry, caps interpolate", () => {

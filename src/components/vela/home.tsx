@@ -26,7 +26,7 @@ import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { practiceChainHomeRows, practiceChainUsd } from "@/lib/vela/xchain-practice";
-import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
+import { isEthMarketCoinId, OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { PORTAL_BTC_MINT, PORTAL_ETH_MINT } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { useStakeMarket } from "@/lib/vela/use-stake";
@@ -453,6 +453,12 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
             if (detail.coin.kind === "other") {
+              // ETH Market 5: simulated Uniswap ETH swap, never SOL/xchain.
+              if (isEthMarketCoinId(detail.coin.targetId)) {
+                setDetail(null);
+                setSheet({ kind: "eth-swap", assetId: detail.coin.targetId, direction: "sell" });
+                return;
+              }
               // Exact big-native Sell: simulated reverse, preselected.
               const route = coinDetailTradeRoute(detail.coin);
               if (!route || !detail.xchain || detail.xchain.id !== route.targetId) return;
@@ -469,6 +475,12 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           onSwap={() => {
             const coin = detail.coin;
             if (coin.kind === "other") {
+              // ETH Market 5: simulated Uniswap ETH swap, never SOL/xchain.
+              if (isEthMarketCoinId(coin.targetId)) {
+                setDetail(null);
+                setSheet({ kind: "eth-swap", assetId: coin.targetId, direction: "buy" });
+                return;
+              }
               if (!coin.targetId || !detail.xchain || detail.xchain.id !== coin.targetId) return;
               const dest = detail.xchain;
               setDetail(null);
@@ -487,6 +499,12 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
               return;
             }
             if (coin.kind === "other") {
+              // ETH Market 5: simulated Uniswap ETH swap, never SOL/xchain.
+              if (isEthMarketCoinId(coin.targetId)) {
+                setDetail(null);
+                setSheet({ kind: "eth-swap", assetId: coin.targetId, direction: "buy" });
+                return;
+              }
               // Exact big-native Buy with practice SOL: same simulated SOL -> coin route as Swap.
               const route = coinDetailTradeRoute(coin);
               if (!route || !detail.xchain || detail.xchain.id !== route.targetId) return;
