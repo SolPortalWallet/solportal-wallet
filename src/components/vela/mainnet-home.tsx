@@ -307,6 +307,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                 key={row.key}
                 symbol={row.symbol}
                 name={row.name}
+                networkLabel={row.key.startsWith("token:") && row.chain ? XCHAIN_CHAINS[row.chain].name : undefined}
                 image={row.icon}
                 amount={row.amount}
                 amountText={display.amountText}

@@ -76,9 +76,10 @@ export function PracticeEthSwapPanel({ assetId, direction: initialDirection, onC
         throw new Error("Practice price read unavailable right now. Nothing was simulated.");
       const amountNumber = Number(parsed) / 1e18;
       const grossOut = buy ? (amountNumber * solPerEth) / solPerCoin : (amountNumber * solPerCoin) / solPerEth;
+      // Match mainnet shape: quoted out is gross, the 1% minimum
+      // binds that gross, and the 0.85% fee is a separate leg.
       const feeEth = buy ? amountNumber * (85 / 9915) : grossOut * (85 / 10000);
-      const out = buy ? grossOut : grossOut - feeEth;
-      setEstimate({ out, feeEth, minOut: out * 0.99 });
+      setEstimate({ out: grossOut, feeEth, minOut: grossOut * 0.99 });
       setStage("review");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Practice price read unavailable. Nothing was simulated.");
@@ -117,7 +118,7 @@ export function PracticeEthSwapPanel({ assetId, direction: initialDirection, onC
           <dl className="mt-4 divide-y divide-white/[0.07]">
             <Row label="Simulated out" value={`≈ ${fmt(estimate.out)} Practice ${buy ? asset.symbol : "ETH"}`} />
             <Row label="Minimum" value={`At least ${fmt(estimate.minOut)} Practice ${buy ? asset.symbol : "ETH"} (1% bound, simulated)`} />
-            <Row label="SolPortal fee" value={`0.85% fee: ${fmt(estimate.feeEth)} Practice ETH, simulated`} />
+            <Row label="SolPortal fee" value={`0.85% fee: ${fmt(estimate.feeEth)} Practice ETH as a separate leg, only if the swap fills, simulated`} />
             <Row label="Beta cap" value={capLine} />
           </dl>
           <p className="mt-3 text-xs leading-relaxed text-[#b8ab90]">

@@ -29,7 +29,7 @@
  */
 import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { splSendEligible, splSendGatedReason } from "@/lib/vela/spl-send";
-import { isEthMarketCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { isBnbMarketGatedCoinId, isEthMarketCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 export type CoinDetailCoin =
   | {
@@ -183,7 +183,7 @@ const off = (reason: string): CoinDetailDoor => ({ enabled: false, reason });
 
 /**
  * Exact other-chain identities whose Receive network is proven: the
- * big four plus the pinned registry coins (Ethereum stables, BNB Market 5). A feed target outside
+ * big four plus the pinned registry coins (Ethereum stables + Market 5, BNB Market 5). A feed target outside
  * this set gets no Receive door — an address on the wrong network,
  * or for an unproven token, is worse than no door.
  */
@@ -410,19 +410,13 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
       // simulated; mainnet caps/fee enforced by the signer.
       return { move, sell: on(), swap: on(), buy: on(), stake };
     }
-    if (bep20SendAssetId(coin)) {
-      // BNB Market 5: Swap opens the existing Instaswap SOL -> coin
-      // route (exact contract verified in its catalog); Sell stays
-      // gated — the reverse route supports big natives only, and no
-      // DEX route is invented here. Buy rides Swap, like Ethereum
-      // stables.
-      return {
-        move,
-        sell: off(`Selling ${coin.symbol} for SOL isn't offered yet — the reverse cross-chain route supports big native coins only. Send and Receive work today.`),
-        swap: on(),
-        buy: off(`Buying ${coin.symbol} with SOL goes through Swap today — tap Swap (SOL → ${coin.symbol}).`),
-        stake,
-      };
+    if (isBnbMarketGatedCoinId(coin.targetId)) {
+      // BNB Market 5: Home/Send/Receive open, Buy/Sell/Swap gated.
+      // Joe, 2027-01-01: the swap for these is BNB for the coin, not
+      // SOL — doors say BNB swap coming until the PancakeSwap route
+      // and its fee are proven/decided. No SOL-in door.
+      const gated = `BNB swap coming: buying or selling ${coin.symbol} with BNB isn't offered yet. Send and Receive on BNB Chain work today.`;
+      return { move, sell: off(gated), swap: off(gated), buy: off(gated), stake };
     }
     return {
       move,
@@ -457,11 +451,13 @@ export function parseCoinDetailLeverSide(value: string | null | undefined): Coin
 
 /**
  * Lever opening side: first visit MOVE, then the remembered side
- * per exact coin. ETH Market 5 TRADE doors are real now (Uniswap
- * ETH swap), so a remembered TRADE side opens TRADE like any coin.
+ * per exact coin. ETH Market 5 TRADE doors are real (Uniswap ETH
+ * swap), so a remembered TRADE side opens TRADE there; BNB Market
+ * 5 TRADE is gated, so it always opens on MOVE (Joe, 2027-01-01)
+ * and never greets the user with three dead doors.
  */
 export function coinDetailLeverInitialSide(coin: CoinDetailCoin, stored: string | null | undefined): CoinDetailLeverSide {
-  void coin;
+  if (coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId)) return "move";
   return parseCoinDetailLeverSide(stored);
 }
 
@@ -485,13 +481,63 @@ export function ethMarketTradeLabels(
 }
 
 /**
- * ETH Market 5 detail balance from the same Home detection read
+ * BNB Market 5 gated TRADE door words: every door names the coming
+ * BNB swap (never SOL), none wears gold. Null for every other coin,
+ * whose labels stay route-driven in the component.
+ */
+export function bnbMarketGatedTradeLabels(
+  coin: CoinDetailCoin,
+): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: false }> | null {
+  if (coin.kind !== "other" || !isBnbMarketGatedCoinId(coin.targetId)) return null;
+  const sublabel = "BNB swap coming";
+  return {
+    sell: { sublabel, ariaLabel: `Sell ${coin.symbol} for BNB — BNB swap coming`, gold: false },
+    swap: { sublabel, ariaLabel: `Swap BNB to ${coin.symbol} — BNB swap coming`, gold: false },
+    buy: { sublabel, ariaLabel: `Buy ${coin.symbol} with BNB — BNB swap coming`, gold: false },
+  };
+}
+
+/**
+ * The ONE Vault Lever footer line, keyed by coin class: ETH five
+ * hear the Uniswap ETH line plus the generic lever line once, BNB
+ * five only the gated BNB line, every other coin the generic lever
+ * line once. The
+ * #590/#591 union left both lanes' footer ternaries rendering side
+ * by side (both gated lines, or the generic line twice) — this pure
+ * rule plus its guard test pin exactly one line per coin class.
+ */
+export function coinDetailLeverFooter(coin: CoinDetailCoin, side: CoinDetailLeverSide, moveNames: string): string {
+  if (coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId))
+    return "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
+  const generic = side === "move"
+    ? "Slide the lever or tap TRADE for Sell · Swap · Buy. Each coin remembers your last side."
+    : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}. Each coin remembers your last side.`;
+  if (coin.kind === "other" && isEthMarketCoinId(coin.targetId))
+    return `Buy and Sell swap ${coin.symbol} with ETH on Uniswap — never SOL. ${generic}`;
+  return generic;
+}
+
+/**
+ * ETH/BNB Market 5 detail balance from the same Home detection read
  * (useOtherChainBalances tokenAmounts): held amount when read, USD
  * only when priced, Locked/— when locked, dash when unread or
- * no-phrase — a dash is never a fake zero. Practice holds no ETH
- * Market 5 balance model, so it dashes instead of inventing one;
- * Practice doors stay simulated.
+ * no-phrase — a dash is never a fake zero, and a known zero is
+ * honest. Practice holds no Market 5 balance model, so it dashes
+ * instead of inventing one; Practice doors stay simulated.
  */
+function marketDetailBalance(gated: boolean, input: {
+  amount: number | null | undefined;
+  status: string | null | undefined;
+  priceUsd: number | null | undefined;
+  practice: boolean;
+}): { amount: number | null; usd: number | null; amountText: string | null } {
+  if (!gated || input.practice) return { amount: null, usd: null, amountText: null };
+  if (input.status === "locked") return { amount: null, usd: null, amountText: "Locked" };
+  const amount = typeof input.amount === "number" && Number.isFinite(input.amount) && input.amount >= 0 ? input.amount : null;
+  const price = typeof input.priceUsd === "number" && Number.isFinite(input.priceUsd) && input.priceUsd > 0 ? input.priceUsd : null;
+  return { amount, usd: amount !== null && price !== null ? amount * price : null, amountText: null };
+}
+
 export function ethMarketDetailBalance(input: {
   targetId: string | null | undefined;
   amount: number | null | undefined;
@@ -499,11 +545,17 @@ export function ethMarketDetailBalance(input: {
   priceUsd: number | null | undefined;
   practice: boolean;
 }): { amount: number | null; usd: number | null; amountText: string | null } {
-  if (!isEthMarketCoinId(input.targetId) || input.practice) return { amount: null, usd: null, amountText: null };
-  if (input.status === "locked") return { amount: null, usd: null, amountText: "Locked" };
-  const amount = typeof input.amount === "number" && Number.isFinite(input.amount) && input.amount >= 0 ? input.amount : null;
-  const price = typeof input.priceUsd === "number" && Number.isFinite(input.priceUsd) && input.priceUsd > 0 ? input.priceUsd : null;
-  return { amount, usd: amount !== null && price !== null ? amount * price : null, amountText: null };
+  return marketDetailBalance(isEthMarketCoinId(input.targetId), input);
+}
+
+export function bnbMarketDetailBalance(input: {
+  targetId: string | null | undefined;
+  amount: number | null | undefined;
+  status: string | null | undefined;
+  priceUsd: number | null | undefined;
+  practice: boolean;
+}): { amount: number | null; usd: number | null; amountText: string | null } {
+  return marketDetailBalance(isBnbMarketGatedCoinId(input.targetId), input);
 }
 
 /**
@@ -572,8 +624,8 @@ export function coinDetailSmallPrint(input: {
       const cap = (otherEcosystemCoin(coin.targetId)?.unitCap ?? 0).toLocaleString("en-US");
       return `${send}Buy, Sell and Swap trade ${coin.symbol} with ETH directly on Uniswap V3 in this wallet — never SOL. Beta cap: 0.04 ETH and ${cap} ${coin.symbol} and 1 SOL of value per swap including the 0.85% SolPortal fee and gas maximum, lower wins. The fee is charged only if the swap fills; if the price moves past your minimum the swap reverts and no SolPortal fee is charged.`;
     }
-    if (bep20SendAssetId(coin))
-      return `${send}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. Sell isn't offered yet: the reverse route supports big native coins only. No fake native Buy/Sell.`;
+    if (isBnbMarketGatedCoinId(coin.targetId))
+      return `${send}BNB swap coming: buying or selling ${coin.symbol} with BNB isn't offered yet. Send and Receive on BNB Chain work today.`;
     const route = coinDetailTradeRoute(coin);
     if (route) {
       // Sell never implies sell-from-balance for ETH/BNB: it is the
@@ -661,6 +713,8 @@ export function coinDetailStatExplain(
   const poolAddr = coin.poolAddress ? ` Pool address: ${coin.poolAddress}.` : "";
   const bigNative = coin.kind === "other" && coin.targetId !== null && BIG_NATIVE_TARGETS.has(coin.targetId);
   const ethMarket = coin.kind === "other" && isEthMarketCoinId(coin.targetId);
+  const bnbMarket = coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId);
+  const bnbPeg = coin.targetId === "bsc.usdt" || coin.targetId === "bsc.usdc";
   const wrapped = coin.targetId ? WRAPPED_NAME[coin.targetId] : undefined;
   switch (id) {
     case "market-cap":
@@ -675,6 +729,10 @@ export function coinDetailStatExplain(
             ? "Source: Jupiter coin-level market cap for this exact verified mint — the same scope as the Ecosystem board, never a same-symbol coin and never a wrapped token's or one pool's cap."
             : ethMarket
               ? `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price; if CoinGecko cannot answer, GeckoTerminal's token-level cap for that exact contract under the same supply check — never one pool's cap or FDV, and never a same-symbol coin.`
+            : bnbMarket
+              ? bnbPeg
+                ? `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price — never the Binance-Peg token's own smaller cap, one pool's cap or FDV, and never a same-symbol coin.`
+                : `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price; if CoinGecko cannot answer, GeckoTerminal's token-level cap for that exact contract under the same supply check — never one pool's cap or FDV, and never a same-symbol coin.`
               : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
         dash: "A dash means we could not read a trustworthy market cap right now. It never means zero.",
       };
@@ -702,6 +760,8 @@ export function coinDetailStatExplain(
             ? "Source: Jupiter coin-level buy plus sell volume for this exact verified mint, past 24 hours — the same scope as the Ecosystem board, not one pool's volume."
             : ethMarket
               ? `Source: GeckoTerminal trading volume for the exact pinned ${coin.symbol} contract on Ethereum. That is DEX volume, not every exchange in the world.`
+            : bnbMarket
+              ? `Source: GeckoTerminal trading volume for the exact pinned ${coin.symbol} contract on BNB Chain. That is DEX volume, not every exchange in the world.`
               : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
         dash: "A dash means volume could not be read right now. It never means zero trades.",
       };

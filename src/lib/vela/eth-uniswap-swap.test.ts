@@ -117,6 +117,34 @@ describe("ETH Uniswap swap plan caps and refusals", () => {
     assert.equal(plan(buyIntent(), { ethPrices: [{ solPerUnit: 50, atMs: NOW }] }).ok, false);
   });
 
+  it("worst-case source pairing + 4% band (M2): hi/hi pass still refuses", () => {
+    // Sources diverge 4% (inside the 5% price gate). Valuing both
+    // legs at the high source, 1.95 LINK for 0.01 ETH looks like
+    // 97.5% of market; worst-case (in high, out low) it is 93.75%.
+    const ethWide = [{ solPerUnit: 50, atMs: NOW }, { solPerUnit: 52, atMs: NOW }] as const;
+    const linkWide = [{ solPerUnit: 0.25, atMs: NOW }, { solPerUnit: 0.26, atMs: NOW }] as const;
+    assert.equal(plan(buyIntent({ quotedOut: 1_950_000_000_000_000_000n }),
+      { ethPrices: ethWide, tokenPrices: linkWide }).ok, false);
+    assert.equal(plan(sellIntent({ quotedOut: 9_400_000_000_000_000n }),
+      { ethPrices: ethWide, tokenPrices: linkWide }).ok, false);
+    // Tighter band even with agreeing sources: 5% below market
+    // refused (the old 8% band allowed it).
+    const flatEth = [{ solPerUnit: 50, atMs: NOW }, { solPerUnit: 50, atMs: NOW }] as const;
+    const flatLink = [{ solPerUnit: 0.25, atMs: NOW }, { solPerUnit: 0.25, atMs: NOW }] as const;
+    assert.equal(plan(buyIntent({ quotedOut: 1_900_000_000_000_000_000n }),
+      { ethPrices: flatEth, tokenPrices: flatLink }).ok, false);
+    assert.equal(plan(buyIntent({ quotedOut: 1_930_000_000_000_000_000n }),
+      { ethPrices: flatEth, tokenPrices: flatLink }).ok, true);
+    // Market values ride the plan for the review ledger: input at
+    // the high source, quoted output at the low source.
+    const happy = plan(buyIntent());
+    assert.equal(happy.ok, true);
+    if (happy.ok) {
+      assert.equal(happy.value.marketInValueSol, 0.505);
+      assert.equal(happy.value.marketOutValueSol, 0.5);
+    }
+  });
+
   it("off-market quote refuses both directions (thin-pool guard)", () => {
     // Quote worth half the input value, and quote worth double.
     assert.equal(plan(buyIntent({ quotedOut: 1n * E18 })).ok, false);

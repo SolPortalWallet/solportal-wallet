@@ -14,7 +14,7 @@ import { SendPicker } from "@/components/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
-import { otherEcosystemNote, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { otherEcosystemDisplayName, otherEcosystemNote, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 /** UI asset = pinned registry coin; signer re-pins contract by id (eth-send.ts, test-pinned equal). */
 type Erc20SendAsset = OtherEcosystemCoin;
@@ -344,7 +344,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       ...SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => {
         const balance = erc20Balances[coin.id] ?? null;
         return {
-          id: coin.id, symbol: coin.symbol, name: coin.name,
+          id: coin.id, symbol: coin.symbol, name: otherEcosystemDisplayName(coin),
           network: coin.chain === "bsc" ? "BNB" : "Ethereum",
           balance: balance === null ? null : Number(balance),
           usd: balance === null || market.tokens[coin.symbol]?.mint !== coin.priceMint || !(market.tokens[coin.symbol]?.priceUsd > 0) ? null : Number(balance) * market.tokens[coin.symbol]!.priceUsd,
@@ -435,6 +435,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
     const evmLockBox = chainLock.kind !== "idle" ? (
       <div className="mt-4 rounded-control border border-[#e0b86a]/40 px-3 py-3 text-sm text-[#f3e3bd]">
         <p>A previous {network} send is unconfirmed, so {network} sending is locked. {chainLock.hash ? <>Transaction <span className="break-all font-mono">{chainLock.hash}</span></> : "No transaction hash was stored."}</p>
+        {!isBnb && ethLock.swapFee ? <p className="mt-2">This lock holds an unfinished swap fee check. Open the coin swap door to finish it from chain proof; it cannot be unlocked by hand.</p> : null}
         <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={lockChecked} onChange={(e) => setLockChecked(e.target.checked)} className="mt-1" /> I checked my {network} activity for that send.</label>
         <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={lockAck} disabled={!lockChecked} onChange={(e) => setLockAck(e.target.checked)} className="mt-1" /> I understand sending again could duplicate it if it landed.</label>
         <button type="button" disabled={!lockChecked || !lockAck} className="mt-3 h-11 w-full rounded-2xl bg-[#e0b86a] font-bold text-black disabled:opacity-40"

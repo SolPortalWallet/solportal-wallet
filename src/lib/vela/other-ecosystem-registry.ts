@@ -62,9 +62,10 @@ export const OTHER_ECOSYSTEM_COINS = [
     chainId: 56,
     symbol: "USDC",
     name: "USD Coin on BNB Chain",
+    displayName: "USD Coin",
     contract: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/usdc-bsc-v1.svg",
     priceMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
     unitCap: 50,
     native: false,
@@ -76,6 +77,7 @@ export const OTHER_ECOSYSTEM_COINS = [
     chainId: 56,
     symbol: "USDT",
     name: "Tether USD on BNB Chain",
+    displayName: "Tether USD",
     contract: "0x55d398326f99059fF775485246999027B3197955",
     decimals: 18,
     icon: "/tokens/usdt.webp",
@@ -160,9 +162,10 @@ export const OTHER_ECOSYSTEM_COINS = [
     chainId: 56,
     symbol: "ASTER",
     name: "Aster on BNB Chain",
+    displayName: "Aster",
     contract: "0x000ae314e2a2172a039b26378814c252734f556a",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/aster-bsc-v1.svg",
     /** No Solana price mint: Home prices the exact BSC contract (native-prices.ts). */
     priceMint: null,
     native: false,
@@ -177,9 +180,10 @@ export const OTHER_ECOSYSTEM_COINS = [
     chainId: 56,
     symbol: "CAKE",
     name: "PancakeSwap on BNB Chain",
+    displayName: "PancakeSwap",
     contract: "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/cake-bsc-v1.svg",
     priceMint: null,
     native: false,
     binancePeg: false,
@@ -191,9 +195,10 @@ export const OTHER_ECOSYSTEM_COINS = [
     chainId: 56,
     symbol: "TWT",
     name: "Trust Wallet Token on BNB Chain",
+    displayName: "Trust Wallet Token",
     contract: "0x4b0f1812e5df2a09796481ff14017e6005508003",
     decimals: 18,
-    icon: null,
+    icon: "/tokens/twt-bsc-v1.svg",
     priceMint: null,
     native: false,
     binancePeg: false,
@@ -210,22 +215,37 @@ export function isOtherEcosystemCoinId(v: unknown): v is OtherEcosystemCoinId {
 
 /**
  * Cross-chain BUY eligibility (SOL -> coin via the existing Instaswap
- * route): the Ethereum stables (Batch 1) plus the BNB Market 5
- * (Joe 2027-01-01). Every id here was verified in Instaswap's catalog
- * under its exact pinned contract before opening; the Market feed,
- * resolve/chips/search and the server quote gate all key off this
- * one predicate, and a catalog delisting refuses at resolve time.
- * Sell (coin -> SOL) is NOT opened by this: reverse stays big-native
- * only, and coin-detail gates Sell with the reason.
+ * route): the Ethereum stables (Batch 1) only. The BNB Market 5 left
+ * this predicate in the 2027-01-01 polish: Joe's swap for them is BNB
+ * for the coin (PancakeSwap), not SOL, so the SOL-in quote gate,
+ * picker, search and Practice cross-chain all refuse them and their
+ * doors gate honestly until that route is proven. Every id here was
+ * verified in Instaswap's catalog under its exact pinned contract
+ * before opening; the Market feed, resolve/chips/search and the
+ * server quote gate all key off this one predicate, and a catalog
+ * delisting refuses at resolve time. Sell (coin -> SOL) is NOT opened
+ * by this: reverse stays big-native only.
  */
 export function isXchainBuyableRegistryCoinId(
   v: unknown,
-): v is Extract<OtherEcosystemCoinId, "eth.usdc" | "eth.usdt" | "bsc.usdc" | "bsc.usdt" | "bsc.aster" | "bsc.cake" | "bsc.twt"> {
-  return (
-    v === "eth.usdc" || v === "eth.usdt" ||
-    v === "bsc.usdc" || v === "bsc.usdt" ||
-    v === "bsc.aster" || v === "bsc.cake" || v === "bsc.twt"
-  );
+): v is Extract<OtherEcosystemCoinId, "eth.usdc" | "eth.usdt"> {
+  return v === "eth.usdc" || v === "eth.usdt";
+}
+
+/**
+ * BNB Market 5: Home detection + Send/Receive are open, Market
+ * Buy/Sell/Swap gates as "BNB swap coming" — the PancakeSwap BNB-in
+ * route and its fee are not proven/decided yet, and SOL-in is not
+ * the offer (Joe, 2027-01-01). Listing keys off this predicate plus
+ * exact contract, exactly like the ETH Market 5 gate.
+ */
+export function isBnbMarketGatedCoinId(v: unknown): v is Extract<OtherEcosystemCoinId, "bsc.usdt" | "bsc.usdc" | "bsc.aster" | "bsc.cake" | "bsc.twt"> {
+  return v === "bsc.usdt" || v === "bsc.usdc" || v === "bsc.aster" || v === "bsc.cake" || v === "bsc.twt";
+}
+
+/** Short display name (network named separately); full name stays the identity/search name. */
+export function otherEcosystemDisplayName(coin: OtherEcosystemCoin): string {
+  return "displayName" in coin && typeof coin.displayName === "string" ? coin.displayName : coin.name;
 }
 
 /**
@@ -275,10 +295,10 @@ export function otherEcosystemNote(coin: OtherEcosystemCoin): string {
 /** Shown before any buy of a registry coin: the gas trap, named plainly per chain/coin. */
 export function otherEcosystemGasWarning(id: unknown): string {
   const coin = otherEcosystemCoin(id);
-  if (coin?.chain === "bsc" && coin.binancePeg)
-    return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain later. This is a Binance-Peg token on BNB Chain, not ${coin.symbol} on Solana or Ethereum. Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} and 1 SOL of value including the gas maximum, lower wins.`;
-  if (coin?.chain === "bsc")
-    return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain later. Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} and 1 SOL of value including the gas maximum, lower wins.`;
+  if (coin && isBnbMarketGatedCoinId(coin.id)) {
+    const peg = coin.binancePeg ? ` This is a Binance-Peg token on BNB Chain, not ${coin.symbol} on Solana or Ethereum.` : "";
+    return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain.${peg} Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} per send and 1 SOL of value including the gas maximum, lower wins. Buying ${coin.symbol} with BNB isn't offered yet — BNB swap coming.`;
+  }
   if (coin && isEthMarketCoinId(coin.id))
     return `You need ETH in this wallet to pay gas when you send ${coin.symbol} on Ethereum. Sending and swapping are beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} and 1 SOL of value including the gas maximum, lower wins. ${coin.symbol} swaps with ETH on Uniswap — buying with SOL isn't offered.`;
   return "You need ETH in this wallet to pay gas when you send USDC/USDT on Ethereum later. Sending is beta-capped at 50 per send and 1 SOL of value including the gas maximum.";

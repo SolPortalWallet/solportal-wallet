@@ -5,7 +5,7 @@
  * feed / Jupiter metadata. A token with no price counts as unpriced (no USD), never as a guess.
  */
 import type { NativePriceId } from "@/lib/vela/native-prices";
-import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, otherEcosystemCoin, otherEcosystemDisplayName, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
 import { otherChainRowVisible } from "./other-chain-visibility.ts";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -282,7 +282,7 @@ export function mainnetPortfolio(input: {
         xchain: coin.id,
         mint: coin.priceMint ?? "",
         symbol: coin.symbol,
-        name: coin.name,
+        name: otherEcosystemDisplayName(coin),
         icon: coin.icon,
         amount,
         decimals: coin.decimals,
@@ -346,7 +346,7 @@ export function mainnetPortfolio(input: {
       ...tokenRows.filter((row) => (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.symbol),
       // Held registry coin with no live price (unpriced or delayed-only) is out of the
       // total, so the total must say Partial and name it by network (PR #586 Low2).
-      ...rows.filter((row) => row.key.startsWith("token:") && (row.amount ?? 0) > 0 && row.usd === null).map((row) => row.name),
+      ...rows.filter((row) => row.key.startsWith("token:") && (row.amount ?? 0) > 0 && row.usd === null).map((row) => otherEcosystemCoin(row.xchain)?.name ?? row.name),
     ]),
   ];
   return { totalUsd, rows, chartHoldings, unpricedHeld };

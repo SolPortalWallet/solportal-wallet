@@ -16,7 +16,7 @@ import { parseUnits } from "@/lib/vela/spl-send";
 import { ethSwapAsset, type EthSwapAssetId, type EthSwapDirection } from "@/lib/vela/eth-send";
 import {
   prepareEthSwap, signAndSendEthSwap, getMultichainAddresses,
-  ethSendLockState, recoverEthSendLock, type PreparedEthSwap,
+  ethSendLockState, recoverEthSendLock, resumeEthSwapFee, type PreparedEthSwap,
 } from "@/lib/vela/mainnet";
 import { otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
@@ -83,6 +83,8 @@ export function EthSwapPanel({ assetId, direction: initialDirection, onClose, on
   const [lock, setLock] = useState(() => ethSendLockState());
   const [checkedActivity, setCheckedActivity] = useState(false);
   const [checkedNonce, setCheckedNonce] = useState(false);
+  const [resumeNote, setResumeNote] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
   const busyRef = useRef(false);
 
   useEffect(() => {
@@ -100,6 +102,37 @@ export function EthSwapPanel({ assetId, direction: initialDirection, onClose, on
     }, () => {});
     return () => { live = false; };
   }, [asset]);
+
+  const resumeFee = async () => {
+    if (resuming) return;
+    setResuming(true);
+    try {
+      const resumed = await resumeEthSwapFee();
+      setLock(ethSendLockState());
+      if (!resumed) return;
+      setResumeNote(
+        resumed.outcome === "fee-paid"
+          ? "Your earlier swap filled and its 0.85% SolPortal fee leg has now landed. Swapping is unlocked."
+          : resumed.outcome === "cleared-no-fill"
+            ? "Your earlier swap did not fill, so no SolPortal fee was charged. Swapping is unlocked."
+            : resumed.outcome === "fee-failed"
+              ? "Your earlier swap filled, but its signed fee leg failed on Ethereum and cannot be resent. Swapping is unlocked."
+              : "Your earlier swap is still unconfirmed on Ethereum, so swapping stays locked and no fee has been sent yet. Check again in a minute.",
+      );
+    } catch {
+      setLock(ethSendLockState());
+      setResumeNote("The earlier swap fee check could not finish, so swapping stays locked. Check again in a minute.");
+    } finally {
+      setResuming(false);
+    }
+  };
+
+  // Reopen resume (M1): a persisted fee record resolves from chain
+  // proof automatically; it can never be cleared by checkboxes.
+  useEffect(() => {
+    if (ethSendLockState().swapFee) void resumeFee();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!asset || !registry) {
     return (
@@ -201,6 +234,7 @@ export function EthSwapPanel({ assetId, direction: initialDirection, onClose, on
           <dl className="mt-4 divide-y divide-white/[0.07]">
             <Row label="Quoted" value={prepared.ledger.quotedOut} />
             <Row label="Minimum" value={prepared.ledger.minOut} />
+            <Row label="Market value" value={prepared.ledger.marketLine} />
             <Row label="SolPortal fee" value={prepared.ledger.feeLine} />
             <Row label="Network fee" value={prepared.ledger.gasLine} />
             <Row label="Beta cap" value={prepared.ledger.capLine} />
@@ -229,7 +263,21 @@ export function EthSwapPanel({ assetId, direction: initialDirection, onClose, on
         <div className="mt-5 flex flex-col gap-4">
           <DirectionToggle direction={direction} symbol={asset.symbol} practice={false}
             onDirection={(d) => { setDirection(d); setAmount(""); setError(null); }} />
-          {lock.kind !== "idle" ? (
+          {resumeNote ? <p className="text-sm leading-relaxed text-[#f7f1e3]">{resumeNote}</p> : null}
+          {lock.kind !== "idle" && lock.swapFee ? (
+            <div className="rounded-2xl border border-red-300/40 bg-red-950/30 p-4">
+              <p className="text-sm font-semibold text-red-200">An earlier swap fee check is unfinished.</p>
+              <p className="mt-1 text-xs leading-relaxed text-red-100/80">
+                Swap {lock.swapFee.swapHash}. The 0.85% fee is sent only if that swap filled on
+                Ethereum; this check reads the chain and finishes it. It cannot be cleared by hand.
+              </p>
+              <button type="button" disabled={resuming}
+                className={`${ghostButton} mt-3 disabled:opacity-40`}
+                onClick={() => void resumeFee()}>
+                {resuming ? "Checking Ethereum…" : "Check swap and finish fee"}
+              </button>
+            </div>
+          ) : lock.kind !== "idle" ? (
             <div className="rounded-2xl border border-red-300/40 bg-red-950/30 p-4">
               <p className="text-sm font-semibold text-red-200">A previous Ethereum send is unconfirmed.</p>
               <p className="mt-1 text-xs leading-relaxed text-red-100/80">

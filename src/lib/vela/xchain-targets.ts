@@ -111,10 +111,10 @@ export const XCHAIN_TARGETS: Record<XchainTargetId, XchainTarget> = {
   "eth.usdt": { id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether USD on Ethereum", icon: USDT_ICON, aliases: ["usdt", "tether", "ethereum", "usdt on ethereum", "usdt eth"], native: false },
   "bsc.bnb": { id: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB", icon: "/tokens/bnb-v2.svg", aliases: ["bnb", "binance", "bsc", "bnb chain"], native: true },
   "bsc.usdt": { id: "bsc.usdt", chain: "bsc", symbol: "USDT", name: "Tether USD on BNB Chain", icon: USDT_ICON, aliases: ["usdt", "tether", "bsc", "bnb chain", "usdt on bnb", "usdt bsc"], native: false },
-  "bsc.usdc": { id: "bsc.usdc", chain: "bsc", symbol: "USDC", name: "USD Coin on BNB Chain", icon: null, aliases: ["usdc", "usd coin", "bsc", "bnb chain", "usdc on bnb", "usdc bsc"], native: false },
-  "bsc.aster": { id: "bsc.aster", chain: "bsc", symbol: "ASTER", name: "Aster on BNB Chain", icon: null, aliases: ["aster", "bsc", "bnb chain", "aster on bnb", "aster bsc"], native: false },
-  "bsc.cake": { id: "bsc.cake", chain: "bsc", symbol: "CAKE", name: "PancakeSwap on BNB Chain", icon: null, aliases: ["cake", "pancakeswap", "pancake", "bsc", "bnb chain", "cake on bnb", "cake bsc"], native: false },
-  "bsc.twt": { id: "bsc.twt", chain: "bsc", symbol: "TWT", name: "Trust Wallet Token on BNB Chain", icon: null, aliases: ["twt", "trust wallet", "trust", "bsc", "bnb chain", "twt on bnb", "twt bsc"], native: false },
+  "bsc.usdc": { id: "bsc.usdc", chain: "bsc", symbol: "USDC", name: "USD Coin on BNB Chain", icon: "/tokens/usdc-bsc-v1.svg", aliases: ["usdc", "usd coin", "bsc", "bnb chain", "usdc on bnb", "usdc bsc"], native: false },
+  "bsc.aster": { id: "bsc.aster", chain: "bsc", symbol: "ASTER", name: "Aster on BNB Chain", icon: "/tokens/aster-bsc-v1.svg", aliases: ["aster", "bsc", "bnb chain", "aster on bnb", "aster bsc"], native: false },
+  "bsc.cake": { id: "bsc.cake", chain: "bsc", symbol: "CAKE", name: "PancakeSwap on BNB Chain", icon: "/tokens/cake-bsc-v1.svg", aliases: ["cake", "pancakeswap", "pancake", "bsc", "bnb chain", "cake on bnb", "cake bsc"], native: false },
+  "bsc.twt": { id: "bsc.twt", chain: "bsc", symbol: "TWT", name: "Trust Wallet Token on BNB Chain", icon: "/tokens/twt-bsc-v1.svg", aliases: ["twt", "trust wallet", "trust", "bsc", "bnb chain", "twt on bnb", "twt bsc"], native: false },
   "btc.btc": { id: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp", aliases: ["btc", "bitcoin"], native: true },
 };
 

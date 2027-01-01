@@ -32,7 +32,7 @@ describe("GRAM logo + swap + USDT chart/stats", () => {
   it("USDT/USDC Ethereum chart ids by exact target only", () => {
     assert.equal(bigFourChartId("eth.usdt"), "usdt-eth");
     assert.equal(bigFourChartId("eth.usdc"), "usdc-eth");
-    assert.equal(bigFourChartId("bsc.usdt"), null);
+    assert.equal(bigFourChartId("bsc.usdt"), "usdt-bsc", "BNB polish charts the pinned BEP-20");
     assert.equal(bigFourChartId("USDT"), null);
   });
 

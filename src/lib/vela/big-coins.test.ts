@@ -76,21 +76,26 @@ describe("big coins only", () => {
       index,
       "bsc",
     );
-    assert.deepEqual(rows.map((r) => r.id), ["usdt", "bonk", "pepe-sol", "bsc:native:BNB"], "exact BSC USDT contract row kept (BNB Market 5); CAP copycat dropped");
+    // BNB Market 5 gated rows always inject (Home/Send/Receive real);
+    // CAP copycat dropped. Feed USDT row kept, other four injected.
+    assert.deepEqual(rows.map((r) => r.id), ["usdt", "bonk", "pepe-sol", "bsc:native:BNB",
+      "bsc:0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", "bsc:0x000ae314e2a2172a039b26378814c252734f556a",
+      "bsc:0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", "bsc:0x4b0f1812e5df2a09796481ff14017e6005508003"],
+      "exact BSC USDT contract row kept (BNB Market 5); CAP copycat dropped");
   });
 
   it("destination chips are native + pinned registry coins, except Telegram TON keeps USDT", () => {
-    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt"]);
+    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"], "BNB Market 5 gated: no SOL-in destination chips (BNB swap coming)");
     assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"]);
   });
 
   it("search/picker matches offer only big natives + pinned registry coins", () => {
-    assert.deepEqual(matchOtherChainCoins("usdt").map((t) => t.id), ["eth.usdt", "bsc.usdt"]);
-    assert.deepEqual(matchOtherChainCoins("usdc").map((t) => t.id), ["eth.usdc", "bsc.usdc"]);
+    assert.deepEqual(matchOtherChainCoins("usdt").map((t) => t.id), ["eth.usdt"], "BNB five gated out of SOL-in search");
+    assert.deepEqual(matchOtherChainCoins("usdc").map((t) => t.id), ["eth.usdc"]);
     assert.deepEqual(matchTonCoins("usdt"), []);
-    assert.deepEqual(matchOtherChainCoins("bnb").map((t) => t.id), ["bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt"], "bnb query matches the pinned BNB Chain set");
+    assert.deepEqual(matchOtherChainCoins("bnb").map((t) => t.id), ["bsc.bnb"], "bnb query matches native only; Market 5 doors gate in detail");
     assert.deepEqual(matchTonCoins("gram").map((t) => t.id), ["ton.gram"]);
   });
 

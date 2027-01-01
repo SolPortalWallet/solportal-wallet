@@ -1,11 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   claimLinkAllowed,
   coinDetailAbout,
   coinDetailDoors,
   coinDetailKey,
+  coinDetailLeverFooter,
   coinDetailLeverKey,
   isBtcCoin,
   leverGripOffsetPx,
@@ -124,7 +126,8 @@ describe("coin detail Vault Lever doors", () => {
       assert.deepEqual(
         [d.sell.enabled, d.swap.enabled, d.buy.enabled],
         coin.targetId === "btc.btc" || coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" ? [true, true, true]
-        : [false, true, false], // registry coins: Sell/Buy gated with reason, Swap forward only
+        : coin.targetId?.startsWith("bsc.") ? [false, false, false] // BNB Market 5: all TRADE gated, BNB swap coming
+        : [false, true, false], // Ethereum stables: Sell/Buy gated with reason, Swap forward only
         coin.symbol,
       );
     }
@@ -314,5 +317,62 @@ describe("coin detail stats and transactions (real fields only)", () => {
     assert.match(coinDetailAbout(sol)!, /Solana/);
     assert.equal(coinDetailAbout(meme), null);
     assert.equal(coinDetailAbout(fakeSol), null);
+  });
+});
+
+describe("coin detail lever footer (exactly one line per coin class)", () => {
+  const other = (targetId: string | null, symbol: string, networkName: string): CoinDetailCoin => ({
+    kind: "other", targetId, symbol, name: symbol, networkName, icon: null, priceUsd: null, change24hPct: null,
+  });
+  const count = (text: string, needle: string) => text.split(needle).length - 1;
+  const BNB_LINE = "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
+
+  it("ETH five: Uniswap ETH line + generic line, each once, never gated copy", () => {
+    for (const [id, symbol] of [["eth.link", "LINK"], ["eth.uni", "UNI"], ["eth.pepe", "PEPE"], ["eth.aave", "AAVE"], ["eth.shib", "SHIB"]] as const) {
+      for (const side of ["move", "trade"] as const) {
+        const footer = coinDetailLeverFooter(other(id, symbol, "Ethereum"), side, "Send · Receive");
+        assert.equal(count(footer, `Buy and Sell swap ${symbol} with ETH on Uniswap — never SOL.`), 1, `${id} ${side}`);
+        assert.equal(count(footer, "Slide the lever"), 1, id);
+        assert.doesNotMatch(footer, /swap coming|BNB/, id);
+      }
+    }
+  });
+
+  it("BNB five: the BNB line once, never the ETH line or the generic line", () => {
+    for (const [id, symbol] of [["bsc.usdt", "USDT"], ["bsc.usdc", "USDC"], ["bsc.aster", "ASTER"], ["bsc.cake", "CAKE"], ["bsc.twt", "TWT"]] as const) {
+      for (const side of ["move", "trade"] as const) {
+        const footer = coinDetailLeverFooter(other(id, symbol, "BNB Chain"), side, "Send · Receive");
+        assert.equal(footer, BNB_LINE, `${id} ${side}`);
+        assert.equal(count(footer, "swap coming"), 1, id);
+        assert.doesNotMatch(footer, /ETH swap|Slide the lever/, id);
+      }
+    }
+  });
+
+  it("generic/other coins: the generic line once, never a gated line or a duplicate", () => {
+    const generic: CoinDetailCoin[] = [
+      sol, usdc, meme, btc, gram, unlisted,
+      other("eth.eth", "ETH", "Ethereum"),
+      other("bsc.bnb", "BNB", "BNB Chain"),
+      other("eth.usdc", "USDC", "Ethereum"),
+      other("eth.pepe-copycat", "PEPE", "Ethereum"),
+      other("bsc.aster-copycat", "ASTER", "BNB Chain"),
+    ];
+    for (const coin of generic) {
+      const move = coinDetailLeverFooter(coin, "move", "Send · Receive");
+      assert.equal(move, "Slide the lever or tap TRADE for Sell · Swap · Buy. Each coin remembers your last side.", coin.symbol);
+      assert.equal(count(move, "Slide the lever"), 1, coin.symbol);
+      const trade = coinDetailLeverFooter(coin, "trade", "Send · Receive");
+      assert.equal(trade, `Slide the lever or tap MOVE ${coin.symbol} for Send · Receive. Each coin remembers your last side.`, coin.symbol);
+      assert.equal(count(trade, "Slide the lever"), 1, coin.symbol);
+      assert.doesNotMatch(move + trade, /swap coming/, coin.symbol);
+    }
+  });
+
+  it("component renders the footer exactly once (no paired ternaries left by a union)", () => {
+    const detail = readFileSync(new URL("../../components/vela/coin-detail.tsx", import.meta.url), "utf8");
+    assert.equal(count(detail, "coinDetailLeverFooter(coin,"), 1, "one footer call site");
+    assert.doesNotMatch(detail, /ETH swap coming — Send and Receive on Ethereum work today/);
+    assert.doesNotMatch(detail, /BNB swap coming — Send and Receive on BNB Chain work today/);
   });
 });

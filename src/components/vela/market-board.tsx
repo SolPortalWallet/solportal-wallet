@@ -55,6 +55,10 @@ const LOCAL_COIN: Partial<Record<string, string>> = {
   "ton.ton": "/tokens/gram-v2.svg",
   "eth.usdt": "/tokens/usdt.webp",
   "bsc.usdt": "/tokens/usdt.webp",
+  "bsc.usdc": "/tokens/usdc-bsc-v1.svg",
+  "bsc.aster": "/tokens/aster-bsc-v1.svg",
+  "bsc.cake": "/tokens/cake-bsc-v1.svg",
+  "bsc.twt": "/tokens/twt-bsc-v1.svg",
   "ton.usdt": "/tokens/usdt.webp",
 };
 

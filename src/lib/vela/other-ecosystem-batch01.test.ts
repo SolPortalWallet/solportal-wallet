@@ -22,18 +22,18 @@ describe("other-ecosystem Batch 0+1 registry", () => {
     assert.equal(isPinnedOtherEcosystemRow("eth", USDC.contract, "eth.pepe"), false);
   });
 
-  it("web gate allows registry coins (Ethereum stables + BNB Market 5) beyond big natives", () => {
+  it("web gate allows Ethereum stables; BNB Market 5 SOL-in refuses (BNB swap coming)", () => {
     assert.equal(resolveXchainTo("eth.usdc", null), "eth.usdc");
     assert.equal(resolveXchainTo("eth.usdt", new Set(["eth.usdt"])), "eth.usdt");
     assert.equal(resolveXchainTo("eth.usdt", new Set(["eth.eth"])), null, "delisted registry coin refuses");
-    assert.equal(resolveXchainTo("bsc.usdt", null), "bsc.usdt", "BNB Market 5 opened (Joe 2027-01-01)");
-    assert.equal(resolveXchainTo("bsc.aster", new Set(["bsc.bnb"])), null, "delisted Market 5 coin refuses");
+    assert.equal(resolveXchainTo("bsc.usdt", null), null, "BNB Market 5 SOL-in gated (Joe 2027-01-01 polish)");
+    assert.equal(resolveXchainTo("bsc.aster", new Set(["bsc.aster"])), null, "even catalog-listed, SOL-in refuses");
     assert.equal(resolveXchainTo("eth.pepe", null), null);
     assert.equal(resolveXchainTo("bsc.pepe", null), null);
     assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.equal(bigXchainDestination({ id: "eth.usdt", chain: "eth", symbol: "USDT", name: "x", native: false }).id, "eth.usdt");
-    assert.equal(bigXchainDestination({ id: "bsc.usdt", chain: "bsc", symbol: "USDT", name: "x", native: false }).id, "bsc.usdt");
-    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt"]);
+    assert.equal(bigXchainDestination({ id: "bsc.usdt", chain: "bsc", symbol: "USDT", name: "x", native: false }).id, "bsc.bnb", "gated hand-over canonicalises to native");
+    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"]);
     assert.ok(matchOtherChainCoins("usdc").some((t) => t.id === "eth.usdc"));
   });
 
@@ -125,7 +125,7 @@ describe("BNB Market 5 registry/Home/Market/Practice", () => {
     for (const id of ["bsc.usdt", "bsc.aster", "bsc.cake", "bsc.twt"]) {
       const row = held.rows.find((r) => r.xchain === id)!;
       assert.ok(row, id);
-      assert.match(row.name, /on BNB Chain/, id);
+      assert.doesNotMatch(row.name, /on BNB Chain/, `${id} short display name; network chip separate`);
       assert.ok((row.usd ?? 0) > 0, id);
     }
     assert.equal(held.rows.some((r) => r.xchain === "bsc.usdc"), false, "zero USDC still no row beside held coins");
@@ -182,22 +182,24 @@ describe("BNB Market 5 registry/Home/Market/Practice", () => {
       id: "bsc.aster-deprecated", network: "bsc", networkName: "BNB Chain", symbol: "ASTER(DEPRECATED)",
       name: "Aster", contract: BSC[2]!.contract.toLowerCase(), decimals: 18, native: false, usdPrice: 1,
     }]);
-    assert.equal(pinnedOtherEcosystemCoins(deprecated, "bsc").length, 0);
-    assert.equal(resolveXchainTo("bsc.aster", new Set(["bsc.aster-deprecated"])), null, "delisted exact id refuses");
+    // Gated rows inject regardless (Home/Send/Receive real), but a
+    // deprecated/wrong catalog id lends no price: dash, never borrowed.
+    const depRows = pinnedOtherEcosystemCoins(deprecated, "bsc");
+    assert.equal(depRows.length, 5);
+    assert.ok(depRows.every((r) => r.priceUsd === null), "wrong catalog id = price dash");
+    assert.equal(resolveXchainTo("bsc.aster", new Set(["bsc.aster-deprecated"])), null, "SOL-in refuses regardless");
   });
 
-  it("Practice: simulated credit for the five, duplicate counts once, copycat refused, held rows list", () => {
+  it("Practice: SOL-in credit for the five refuses (BNB swap coming); held rows still list", () => {
     for (const coin of BSC) {
       const estimate = simulatedPracticeEstimate("1", coin.symbol)!;
-      assert.ok(estimate.estimatedOut !== null && estimate.estimatedOut > 0, coin.id);
       const credit = { id: `practice-m5-${coin.symbol.toLowerCase()}`, amountSol: "1",
         target: { id: coin.id, chain: "bsc" as const, symbol: coin.symbol, name: coin.name },
         estimatedOut: estimate.estimatedOut, estimatedOutUsd: estimate.estimatedOutUsd, toPracticeAddress: true };
       const once = applyPracticeXchainCredit({ sol: 10, chainHoldings: {}, appliedIds: [] }, credit);
-      assert.equal(once.outcome, "credited", coin.id);
-      const twice = applyPracticeXchainCredit({ sol: once.sol, chainHoldings: once.chainHoldings, appliedIds: once.appliedIds }, credit);
-      assert.equal(twice.outcome, "duplicate", coin.id);
-      assert.ok(practiceChainHomeRows(once.chainHoldings).some((r) => r.targetId === coin.id && r.amount > 0), coin.id);
+      assert.equal(once.outcome, "refused", `${coin.id} Practice SOL-in gated like mainnet`);
+      assert.ok(practiceChainHomeRows({ [coin.id]: { targetId: coin.id, chain: "bsc", symbol: coin.symbol, name: coin.name, amount: 3, usd: 3 } })
+        .some((r) => r.targetId === coin.id && r.amount > 0), `${coin.id} held Practice row lists`);
     }
     const estimate = simulatedPracticeEstimate("1", "ASTER")!;
     const copycat = applyPracticeXchainCredit({ sol: 10, chainHoldings: {}, appliedIds: [] },

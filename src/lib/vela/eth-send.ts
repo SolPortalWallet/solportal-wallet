@@ -42,7 +42,7 @@ export const ETH_VALUE_CAP_SOL = 1;
 const PRICE_MAX_AGE_MS = 120_000;
 const PRICE_MAX_DIVERGENCE = 0.05;
 
-function freshEthPrice(a: PriceQuote | null, b: PriceQuote | null, nowMs: number, label = "ETH"): SendResult<number> {
+function freshEthPriceRange(a: PriceQuote | null, b: PriceQuote | null, nowMs: number, label = "ETH"): SendResult<{ lo: number; hi: number }> {
   if (!a || !b) return sendRefuse("unpriced", `No fresh price for ${label}, so the beta cap can't be checked. Sending is paused.`);
   if (!Number.isFinite(nowMs)) return sendRefuse("stale-price", "Price time can't be checked, so sending is paused.");
   for (const q of [a, b]) {
@@ -53,7 +53,13 @@ function freshEthPrice(a: PriceQuote | null, b: PriceQuote | null, nowMs: number
   const hi = Math.max(a.solPerUnit, b.solPerUnit);
   const lo = Math.min(a.solPerUnit, b.solPerUnit);
   if ((hi - lo) / lo > PRICE_MAX_DIVERGENCE) return sendRefuse("price-divergence", "Price sources disagree, so the beta cap can't be checked safely.");
-  return { ok: true, value: hi };
+  return { ok: true, value: { lo, hi } };
+}
+
+/** Cap checks value at the HIGHER source (conservative). */
+function freshEthPrice(a: PriceQuote | null, b: PriceQuote | null, nowMs: number, label = "ETH"): SendResult<number> {
+  const range = freshEthPriceRange(a, b, nowMs, label);
+  return range.ok ? { ok: true, value: range.value.hi } : range;
 }
 
 export const ETH_CHAIN_ID = 1;
@@ -1197,9 +1203,10 @@ export function bnbClaimSweep(input: {
  * the ETH leg, and 1 SOL-equivalent on total value including the
  * gas maximum of every leg (approve worst-case counted on sells),
  * fresh two-source prices for both legs, higher quote wins. The
- * quoted rate must also sit within 8% of the two-source market
- * rate, so a thin/manipulated pool quote refuses instead of
- * filling far from market.
+ * quoted rate must also sit within 4% of the two-source market
+ * rate on the WORST-CASE source pairing (output valued at the low
+ * source, input at the high source), so a thin/manipulated pool
+ * quote refuses instead of filling far from market.
  */
 export const UNISWAP_V3_FACTORY = "0x1F98431c8aD98523631AE4a59f267346ea31F984";
 export const UNISWAP_SWAP_ROUTER02 = "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45";
@@ -1268,6 +1275,10 @@ export type EthSwapPlan = {
   totalEthDebitWei: bigint;
   valueSol: number;
   capSharePct: number;
+  /** Worst-case market values in SOL: input at the high price
+   *  source, quoted output at the low source. Ledger shows these. */
+  marketInValueSol: number;
+  marketOutValueSol: number;
 };
 
 /** 0.85% fee in wei. Buy: on top of amountIn. Sell: of quoted ETH out. Rounded up, never zero on a real swap. */
@@ -1341,26 +1352,36 @@ export function checkEthSwapPlan(input: {
   if (feeWei <= 0n) return sendRefuse("over-cap", "That swap is too small. Nothing was sent.");
   const minOut = ethSwapMinOut(intent.quotedOut);
   if (minOut <= 0n) return sendRefuse("unsupported", "That quote can't be protected. Nothing was sent.");
-  const tokenPrice = freshEthPrice(input.tokenPrices[0], input.tokenPrices[1], input.nowMs, `${asset.symbol} on Ethereum`);
+  const tokenPrice = freshEthPriceRange(input.tokenPrices[0], input.tokenPrices[1], input.nowMs, `${asset.symbol} on Ethereum`);
   if (!tokenPrice.ok) return tokenPrice;
-  const ethPrice = freshEthPrice(input.ethPrices[0], input.ethPrices[1], input.nowMs, "ETH");
+  const ethPrice = freshEthPriceRange(input.ethPrices[0], input.ethPrices[1], input.nowMs, "ETH");
   if (!ethPrice.ok) return ethPrice;
   const gasLimitTotal = ETH_SWAP_GAS_LIMIT + ETH_GAS_LIMIT + (buy ? 0n : ETH_SWAP_APPROVE_GAS_LIMIT);
   const gasMaxWei = gasLimitTotal * input.maxFeePerGas;
+  // Cap valuation uses the HIGH source on both legs (conservative).
   const inValueSol = buy
-    ? unitsToNumber(intent.amountIn, 18) * ethPrice.value
-    : unitsToNumber(intent.amountIn, asset.decimals) * tokenPrice.value;
+    ? unitsToNumber(intent.amountIn, 18) * ethPrice.value.hi
+    : unitsToNumber(intent.amountIn, asset.decimals) * tokenPrice.value.hi;
   const outValueSol = buy
-    ? unitsToNumber(intent.quotedOut, asset.decimals) * tokenPrice.value
-    : unitsToNumber(intent.quotedOut, 18) * ethPrice.value;
-  // Off-market quote guard: pool rate vs two-source market rate.
-  if (!Number.isFinite(inValueSol) || !Number.isFinite(outValueSol) || inValueSol <= 0 || outValueSol <= 0)
+    ? unitsToNumber(intent.quotedOut, asset.decimals) * tokenPrice.value.hi
+    : unitsToNumber(intent.quotedOut, 18) * ethPrice.value.hi;
+  // Off-market quote guard on the WORST-CASE pairing: input valued
+  // at its high source, output at its low source, inside a 4% band.
+  // (Reusing the high source on both legs let a min-out fill land
+  // near 87% of market value; worst-case pairing + tighter band
+  // keeps the quoted rate honest before the 1% slippage bound.)
+  const marketInValueSol = inValueSol;
+  const marketOutValueSol = buy
+    ? unitsToNumber(intent.quotedOut, asset.decimals) * tokenPrice.value.lo
+    : unitsToNumber(intent.quotedOut, 18) * ethPrice.value.lo;
+  if (!Number.isFinite(inValueSol) || !Number.isFinite(outValueSol) || inValueSol <= 0 || outValueSol <= 0 ||
+      !Number.isFinite(marketOutValueSol) || marketOutValueSol <= 0)
     return sendRefuse("unpriced", "That quote can't be valued, so the beta cap can't be checked. Nothing was sent.");
-  const ratio = outValueSol / inValueSol;
-  if (ratio < 0.92 || ratio > 1.08)
+  const ratio = marketOutValueSol / marketInValueSol;
+  if (ratio < 0.96 || ratio > 1.04)
     return sendRefuse("price-divergence", "The pool quote is far from the market price, so swapping is paused. Nothing was sent.");
-  const gasValueSol = unitsToNumber(gasMaxWei, 18) * ethPrice.value;
-  const feeValueSol = unitsToNumber(feeWei, 18) * ethPrice.value;
+  const gasValueSol = unitsToNumber(gasMaxWei, 18) * ethPrice.value.hi;
+  const feeValueSol = unitsToNumber(feeWei, 18) * ethPrice.value.hi;
   const valueSol = Math.max(inValueSol, outValueSol) + feeValueSol + gasValueSol;
   if (!Number.isFinite(valueSol) || valueSol > ETH_SWAP_VALUE_CAP_SOL)
     return sendRefuse("over-cap", "Beta cap: up to 1 SOL of value per swap, including the 0.85% fee and gas maximum. Nothing was sent.");
@@ -1376,7 +1397,7 @@ export function checkEthSwapPlan(input: {
       asset, direction: intent.direction, amountIn: intent.amountIn, quotedOut: intent.quotedOut,
       minOut, feeWei, deadlineSec: Math.floor(intent.reviewExpiresAtMs / 1000),
       gasMaxWei, totalEthDebitWei: (buy ? intent.amountIn : 0n) + feeWei + gasMaxWei,
-      valueSol, capSharePct,
+      valueSol, capSharePct, marketInValueSol, marketOutValueSol,
     },
   };
 }

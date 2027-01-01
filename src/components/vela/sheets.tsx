@@ -19,7 +19,7 @@ import { SendPicker } from "@/components/vela/send-picker";
 import { PracticeEthSwapPanel } from "@/components/vela/practice-eth-swap-panel";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-amount-review";
-import { otherEcosystemNote, OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { otherEcosystemDisplayName, otherEcosystemNote, OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 
 export function Sheets() {
@@ -325,7 +325,7 @@ function ReceiveSheet({ coinId }: { coinId?: string }) {
       { id: "eth.native", symbol: "ETH", name: "Ethereum", network: "Ethereum", balance: null, usd: null, image: sendPickerNativeLogo("eth.native"), gatedReason: null, note: "Ethereum address" },
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: practiceChainHoldings["bsc.bnb"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("bnb.native"), gatedReason: null, note: "BNB Chain address" },
       ...OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
-        id: coin.id, symbol: coin.symbol, name: coin.name,
+        id: coin.id, symbol: coin.symbol, name: otherEcosystemDisplayName(coin),
         network: coin.chain === "bsc" ? "BNB" : "Ethereum",
         balance: null, usd: null, image: coin.icon, gatedReason: null,
         note: otherEcosystemNote(coin),
@@ -510,7 +510,7 @@ function SendSheet({ mint }: { mint?: string }) {
       { id: "bnb.native", symbol: "BNB", name: "BNB Chain", network: "BNB", balance: practiceChainHoldings["bsc.bnb"]?.amount ?? 0, usd: null, image: sendPickerNativeLogo("bnb.native"),
         gatedReason: null },
       ...SEND_VISIBLE_OTHER_ECOSYSTEM_COINS.map((coin): SendPickerItem => ({
-        id: coin.id, symbol: coin.symbol, name: coin.name,
+        id: coin.id, symbol: coin.symbol, name: otherEcosystemDisplayName(coin),
         network: coin.chain === "bsc" ? "BNB" : "Ethereum", balance: null, usd: null,
         image: coin.icon, gatedReason: null,
         note: otherEcosystemNote(coin),

@@ -61,7 +61,7 @@ describe("xchain targets whitelist", () => {
 
   it("groups targets by network", () => {
     assert.deepEqual(targetsOnChain("eth").map((t) => t.id), ["eth.eth", "eth.usdc", "eth.usdt"]);
-    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt"]);
+    assert.deepEqual(targetsOnChain("bsc").map((t) => t.id), ["bsc.bnb"], "BNB Market 5 gated out of SOL-in chips");
     assert.deepEqual(targetsOnChain("ton").map((t) => t.id), ["ton.gram"]);
     assert.deepEqual(targetsOnChain("ton", true).map((t) => t.id), ["ton.gram", "ton.usdt"], "Telegram chips unchanged");
     assert.deepEqual(targetsOnChain("btc").map((t) => t.id), ["btc.btc"]);
@@ -104,16 +104,16 @@ describe("matchOtherChainCoins", () => {
   it("finds big natives plus pinned registry coins, labelled by network", () => {
     assert.deepEqual(other("eth"), ["eth.eth", "eth.usdc", "eth.usdt"]);
     assert.deepEqual(other("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
-    assert.deepEqual(other("bnb"), ["bsc.bnb", "bsc.usdt", "bsc.usdc", "bsc.aster", "bsc.cake", "bsc.twt"]);
+    assert.deepEqual(other("bnb"), ["bsc.bnb"], "BNB five gated out of SOL-in search");
     assert.deepEqual(other("btc"), ["btc.btc"]);
     assert.deepEqual(other("Bitcoin"), ["btc.btc"]);
-    assert.deepEqual(other("usdt"), ["eth.usdt", "bsc.usdt"], "pinned Ethereum + BNB Chain USDT, labelled by network");
-    assert.deepEqual(other("usdc"), ["eth.usdc", "bsc.usdc"]);
-    assert.deepEqual(other("aster"), ["bsc.aster"]);
-    assert.deepEqual(other("cake"), ["bsc.cake"]);
-    assert.deepEqual(other("pancakeswap"), ["bsc.cake"]);
-    assert.deepEqual(other("twt"), ["bsc.twt"]);
-    assert.deepEqual(other("trust wallet"), ["bsc.twt"]);
+    assert.deepEqual(other("usdt"), ["eth.usdt"], "BNB USDT gated out of SOL-in search");
+    assert.deepEqual(other("usdc"), ["eth.usdc"]);
+    assert.deepEqual(other("aster"), [], "BNB swap coming: no SOL-in search row");
+    assert.deepEqual(other("cake"), []);
+    assert.deepEqual(other("pancakeswap"), []);
+    assert.deepEqual(other("twt"), []);
+    assert.deepEqual(other("trust wallet"), []);
     assert.deepEqual(other("base"), [], "Base removed: no search row");
   });
   it("never returns TON coins and ignores short or unrelated queries", () => {
