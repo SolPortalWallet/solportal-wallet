@@ -68,7 +68,7 @@ describe("Option 2 coin detail page (source guards)", () => {
     const partialize = store.slice(store.indexOf("partialize:"));
     assert.doesNotMatch(partialize, /mainnetReceiveChain|mainnetReceiveCoin|claimLinkToken/);
     assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken === "USDC" \? "USDC" : "SOL"\)/);
-    assert.match(claimPage, /claimLinkToken === "ETH" \? "ethereum" : "solana"/);
+    assert.match(claimPage, /claimLinksInitialChain\(initialChain === "ethereum" \? "eth" : undefined, claimLinkToken\)/);
     assert.match(claimPage, /clearClaimLinkToken\(\)/);
     assert.match(mainnetPage, /initial=\{homeReceiveChain\}/);
     assert.match(mainnetPage, /setHomeReceiveChain\(mainnetReceiveChain \?\? undefined\)/);

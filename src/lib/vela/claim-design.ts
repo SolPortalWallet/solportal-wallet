@@ -66,3 +66,68 @@ export function claimTakeBackReminder(createdAt: number, now: number, unclaimed:
 export const CLAIM_OG_PATH = "/api/claim/og?v=5";
 /** Sender-page preview only; the receiver keeps CLAIM_OG_PATH above. */
 export const CLAIM_LINKS_OG_PATH = "/api/claim-links/og?v=3";
+/** Generic ETH envelope preview (#576); zero input, so nothing personal can ride it. */
+export const ETH_CLAIM_LINKS_OG_PATH = "/api/claim-eth/og?v=2";
+
+export type ClaimLinksChain = "solana" | "ethereum";
+
+/**
+ * Public routing only: the one allowlisted deep-link chain value.
+ * Anything else — unknown chain, wrong case, array/object/oversize
+ * router values — is dropped and falls back to the plain SOL page;
+ * the raw value is never reflected into meta or the page.
+ */
+export function claimLinksChainFromSearch(search: Record<string, unknown>): "eth" | undefined {
+  return search.chain === "eth" ? "eth" : undefined;
+}
+
+/**
+ * Which sender tab a visit opens on. An explicit chain=eth deep link
+ * wins; otherwise the in-app coin-detail door token decides (ETH door
+ * opens Ethereum, everything else Solana, exactly as before).
+ */
+export function claimLinksInitialChain(chain: "eth" | undefined, claimLinkToken: string | null | undefined): ClaimLinksChain {
+  if (chain === "eth") return "ethereum";
+  return claimLinkToken === "ETH" ? "ethereum" : "solana";
+}
+
+export type ClaimLinksHead = { title: string; description: string; imagePath: string; alt: string; ogUrlSuffix: string };
+
+const SOL_HEAD: ClaimLinksHead = {
+  title: "Send SOL by DM · SolPortal",
+  description:
+    "Seal SOL in a link, DM it privately, they open it, make or connect a wallet, and claim. Anyone with the link can claim it, so private DM only. Beta cap 0.5 SOL.",
+  imagePath: CLAIM_LINKS_OG_PATH,
+  alt: "Solomon the SolPortal mail carrier beside the words Send SOL by DM. Seal it in a private link; they claim it into their wallet.",
+  ogUrlSuffix: "",
+};
+
+const ETH_HEAD: ClaimLinksHead = {
+  title: "Seal ETH in a link · SolPortal",
+  description:
+    "Seal ETH in a link, DM it privately, they claim it to their Ethereum address. Anyone with the link can claim it, so private DM only. Beta cap 0.04 ETH and 0.5 SOL of value, 0.5% fee on top.",
+  imagePath: ETH_CLAIM_LINKS_OG_PATH,
+  alt: "Black envelope with a gold ETH stamp and wax seal. Seal ETH in a private link; they claim it into their Ethereum wallet.",
+  ogUrlSuffix: "?chain=eth&v=4",
+};
+
+const REQUEST_HEAD: ClaimLinksHead = {
+  title: "Open request — pay by DM · SolPortal",
+  description:
+    "Someone asked for SOL. Seal it in a claim link and DM it back — no address needed. Anyone can pay an open request. Beta cap 0.5 SOL.",
+  imagePath: CLAIM_LINKS_OG_PATH,
+  alt: SOL_HEAD.alt,
+  ogUrlSuffix: "?v=5&request=1",
+};
+
+/**
+ * Sender-page share head. Precedence: a parsed public request card
+ * first, then a bare open request, then the chain=eth deep link, then
+ * the plain SOL card byte-identical to before. The request card's own
+ * fields are built by claim-request-og; this only decides the rest.
+ */
+export function claimLinksHead(input: { request: boolean; hasCard: boolean; chain: "eth" | undefined }): ClaimLinksHead | null {
+  if (input.hasCard) return null;
+  if (input.request) return REQUEST_HEAD;
+  return input.chain === "eth" ? ETH_HEAD : SOL_HEAD;
+}

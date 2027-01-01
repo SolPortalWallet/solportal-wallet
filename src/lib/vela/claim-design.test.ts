@@ -106,7 +106,8 @@ test("row age is a local reminder; expiry is take-back-now, never auto-return", 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
   assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=5");
   assert.equal(CLAIM_LINKS_OG_PATH, "/api/claim-links/og?v=3");
-  assert.match(senderRoute, /CLAIM_LINKS_OG_PATH/);
+  assert.match(senderRoute, /claimLinksHead/);
+  assert.match(read("./claim-design.ts"), /imagePath: CLAIM_LINKS_OG_PATH/);
   assert.ok(!/\bCLAIM_OG_PATH\b/.test(senderRoute), "sender preview is separate from receiver");
   assert.match(route, /\bCLAIM_OG_PATH\b/);
   assert.ok(!/searchParams|request\.url|headers/.test(senderOgRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "sender preview request is never read");

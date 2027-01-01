@@ -66,7 +66,7 @@ import { postClaimFeeStats } from "@/lib/vela/claim-fee-stats-client";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { useCopy } from "@/components/vela/copy-fallback";
-import { claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "@/lib/vela/claim-design";
+import { claimCopyMessage, claimLinksInitialChain, claimPresets, claimRowAge, claimTakeBackReminder, type ClaimLinksChain } from "@/lib/vela/claim-design";
 import {
   CLAIM_RECENT_HANDLES_KEY,
   addRecentHandle,
@@ -393,7 +393,7 @@ function XHandleSearchField({ id, label, value, onChange, placeholder, invalid }
   );
 }
 
-function ClaimLinksSender() {
+function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) {
   const mainnetOn = claimLinksMainnetEnabled();
   const referralsOn = referralLinksEnabled();
   const setToast = useVela((state) => state.setToast);
@@ -426,7 +426,8 @@ function ClaimLinksSender() {
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
   const [token, setToken] = useState<ClaimToken>(() => claimLinkToken === "USDC" ? "USDC" : "SOL");
-  const [claimChain, setClaimChain] = useState<"solana" | "ethereum">(() => claimLinkToken === "ETH" ? "ethereum" : "solana");
+  // chain=eth deep link opens Ethereum; otherwise the coin-detail door token decides.
+  const [claimChain, setClaimChain] = useState<ClaimLinksChain>(() => claimLinksInitialChain(initialChain === "ethereum" ? "eth" : undefined, claimLinkToken));
   useEffect(() => {
     if (claimLinkToken) clearClaimLinkToken();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -540,11 +541,13 @@ function ClaimLinksSender() {
       const preview = parseClaimRequestCard(new URLSearchParams({ v: "1", card: new URLSearchParams(window.location.search).get("card") ?? "" }));
       setRequestPreviewMismatch(Boolean(preview && encodeClaimRequestCard(preview) !== encodeClaimRequestCard(claimRequestCardFromRequest(decoded.request))));
       setRequestFrom(decoded.request);
+      setClaimChain("solana");
       setToken(decoded.request.token);
       setAmount(decoded.request.amount);
       setCustom(true);
       if (decoded.request.handle) setHandle(decoded.request.handle);
     } else if (decoded.kind === "invalid") {
+      setClaimChain("solana");
       setError("That request link isn't valid. Nothing was filled in — check it with the person who sent it.");
     }
     try {
@@ -1742,9 +1745,9 @@ function ClaimLinksSender() {
  * so the sender refuses inside the Mini App however it was reached — More allowlist or the direct
  * /claim-links route. Hiding the door is not excluding it; the inner sender never mounts in Telegram.
  */
-export default function ClaimLinksPage() {
+export default function ClaimLinksPage({ initialChain }: { initialChain?: ClaimLinksChain } = {}) {
   const telegram = useTelegramMode();
-  if (!telegram) return <ClaimLinksSender />;
+  if (!telegram) return <ClaimLinksSender initialChain={initialChain} />;
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
       <p className="text-base text-pretty text-fg">Claim links aren&apos;t available in Telegram.</p>

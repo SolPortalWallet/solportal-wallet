@@ -46,7 +46,7 @@ test("request card says request and direct; bearer claim card stays generic", ()
   assert.doesNotMatch(rendered, /Send SOL by DM|11111111111111111111111111111112/);
   const route = read("../../routes/claim-links.tsx");
   assert.match(route, /claimRequestOgPath\(card\)/);
-  assert.match(route, /CLAIM_LINKS_OG_PATH/);
+  assert.match(route, /claimLinksHead\(\{ request: isRequest, hasCard: Boolean\(card\)/);
   const api = read("../../routes/api/claim-request_.og.ts");
   assert.match(api, /parseClaimRequestCard/);
   assert.match(api, /renderClaimLinksOg\(\)/);
