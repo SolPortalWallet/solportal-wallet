@@ -82,6 +82,16 @@ test("domain spoofing is refused: other site, parent domain, lookalike, port mis
     siwsMismatch(localParsed, { origin: "http://localhost:5173", address: ADDR, network: "devnet" }),
     null,
   );
+  // Cross-port and junk-port signMessage twins are refused: another service
+  // on the same host must not collect this port's login.
+  assert.match(
+    siwsMismatch(localParsed, { origin: "http://localhost:9999", address: ADDR, network: "devnet" }) ?? "",
+    /different port/,
+  );
+  const junk = { domain: "example.com:evil", address: ADDR, uri: "https://example.com/login" };
+  assert.match(siwsMismatch(junk, { origin: "https://example.com", address: ADDR }) ?? "", /unreadable domain/);
+  const crossPort = { domain: "example.com:8443", address: ADDR, uri: "https://example.com:8443/login" };
+  assert.match(siwsMismatch(crossPort, { origin: "https://example.com", address: ADDR }) ?? "", /different port/);
 });
 
 test("address mismatch is refused; matching address is kept", () => {
