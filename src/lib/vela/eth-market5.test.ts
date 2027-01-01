@@ -26,6 +26,10 @@ import { indexInstaswap } from "@/lib/vela/instaswap-match";
 import { resolveXchainTo, targetsOnChain } from "@/lib/vela/xchain-targets";
 import { applyPracticeXchainCredit } from "@/lib/vela/xchain-practice";
 import { sendCapRow } from "@/lib/vela/send-contract";
+import {
+  ETH_SEND_PRICE_ASSET_IDS, ethSendPriceStateForTests, isEthSendPriceAssetId,
+  loadEthSendPrices, resetEthSendPriceStateForTests,
+} from "@/lib/vela/eth-send-price.server";
 
 const NOW = 1_800_000_000_000;
 const DEST = "0x3535353535353535353535353535353535353535";
@@ -236,8 +240,95 @@ describe("ETH Market 5 Home / Market / doors", () => {
     assert.ok(sheets.includes("erc20.unitCap"), "Practice cap words interpolate");
     assert.ok(sheets.includes("Practice simulated — nothing broadcasts"));
     const priceServer = read("./eth-send-price.server.ts");
-    assert.ok(priceServer.includes("ethPriceStateFor(assetId"), "price legs scoped to the one coin being sent");
+    assert.ok(priceServer.includes("loadEthAssetLeg(assetId, native, nowMs)"), "price legs scoped to the one coin being sent");
+    const priceRoute = read("../../routes/api/eth-send-price.ts");
+    assert.ok(priceRoute.indexOf("isEthSendPriceAssetId(asset)") < priceRoute.indexOf("await limitPerIp"),
+      "unknown asset refused before the per-IP limiter spends state");
     const marketView = read("../../components/vela/market-view.tsx");
     assert.ok(marketView.includes('action.kind === "send-erc20"'), "Market coin Send door routes");
+  });
+});
+
+describe("ETH send-price allowlist + shared native leg (PR #587 Medium)", () => {
+  const WETH = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+  const WSOL = "So11111111111111111111111111111111111111112";
+  const USD: Record<string, number> = {
+    [WETH.toLowerCase()]: 3000, [WSOL]: 60,
+    ...Object.fromEntries(ERC20_SEND_ASSETS.map((a, i) => [a.contract.toLowerCase(), 10 + i])),
+  };
+  const mockUpstream = (calls: string[]) => {
+    const prev = globalThis.fetch;
+    globalThis.fetch = (async (input: unknown) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("api.dexscreener.com")) {
+        const address = decodeURIComponent(url.split("/").pop()!);
+        const price = USD[address] ?? USD[address.toLowerCase()];
+        return Response.json([{ baseToken: { address }, priceUsd: String(price), liquidity: { usd: 1_000_000 } }]);
+      }
+      if (url.includes("api.geckoterminal.com")) {
+        const contract = url.split("/").pop()!;
+        return Response.json({ data: { attributes: { token_prices: { [contract]: String(USD[contract.toLowerCase()]) } } } });
+      }
+      if (url.includes("jup.ag")) return Response.json({ [WSOL]: { usdPrice: 60 } });
+      return new Response("nope", { status: 500 });
+    }) as typeof fetch;
+    return () => { globalThis.fetch = prev; };
+  };
+
+  it("allowlist is exactly the seven pinned signer asset ids, in order", () => {
+    assert.deepEqual([...ETH_SEND_PRICE_ASSET_IDS], ERC20_SEND_ASSETS.map((a) => a.id));
+    assert.equal(ETH_SEND_PRICE_ASSET_IDS.length, 7);
+    for (const id of ETH_SEND_PRICE_ASSET_IDS) assert.equal(isEthSendPriceAssetId(id), true, id);
+    for (const bad of ["eth.cbbtc", "eth.unknown", "eth.link2", "ETH.LINK", "eth.", "", "link", null, undefined, 7])
+      assert.equal(isEthSendPriceAssetId(bad), false, String(bad));
+  });
+
+  it("unknown asset spends nothing: zero upstream, no state, empty answer, repeatable", async () => {
+    resetEthSendPriceStateForTests();
+    const calls: string[] = [];
+    const restore = mockUpstream(calls);
+    try {
+      for (let i = 0; i < 50; i++) {
+        const r = await loadEthSendPrices(NOW + i, `eth.unknown${i}`);
+        assert.deepEqual(r, { quotes: [], stableQuotes: [] });
+      }
+      assert.deepEqual(await loadEthSendPrices(NOW, "eth.cbbtc"), { quotes: [], stableQuotes: [] });
+      assert.deepEqual(await loadEthSendPrices(NOW, ""), { quotes: [], stableQuotes: [] });
+      assert.equal(calls.length, 0, "zero upstream calls for unknown ids");
+      assert.deepEqual(ethSendPriceStateForTests(), { assetKeys: [], windowCount: 0, nativeCached: false },
+        "no cache/window state created");
+    } finally { restore(); }
+  });
+
+  it("native leg is shared across assets and native-only; one global window counts leg loads", async () => {
+    resetEthSendPriceStateForTests();
+    const calls: string[] = [];
+    const restore = mockUpstream(calls);
+    try {
+      const link = await loadEthSendPrices(NOW, "eth.link");
+      assert.equal(link.quotes.length, 2, "two-source native quotes");
+      assert.deepEqual(link.stableQuotes.map((q) => [q.assetId, q.source]),
+        [["eth.link", "dexscreener"], ["eth.link", "geckoterminal"]]);
+      const afterLink = calls.length;
+      const uni = await loadEthSendPrices(NOW + 1_000, "eth.uni");
+      assert.deepEqual(uni.stableQuotes.map((q) => q.assetId), ["eth.uni", "eth.uni"]);
+      const uniCalls = calls.slice(afterLink);
+      assert.ok(!uniCalls.some((u) => u.includes(WETH) || u.includes(WSOL) || u.includes("jup.ag")),
+        `native leg served from shared cache, got: ${uniCalls.join(", ")}`);
+      assert.equal(uniCalls.length, 2, "only the UNI coin leg spends upstream");
+      const nativeOnly = await loadEthSendPrices(NOW + 2_000);
+      assert.equal(nativeOnly.quotes.length, 2);
+      assert.deepEqual(nativeOnly.stableQuotes, [], "no asset = no coin legs priced");
+      assert.equal(calls.length, afterLink + 2, "native-only inside cache window spends nothing");
+      assert.deepEqual(ethSendPriceStateForTests().assetKeys, ["eth.link", "eth.uni"]);
+      // Cold native (1) + LINK leg (1) + UNI leg (1) on ONE window.
+      assert.equal(ethSendPriceStateForTests().windowCount, 3);
+      // Unknown after warm state still spends nothing and adds no key.
+      const before = calls.length;
+      assert.deepEqual(await loadEthSendPrices(NOW + 3_000, "eth.nope"), { quotes: [], stableQuotes: [] });
+      assert.equal(calls.length, before);
+      assert.deepEqual(ethSendPriceStateForTests().assetKeys, ["eth.link", "eth.uni"]);
+    } finally { restore(); resetEthSendPriceStateForTests(); }
   });
 });

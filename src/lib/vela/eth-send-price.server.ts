@@ -121,30 +121,138 @@ async function loadSendPrices<A extends string>(
   try { return await state.inFlight; } finally { state.inFlight = null; }
 }
 
-type EthPriceState = SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: Erc20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }>;
-// Per-asset state: a LINK send prices LINK only, never all seven
-// pinned ERC-20s (DexScreener/Gecko budget). Unknown asset = no legs.
-const ethPriceStates = new Map<string, EthPriceState>();
-function ethPriceStateFor(key: string): EthPriceState {
-  let state = ethPriceStates.get(key);
-  if (!state) { state = { cache: null, inFlight: null, windowStart: 0, windowCount: 0 }; ethPriceStates.set(key, state); }
-  return state;
+/**
+ * The ONLY asset ids this price leg will ever price: the seven pinned
+ * ERC-20s in eth-send.ts ERC20_SEND_ASSETS (test-pinned equal, in
+ * order). A literal list, not a static import — eth-send.ts is
+ * keystore-grouped and must stay out of the server startup graph;
+ * contracts still resolve from ERC20_SEND_ASSETS by exact id below.
+ * Anything else (unknown, copycat, malformed) is refused before any
+ * state is created or any upstream call is spent.
+ */
+export const ETH_SEND_PRICE_ASSET_IDS = [
+  "eth.usdc", "eth.usdt", "eth.link", "eth.uni", "eth.pepe", "eth.aave", "eth.shib",
+] as const satisfies readonly Erc20SendAssetId[];
+const ETH_SEND_PRICE_ASSET_ID_SET: ReadonlySet<string> = new Set(ETH_SEND_PRICE_ASSET_IDS);
+export function isEthSendPriceAssetId(v: unknown): v is Erc20SendAssetId {
+  return typeof v === "string" && ETH_SEND_PRICE_ASSET_ID_SET.has(v);
+}
+
+/**
+ * Shared native leg + ONE global window for every Ethereum send
+ * price: the WETH/wSOL quotes are identical whichever coin is being
+ * sent, so they are fetched once per cache window, and every
+ * upstream-spending leg load (native or one pinned asset) counts
+ * against the same per-minute ceiling — cycling asset ids, known
+ * or unknown, buys no extra upstream budget. Per-asset state holds
+ * only that coin's quotes and can only be created for an allowlisted
+ * id, so the map is bounded at seven entries.
+ */
+type EthNativeLeg = { quotes: EthSendPriceQuote[]; dexSol: number | null; jupSol: number | null; atMs: number };
+const ethNativeState: { cache: { at: number; value: EthNativeLeg } | null; inFlight: Promise<EthNativeLeg> | null } =
+  { cache: null, inFlight: null };
+const ethGlobalWindow = { windowStart: 0, windowCount: 0 };
+const ethAssetStates = new Map<Erc20SendAssetId, {
+  cache: { at: number; value: Erc20SendPriceQuote[] } | null;
+  inFlight: Promise<Erc20SendPriceQuote[]> | null;
+}>();
+
+/** Synchronous check-and-count: true only when this leg load may spend upstream. */
+function spendEthGlobalWindow(nowMs: number): boolean {
+  if (nowMs - ethGlobalWindow.windowStart >= 60_000) {
+    ethGlobalWindow.windowStart = nowMs;
+    ethGlobalWindow.windowCount = 0;
+  }
+  if (ethGlobalWindow.windowCount >= GLOBAL_PER_MINUTE) return false;
+  ethGlobalWindow.windowCount++;
+  return true;
+}
+
+async function loadEthNativeLeg(nowMs: number): Promise<EthNativeLeg> {
+  if (ethNativeState.cache && nowMs - ethNativeState.cache.at < 10_000) return ethNativeState.cache.value;
+  if (ethNativeState.inFlight) return ethNativeState.inFlight;
+  if (!spendEthGlobalWindow(nowMs))
+    return ethNativeState.cache?.value ?? { quotes: [], dexSol: null, jupSol: null, atMs: nowMs };
+  ethNativeState.inFlight = (async (): Promise<EthNativeLeg> => {
+    const [dexNative, dexSol, geckoNative, jup] = await Promise.all([
+      dexUsd("ethereum", WETH_CONTRACT, (a) => a.toLowerCase() === WETH_CONTRACT.toLowerCase()),
+      dexUsd("solana", WSOL_MINT, (a) => a === WSOL_MINT),
+      geckoTokenUsd(WETH_CONTRACT, "eth"),
+      fetchJupiterPrices([WSOL_MINT]).catch(() => []),
+    ]);
+    const quotes: EthSendPriceQuote[] = [];
+    if (dexNative && dexSol) quotes.push({ source: "dexscreener", solPerEth: dexNative / dexSol, ethUsd: dexNative, atMs: nowMs });
+    const jupSol = jup.find((q) => q.mint === WSOL_MINT)?.priceUsd;
+    if (geckoNative && jupSol && jupSol > 0)
+      quotes.push({ source: "geckoterminal", solPerEth: geckoNative / jupSol, ethUsd: geckoNative, atMs: nowMs });
+    const value: EthNativeLeg = { quotes, dexSol, jupSol: jupSol && jupSol > 0 ? jupSol : null, atMs: nowMs };
+    ethNativeState.cache = { at: nowMs, value }; // negative results cached too
+    return value;
+  })();
+  try { return await ethNativeState.inFlight; } finally { ethNativeState.inFlight = null; }
+}
+
+async function loadEthAssetLeg(assetId: Erc20SendAssetId, native: EthNativeLeg, nowMs: number): Promise<Erc20SendPriceQuote[]> {
+  let state = ethAssetStates.get(assetId);
+  if (!state) { state = { cache: null, inFlight: null }; ethAssetStates.set(assetId, state); }
+  if (state.cache && nowMs - state.cache.at < 10_000) return state.cache.value;
+  if (state.inFlight) return state.inFlight;
+  // No SOL denominator from either source: the coin leg could not
+  // produce a quote, so it spends nothing.
+  if (!native.dexSol && !native.jupSol) return state.cache?.value ?? [];
+  if (!spendEthGlobalWindow(nowMs)) return state.cache?.value ?? [];
+  state.inFlight = (async (): Promise<Erc20SendPriceQuote[]> => {
+    // Dynamic import: eth-send.ts is keystore-grouped; a static
+    // server import would pull it into the startup graph. The id is
+    // allowlisted and test-pinned to ERC20_SEND_ASSETS, so the exact
+    // pinned contract always resolves; if it ever did not, refuse
+    // with no coin-leg upstream spend.
+    const { ERC20_SEND_ASSETS } = await import("@/lib/vela/eth-send");
+    const asset = ERC20_SEND_ASSETS.find((a) => a.id === assetId);
+    if (!asset) return [];
+    const [dex, gecko] = await Promise.all([
+      dexUsd("ethereum", asset.contract, (a) => a.toLowerCase() === asset.contract.toLowerCase()),
+      geckoTokenUsd(asset.contract, "eth"),
+    ]);
+    // solPerUnit divides by a SOL price read at native.atMs, so the
+    // quote is stamped with the older of the two reads, never newer
+    // than its inputs.
+    const atMs = Math.min(nowMs, native.atMs);
+    const quotes: Erc20SendPriceQuote[] = [];
+    if (dex && native.dexSol) quotes.push({ assetId, source: "dexscreener", solPerUnit: dex / native.dexSol, usd: dex, atMs });
+    if (gecko && native.jupSol) quotes.push({ assetId, source: "geckoterminal", solPerUnit: gecko / native.jupSol, usd: gecko, atMs });
+    state.cache = { at: nowMs, value: quotes }; // negative results cached too
+    return quotes;
+  })();
+  try { return await state.inFlight; } finally { state.inFlight = null; }
+}
+
+/** Test probe: prove an unknown id created no state and spent no window. */
+export function ethSendPriceStateForTests(): { assetKeys: string[]; windowCount: number; nativeCached: boolean } {
+  return {
+    assetKeys: [...ethAssetStates.keys()],
+    windowCount: ethGlobalWindow.windowCount,
+    nativeCached: ethNativeState.cache !== null,
+  };
+}
+export function resetEthSendPriceStateForTests(): void {
+  ethNativeState.cache = null;
+  ethNativeState.inFlight = null;
+  ethGlobalWindow.windowStart = 0;
+  ethGlobalWindow.windowCount = 0;
+  ethAssetStates.clear();
 }
 const bnbPriceState: SendPriceState<{ quotes: Array<{ source: "dexscreener" | "geckoterminal"; solPerNative: number; nativeUsd: number; atMs: number }>; stableQuotes: Array<{ assetId: Bep20SendAssetId; source: "dexscreener" | "geckoterminal"; solPerUnit: number; usd: number; atMs: number }> }> =
   { cache: null, inFlight: null, windowStart: 0, windowCount: 0 };
 
 export async function loadEthSendPrices(nowMs = Date.now(), assetId?: string): Promise<EthSendPrices> {
-  const raw = await loadSendPrices(ethPriceStateFor(assetId ?? "all"), {
-    dexChain: "ethereum", geckoNetwork: "eth", wrappedNative: WETH_CONTRACT,
-    // Dynamic import: eth-send.ts is keystore-grouped; a static
-    // server import would pull it into the startup graph.
-    loadAssets: () => import("@/lib/vela/eth-send").then(({ ERC20_SEND_ASSETS }) =>
-      assetId ? ERC20_SEND_ASSETS.filter((a) => a.id === assetId) : ERC20_SEND_ASSETS),
-  }, nowMs);
-  return {
-    quotes: raw.quotes.map((q) => ({ source: q.source, solPerEth: q.solPerNative, ethUsd: q.nativeUsd, atMs: q.atMs })),
-    stableQuotes: raw.stableQuotes,
-  };
+  // Unknown/malformed asset: empty answer, zero upstream calls, no
+  // cache/window state created. Checked first, before anything else.
+  if (assetId !== undefined && !isEthSendPriceAssetId(assetId)) return { quotes: [], stableQuotes: [] };
+  const native = await loadEthNativeLeg(nowMs);
+  // No asset = native ETH send: native quotes only, no coin legs.
+  if (assetId === undefined) return { quotes: native.quotes, stableQuotes: [] };
+  return { quotes: native.quotes, stableQuotes: await loadEthAssetLeg(assetId, native, nowMs) };
 }
 
 /**
