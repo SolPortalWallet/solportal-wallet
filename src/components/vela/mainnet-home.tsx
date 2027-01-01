@@ -71,7 +71,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   // BNB/GRAM from the native price source (fresh-window checked, stale dashes).
   const [chainRefresh, setChainRefresh] = useState(0);
   const otherChains = useOtherChainBalances(address, chainRefresh);
-  const { mintQuotes, nativeQuotes } = useHomeOtherChainPrices(OTHER_PRICE_MINTS);
+  const { mintQuotes, nativeQuotes, bscTokenQuotes } = useHomeOtherChainPrices(OTHER_PRICE_MINTS);
   const otherInput = MAINNET_OTHER_CHAINS.map((coin) => {
     // ETH/BTC: live Portal-mint quote first, bounded labelled last-good
     // (native leg) when the mint leg misses — same treatment as BNB/GRAM.
@@ -127,13 +127,15 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           stakeMarket.lsts.map((lst) => [lst.mint, lst.solPerTokenLive ? lst.solPerToken : null]),
         ),
         otherTokens: OTHER_ECOSYSTEM_COINS.map((coin) => {
-          const q = mintQuotes[coin.priceMint];
+          // Stables price from their Solana mint; ASTER/CAKE/TWT price the
+          // exact BSC contract (bscTokenQuotes) — never by symbol.
+          const q = coin.priceMint ? mintQuotes[coin.priceMint] : bscTokenQuotes[coin.id as keyof typeof bscTokenQuotes];
           return { id: coin.id, amount: otherChains.tokenAmounts[coin.id], quote: q ? { priceUsd: q.priceUsd, change24hPct: q.change24hPct, icon: null, delayed: "delayed" in q && q.delayed === true } : null };
         }),
       }),
     // held/meta are rebuilt every render; key on their content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput), JSON.stringify(otherChains.tokenAmounts), JSON.stringify(mintQuotes), JSON.stringify(stakeMarket.lsts.map((l) => [l.mint, l.solPerTokenLive ? l.solPerToken : null]))],
+    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput), JSON.stringify(otherChains.tokenAmounts), JSON.stringify(mintQuotes), JSON.stringify(bscTokenQuotes), JSON.stringify(stakeMarket.lsts.map((l) => [l.mint, l.solPerTokenLive ? l.solPerToken : null]))],
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
@@ -507,7 +509,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   );
 }
 
-const OTHER_PRICE_MINTS = [...new Set([...MAINNET_OTHER_CHAINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : [])), ...OTHER_ECOSYSTEM_COINS.map((coin) => coin.priceMint)])];
+const OTHER_PRICE_MINTS = [...new Set([...MAINNET_OTHER_CHAINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : [])), ...OTHER_ECOSYSTEM_COINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : []))])];
 
 /** Live market quotes for the pinned coins, keyed by mint. Fallback (placeholder) prices are skipped. */
 function pinnedQuotes(market: ReturnType<typeof useMarket>): Record<string, { priceUsd: number | null; icon: string | null; change24hPct: number | null }> {

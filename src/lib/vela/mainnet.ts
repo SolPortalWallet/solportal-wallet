@@ -2511,14 +2511,14 @@ type Bep20ChainState = {
  */
 async function readBep20SendState(from: string, intent: Bep20SendIntent): Promise<Bep20ChainState> {
   const asset = bep20SendAsset(intent.assetId);
-  if (!asset) throw new Error("Only USDC and USDT on BNB Chain can be sent here. Nothing was sent.");
+  if (!asset) throw new Error("Only the pinned BNB Chain coins (USDT, USDC, ASTER, CAKE, TWT) can be sent here. Nothing was sent.");
   if (!Number.isFinite(intent.expiresAtMs) || Date.now() > intent.expiresAtMs)
     throw new Error("This send review expired. Review again before sending. Nothing was sent.");
   const dest = validateBnbDestination(intent.destination, from);
   if (!dest.ok) throw new Error(dest.reason);
   if (dest.value.address.toLowerCase() === asset.contract.toLowerCase())
     throw new Error(`That's the ${asset.symbol} contract itself, not a wallet. Nothing was sent.`);
-  const transferData = bytesHex(bep20TransferCalldata(dest.value.address, intent.amountUnits));
+  const transferData = bytesHex(bep20TransferCalldata(dest.value.address, intent.amountUnits, asset));
   const read = async (source: "primary" | "secondary") => {
     const [chainId, nonce, bnbBalance, tokenBalance, block, priority, destCode, contractCode, decimals, sim] = await Promise.all([
       bnbRpc(source, "eth_chainId", []),
@@ -2578,7 +2578,7 @@ async function readBep20SendState(from: string, intent: Bep20SendIntent): Promis
 
 export async function prepareBep20Send(intent: Bep20SendIntent): Promise<PreparedBep20Send> {
   const asset = bep20SendAsset(intent.assetId);
-  if (!asset) throw new Error("Only USDC and USDT on BNB Chain can be sent here. Nothing was sent.");
+  if (!asset) throw new Error("Only the pinned BNB Chain coins (USDT, USDC, ASTER, CAKE, TWT) can be sent here. Nothing was sent.");
   if (sendLockBlocks(readBnbLock()))
     throw new Error("A previous BNB Chain send is still unconfirmed. Check activity before sending again. Nothing was sent.");
   const addresses = await getMultichainAddresses();
@@ -2596,11 +2596,13 @@ export async function prepareBep20Send(intent: Bep20SendIntent): Promise<Prepare
     recipientGets: `${amt} ${asset.symbol}`,
     feeEstimate: `up to ${formatBnb(state.feeMaxWei)} BNB network fee (gas)`,
     feeMaximum: `${formatBnb(state.feeMaxWei)} BNB maximum`,
-    betaCap: `50 ${asset.symbol} and 1 SOL of value per send including gas maximum, lower wins (uses ${state.capSharePct.toFixed(1)}%)`,
+    betaCap: `${asset.capUnits / 10n ** 18n} ${asset.symbol} and 1 SOL of value per send including gas maximum, lower wins (uses ${state.capSharePct.toFixed(1)}%)`,
     capSharePct: state.capSharePct,
     leftInWallet: `${formatUnits(state.tokenBalanceUnits - intent.amountUnits, asset.decimals)} ${asset.symbol} · ${formatBnb(state.bnbBalanceWei - state.feeMaxWei)} BNB after the fee maximum`,
     checkResult: "Chain, nonce, balances, contract, decimals and transfer simulation checked on two BNB Chain reads",
-    finality: "Sends on BNB Chain are final. No undo. Binance-Peg token — not Solana or Ethereum USDC/USDT.",
+    finality: asset.id === "bsc.usdc" || asset.id === "bsc.usdt"
+      ? "Sends on BNB Chain are final. No undo. Binance-Peg token — not Solana or Ethereum USDC/USDT."
+      : `Sends on BNB Chain are final. No undo. Exact pinned ${asset.symbol} contract on BNB Chain — same-symbol copycats are a different coin.`,
     swipeLabel: `Swipe to send ${amt} ${asset.symbol} on BNB Chain`,
   });
   if (!ledger.ok) throw new Error(ledger.reason);

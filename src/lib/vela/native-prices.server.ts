@@ -23,6 +23,8 @@ import { readBoundedResponseText } from "@/lib/vela/bounded-body.server";
 import { spendUpstream } from "@/lib/upstream-budget.server";
 import { sharedChartKv, type ChartKv } from "@/lib/vela/chart-store.server";
 import {
+  BSC_TOKEN_PRICE_IDS,
+  BSC_TOKEN_PRICE_SOURCES,
   nativeQuoteState,
   NATIVE_PRICE_SOURCES,
   NATIVE_QUOTE_FRESH_MS,
@@ -31,19 +33,30 @@ import {
   parseGeckoSimplePrice,
   parseStoredNativeQuote,
   type BigFourPriceId,
+  type BscTokenPriceId,
   type NativePriceId,
   type NativeQuote,
 } from "@/lib/vela/native-prices";
 
 export type NativePriceQuote = NativeQuote & { at: number | null };
 /** All four Home legs, judged by the same freshness/last-good rules. */
-export type NativePrices = Record<BigFourPriceId, NativePriceQuote>;
+export type NativePrices = Record<BigFourPriceId, NativePriceQuote> & {
+  /** BNB Market 5 token legs, keyed by registry id, same rules. */
+  bscTokens: Record<BscTokenPriceId, NativePriceQuote>;
+};
+
+/** Every GeckoTerminal-priced leg: natives plus BSC Market 5 tokens. */
+type PriceLegId = NativePriceId | BscTokenPriceId;
+const PRICE_LEG_SOURCES: Record<PriceLegId, { network: string; address: string }> = {
+  ...NATIVE_PRICE_SOURCES,
+  ...BSC_TOKEN_PRICE_SOURCES,
+};
 
 const CACHE_MS = 45_000;
 const TIMEOUT_MS = 5_000;
 
-const urlFor = (id: NativePriceId) => {
-  const { network, address } = NATIVE_PRICE_SOURCES[id];
+const urlFor = (id: PriceLegId) => {
+  const { network, address } = PRICE_LEG_SOURCES[id];
   return `https://api.geckoterminal.com/api/v2/simple/networks/${network}/token_price/${address}?include_24hr_price_change=true`;
 };
 
@@ -84,11 +97,16 @@ const defaultDeps: NativePricesDeps = {
 };
 
 /** Exact-contract DexScreener fallback identities. Wrapped native price = native; pTON price = GRAM. */
-const DEX_FALLBACK: Record<BigFourPriceId, { chain: string; address: string; minLiquidity: number }> = {
+const DEX_FALLBACK: Record<BigFourPriceId | BscTokenPriceId, { chain: string; address: string; minLiquidity: number }> = {
   eth: { chain: "ethereum", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", minLiquidity: 100_000 },
   btc: { chain: "ethereum", address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", minLiquidity: 100_000 },
   bnb: { chain: "bsc", address: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", minLiquidity: 100_000 },
   gram: { chain: "ton", address: "EQBnGWMCf3-FZZq1W4IWcWiGAc3PHuZ0_H-7sad2oY00o83S", minLiquidity: 10_000 },
+  // Same $100k exact-contract liquidity floor as the send-price legs:
+  // thin ASTER/TWT books refuse rather than price off a shallow pool.
+  "bsc.aster": { chain: "bsc", address: BSC_TOKEN_PRICE_SOURCES["bsc.aster"].address, minLiquidity: 100_000 },
+  "bsc.cake": { chain: "bsc", address: BSC_TOKEN_PRICE_SOURCES["bsc.cake"].address, minLiquidity: 100_000 },
+  "bsc.twt": { chain: "bsc", address: BSC_TOKEN_PRICE_SOURCES["bsc.twt"].address, minLiquidity: 100_000 },
 };
 export function parseDexExactPrice(body: unknown, address: string, minLiquidity: number, caseSensitive = false): number | null {
   if (!Array.isArray(body)) return null;
@@ -102,7 +120,7 @@ export function parseDexExactPrice(body: unknown, address: string, minLiquidity:
   }
   return best?.price ?? null;
 }
-async function dexFallback(id: BigFourPriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
+async function dexFallback(id: BigFourPriceId | BscTokenPriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
   if (!deps.fetchDexJson) return { ...NO_NATIVE_QUOTE, at: null };
   const src = DEX_FALLBACK[id];
   const url = `https://api.dexscreener.com/tokens/v1/${src.chain}/${encodeURIComponent(src.address)}`;
@@ -121,9 +139,9 @@ type CoinState = {
 };
 
 const freshState = (): CoinState => ({ quote: { ...NO_NATIVE_QUOTE, at: null }, attemptAt: null, storedReadAt: null, inflight: null });
-const freshCoins = (): Record<NativePriceId, CoinState> =>
-  Object.fromEntries((Object.keys(NATIVE_PRICE_SOURCES) as NativePriceId[]).map((id) => [id, freshState()])) as Record<
-    NativePriceId,
+const freshCoins = (): Record<PriceLegId, CoinState> =>
+  Object.fromEntries((Object.keys(PRICE_LEG_SOURCES) as PriceLegId[]).map((id) => [id, freshState()])) as Record<
+    PriceLegId,
     CoinState
   >;
 let coins = freshCoins();
@@ -140,19 +158,19 @@ export function clearNativePricesCache(): void {
   mintDexAttemptAt = {};
 }
 
-async function attemptOne(id: NativePriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
+async function attemptOne(id: PriceLegId, deps: NativePricesDeps): Promise<NativePriceQuote> {
   const url = urlFor(id);
   if (!(await deps.spend(url))) return { ...NO_NATIVE_QUOTE, at: null };
   const payload = await deps.fetchJson(url);
   if (payload !== null) {
-    const quote = parseGeckoSimplePrice(payload, NATIVE_PRICE_SOURCES[id].address);
+    const quote = parseGeckoSimplePrice(payload, PRICE_LEG_SOURCES[id].address);
     if (quote.priceUsd !== null) return { ...quote, at: deps.now() };
   }
   return dexFallback(id, deps);
 }
 
 const kvOf = (deps: NativePricesDeps): ChartKv | null => (deps.kv === undefined ? sharedChartKv : deps.kv);
-const storedKey = (id: BigFourPriceId) => `nativeprice:v1:${id}`;
+const storedKey = (id: BigFourPriceId | BscTokenPriceId) => `nativeprice:v1:${id}`;
 
 /**
  * The shared last-good quote, re-validated on read (bounded age, sane
@@ -160,7 +178,7 @@ const storedKey = (id: BigFourPriceId) => `nativeprice:v1:${id}`;
  * memory alone meant a cold instance in a shared-budget drought dashed
  * BNB/GRAM beside priced ETH/BTC.
  */
-async function readStored(id: BigFourPriceId, deps: NativePricesDeps): Promise<NativePriceQuote | null> {
+async function readStored(id: BigFourPriceId | BscTokenPriceId, deps: NativePricesDeps): Promise<NativePriceQuote | null> {
   const kv = kvOf(deps);
   if (!kv) return null;
   const stored = parseStoredNativeQuote(await kv.get(storedKey(id)).catch(() => null), deps.now());
@@ -178,13 +196,13 @@ const undisplayable = (coin: CoinState, deps: NativePricesDeps): boolean =>
  * in a budget drought even while another instance's fresher quote sat
  * in the shared store (Joe's 2026-12-23 mainnet screenshot recurrence).
  */
-async function adoptStored(id: NativePriceId, coin: CoinState, deps: NativePricesDeps): Promise<void> {
+async function adoptStored(id: PriceLegId, coin: CoinState, deps: NativePricesDeps): Promise<void> {
   if (!undisplayable(coin, deps)) return;
   const stored = await readStored(id, deps);
   if (stored && (stored.at ?? 0) > (coin.quote.at ?? 0)) coin.quote = stored;
 }
 
-function loadOne(id: NativePriceId, deps: NativePricesDeps, cacheOnly: boolean): Promise<NativePriceQuote> {
+function loadOne(id: PriceLegId, deps: NativePricesDeps, cacheOnly: boolean): Promise<NativePriceQuote> {
   const coin = coins[id];
   // Per-coin attempt cache: inside 45s of the last attempt — priced, failed,
   // malformed, budget-denied or 429 — serve what we have and spend nothing.
@@ -280,11 +298,15 @@ export async function loadNativePrices(
   options: { cacheOnly?: boolean; mintQuotes?: Partial<Record<"eth" | "btc", NativePriceQuote | null>> } = {},
 ): Promise<NativePrices> {
   const cacheOnly = options.cacheOnly === true;
-  const [bnb, gram, eth, btc] = await Promise.all([
+  const [bnb, gram, eth, btc, ...bscTokenQuotes] = await Promise.all([
     loadOne("bnb", deps, cacheOnly),
     loadOne("gram", deps, cacheOnly),
     loadMintLeg("eth", options.mintQuotes?.eth, deps, cacheOnly),
     loadMintLeg("btc", options.mintQuotes?.btc, deps, cacheOnly),
+    ...BSC_TOKEN_PRICE_IDS.map((id) => loadOne(id, deps, cacheOnly)),
   ]);
-  return { eth, btc, bnb, gram };
+  const bscTokens = Object.fromEntries(
+    BSC_TOKEN_PRICE_IDS.map((id, i) => [id, bscTokenQuotes[i]!]),
+  ) as Record<BscTokenPriceId, NativePriceQuote>;
+  return { eth, btc, bnb, gram, bscTokens };
 }

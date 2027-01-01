@@ -30,6 +30,23 @@ export type OtherChainId = "eth" | "bsc" | "btc" | "ton";
 export const NATIVE_CHART_IDS: Partial<Record<OtherChainId, string>> = { bsc: "native-bnb", ton: "native-gram" };
 
 /**
+ * Flat chart ids for registry tokens with no Solana price mint
+ * (ASTER/CAKE/TWT): each rides flat at today's exact-contract price
+ * under its OWN id — never merged into the BNB native row, which
+ * would replay ASTER value at BNB's amount/price.
+ */
+export const OTHER_TOKEN_CHART_IDS: Partial<Record<OtherEcosystemCoinId, string>> = {
+  "bsc.aster": "flat-bsc-aster",
+  "bsc.cake": "flat-bsc-cake",
+  "bsc.twt": "flat-bsc-twt",
+};
+/** Every flat (no-history) chart id the history route may accept. */
+export const FLAT_CHART_IDS: ReadonlySet<string> = new Set([
+  ...Object.values(NATIVE_CHART_IDS),
+  ...Object.values(OTHER_TOKEN_CHART_IDS),
+]);
+
+/**
  * Native coins on other chains, always listed on mainnet Home (Joe, 2026-12-22: the big
  * four are permanent fixtures, priced and graphed even at zero). The balance is read from
  * this wallet's own address on that chain (recovery-phrase wallets only); an unknown
@@ -248,16 +265,16 @@ export function mainnetPortfolio(input: {
   }
 
   if (input.solLamports !== null && input.otherTokens) {
-    for (const coin of OTHER_ECOSYSTEM_COINS) { // Other stables held/unread only, labeled network; Solana USDC stays
+    for (const coin of OTHER_ECOSYSTEM_COINS) { // Registry coins held/unread only, labeled network; no zero rows (Joe 2027-01-01)
       const got = input.otherTokens.find((c) => c.id === coin.id);
       const amount = got && typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
-      if (amount === 0) continue; // Other-ecosystem stables held/unread only; zero duplicates removed, held value visible + totalled
+      if (amount === 0) continue; // Known zero lists nothing; held/unread stays visible + totalled
       const price = priced(got?.quote?.priceUsd);
       rows.push({
         key: `token:${coin.id}`,
         chain: coin.chain,
         xchain: coin.id,
-        mint: coin.priceMint,
+        mint: coin.priceMint ?? "",
         symbol: coin.symbol,
         name: coin.name,
         icon: coin.icon,
@@ -305,7 +322,13 @@ export function mainnetPortfolio(input: {
   const chartByMint = new Map<string, { mint: string; amount: number; price: number }>();
   for (const row of rows) {
     if ((row.amount ?? 0) <= 0 || row.priceUsd === null || row.priceDelayed) continue;
-    const chartId = row.mint || (row.chain ? (NATIVE_CHART_IDS[row.chain] ?? "") : "");
+    const chartId =
+      row.mint ||
+      (row.xchain && row.key.startsWith("token:")
+        ? (OTHER_TOKEN_CHART_IDS[row.xchain as OtherEcosystemCoinId] ?? "")
+        : row.chain
+          ? (NATIVE_CHART_IDS[row.chain] ?? "")
+          : "");
     if (!chartId) continue;
     const got = chartByMint.get(chartId);
     if (got) got.amount += row.amount!;

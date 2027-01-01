@@ -29,6 +29,7 @@
  */
 import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { splSendEligible, splSendGatedReason } from "@/lib/vela/spl-send";
+import { otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 export type CoinDetailCoin =
   | {
@@ -81,9 +82,14 @@ export const erc20SendAssetId = (coin: CoinDetailCoin): "eth.usdc" | "eth.usdt" 
 /** Exact native BNB identity; a copycat wearing the BNB symbol gets no BNB doors. */
 export const isBnbCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "bsc.bnb";
 
-/** Exact pinned BEP-20 stable identity; any other BEP-20/copycat stays gated. */
-export const bep20SendAssetId = (coin: CoinDetailCoin): "bsc.usdc" | "bsc.usdt" | null =>
-  coin.kind === "other" && (coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt") ? coin.targetId : null;
+/** Exact pinned BEP-20 identity (BNB Market 5); any other BEP-20/copycat stays gated. */
+export type Bep20CoinDetailId = "bsc.usdc" | "bsc.usdt" | "bsc.aster" | "bsc.cake" | "bsc.twt";
+export const bep20SendAssetId = (coin: CoinDetailCoin): Bep20CoinDetailId | null =>
+  coin.kind === "other" &&
+  (coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt" || coin.targetId === "bsc.aster" ||
+    coin.targetId === "bsc.cake" || coin.targetId === "bsc.twt")
+    ? coin.targetId
+    : null;
 
 /** Exact native BTC identity; a copycat wearing the BTC symbol gets no BTC doors. */
 export const isBtcCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "btc.btc";
@@ -133,8 +139,8 @@ export type CoinDetailMoveAction =
   | { kind: "send-erc20"; assetId: "eth.usdc" | "eth.usdt" }
   /** PR5 native BNB send, exact bsc.bnb identity; Practice twin simulated. */
   | { kind: "send-bnb" }
-  /** PR5 pinned BEP-20 stable send, exact bsc.usdc/bsc.usdt; Practice simulated. */
-  | { kind: "send-bep20"; assetId: "bsc.usdc" | "bsc.usdt" }
+  /** Pinned BEP-20 send (BNB Market 5), exact registry id; Practice simulated. */
+  | { kind: "send-bep20"; assetId: Bep20CoinDetailId }
   /** PR6 native BTC send, exact btc.btc identity; Practice twin simulated. */
   | { kind: "send-btc" }
   /** PR0 gated Send: show-and-explain only, never routed to a flow. */
@@ -176,7 +182,7 @@ const off = (reason: string): CoinDetailDoor => ({ enabled: false, reason });
 
 /**
  * Exact other-chain identities whose Receive network is proven: the
- * big four plus the pinned Ethereum stables. A feed target outside
+ * big four plus the pinned registry coins (Ethereum stables, BNB Market 5). A feed target outside
  * this set gets no Receive door — an address on the wrong network,
  * or for an unproven token, is worse than no door.
  */
@@ -187,6 +193,9 @@ const RECEIVE_CHAIN_BY_TARGET: Record<string, CoinDetailReceiveChain> = {
   "bsc.bnb": "bsc",
   "bsc.usdc": "bsc",
   "bsc.usdt": "bsc",
+  "bsc.aster": "bsc",
+  "bsc.cake": "bsc",
+  "bsc.twt": "bsc",
   "btc.btc": "btc",
   "ton.gram": "ton",
   "ton.ton": "ton",
@@ -291,7 +300,11 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
           action: { kind: "send-btc" }, ...on(),
         }]
     : bep20Id
-      ? [gatedSendDoor(coin, `Sending ${coin.symbol} on BNB Chain isn't offered for now — BNB Chain sending is BNB only. Receive works today, and a held balance still shows on Home.`)]
+      ? [{
+          id: "send", label: "Send", sublabel: practice ? "Practice · simulated" : "to BNB Chain address",
+          ariaLabel: `Send ${coin.symbol} on BNB Chain to a BNB Chain address`,
+          action: { kind: "send-bep20", assetId: bep20Id }, ...on(),
+        }]
     : [
     gram
       ? { id: "send", label: "Send", sublabel: "GRAM on TON", ariaLabel: practice ? "Send practice GRAM on TON" : "Send GRAM on TON to a TON address", action: { kind: "send-gram" }, ...on() }
@@ -300,7 +313,7 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       coin.networkName === "Ethereum"
             ? `Sending ${coin.symbol} on Ethereum isn't offered — only pinned USDC and USDT on Ethereum can be sent in this beta, so the cap can be checked. Receive works today.`
             : coin.networkName === "BNB Chain"
-              ? `Sending ${coin.symbol} on BNB Chain isn't offered — only BNB can be sent on BNB Chain for now, so the cap can be checked. Receive works today.`
+              ? `Sending ${coin.symbol} on BNB Chain isn't offered — only BNB and the pinned USDT, USDC, ASTER, CAKE and TWT contracts can be sent on BNB Chain in this beta, so the cap can be checked. Receive works today.`
             : `Sending ${coin.symbol} on ${coin.networkName} isn't built yet — Receive works today, and sending lands chain by chain with its own proof.`,
     ),
   ];
@@ -385,10 +398,18 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
       return { move, sell: on(), swap: on(), buy: on(), stake };
     }
     if (bep20SendAssetId(coin)) {
-      // PR5 is sending only: Home can read the balance and Send/Receive
-      // work, but cross-chain buying of BSC stables is a separate batch.
-      const gated = `Cross-chain buying of ${coin.symbol} on BNB Chain isn't offered yet — Receive works today; BNB Chain sending is BNB only for now.`;
-      return { move, sell: off(gated), swap: off(gated), buy: off(gated), stake };
+      // BNB Market 5: Swap opens the existing Instaswap SOL -> coin
+      // route (exact contract verified in its catalog); Sell stays
+      // gated — the reverse route supports big natives only, and no
+      // DEX route is invented here. Buy rides Swap, like Ethereum
+      // stables.
+      return {
+        move,
+        sell: off(`Selling ${coin.symbol} for SOL isn't offered yet — the reverse cross-chain route supports big native coins only. Send and Receive work today.`),
+        swap: on(),
+        buy: off(`Buying ${coin.symbol} with SOL goes through Swap today — tap Swap (SOL → ${coin.symbol}).`),
+        stake,
+      };
     }
     return {
       move,
@@ -474,10 +495,17 @@ export function coinDetailSmallPrint(input: {
         : isBnbCoin(coin)
           ? "Send: native BNB from your own balance, beta cap 0.2 BNB and 1 SOL of value per send, lower wins. "
           : bep20SendAssetId(coin)
-            ? `Send: ${coin.symbol} on BNB Chain from your own balance, beta cap 50 ${coin.symbol} and 1 SOL of value per send including the gas maximum, lower wins. You need BNB for gas. It is a Binance-Peg token, a different coin from ${coin.symbol} on Solana or Ethereum. `
+            ? (() => {
+                const reg = otherEcosystemCoin(coin.targetId);
+                const cap = reg?.sendCapWhole ?? 50;
+                const identity = reg?.binancePeg
+                  ? `It is a Binance-Peg token, a different coin from ${coin.symbol} on Solana or Ethereum. `
+                  : `Only the exact pinned ${coin.symbol} contract on BNB Chain counts — same-symbol copycats get nothing. `;
+                return `Send: ${coin.symbol} on BNB Chain from your own balance, beta cap ${cap} ${coin.symbol} and 1 SOL of value per send including the gas maximum, lower wins. You need BNB for gas. ${identity}`;
+              })()
             : "";
     if (bep20SendAssetId(coin))
-      return `${send}Cross-chain buying of ${coin.symbol} on BNB Chain isn't offered yet. No fake native Buy/Sell.`;
+      return `${send}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. Sell isn't offered yet: the reverse route supports big native coins only. No fake native Buy/Sell.`;
     const route = coinDetailTradeRoute(coin);
     if (route) {
       // Sell never implies sell-from-balance for ETH/BNB: it is the

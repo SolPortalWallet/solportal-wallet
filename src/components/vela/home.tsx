@@ -41,7 +41,7 @@ import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
 
 /** Wrapped-mint price legs for the Practice big-four rows (ETH/BTC); BNB/GRAM ride the native leg. */
-const PRACTICE_CHAIN_PRICE_MINTS = [PORTAL_ETH_MINT, PORTAL_BTC_MINT, ...OTHER_ECOSYSTEM_COINS.map((coin) => coin.priceMint)];
+const PRACTICE_CHAIN_PRICE_MINTS = [PORTAL_ETH_MINT, PORTAL_BTC_MINT, ...OTHER_ECOSYSTEM_COINS.flatMap((coin) => (coin.priceMint ? [coin.priceMint] : []))];
 
 // Loaded on demand: the TON Home reads the wallet's phrase-derived addresses, which live in the keystore
 // chunk that must stay out of the startup graph (scripts/key-bundle.test.mjs).
@@ -130,7 +130,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   const market = useMarket();
   // Big four are always listed, priced and graphed (Joe 2026-12-22): the same budgeted
   // price source as mainnet Home. Prices are real; balances stay practice-only.
-  const { mintQuotes, nativeQuotes } = useHomeOtherChainPrices(PRACTICE_CHAIN_PRICE_MINTS);
+  const { mintQuotes, nativeQuotes, bscTokenQuotes } = useHomeOtherChainPrices(PRACTICE_CHAIN_PRICE_MINTS);
   const chainQuoteOf = (targetId: string) =>
     targetId === "eth.eth"
       ? (mintQuotes[PORTAL_ETH_MINT]?.priceUsd != null ? mintQuotes[PORTAL_ETH_MINT] : nativeQuotes.eth)
@@ -140,7 +140,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           ? nativeQuotes.bnb
           : targetId === "ton.gram" || targetId === "ton.ton"
             ? nativeQuotes.gram
-            : (() => { const coin = OTHER_ECOSYSTEM_COINS.find((c) => c.id === targetId); return coin ? mintQuotes[coin.priceMint] : undefined; })();
+            : (() => { const coin = OTHER_ECOSYSTEM_COINS.find((c) => c.id === targetId); return coin ? (coin.priceMint ? mintQuotes[coin.priceMint] : bscTokenQuotes[coin.id as keyof typeof bscTokenQuotes]) : undefined; })();
   const chainLivePrices = Object.fromEntries(
     ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram", ...OTHER_ECOSYSTEM_COINS.map((coin) => coin.id)].map((id) => {
       const quote = chainQuoteOf(id);

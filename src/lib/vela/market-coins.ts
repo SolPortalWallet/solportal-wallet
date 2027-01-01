@@ -192,10 +192,11 @@ function decorate(coin: MarketCoin, hit: InstaswapToken): MarketCoin {
 
 /**
  * Solana stays unfiltered (Jupiter). Every other network keeps only the big
- * natives (Joe, 2026-12-22): an Instaswap catalog match whose sheet target is a
- * big coin. Random other-chain tokens (CAP on BNB Chain) and stablecoins are
- * dropped here, mainnet and Practice alike (same feed), so the list, the tap
- * and the server gate can never disagree.
+ * natives (Joe, 2026-12-22) plus pinned registry coins on exact contract
+ * (Ethereum stables Batch 1; BNB Market 5). Random other-chain tokens
+ * (CAP on BNB Chain) and copycat stablecoins are dropped here, mainnet
+ * and Practice alike (same feed), so the list, the tap and the server
+ * gate can never disagree.
  */
 export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): MarketCoin[] {
   const out: MarketCoin[] = [];
@@ -256,14 +257,14 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
 }
 
 /**
- * Pinned registry coins (Batch 1: USDC/USDT on Ethereum) the pool feed did not
+ * Pinned registry coins (Ethereum stables; BNB Market 5) the pool feed did not
  * already include. A row is injected ONLY when Instaswap's index carries the
  * exact pinned contract, so the buy door is real; symbol alone never injects.
  */
 export function pinnedOtherEcosystemCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 600;
-  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id))) { // PR5: BSC stables are Home/send only, no Market buy row yet
+  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id))) {
     if (pin.chain !== network) continue;
     const hit = index.byContract.get(`${network}:${pin.contract.toLowerCase()}`);
     if (!hit || hit.id !== pin.id) continue;

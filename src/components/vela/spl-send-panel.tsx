@@ -14,7 +14,7 @@ import { SendPicker } from "@/components/vela/send-picker";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 import { TOKENS } from "@/lib/vela/tokens";
-import { SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { otherEcosystemNote, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 /** UI asset = pinned registry coin; signer re-pins contract by id (eth-send.ts, test-pinned equal). */
 type Erc20SendAsset = OtherEcosystemCoin;
@@ -228,7 +228,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
       const expiresAtMs = Date.now() + 5 * 60_000;
       const prepared: PreparedEvmSend = coin
         ? coin.chain === "bsc"
-          ? await prepareBep20Send({ assetId: coin.id as "bsc.usdc" | "bsc.usdt", destination: to.trim(), amountUnits: units, expiresAtMs })
+          ? await prepareBep20Send({ assetId: coin.id as "bsc.usdc" | "bsc.usdt" | "bsc.aster" | "bsc.cake" | "bsc.twt", destination: to.trim(), amountUnits: units, expiresAtMs })
           : await prepareErc20Send({ assetId: coin.id as "eth.usdc" | "eth.usdt", destination: to.trim(), amountUnits: units, expiresAtMs })
         : sel.kind === "native" && sel.chain === "bnb"
           ? await prepareBnbSend({ destination: to.trim(), amountWei: units, expiresAtMs })
@@ -349,7 +349,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
           balance: balance === null ? null : Number(balance),
           usd: balance === null || market.tokens[coin.symbol]?.mint !== coin.priceMint || !(market.tokens[coin.symbol]?.priceUsd > 0) ? null : Number(balance) * market.tokens[coin.symbol]!.priceUsd,
           image: coin.icon, gatedReason: null,
-          note: coin.chain === "bsc" ? `Binance-Peg · not ${coin.symbol} on Solana` : `Not ${coin.symbol} on Solana`,
+          note: otherEcosystemNote(coin),
         };
       }),
       {
@@ -464,7 +464,7 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
             percentDisabled={balanceNum === null || balanceNum <= 0}
             onPercent={(pct) => {
               if (balanceNum === null) return;
-              const target = Math.min((balanceNum * pct) / 100, coin ? 50 : isBnb ? 0.2 : 0.04);
+              const target = Math.min((balanceNum * pct) / 100, coin ? coin.sendCapWhole : isBnb ? 0.2 : 0.04);
               setAmount(target.toFixed(coin ? 6 : 9).replace(/\.?0+$/, ""));
             }}
             recipient={to}
@@ -472,11 +472,13 @@ export function SplSendPanel({ address, initialMint, solBalanceLamports, solPane
             recipientPlaceholder={`Destination ${network} address (0x…)`}
             warning={coin
               ? isBnb
-                ? `BNB Chain only — this is Binance-Peg ${symbol} on BNB Chain, not ${symbol} on Solana or Ethereum. Sending to other networks will result in permanent loss. You need BNB for gas.`
+                ? coin.binancePeg
+                  ? `BNB Chain only — this is Binance-Peg ${symbol} on BNB Chain, not ${symbol} on Solana or Ethereum. Sending to other networks will result in permanent loss. You need BNB for gas.`
+                  : `BNB Chain only — this is ${symbol} at its exact pinned contract on BNB Chain. Sending to other networks will result in permanent loss. You need BNB for gas.`
                 : `Ethereum only — this is ${symbol} on Ethereum, not ${symbol} on Solana. Sending to other networks will result in permanent loss. You need ETH for gas.`
               : `${network} only — sending ${symbol} to other networks will result in permanent loss.`}
             capLine={coin
-              ? `Beta cap: up to 50 ${symbol} and 1 SOL of value per send including the gas maximum, lower wins. SolPortal fee: $0.`
+              ? `Beta cap: up to ${coin.sendCapWhole} ${symbol} and 1 SOL of value per send including the gas maximum, lower wins. SolPortal fee: $0.`
               : `Beta cap: up to ${isBnb ? "0.2 BNB" : "0.04 ETH"} and 1 SOL of value per send, lower wins. SolPortal fee: $0.`}
             error={error}
             reviewDisabled={stage.kind === "evm-preparing" || !amount || !to.trim() || !ethAddress}

@@ -6,7 +6,7 @@ import { useVela } from "@/lib/vela/store";
 import { OutLink } from "@/components/vela/out-link";
 import { engravedGoldButton, engravedInsetTray, TokenMark, medallionRing } from "@/components/vela/ui";
 import { SendPicker } from "@/components/vela/send-picker";
-import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
+import { otherEcosystemNote, OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { sendPickerNativeLogo, type SendPickerItem } from "@/lib/vela/send-picker";
 import { getTokenAccounts } from "@/lib/vela/mainnet";
 import { TOKENS } from "@/lib/vela/tokens";
@@ -153,7 +153,7 @@ export function ReceivePanel({
         id: coin.id, symbol: coin.symbol, name: coin.name,
         network: coin.chain === "bsc" ? "BNB" : "Ethereum",
         balance: otherBalances.tokenAmounts[coin.id], usd: otherBalances.tokenAmounts[coin.id] === null || market.tokens[coin.symbol]?.mint !== coin.priceMint || !(market.tokens[coin.symbol]?.priceUsd > 0) ? null : otherBalances.tokenAmounts[coin.id]! * market.tokens[coin.symbol]!.priceUsd, image: coin.icon, gatedReason: null,
-        note: coin.chain === "bsc" ? `Binance-Peg · not Solana ${coin.symbol}` : `Not Solana ${coin.symbol}`,
+        note: otherEcosystemNote(coin),
       })),
       { id: "ton.gram", symbol: "GRAM", name: "GRAM on TON", network: "TON", balance: otherBalances.amounts.ton, usd: otherBalances.amounts.ton === null || !(market.tokens.GRAM?.priceUsd > 0) ? null : otherBalances.amounts.ton * market.tokens.GRAM.priceUsd, image: sendPickerNativeLogo("ton.gram"), gatedReason: null, note: "Receive in Telegram" },
     ];

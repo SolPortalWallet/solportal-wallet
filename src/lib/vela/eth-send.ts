@@ -234,10 +234,10 @@ export type Erc20SendIntent = {
 
 const pad32 = (hexBody: string): string => hexBody.toLowerCase().padStart(64, "0");
 
-function transferCalldata(destination: string, amountUnits: bigint, capUnits: bigint, network: string): Uint8Array {
+function transferCalldata(destination: string, amountUnits: bigint, capUnits: bigint, network: string, capLabel = "50"): Uint8Array {
   if (!/^0x[0-9a-fA-F]{40}$/.test(destination)) throw new Error(`That isn't a valid ${network} address. Nothing was sent.`);
   if (amountUnits <= 0n || amountUnits > capUnits)
-    throw new Error("Beta cap: up to 50 per send. Nothing was sent.");
+    throw new Error(`Beta cap: up to ${capLabel} per send. Nothing was sent.`);
   return hexBytes(`${ERC20_TRANSFER_SELECTOR}${pad32(destination.slice(2))}${pad32(amountUnits.toString(16))}`);
 }
 
@@ -274,6 +274,8 @@ type TokenSendCapConfig = {
   symbol: string;
   decimals: number;
   capUnits: bigint;
+  /** Whole-coin cap for the refusal copy, e.g. "50" / "250". */
+  capLabel: string;
   gasLimit: bigint;
   maxFeeCeiling: bigint;
   priorityCeiling: bigint;
@@ -302,7 +304,7 @@ function checkTokenSendCap(input: {
     return sendRefuse("over-cap", "Fee maximum is above the beta ceiling. Nothing was sent.");
   if (input.amountUnits <= 0n) return sendRefuse("over-cap", "Enter an amount above zero.");
   if (input.amountUnits > cfg.capUnits)
-    return sendRefuse("over-cap", `Beta cap: up to 50 ${cfg.symbol} per send. Nothing was sent.`);
+    return sendRefuse("over-cap", `Beta cap: up to ${cfg.capLabel} ${cfg.symbol} per send. Nothing was sent.`);
   const tokenPrice = freshEthPrice(input.tokenPrices[0], input.tokenPrices[1], input.nowMs, cfg.tokenPriceLabel);
   if (!tokenPrice.ok) return tokenPrice;
   const nativePrice = freshEthPrice(input.nativePrices[0], input.nativePrices[1], input.nowMs, cfg.nativePriceLabel);
@@ -333,7 +335,7 @@ export function checkErc20SendCap(input: {
   return checkTokenSendCap(
     { amountUnits: input.amountUnits, maxFeePerGas: input.maxFeePerGas, maxPriorityFeePerGas: input.maxPriorityFeePerGas,
       gasLimit: input.gasLimit, tokenPrices: input.tokenPrices, nativePrices: input.ethPrices, nowMs: input.nowMs },
-    { symbol: input.asset.symbol, decimals: input.asset.decimals, capUnits: ERC20_SEND_CAP_UNITS,
+    { symbol: input.asset.symbol, decimals: input.asset.decimals, capUnits: ERC20_SEND_CAP_UNITS, capLabel: "50",
       gasLimit: ERC20_GAS_LIMIT, maxFeeCeiling: ETH_MAX_FEE_PER_GAS_CEILING,
       priorityCeiling: ETH_MAX_PRIORITY_FEE_CEILING, feeMaxCeilingWei: ERC20_FEE_MAX_CEILING_WEI,
       tokenPriceLabel: `${input.asset.symbol} on Ethereum`, nativePriceLabel: "ETH" });
@@ -345,12 +347,12 @@ export function checkErc20SendCap(input: {
  * approve/permit/transferFrom/copycat/arbitrary calls refuse here
  * before anything reaches an endpoint.
  */
-type PinnedTokenAsset = { id: string; symbol: string; contract: string; decimals: number };
+type PinnedTokenAsset = { id: string; symbol: string; contract: string; decimals: number; capUnits?: bigint };
 
 function tokenEthCallOk(
   call: unknown,
   assetByContract: (contract: unknown) => PinnedTokenAsset | null,
-  capUnits: bigint,
+  capFor: (asset: PinnedTokenAsset) => bigint,
   allowDecimals: boolean,
   validateDestination: (to: string, from?: string) => SendResult<{ address: string; mixedCase: boolean }>,
 ): boolean {
@@ -373,7 +375,7 @@ function tokenEthCallOk(
     if (typeof c.from !== "string" || !validateDestination(c.from).ok) return false;
     let parsed: { destination: string; amountUnits: bigint } | null;
     try { parsed = parseErc20TransferCalldata(hexBytes(c.data)); } catch { return false; }
-    if (!parsed || parsed.amountUnits <= 0n || parsed.amountUnits > capUnits) return false;
+    if (!parsed || parsed.amountUnits <= 0n || parsed.amountUnits > capFor(asset)) return false;
     if (!validateDestination(parsed.destination, c.from).ok) return false;
     if (parsed.destination.toLowerCase() === asset.contract.toLowerCase()) return false;
     return true;
@@ -382,12 +384,12 @@ function tokenEthCallOk(
 }
 
 export function erc20EthCallOk(call: unknown): boolean {
-  return tokenEthCallOk(call, erc20AssetByContract, ERC20_SEND_CAP_UNITS, false, validateEthDestination);
+  return tokenEthCallOk(call, erc20AssetByContract, () => ERC20_SEND_CAP_UNITS, false, validateEthDestination);
 }
 
 export const ERC20_DECIMALS_SELECTOR = "0x313ce567"; // decimals()
 
-/* ---------------- PR5 BNB Chain native + BEP-20 stables ---------------- */
+/* ---------------- PR5 BNB Chain native + BEP-20 (stables + Market 5) ---------------- */
 
 export const BNB_CHAIN_ID = 56;
 export const BNB_DECIMALS = 18;
@@ -436,15 +438,21 @@ export function checkBnbSendCap(input: {
 
 /**
  * The ONLY BEP-20 assets this signer can move, pinned by exact
- * contract (EIP-55 form). Both are Binance-Peg tokens (BscScan
- * labels: Binance-Peg BSC-USD / Binance-Peg USD Coin) with 18
- * decimals read from the contracts — not Circle/Tether native
- * issuance and not 6 decimals. Callers pass an asset id; a copycat
- * contract or same-symbol token elsewhere has no id here.
+ * contract: the Binance-Peg stables (18 decimals, not 6) plus the
+ * BNB Market 5 native tokens ASTER/CAKE/TWT (Joe 2027-01-01, all
+ * 18 decimals, re-read on-chain before every send). Per-coin unit
+ * ceilings are sized near 1 SOL of value at listing prices; the
+ * 1 SOL-equivalent value cap including the gas maximum still binds
+ * first when price rises — lower wins, enforced here in the signer.
+ * Callers pass an asset id; a copycat contract or same-symbol token
+ * elsewhere has no id here.
  */
 export const BEP20_SEND_ASSETS = Object.freeze([
-  Object.freeze({ id: "bsc.usdc", symbol: "USDC", name: "USD Coin on BNB Chain", contract: "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d", decimals: 18 }),
-  Object.freeze({ id: "bsc.usdt", symbol: "USDT", name: "Tether USD on BNB Chain", contract: "0x55d398326f99059fF775485246999027B3197955", decimals: 18 }),
+  Object.freeze({ id: "bsc.usdc", symbol: "USDC", name: "USD Coin on BNB Chain", contract: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", decimals: 18, capUnits: 50_000_000_000_000_000_000n }),
+  Object.freeze({ id: "bsc.usdt", symbol: "USDT", name: "Tether USD on BNB Chain", contract: "0x55d398326f99059fF775485246999027B3197955", decimals: 18, capUnits: 50_000_000_000_000_000_000n }),
+  Object.freeze({ id: "bsc.aster", symbol: "ASTER", name: "Aster on BNB Chain", contract: "0x000ae314e2a2172a039b26378814c252734f556a", decimals: 18, capUnits: 250_000_000_000_000_000_000n }),
+  Object.freeze({ id: "bsc.cake", symbol: "CAKE", name: "PancakeSwap on BNB Chain", contract: "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82", decimals: 18, capUnits: 50_000_000_000_000_000_000n }),
+  Object.freeze({ id: "bsc.twt", symbol: "TWT", name: "Trust Wallet Token on BNB Chain", contract: "0x4b0f1812e5df2a09796481ff14017e6005508003", decimals: 18, capUnits: 400_000_000_000_000_000_000n }),
 ] as const);
 export type Bep20SendAsset = (typeof BEP20_SEND_ASSETS)[number];
 export type Bep20SendAssetId = Bep20SendAsset["id"];
@@ -459,7 +467,7 @@ export function bep20AssetByContract(contract: unknown): Bep20SendAsset | null {
 
 /** Fixed signer gas limit, same headroom logic as ERC-20 (unused refunds). */
 export const BEP20_GAS_LIMIT = 100_000n;
-/** 50 whole units at 18 decimals — mirrors the send-contract registry row. */
+/** Stable ceiling kept for callers/tests; per-coin caps live on BEP20_SEND_ASSETS. */
 export const BEP20_SEND_CAP_UNITS = 50_000_000_000_000_000_000n;
 export const BEP20_VALUE_CAP_SOL = 1;
 export const BEP20_FEE_MAX_CEILING_WEI = BEP20_GAS_LIMIT * BNB_MAX_FEE_PER_GAS_CEILING;
@@ -471,9 +479,10 @@ export type Bep20SendIntent = {
   expiresAtMs: number;
 };
 
-/** Signer-built BEP-20 transfer calldata; cap is 50 units at 18 decimals. */
-export function bep20TransferCalldata(destination: string, amountUnits: bigint): Uint8Array {
-  return transferCalldata(destination, amountUnits, BEP20_SEND_CAP_UNITS, "BNB Chain");
+/** Signer-built BEP-20 transfer calldata under the asset's own unit ceiling. */
+export function bep20TransferCalldata(destination: string, amountUnits: bigint, asset?: Bep20SendAsset): Uint8Array {
+  const capUnits = asset?.capUnits ?? BEP20_SEND_CAP_UNITS;
+  return transferCalldata(destination, amountUnits, capUnits, "BNB Chain", String(capUnits / 10n ** 18n));
 }
 
 /** balanceOf(owner) calldata for the pinned BEP-20 balance read. */
@@ -492,7 +501,8 @@ export function checkBep20SendCap(input: {
   return checkTokenSendCap(
     { amountUnits: input.amountUnits, maxFeePerGas: input.maxFeePerGas, maxPriorityFeePerGas: input.maxPriorityFeePerGas,
       gasLimit: input.gasLimit, tokenPrices: input.tokenPrices, nativePrices: input.bnbPrices, nowMs: input.nowMs },
-    { symbol: input.asset.symbol, decimals: input.asset.decimals, capUnits: BEP20_SEND_CAP_UNITS,
+    { symbol: input.asset.symbol, decimals: input.asset.decimals, capUnits: input.asset.capUnits,
+      capLabel: String(input.asset.capUnits / 10n ** 18n),
       gasLimit: BEP20_GAS_LIMIT, maxFeeCeiling: BNB_MAX_FEE_PER_GAS_CEILING,
       priorityCeiling: BNB_MAX_PRIORITY_FEE_CEILING, feeMaxCeilingWei: BEP20_FEE_MAX_CEILING_WEI,
       tokenPriceLabel: `${input.asset.symbol} on BNB Chain`, nativePriceLabel: "BNB" });
@@ -505,7 +515,7 @@ export function checkBep20SendCap(input: {
  * the 18-decimal pin on both endpoints before signing.
  */
 export function bep20EthCallOk(call: unknown): boolean {
-  return tokenEthCallOk(call, bep20AssetByContract, BEP20_SEND_CAP_UNITS, true, validateBnbDestination);
+  return tokenEthCallOk(call, bep20AssetByContract, (asset) => asset.capUnits ?? BEP20_SEND_CAP_UNITS, true, validateBnbDestination);
 }
 
 /* ---------------- RLP (closed shape only) ---------------- */
@@ -742,7 +752,7 @@ export function checkErc20RawTx(raw: Uint8Array, expected: EthTxFields, asset: E
 export function checkBep20RawTx(raw: Uint8Array, expected: EthTxFields, asset: Bep20SendAsset, destination: string, amountUnits: bigint): void {
   checkTokenRawTx(raw, expected, {
     chainId: BNB_CHAIN_ID, gasLimit: BEP20_GAS_LIMIT, network: "BNB Chain", symbol: "BEP-20", nativeSymbol: "BNB",
-    contract: asset.contract, calldata: bep20TransferCalldata,
+    contract: asset.contract, calldata: (destination, amountUnits) => bep20TransferCalldata(destination, amountUnits, asset),
   }, destination, amountUnits);
 }
 
@@ -785,7 +795,7 @@ export function parsePlainBnbRawTx(rawHex: string): { to: string; value: bigint 
 
 function parseTokenRawTx<A extends PinnedTokenAsset>(rawHex: string, cfg: {
   chainId: bigint; gasLimit: bigint; maxFeeCeiling: bigint; priorityCeiling: bigint;
-  capUnits: bigint; assetByContract: (contract: unknown) => A | null;
+  capFor: (asset: A) => bigint; assetByContract: (contract: unknown) => A | null;
   validate: (to: string) => SendResult<{ address: string; mixedCase: boolean }>;
 }): { assetId: A["id"]; contract: string; destination: string; amountUnits: bigint } | null {
   try {
@@ -797,7 +807,7 @@ function parseTokenRawTx<A extends PinnedTokenAsset>(rawHex: string, cfg: {
     if (d.maxFee <= 0n || d.maxFee > cfg.maxFeeCeiling || d.priority > cfg.priorityCeiling || d.priority > d.maxFee) return null;
     if (d.accessListLength !== 0) return null;
     const parsed = parseErc20TransferCalldata(d.data);
-    if (!parsed || parsed.amountUnits <= 0n || parsed.amountUnits > cfg.capUnits) return null;
+    if (!parsed || parsed.amountUnits <= 0n || parsed.amountUnits > cfg.capFor(asset)) return null;
     if (!cfg.validate(parsed.destination).ok) return null;
     if (parsed.destination.toLowerCase() === asset.contract.toLowerCase()) return null;
     return { assetId: asset.id, contract: asset.contract, destination: parsed.destination, amountUnits: parsed.amountUnits };
@@ -808,13 +818,13 @@ function parseTokenRawTx<A extends PinnedTokenAsset>(rawHex: string, cfg: {
  * Server relay guard for PR4: only the exact pinned-stable transfer
  * shape may broadcast — chainId 1, to pinned contract, value 0, gas
  * exactly ERC20_GAS_LIMIT, fees inside ceilings, data exactly
- * transfer(recipient, amount<=50 units), empty access list.
+ * transfer(recipient, amount<=per-coin cap), empty access list.
  * approve/permit/copycat/wrong-chain all return null.
  */
 export function parseErc20RawTx(rawHex: string): { assetId: Erc20SendAssetId; contract: string; destination: string; amountUnits: bigint } | null {
   return parseTokenRawTx(rawHex, {
     chainId: 1n, gasLimit: ERC20_GAS_LIMIT, maxFeeCeiling: ETH_MAX_FEE_PER_GAS_CEILING,
-    priorityCeiling: ETH_MAX_PRIORITY_FEE_CEILING, capUnits: ERC20_SEND_CAP_UNITS,
+    priorityCeiling: ETH_MAX_PRIORITY_FEE_CEILING, capFor: () => ERC20_SEND_CAP_UNITS,
     assetByContract: erc20AssetByContract, validate: validateEthDestination,
   });
 }
@@ -823,7 +833,7 @@ export function parseErc20RawTx(rawHex: string): { assetId: Erc20SendAssetId; co
 export function parseBep20RawTx(rawHex: string): { assetId: Bep20SendAssetId; contract: string; destination: string; amountUnits: bigint } | null {
   return parseTokenRawTx(rawHex, {
     chainId: 56n, gasLimit: BEP20_GAS_LIMIT, maxFeeCeiling: BNB_MAX_FEE_PER_GAS_CEILING,
-    priorityCeiling: BNB_MAX_PRIORITY_FEE_CEILING, capUnits: BEP20_SEND_CAP_UNITS,
+    priorityCeiling: BNB_MAX_PRIORITY_FEE_CEILING, capFor: (asset) => asset.capUnits,
     assetByContract: bep20AssetByContract, validate: validateBnbDestination,
   });
 }

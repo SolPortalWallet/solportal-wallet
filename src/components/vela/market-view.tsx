@@ -208,10 +208,27 @@ export function MarketView() {
               openClaimLinks("BTC");
               return;
             }
-            if (practice || action.kind !== "receive") return;
+            // Send/Receive mirror the credited-coin routing above: exact
+            // asset id into the picker (Practice simulated), Receive
+            // preselects the exact coin. Gated doors never reach here.
+            if (action.kind === "send-erc20" || action.kind === "send-bep20") {
+              setToast(null); setOtherDoor(null);
+              if (practice) setSheet({ kind: "send", mint: action.assetId });
+              else openMainnetAction("send", undefined, action.assetId);
+              return;
+            }
+            if (action.kind === "send-eth" || action.kind === "send-bnb" || action.kind === "send-btc") {
+              setToast(null); setOtherDoor(null);
+              const mint = action.kind === "send-eth" ? "eth.native" : action.kind === "send-bnb" ? "bnb.native" : "btc.native";
+              if (practice) setSheet({ kind: "send", mint });
+              else openMainnetAction("send", undefined, mint);
+              return;
+            }
+            if (action.kind !== "receive") return;
             setToast(null);
             setOtherDoor(null);
-            openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
+            if (practice) setSheet({ kind: "receive", coinId: action.coinId });
+            else openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
           }}
           onSell={() => {
             // Exact big-native Sell only: reverse preselected (Practice simulated).

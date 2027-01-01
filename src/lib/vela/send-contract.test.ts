@@ -27,7 +27,7 @@ const intent: SendIntent = {
 describe("send caps registry (PR0)", () => {
   it("enabled rows mirror live caps only; every future signer row is gated", () => {
     const enabled = SEND_CAPS_REGISTRY.filter((r) => r.enabled).map((r) => r.key);
-    assert.deepEqual(enabled, ["solana.native", "solana.spl", "ton.native", "ton.usdt", "ton.jetton", "ethereum.native", "ethereum.erc20-stable", "bnb.native", "bnb.bep20-stable", "bitcoin.native"]);
+    assert.deepEqual(enabled, ["solana.native", "solana.spl", "ton.native", "ton.usdt", "ton.jetton", "ethereum.native", "ethereum.erc20-stable", "bnb.native", "bnb.bep20-stable", "bnb.aster", "bnb.cake", "bnb.twt", "bitcoin.native"]);
     // PR6: every registry row is now a live signer row.
     assert.equal(SEND_CAPS_REGISTRY.every((r) => r.enabled), true);
   });

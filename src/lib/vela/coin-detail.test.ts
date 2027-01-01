@@ -90,7 +90,7 @@ describe("coin detail Vault Lever doors", () => {
     assert.equal(d.stake, null);
     assert.match(d.swap.reason!, /Decimals/);
   });
-  it("companion BTC/ETH/BNB native + pinned Ethereum stables Send live; BSC stables gated BNB-only, other ERC-20/BEP-20 gated", () => {
+  it("companion natives + pinned registry coins (Ethereum stables, BNB Market 5) Send live; other ERC-20/BEP-20 gated", () => {
     const cases: Array<[Extract<CoinDetailCoin, { kind: "other" }>, string]> = [
       [btc, "btc"],
       [{ kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
@@ -99,11 +99,14 @@ describe("coin detail Vault Lever doors", () => {
       [{ kind: "other", targetId: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null }, "eth"],
       [{ kind: "other", targetId: "bsc.usdc", symbol: "USDC", name: "USD Coin on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
       [{ kind: "other", targetId: "bsc.usdt", symbol: "USDT", name: "Tether USD on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
+      [{ kind: "other", targetId: "bsc.aster", symbol: "ASTER", name: "Aster on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
+      [{ kind: "other", targetId: "bsc.cake", symbol: "CAKE", name: "PancakeSwap on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
+      [{ kind: "other", targetId: "bsc.twt", symbol: "TWT", name: "Trust Wallet Token on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null }, "bsc"],
     ];
     for (const [coin, chain] of cases) {
       const d = coinDetailDoors(coin, false);
-      // PR3-PR6: exact natives + pinned Ethereum stables Send live; BSC stables gated BNB-only.
-      const live = coin.targetId !== "bsc.usdc" && coin.targetId !== "bsc.usdt";
+      // PR3-PR6 + BNB Market 5: exact natives + pinned registry coins Send live.
+      const live = true;
       assert.deepEqual(moveIds(coin, false),
         coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" || coin.targetId === "btc.btc" ? [["send", true], ["receive", true], ["send-by-link", true]] : [["send", live], ["receive", true]], coin.symbol);
       if (coin.targetId === "eth.eth") assert.deepEqual(d.move[2]!.action, { kind: "send-by-link-eth" });
@@ -113,7 +116,7 @@ describe("coin detail Vault Lever doors", () => {
         coin.targetId === "eth.eth" ? { kind: "send-eth" }
         : coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" ? { kind: "send-erc20", assetId: coin.targetId }
         : coin.targetId === "bsc.bnb" ? { kind: "send-bnb" }
-        : coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt" ? { kind: "send-gated" }
+        : coin.targetId?.startsWith("bsc.") && coin.targetId !== "bsc.bnb" ? { kind: "send-bep20", assetId: coin.targetId }
         : { kind: "send-btc" });
       if (live) assert.equal(d.move[0]!.reason, null);
       assert.deepEqual(d.move[1]!.action, { kind: "receive", chain, coinId: coin.targetId, symbol: coin.symbol, icon: null });
@@ -121,8 +124,7 @@ describe("coin detail Vault Lever doors", () => {
       assert.deepEqual(
         [d.sell.enabled, d.swap.enabled, d.buy.enabled],
         coin.targetId === "btc.btc" || coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" ? [true, true, true]
-        : coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt" ? [false, false, false] // PR5 send-only; BSC stable buys gated
-        : [false, true, false], // ETH stables: Sell/Buy gated, Swap forward only
+        : [false, true, false], // registry coins: Sell/Buy gated with reason, Swap forward only
         coin.symbol,
       );
     }
@@ -133,7 +135,7 @@ describe("coin detail Vault Lever doors", () => {
       const d = coinDetailDoors(coin, false);
       assert.deepEqual(d.move[0]!.action, { kind: "send-gated" }, String(targetId));
       assert.equal(d.move[0]!.enabled, false);
-      assert.match(d.move[0]!.reason!, /only BNB can be sent on BNB Chain for now/);
+      assert.match(d.move[0]!.reason!, /only BNB and the pinned USDT, USDC, ASTER, CAKE and TWT contracts/);
     }
     for (const targetId of ["eth.dai", "eth.usdc-copycat", null]) {
       const coin: CoinDetailCoin = { kind: "other", targetId, symbol: "USDC", name: "USD Coin", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };
