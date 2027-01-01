@@ -33,7 +33,7 @@ import { useStakeMarket } from "@/lib/vela/use-stake";
 import { mergeHomeSearchResults, parseHomeTop30Coins, shouldSearchHomeTokens, shouldShowHomeSearch, type HomeSearchCoin } from "@/lib/vela/home-token-search";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { coinDetailTradeRoute, type CoinDetailCoin } from "@/lib/vela/coin-detail";
 import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
@@ -452,8 +452,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
             if (detail.coin.kind === "other") {
-              // Exact BTC Sell: simulated BTC -> SOL reverse, preselected.
-              if (detail.coin.targetId !== "btc.btc" || !detail.xchain || detail.xchain.id !== "btc.btc") return;
+              // Exact big-native Sell: simulated reverse, preselected.
+              const route = coinDetailTradeRoute(detail.coin);
+              if (!route || !detail.xchain || detail.xchain.id !== route.targetId) return;
               const dest = detail.xchain;
               setDetail(null);
               openPracticeXchain(dest, true);
@@ -485,8 +486,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
               return;
             }
             if (coin.kind === "other") {
-              // Exact BTC Buy with practice SOL: same simulated SOL -> BTC route as Swap.
-              if (coin.targetId !== "btc.btc" || !detail.xchain || detail.xchain.id !== "btc.btc") return;
+              // Exact big-native Buy with practice SOL: same simulated SOL -> coin route as Swap.
+              const route = coinDetailTradeRoute(coin);
+              if (!route || !detail.xchain || detail.xchain.id !== route.targetId) return;
               const dest = detail.xchain;
               setDetail(null);
               openPracticeXchain(dest);

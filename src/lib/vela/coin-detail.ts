@@ -13,9 +13,10 @@
  *   links support, GRAM Send by link opens the existing Telegram
  *   Claim GRAM flow, companion coins get network-named Receive only
  *   (EVM/BTC signers PR3-PR6),
- *   exact BTC Sell opens the existing BTC -> SOL external-deposit
- *   reverse flow and Buy/Swap open SOL -> BTC, and ETH/BNB/GRAM
- *   have no native Buy/Sell on web — Swap is the door there.
+ *   exact BTC/ETH/BNB Sell opens the existing external-deposit
+ *   reverse flow and Buy/Swap open SOL -> coin; exact GRAM Sell
+ *   opens the GRAM -> SOL reverse (signs from own GRAM, 75 cap)
+ *   and Buy/Swap open SOL -> GRAM. Copycats and stables stay gated.
  *   No icon-only envelope anywhere.
  * - Stake row is SOL-only and Jito-labelled because current staking
  *   code defaults to JitoSOL (protocol "Jito", mainnet-stake.ts) with
@@ -86,6 +87,30 @@ export const bep20SendAssetId = (coin: CoinDetailCoin): "bsc.usdc" | "bsc.usdt" 
 
 /** Exact native BTC identity; a copycat wearing the BTC symbol gets no BTC doors. */
 export const isBtcCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "btc.btc";
+
+/**
+ * Exact big-native trade route (Joe, 2026-12-31): Sell opens the
+ * existing reverse cross-chain flow preselected, Buy/Swap open the
+ * forward SOL -> coin flow preselected — the BTC wiring, now for
+ * ETH/BNB/GRAM too. Identity is the exact target id only (GRAM
+ * rides both ton.gram and ton.ton, the same native coin): a
+ * copycat wearing the symbol, and ETH/BSC stables, get no route
+ * and stay gated. ETH/BNB/BTC reverse is external deposit
+ * (SolPortal signs nothing there); GRAM reverse signs from the
+ * user's own GRAM under its 75 GRAM cap.
+ */
+export type CoinDetailTradeRoute = {
+  targetId: "eth.eth" | "bsc.bnb" | "btc.btc" | "ton.gram" | "ton.ton";
+  sellDirection: "other_to_sol" | "ton_to_sol";
+};
+export function coinDetailTradeRoute(coin: CoinDetailCoin): CoinDetailTradeRoute | null {
+  if (coin.kind !== "other") return null;
+  if (coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" || coin.targetId === "btc.btc")
+    return { targetId: coin.targetId, sellDirection: "other_to_sol" };
+  if (coin.targetId === "ton.gram" || coin.targetId === "ton.ton")
+    return { targetId: coin.targetId, sellDirection: "ton_to_sol" };
+  return null;
+}
 
 /** Claim links place SOL or USDC only (claim-link.ts ClaimToken). Exact mint, never symbol. */
 export function claimLinkAllowed(coin: CoinDetailCoin): boolean {
@@ -339,12 +364,12 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
   const stake = sol ? on() : null;
   const move = moveDoors(coin, practice);
   if (coin.kind === "other") {
-    if (isBtcCoin(coin)) {
-      // Existing routes only: Sell opens the BTC → SOL reverse
-      // external-deposit flow preselected BTC (SolPortal signs
-      // nothing on Bitcoin; delivery unproven, stated in that flow),
-      // Buy and Swap both open SOL → BTC preselected. Practice
-      // twins are simulated. No own-balance BTC send exists.
+    if (coinDetailTradeRoute(coin)) {
+      // Existing routes only: Sell opens the reverse flow
+      // preselected (ETH/BNB/BTC external deposit — SolPortal signs
+      // nothing there; GRAM signs from own GRAM under its cap;
+      // delivery unproven, stated in those flows), Buy and Swap
+      // both open SOL → coin preselected. Practice twins simulated.
       return { move, sell: on(), swap: on(), buy: on(), stake };
     }
     if (bep20SendAssetId(coin)) {
@@ -441,6 +466,16 @@ export function coinDetailSmallPrint(input: {
             : "";
     if (bep20SendAssetId(coin))
       return `${send}Cross-chain buying of ${coin.symbol} on BNB Chain isn't offered yet. No fake native Buy/Sell.`;
+    const route = coinDetailTradeRoute(coin);
+    if (route) {
+      // Sell never implies sell-from-balance for ETH/BNB: it is the
+      // external-deposit reverse, named plainly like BTC. GRAM
+      // reverse does sign from own GRAM, so it says cap instead.
+      const sell = route.sellDirection === "ton_to_sol"
+        ? `Sell: GRAM → SOL cross-chain beta via Instaswap, beta cap 75 GRAM, live quote, delivery not proven or guaranteed, start small. `
+        : `Sell: ${coin.symbol} → SOL by external deposit — you send ${coin.symbol} from another wallet to a one-time deposit address; SolPortal signs nothing on ${coin.networkName} and delivery is not proven or guaranteed, start small. `;
+      return `${send}${link}${sell}Buy and Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed.`;
+    }
     return `${send}${link}Swap: SOL → ${coin.symbol} cross-chain beta via Instaswap, live quote, start small, ${input.xchainCapSol} SOL cap — delivery not proven or guaranteed. No fake native Buy/Sell.`;
   }
   if (isSolCoin(coin)) {

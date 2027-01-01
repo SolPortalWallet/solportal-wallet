@@ -24,7 +24,7 @@ import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, mark
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import type { CoinDetailCoin, CoinDetailMoveAction } from "@/lib/vela/coin-detail";
+import { coinDetailTradeRoute, type CoinDetailCoin, type CoinDetailMoveAction } from "@/lib/vela/coin-detail";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { xchainDestinationForCoin, type MarketCoin } from "@/lib/vela/market-coins";
 import { practiceChartAllowed, practiceCoinSheetBalances } from "@/lib/vela/practice-pitch";
@@ -207,18 +207,20 @@ export function MarketView() {
             openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
           }}
           onSell={() => {
-            // Exact BTC Sell only: BTC -> SOL reverse (Practice simulated).
+            // Exact big-native Sell only: reverse preselected (Practice simulated).
             const dest = xchainDestinationForCoin(otherDoor);
-            if (!dest || dest.id !== "btc.btc") return;
+            const route = coinDetailTradeRoute(otherCoinDetail(otherDoor));
+            if (!dest || !route || dest.id !== route.targetId) return;
             setToast(null);
             setOtherDoor(null);
             if (practice) openPracticeXchain(dest, true);
-            else openXchain(dest, null, "other_to_sol");
+            else openXchain(dest, null, route.sellDirection);
           }}
           onBuy={() => {
-            // Exact BTC Buy with SOL only: same SOL -> BTC route as Swap.
+            // Exact big-native Buy with SOL only: same SOL -> coin route as Swap.
             const dest = xchainDestinationForCoin(otherDoor);
-            if (!dest || dest.id !== "btc.btc") return;
+            const route = coinDetailTradeRoute(otherCoinDetail(otherDoor));
+            if (!dest || !route || dest.id !== route.targetId) return;
             setToast(null);
             setOtherDoor(null);
             if (practice) openPracticeXchain(dest);

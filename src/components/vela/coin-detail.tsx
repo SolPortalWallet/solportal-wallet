@@ -34,8 +34,8 @@ import {
   coinDetailSmallPrint,
   coinDetailStatExplain,
   coinDetailStats,
+  coinDetailTradeRoute,
   coinDetailTxns,
-  isBtcCoin,
   isSolCoin,
   leverGripOffsetPx,
   leverSideAfterDrag,
@@ -734,13 +734,14 @@ function VaultLever({
   // PR0 show-and-explain: a gated door stays tappable and opens its reason.
   const [explain, setExplain] = useState<{ title: string; reason: string } | null>(null);
   const moveNames = doors.move.map((door) => door.label).join(" · ");
-  const btc = isBtcCoin(coin);
+  const route = coinDetailTradeRoute(coin);
+  const externalSell = route?.sellDirection === "other_to_sol";
   const tradeDoors = [
     {
       id: "sell" as const,
       label: "Sell",
-      sublabel: btc ? (practice ? "simulated" : "external deposit") : coin.kind === "other" ? "for SOL · via Swap" : isSolCoin(coin) ? "for USDC" : "for SOL",
-      ariaLabel: btc ? (practice ? "Sell practice BTC for practice SOL, simulated" : "Sell BTC for SOL by external deposit") : `Sell ${coin.symbol}`,
+      sublabel: route ? (practice ? "simulated" : externalSell ? "external deposit" : "for SOL") : coin.kind === "other" ? "for SOL · via Swap" : isSolCoin(coin) ? "for USDC" : "for SOL",
+      ariaLabel: route ? (practice ? `Sell practice ${coin.symbol} for practice SOL, simulated` : externalSell ? `Sell ${coin.symbol} for SOL by external deposit` : `Sell ${coin.symbol} for SOL`) : `Sell ${coin.symbol}`,
       icon: <ArrowDown className="size-5" aria-hidden />,
       door: doors.sell,
       onClick: onSell,
@@ -750,7 +751,7 @@ function VaultLever({
       id: "swap" as const,
       label: "Swap",
       sublabel: coin.kind === "other" ? `SOL → ${coin.symbol}` : "coin to coin",
-      ariaLabel: btc ? "Swap SOL to BTC" : `Swap ${coin.symbol}`,
+      ariaLabel: route ? `Swap SOL to ${coin.symbol}` : `Swap ${coin.symbol}`,
       icon: <ArrowLeftRight className="size-5" aria-hidden />,
       door: doors.swap,
       onClick: onSwap,
@@ -759,8 +760,8 @@ function VaultLever({
     {
       id: "buy" as const,
       label: "Buy",
-      sublabel: btc ? (practice ? "practice SOL" : "with SOL") : practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "with SOL · via Swap",
-      ariaLabel: btc ? (practice ? "Buy practice BTC with practice SOL" : "Buy BTC with SOL") : `Buy ${coin.symbol}`,
+      sublabel: route ? (practice ? "practice SOL" : "with SOL") : practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "with SOL · via Swap",
+      ariaLabel: route ? (practice ? `Buy practice ${coin.symbol} with practice SOL` : `Buy ${coin.symbol} with SOL`) : `Buy ${coin.symbol}`,
       icon: <Plus className="size-5" aria-hidden />,
       door: doors.buy,
       onClick: onBuy,

@@ -26,7 +26,7 @@ import { AssetRow, AssetSearch, HeroFrame, HomeTokenSearchResults, matchesQuery,
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import type { CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { coinDetailTradeRoute, type CoinDetailCoin } from "@/lib/vela/coin-detail";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
@@ -427,11 +427,13 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
             if (detail.coin.kind === "other") {
-              // Exact BTC Sell: existing BTC -> SOL external-deposit reverse, preselected.
-              if (detail.coin.targetId !== "btc.btc") return;
+              // Exact big-native Sell: existing reverse preselected
+              // (ETH/BNB/BTC external deposit, GRAM ton_to_sol).
+              const route = coinDetailTradeRoute(detail.coin);
+              if (!route) return;
               setDetail(null);
               writePreference("mainnet");
-              openXchain(destinationForTarget("btc.btc"), null, "other_to_sol");
+              openXchain(destinationForTarget(route.targetId), null, route.sellDirection);
               return;
             }
             if (detail.coin.decimals === null) return;
@@ -463,12 +465,13 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               return;
             }
             if (coin.kind === "other") {
-              // Exact BTC Buy with SOL: same SOL -> BTC route as Swap, preselected.
-              if (coin.targetId !== "btc.btc") return;
+              // Exact big-native Buy with SOL: same SOL -> coin route as Swap, preselected.
+              const route = coinDetailTradeRoute(coin);
+              if (!route) return;
               if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
               setDetail(null);
               writePreference("mainnet");
-              openXchain(destinationForTarget("btc.btc"));
+              openXchain(destinationForTarget(route.targetId));
               return;
             }
             if (coin.decimals === null) return;

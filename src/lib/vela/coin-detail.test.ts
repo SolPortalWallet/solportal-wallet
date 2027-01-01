@@ -14,6 +14,7 @@ import {
   parseCoinDetailLeverSide,
   coinDetailSmallPrint,
   coinDetailStats,
+  coinDetailTradeRoute,
   coinDetailTxns,
   isSolCoin,
   txnBarSplit,
@@ -118,9 +119,9 @@ describe("coin detail Vault Lever doors", () => {
       assert.match(d.move[1]!.ariaLabel, new RegExp(coin.networkName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
       assert.deepEqual(
         [d.sell.enabled, d.swap.enabled, d.buy.enabled],
-        coin.targetId === "btc.btc" ? [true, true, true]
+        coin.targetId === "btc.btc" || coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" ? [true, true, true]
         : coin.targetId === "bsc.usdc" || coin.targetId === "bsc.usdt" ? [false, false, false] // PR5 send-only; BSC stable buys gated
-        : [false, true, false],
+        : [false, true, false], // ETH stables: Sell/Buy gated, Swap forward only
         coin.symbol,
       );
     }
@@ -181,6 +182,40 @@ describe("coin detail Vault Lever doors", () => {
     assert.equal(isBtcCoin(noTarget), false);
     assert.deepEqual([coinDetailDoors(noTarget, false).sell.enabled, coinDetailDoors(noTarget, false).buy.enabled], [false, false]);
   });
+  it("exact ETH/BNB/GRAM trade route both twins; GRAM direction is ton_to_sol", () => {
+    const eth: CoinDetailCoin = { kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };
+    const bnb: CoinDetailCoin = { kind: "other", targetId: "bsc.bnb", symbol: "BNB", name: "BNB", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null };
+    const gramTon: CoinDetailCoin = { ...gram, targetId: "ton.ton" };
+    assert.deepEqual(coinDetailTradeRoute(eth), { targetId: "eth.eth", sellDirection: "other_to_sol" });
+    assert.deepEqual(coinDetailTradeRoute(bnb), { targetId: "bsc.bnb", sellDirection: "other_to_sol" });
+    assert.deepEqual(coinDetailTradeRoute(gram), { targetId: "ton.gram", sellDirection: "ton_to_sol" });
+    assert.deepEqual(coinDetailTradeRoute(gramTon), { targetId: "ton.ton", sellDirection: "ton_to_sol" });
+    for (const coin of [eth, bnb, gram, gramTon]) {
+      for (const practice of [false, true]) {
+        const d = coinDetailDoors(coin, practice);
+        assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled], [true, true, true], `${coin.symbol} practice=${practice}`);
+      }
+    }
+  });
+  it("copycats and ETH/BSC stables get no trade route and stay gated", () => {
+    const gated: CoinDetailCoin[] = [
+      { kind: "other", targetId: "bsc.eth", symbol: "ETH", name: "Ether", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null },
+      { kind: "other", targetId: null, symbol: "BNB", name: "BNB", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null },
+      { kind: "other", targetId: "ton.jetton", symbol: "GRAM", name: "Gram", networkName: "TON", icon: null, priceUsd: 1, change24hPct: null },
+      { kind: "other", targetId: "ETH.ETH", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null },
+      { kind: "other", targetId: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null },
+      { kind: "other", targetId: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null },
+      { kind: "other", targetId: "bsc.usdc", symbol: "USDC", name: "USD Coin on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null },
+      { kind: "other", targetId: "bsc.usdt", symbol: "USDT", name: "Tether USD on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null },
+    ];
+    for (const coin of gated) {
+      assert.equal(coinDetailTradeRoute(coin), null, String(coin.kind === "other" && coin.targetId));
+      for (const practice of [false, true]) {
+        const d = coinDetailDoors(coin, practice);
+        assert.deepEqual([d.sell.enabled, d.buy.enabled], [false, false], `${coin.symbol} practice=${practice}`);
+      }
+    }
+  });
   it("lever drag: snap past threshold, spring back short, grip clamped, track tap halves", () => {
     assert.equal(leverSideAfterDrag("move", 80), "trade");
     assert.equal(leverSideAfterDrag("move", 20), "move");
@@ -213,6 +248,26 @@ describe("coin detail small print", () => {
     assert.match(text, /cross-chain beta via Instaswap/);
     assert.match(text, /1 SOL cap/);
     assert.match(text, /delivery is not proven/);
+  });
+  it("ETH/BNB Sell small print names external deposit, never sell-from-balance", () => {
+    const eth: CoinDetailCoin = { kind: "other", targetId: "eth.eth", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };
+    const bnb: CoinDetailCoin = { kind: "other", targetId: "bsc.bnb", symbol: "BNB", name: "BNB", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null };
+    for (const [coin, network] of [[eth, "Ethereum"], [bnb, "BNB Chain"]] as const) {
+      const text = coinDetailSmallPrint({ coin, practice: false, ...caps });
+      assert.match(text, new RegExp(`Sell: ${coin.symbol} → SOL by external deposit`));
+      assert.match(text, /from another wallet to a one-time deposit address/);
+      assert.match(text, new RegExp(`SolPortal signs nothing on ${network}`));
+      assert.match(text, /delivery is not proven or guaranteed, start small/);
+      assert.match(text, new RegExp(`Buy and Swap: SOL → ${coin.symbol}`));
+      assert.doesNotMatch(text, /No fake native Buy\/Sell/);
+    }
+  });
+  it("GRAM Sell small print names its own cap, not external deposit", () => {
+    const text = coinDetailSmallPrint({ coin: gram, practice: false, ...caps });
+    assert.match(text, /Sell: GRAM → SOL cross-chain beta via Instaswap, beta cap 75 GRAM/);
+    assert.match(text, /delivery not proven or guaranteed, start small/);
+    assert.match(text, /Buy and Swap: SOL → GRAM/);
+    assert.doesNotMatch(text, /external deposit|signs nothing/);
   });
   it("SOL names claim cap/fee, swap cap/fee, Coinbase", () => {
     const text = coinDetailSmallPrint({ coin: sol, practice: false, ...caps });
