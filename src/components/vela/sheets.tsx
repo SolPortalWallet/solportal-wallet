@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { BackupSheet } from "@/components/vela/backup";
 import { Check, ShieldAlert } from "lucide-react";
 import { dappByHost, dappById, normalizeHost } from "@/lib/vela/dapps";
@@ -22,6 +22,9 @@ import { SendAmountTemplate, SendReviewTemplate } from "@/components/vela/send-a
 import { otherEcosystemDisplayName, otherEcosystemNote, OTHER_ECOSYSTEM_COINS, SEND_VISIBLE_OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 import { formatUnits, parseUnits, splSendAsset, SPL_SEND_GATED, SPL_SEND_REGISTRY, type SplSendAsset } from "@/lib/vela/spl-send";
 
+/** Lazy: mainnet swap signing code stays out of the startup bundle. */
+const BnbSwapPanel = lazy(() => import("@/components/vela/bnb-swap-panel").then((m) => ({ default: m.BnbSwapPanel })));
+
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
   const hasPlayground = useVela((state) => Boolean(state.wallet));
@@ -37,6 +40,11 @@ export function Sheets() {
   if (sheet.kind === "receive") return <ReceiveSheet coinId={sheet.coinId} />;
   if (sheet.kind === "send") return <SendSheet mint={sheet.mint} />;
   if (sheet.kind === "eth-swap") return <PracticeEthSwapSheet assetId={sheet.assetId} direction={sheet.direction} />;
+  if (sheet.kind === "bnb-swap") return (
+    <Suspense fallback={null}>
+      <BnbSwapPanel assetId={sheet.assetId} direction={sheet.direction} practice={sheet.practice} />
+    </Suspense>
+  );
   if (sheet.kind === "url") return <UrlSheet />;
   if (sheet.kind === "connect") return <ConnectSheet dappId={sheet.dappId} next={sheet.next} />;
   if (sheet.kind === "wallets") return <WalletsSheet />;

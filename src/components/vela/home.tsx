@@ -33,7 +33,7 @@ import { useStakeMarket } from "@/lib/vela/use-stake";
 import { mergeHomeSearchResults, parseHomeTop30Coins, shouldSearchHomeTokens, shouldShowHomeSearch, type HomeSearchCoin } from "@/lib/vela/home-token-search";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import { coinDetailTradeRoute, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { bep20SendAssetId, coinDetailTradeRoute, type CoinDetailCoin } from "@/lib/vela/coin-detail";
 import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
@@ -452,6 +452,12 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
+            const bnbSwapId = bep20SendAssetId(detail.coin);
+            if (bnbSwapId) {
+              setDetail(null);
+              setSheet({ kind: "bnb-swap", assetId: bnbSwapId, direction: "coin-to-bnb", practice: true });
+              return;
+            }
             if (detail.coin.kind === "other") {
               // ETH Market 5: simulated Uniswap ETH swap, never SOL/xchain.
               if (isEthMarketCoinId(detail.coin.targetId)) {
@@ -474,6 +480,12 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           }}
           onSwap={() => {
             const coin = detail.coin;
+            const bnbSwapId = bep20SendAssetId(coin);
+            if (bnbSwapId) {
+              setDetail(null);
+              setSheet({ kind: "bnb-swap", assetId: bnbSwapId, direction: "bnb-to-coin", practice: true });
+              return;
+            }
             if (coin.kind === "other") {
               // ETH Market 5: simulated Uniswap ETH swap, never SOL/xchain.
               if (isEthMarketCoinId(coin.targetId)) {
@@ -496,6 +508,12 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             if (coin.kind === "solana" && coin.mint === WSOL_MINT) {
               setDetail(null);
               setMore("buy");
+              return;
+            }
+            const bnbSwapId = bep20SendAssetId(coin);
+            if (bnbSwapId) {
+              setDetail(null);
+              setSheet({ kind: "bnb-swap", assetId: bnbSwapId, direction: "bnb-to-coin", practice: true });
               return;
             }
             if (coin.kind === "other") {

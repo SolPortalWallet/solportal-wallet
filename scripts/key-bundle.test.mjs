@@ -90,6 +90,8 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/ton-v4r2.ts",
   // PR3: dependency-free ETH cap/RLP/decode-check read by the keystore signer.
   "src/lib/vela/eth-send.ts",
+  // BNB PancakeSwap: dependency-free cap/calldata/decode-check read by the keystore signer.
+  "src/lib/vela/bnb-swap.ts",
   "src/lib/vela/btc-send.ts",
   // BTC claim PR2: import-free x1m fragment rules read by the keystore
   // claim funding/sweep signer (isBtcClaimKey) — pure, no dependencies.

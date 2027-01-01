@@ -172,6 +172,8 @@ export type Sheet =
   | { kind: "send"; mint?: string }
   /** Practice ETH <-> ETH Market 5 Uniswap swap, simulated; exact registry id + direction. */
   | { kind: "eth-swap"; assetId: string; direction: "buy" | "sell" }
+  /** BNB PancakeSwap swap (Joe, 2027-01-01): exact pinned BEP-20 id + direction; practice simulated. */
+  | { kind: "bnb-swap"; assetId: "bsc.usdt" | "bsc.usdc" | "bsc.aster" | "bsc.cake" | "bsc.twt"; direction: "bnb-to-coin" | "coin-to-bnb"; practice: boolean }
   | { kind: "receive"; coinId?: string }
   | { kind: "sign"; intent: TxIntent }
   /** Practice swap approved (Joe, 2026-12-29): gold-check sheet mirroring mainnet Success, exact amounts, no fake tx. Done lands Home. */
