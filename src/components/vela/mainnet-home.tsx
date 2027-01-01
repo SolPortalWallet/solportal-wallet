@@ -27,7 +27,7 @@ import { AssetRow, AssetSearch, HeroFrame, HomeTokenSearchResults, matchesQuery,
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import { coinDetailTradeRoute, type CoinDetailCoin } from "@/lib/vela/coin-detail";
+import { bep20SendAssetId, coinDetailTradeRoute, type CoinDetailCoin } from "@/lib/vela/coin-detail";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { heldAssetsBoxVisible } from "@/lib/vela/home-search-collapse";
 import { marketDoorBuyPlan, marketDoorSellPlan } from "@/lib/vela/market-coin-door";
@@ -67,6 +67,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const openXchain = useVela((state) => state.openXchain);
   const openMainnetEthSwap = useVela((state) => state.openMainnetEthSwap);
   const setToast = useVela((state) => state.setToast);
+  const setSheet = useVela((state) => state.setSheet);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
   // Native coins on other chains (ETH, BNB, BTC, GRAM): balances from this wallet's
   // phrase-derived addresses; ETH/BTC priced from the Solana wrapped (Portal) mints,
@@ -452,6 +453,13 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
+            const bnbSwapId = bep20SendAssetId(detail.coin);
+            if (bnbSwapId) {
+              if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+              setDetail(null);
+              setSheet({ kind: "bnb-swap", assetId: bnbSwapId, direction: "coin-to-bnb", practice: false });
+              return;
+            }
             if (detail.coin.kind === "other") {
               // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
               if (isEthMarketCoinId(detail.coin.targetId)) {
@@ -478,6 +486,13 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           }}
           onSwap={() => {
             const coin = detail.coin;
+            const bnbSwapId = bep20SendAssetId(coin);
+            if (bnbSwapId) {
+              if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+              setDetail(null);
+              setSheet({ kind: "bnb-swap", assetId: bnbSwapId, direction: "bnb-to-coin", practice: false });
+              return;
+            }
             if (coin.kind === "other") {
               // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
               if (isEthMarketCoinId(coin.targetId)) {
@@ -504,6 +519,13 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             if (coin.kind === "solana" && coin.mint === WSOL_MINT) {
               setDetail(null);
               setMore("buy");
+              return;
+            }
+            const bnbSwapId = bep20SendAssetId(coin);
+            if (bnbSwapId) {
+              if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+              setDetail(null);
+              setSheet({ kind: "bnb-swap", assetId: bnbSwapId, direction: "bnb-to-coin", practice: false });
               return;
             }
             if (coin.kind === "other") {

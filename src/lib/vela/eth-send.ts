@@ -669,7 +669,8 @@ type DecodedType2 = {
   yParity: bigint; r: bigint; s: bigint;
 };
 
-function decodeType2(raw: Uint8Array): DecodedType2 {
+/** Exported for the BNB PancakeSwap signer (bnb-swap.ts) decode-checks. */
+export function decodeType2(raw: Uint8Array): DecodedType2 {
   if (raw[0] !== 0x02) throw new Error("Only type-2 transactions can be sent. Nothing was sent.");
   const { item, next } = rlpDecode(raw, 1);
   if (next !== raw.length || !Array.isArray(item) || item.length !== 12)
@@ -687,7 +688,8 @@ function decodeType2(raw: Uint8Array): DecodedType2 {
   };
 }
 
-function checkSignatureRange(d: DecodedType2): void {
+/** Exported for the BNB PancakeSwap signer (bnb-swap.ts) decode-checks. */
+export function checkSignatureRange(d: DecodedType2): void {
   if (d.yParity !== 0n && d.yParity !== 1n) throw new Error("Bad signature parity. Nothing was sent.");
   const order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
   if (d.r <= 0n || d.r >= order || d.s <= 0n || d.s > order / 2n)

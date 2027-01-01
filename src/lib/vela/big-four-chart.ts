@@ -63,11 +63,11 @@ export const BIG_FOUR_CHART_SOURCE: Record<BigFourChartId, string> = {
   "shib-eth": "Chart: real GeckoTerminal candles for the pinned SHIB contract on Ethereum. Swap with ETH on Uniswap in-wallet; Send and Receive work too.",
   // BNB Market 5 trade doors gate until the BNB swap lands, so their
   // source line must never claim a live swap quote.
-  "usdt-bsc": "Chart: real GeckoTerminal candles for the pinned USDT contract on BNB Chain. BNB swap coming — Send and Receive work today.",
-  "usdc-bsc": "Chart: real GeckoTerminal candles for the pinned USDC contract on BNB Chain. BNB swap coming — Send and Receive work today.",
-  "aster-bsc": "Chart: real GeckoTerminal candles for the pinned ASTER contract on BNB Chain. BNB swap coming — Send and Receive work today.",
-  "cake-bsc": "Chart: real GeckoTerminal candles for the pinned CAKE contract on BNB Chain. BNB swap coming — Send and Receive work today.",
-  "twt-bsc": "Chart: real GeckoTerminal candles for the pinned TWT contract on BNB Chain. BNB swap coming — Send and Receive work today.",
+  "usdt-bsc": "Chart: real GeckoTerminal candles for the pinned USDT contract on BNB Chain. Swap with BNB on PancakeSwap; Send and Receive work today.",
+  "usdc-bsc": "Chart: real GeckoTerminal candles for the pinned USDC contract on BNB Chain. Swap with BNB on PancakeSwap; Send and Receive work today.",
+  "aster-bsc": "Chart: real GeckoTerminal candles for the pinned ASTER contract on BNB Chain. Swap with BNB on PancakeSwap; Send and Receive work today.",
+  "cake-bsc": "Chart: real GeckoTerminal candles for the pinned CAKE contract on BNB Chain. Swap with BNB on PancakeSwap; Send and Receive work today.",
+  "twt-bsc": "Chart: real GeckoTerminal candles for the pinned TWT contract on BNB Chain. Swap with BNB on PancakeSwap; Send and Receive work today.",
 };
 
 export type BigFourChartAnswer = {

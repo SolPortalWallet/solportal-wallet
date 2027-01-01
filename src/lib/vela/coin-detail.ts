@@ -411,12 +411,11 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
       return { move, sell: on(), swap: on(), buy: on(), stake };
     }
     if (isBnbMarketGatedCoinId(coin.targetId)) {
-      // BNB Market 5: Home/Send/Receive open, Buy/Sell/Swap gated.
-      // Joe, 2027-01-01: the swap for these is BNB for the coin, not
-      // SOL — doors say BNB swap coming until the PancakeSwap route
-      // and its fee are proven/decided. No SOL-in door.
-      const gated = `BNB swap coming: buying or selling ${coin.symbol} with BNB isn't offered yet. Send and Receive on BNB Chain work today.`;
-      return { move, sell: off(gated), swap: off(gated), buy: off(gated), stake };
+      // BNB Market 5: Buy/Swap open BNB -> coin and Sell opens
+      // coin -> BNB, direct on PancakeSwap (Joe, 2027-01-01, 0.85%
+      // separate fee leg). SOL-in stays closed — no SOL door here.
+      // Practice twins simulated in the panel, caps removed there.
+      return { move, sell: on(), swap: on(), buy: on(), stake };
     }
     return {
       move,
@@ -481,19 +480,19 @@ export function ethMarketTradeLabels(
 }
 
 /**
- * BNB Market 5 gated TRADE door words: every door names the coming
- * BNB swap (never SOL), none wears gold. Null for every other coin,
- * whose labels stay route-driven in the component.
+ * BNB Market 5 TRADE door words: every door names BNB (never SOL);
+ * Buy wears gold because the PancakeSwap route is open, Sell/Swap
+ * stay plain. Null for every other coin, whose labels stay
+ * route-driven in the component.
  */
 export function bnbMarketGatedTradeLabels(
   coin: CoinDetailCoin,
-): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: false }> | null {
+): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: boolean }> | null {
   if (coin.kind !== "other" || !isBnbMarketGatedCoinId(coin.targetId)) return null;
-  const sublabel = "BNB swap coming";
   return {
-    sell: { sublabel, ariaLabel: `Sell ${coin.symbol} for BNB — BNB swap coming`, gold: false },
-    swap: { sublabel, ariaLabel: `Swap BNB to ${coin.symbol} — BNB swap coming`, gold: false },
-    buy: { sublabel, ariaLabel: `Buy ${coin.symbol} with BNB — BNB swap coming`, gold: false },
+    sell: { sublabel: "for BNB", ariaLabel: `Sell ${coin.symbol} for BNB on PancakeSwap`, gold: false },
+    swap: { sublabel: `BNB → ${coin.symbol}`, ariaLabel: `Swap BNB to ${coin.symbol} on PancakeSwap`, gold: false },
+    buy: { sublabel: "with BNB", ariaLabel: `Buy ${coin.symbol} with BNB on PancakeSwap`, gold: true },
   };
 }
 
@@ -508,7 +507,7 @@ export function bnbMarketGatedTradeLabels(
  */
 export function coinDetailLeverFooter(coin: CoinDetailCoin, side: CoinDetailLeverSide, moveNames: string): string {
   if (coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId))
-    return "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
+    return "Swap with BNB on PancakeSwap, or slide the lever for Send and Receive. This page opens on MOVE.";
   const generic = side === "move"
     ? "Slide the lever or tap TRADE for Sell · Swap · Buy. Each coin remembers your last side."
     : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}. Each coin remembers your last side.`;
@@ -624,8 +623,10 @@ export function coinDetailSmallPrint(input: {
       const cap = (otherEcosystemCoin(coin.targetId)?.unitCap ?? 0).toLocaleString("en-US");
       return `${send}Buy, Sell and Swap trade ${coin.symbol} with ETH directly on Uniswap V3 in this wallet — never SOL. Beta cap: 0.04 ETH and ${cap} ${coin.symbol} and 1 SOL of value per swap including the 0.85% SolPortal fee and gas maximum, lower wins. The fee is charged only if the swap fills; if the price moves past your minimum the swap reverts and no SolPortal fee is charged.`;
     }
-    if (isBnbMarketGatedCoinId(coin.targetId))
-      return `${send}BNB swap coming: buying or selling ${coin.symbol} with BNB isn't offered yet. Send and Receive on BNB Chain work today.`;
+    if (isBnbMarketGatedCoinId(coin.targetId)) {
+      const cap = otherEcosystemCoin(coin.targetId)?.unitCap ?? 50;
+      return `${send}Buy and Swap: BNB → ${coin.symbol} direct on PancakeSwap from your own BNB. Sell: ${coin.symbol} → BNB the same way. Beta cap ${cap.toLocaleString("en-US")} ${coin.symbol} / 0.2 BNB and 1 SOL of value per swap including the 0.85% SolPortal fee and gas maximums, lower wins. Minimum received is set at 1% slippage in the signed bytes.`;
+    }
     const route = coinDetailTradeRoute(coin);
     if (route) {
       // Sell never implies sell-from-balance for ETH/BNB: it is the

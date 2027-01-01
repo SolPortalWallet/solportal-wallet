@@ -126,7 +126,7 @@ describe("coin detail Vault Lever doors", () => {
       assert.deepEqual(
         [d.sell.enabled, d.swap.enabled, d.buy.enabled],
         coin.targetId === "btc.btc" || coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" ? [true, true, true]
-        : coin.targetId?.startsWith("bsc.") ? [false, false, false] // BNB Market 5: all TRADE gated, BNB swap coming
+        : coin.targetId?.startsWith("bsc.") ? [true, true, true] // BNB Market 5: TRADE open BNB <-> coin on PancakeSwap
         : [false, true, false], // Ethereum stables: Sell/Buy gated with reason, Swap forward only
         coin.symbol,
       );
@@ -211,9 +211,14 @@ describe("coin detail Vault Lever doors", () => {
       { kind: "other", targetId: "ETH.ETH", symbol: "ETH", name: "Ether", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null },
       { kind: "other", targetId: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null },
       { kind: "other", targetId: "eth.usdt", symbol: "USDT", name: "Tether USD on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null },
-      { kind: "other", targetId: "bsc.usdc", symbol: "USDC", name: "USD Coin on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null },
-      { kind: "other", targetId: "bsc.usdt", symbol: "USDT", name: "Tether USD on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null },
     ];
+    // BSC stables: no SOL trade route, but PancakeSwap BNB doors open.
+    for (const targetId of ["bsc.usdc", "bsc.usdt"]) {
+      const coin: CoinDetailCoin = { kind: "other", targetId, symbol: "USDC", name: "USD Coin on BNB Chain", networkName: "BNB Chain", icon: null, priceUsd: 1, change24hPct: null };
+      assert.equal(coinDetailTradeRoute(coin), null, targetId);
+      const d = coinDetailDoors(coin, false);
+      assert.deepEqual([d.sell.enabled, d.swap.enabled, d.buy.enabled], [true, true, true], targetId);
+    }
     for (const coin of gated) {
       assert.equal(coinDetailTradeRoute(coin), null, String(coin.kind === "other" && coin.targetId));
       for (const practice of [false, true]) {
@@ -325,7 +330,7 @@ describe("coin detail lever footer (exactly one line per coin class)", () => {
     kind: "other", targetId, symbol, name: symbol, networkName, icon: null, priceUsd: null, change24hPct: null,
   });
   const count = (text: string, needle: string) => text.split(needle).length - 1;
-  const BNB_LINE = "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
+  const BNB_LINE = "Swap with BNB on PancakeSwap, or slide the lever for Send and Receive. This page opens on MOVE.";
 
   it("ETH five: Uniswap ETH line + generic line, each once, never gated copy", () => {
     for (const [id, symbol] of [["eth.link", "LINK"], ["eth.uni", "UNI"], ["eth.pepe", "PEPE"], ["eth.aave", "AAVE"], ["eth.shib", "SHIB"]] as const) {
@@ -343,7 +348,7 @@ describe("coin detail lever footer (exactly one line per coin class)", () => {
       for (const side of ["move", "trade"] as const) {
         const footer = coinDetailLeverFooter(other(id, symbol, "BNB Chain"), side, "Send · Receive");
         assert.equal(footer, BNB_LINE, `${id} ${side}`);
-        assert.equal(count(footer, "swap coming"), 1, id);
+        assert.equal(count(footer, "PancakeSwap"), 1, id);
         assert.doesNotMatch(footer, /ETH swap|Slide the lever/, id);
       }
     }

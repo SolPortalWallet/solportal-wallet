@@ -233,11 +233,11 @@ export function isXchainBuyableRegistryCoinId(
 }
 
 /**
- * BNB Market 5: Home detection + Send/Receive are open, Market
- * Buy/Sell/Swap gates as "BNB swap coming" — the PancakeSwap BNB-in
- * route and its fee are not proven/decided yet, and SOL-in is not
- * the offer (Joe, 2027-01-01). Listing keys off this predicate plus
- * exact contract, exactly like the ETH Market 5 gate.
+ * BNB Market 5: Home detection + Send/Receive open, and Buy/Sell/
+ * Swap trade BNB <-> coin direct on PancakeSwap (Joe, 2027-01-01,
+ * 0.85% separate fee leg). SOL-in is not the offer and stays
+ * closed. Listing keys off this predicate plus exact contract.
+ * Name kept from the gated era; consumers pin the exact five ids.
  */
 export function isBnbMarketGatedCoinId(v: unknown): v is Extract<OtherEcosystemCoinId, "bsc.usdt" | "bsc.usdc" | "bsc.aster" | "bsc.cake" | "bsc.twt"> {
   return v === "bsc.usdt" || v === "bsc.usdc" || v === "bsc.aster" || v === "bsc.cake" || v === "bsc.twt";
@@ -297,7 +297,7 @@ export function otherEcosystemGasWarning(id: unknown): string {
   const coin = otherEcosystemCoin(id);
   if (coin && isBnbMarketGatedCoinId(coin.id)) {
     const peg = coin.binancePeg ? ` This is a Binance-Peg token on BNB Chain, not ${coin.symbol} on Solana or Ethereum.` : "";
-    return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain.${peg} Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} per send and 1 SOL of value including the gas maximum, lower wins. Buying ${coin.symbol} with BNB isn't offered yet — BNB swap coming.`;
+    return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain.${peg} Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} per send and 1 SOL of value including the gas maximum, lower wins. Buying ${coin.symbol} with BNB swaps direct on PancakeSwap, beta-capped the same way with a 0.85% SolPortal fee.`;
   }
   if (coin && isEthMarketCoinId(coin.id))
     return `You need ETH in this wallet to pay gas when you send ${coin.symbol} on Ethereum. Sending and swapping are beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} and 1 SOL of value including the gas maximum, lower wins. ${coin.symbol} swaps with ETH on Uniswap — buying with SOL isn't offered.`;

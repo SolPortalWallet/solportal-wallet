@@ -59,6 +59,7 @@ import {
   sealedSignTonConnectText,
   sealedSignTonJetton,
   sealedSignBep20Transfer,
+  sealedSignBnbSwap,
   sealedSignBnbTransfer,
   sealedSignBtcTransfer,
   sealedSignErc20Transfer,
@@ -88,7 +89,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthSwapFromPhrase, signBnbClaimFundingFromPhrase, signBtcClaimFundingFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type EthSwapArgs, type SignedEthSwap, type BnbClaimFundingArgs, type BtcClaimFundingArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedBnbClaimFunding, type SignedBtcClaimFunding, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthSwapFromPhrase, signBnbClaimFundingFromPhrase, signBtcClaimFundingFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type EthSwapArgs, type SignedEthSwap, type BnbClaimFundingArgs, type BtcClaimFundingArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedBnbClaimFunding, type SignedBtcClaimFunding, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs, signBnbSwapFromPhrase, type BnbSwapArgs, type SignedBnbSwap } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -132,10 +133,23 @@ import {
   erc20BalanceOfCalldata, erc20SendAsset, erc20TransferCalldata, ethNotLandedProof,
   checkEthSwapPlan, ethSwapAsset,
   formatBnb, formatEth, validateBnbDestination, validateEthDestination,
-  type Bep20SendAsset, type Bep20SendIntent, type BnbClaimFundIntent, type BnbClaimFundPlan, type BnbSendIntent,
+  type Bep20SendAsset, type Bep20SendAssetId, type Bep20SendIntent, type BnbClaimFundIntent, type BnbClaimFundPlan, type BnbSendIntent,
   type Erc20SendAsset, type Erc20SendIntent, type EthClaimFundIntent, type EthClaimFundPlan, type EthSendIntent,
   type EthSwapAsset, type EthSwapAssetId, type EthSwapDirection, type EthSwapIntent, type EthSwapPlan,
 } from "@/lib/vela/eth-send";
+import {
+  BNB_SWAP_APPROVE_DEADLINE_BUFFER_MS, BNB_SWAP_DEADLINE_MIN_BUFFER_MS, BNB_SWAP_FEE_WALLET,
+  BNB_SWAP_SELECTORS, BNB_SWAP_SLIPPAGE_BPS,
+  PANCAKE_QUOTER_V2, PANCAKE_SMART_ROUTER, PANCAKE_V3_FACTORY, WBNB_CONTRACT,
+  bnbSwapAllowanceCalldata, bnbSwapCalldata, bnbSwapGetPoolCalldata,
+  bnbSwapMinOut, bnbSwapPool, bnbSwapQuoteCalldata, checkBnbSwap, parseBnbSwapLockRecord,
+  parseBnbSwapQuote, type BnbSwapDirection, type BnbSwapIntent, type BnbSwapLockRecord,
+  type BnbSwapPlan,
+} from "@/lib/vela/bnb-swap";
+import {
+  driveBnbSwapRecordFlow, readBnbLatestNonceBoth,
+  type BnbSwapFlowDeps, type BnbSwapReceiptState,
+} from "@/lib/vela/bnb-swap-flow";
 import { buildSendReviewLedger, sendLockBlocks, sendLockReduce, type PriceQuote, type SendLockState, type SendReviewLedger } from "@/lib/vela/send-contract";
 import {
   ETH_SWAP_APPROVE_DEADLINE_BUFFER_MS, ETH_SWAP_DEADLINE_BUFFER_MS,
@@ -1641,7 +1655,15 @@ export function recoverEthSendLock(): boolean {
 export function bnbSendLockState(): EvmSendLock { return readEvmLock(BNB_LOCK_KEY); }
 function readBnbLock(): EvmSendLock { return readEvmLock(BNB_LOCK_KEY); }
 function writeBnbLock(state: EvmSendLock): boolean { return writeEvmLock(BNB_LOCK_KEY, state); }
-export function recoverBnbSendLock(): boolean { return recoverEvmLock(BNB_LOCK_KEY); }
+/** Recovery: activity-checked + duplicate-ack (PR0 reducer).
+ *  Refuses while a BNB swap record is stored: that swap/fee must
+ *  resolve through resumeBnbSwap / recoverBnbSwapLock (chain
+ *  proof), never the plain-send checkboxes — clearing the lock
+ *  alone would let a plain send consume the swap/fee nonce. */
+export function recoverBnbSendLock(): boolean {
+  if (readBnbSwapRecord() !== null) return false;
+  return recoverEvmLock(BNB_LOCK_KEY);
+}
 
 type EvmRpcFn = (source: "primary" | "secondary", method: string, params: unknown[]) => Promise<unknown>;
 
@@ -2942,7 +2964,7 @@ async function signAndSendBnbLane<T extends { rawTx: string; hash: string }>(arg
   onSent?: (hash: string) => void;
 }): Promise<string> {
   if (usedBnbIntents.has(args.intentId)) throw new Error("This send was already submitted. Nothing was sent again.");
-  if (sendLockBlocks(readBnbLock())) throw new Error("A previous BNB Chain send is still unconfirmed. Nothing was sent.");
+  if (sendLockBlocks(readBnbLock()) || readBnbSwapRecord() !== null) throw new Error("A previous BNB Chain send or swap is still unconfirmed. Nothing was sent.");
   if (bnbNonceInFlight !== null) throw new Error("Another BNB Chain send is in flight. Nothing was sent.");
   usedBnbIntents.add(args.intentId); // synchronous claim before any await
   bnbNonceInFlight = args.intentId;
@@ -3035,6 +3057,500 @@ export async function signAndSendBep20(p: PreparedBep20Send, onSent?: (hash: str
     onSent,
   });
 }
+
+/* ---------------- BNB PancakeSwap direct swap (Joe, 2027-01-01) ---------------- */
+
+/**
+ * BNB <-> pinned BEP-20 five through the pinned PancakeSwap V3
+ * SmartRouter, 0.85% separate fee leg. One state read per prepare
+ * (both endpoints, one parallel batch each: chain, nonce, balances,
+ * allowance, decimals, factory pool identity, pool token0/1/fee,
+ * router code, quoter quote) plus a separate simulation of the
+ * exact multicall when it can run (buy always; sell only when the
+ * current allowance already covers the input — otherwise the
+ * review says plainly that simulation waits for the approval).
+ * Sign-time re-reads state once, simulates when the allowance
+ * allows, refuses inside the approve-aware deadline buffer, arms
+ * the BNB send lock BEFORE signing (cross-tab race, review M2),
+ * persists the public signed legs compare-and-set in the swap lock
+ * record BEFORE any broadcast, then drives approve -> simulate ->
+ * swap -> fee (bnb-swap-flow.ts), each receipt proven on two
+ * endpoints. A closed tab resumes from the persisted record
+ * (resumeBnbSwap) instead of losing the fee; manual/corrupt
+ * records clear only through recoverBnbSwapLock chain proof.
+ */
+export type PreparedBnbSwap = {
+  intent: BnbSwapIntent;
+  plan: BnbSwapPlan;
+  from: string;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  bnbBalanceWei: bigint;
+  tokenBalanceUnits: bigint;
+  allowanceUnits: bigint;
+  /** True only when the exact multicall simulated clean on both endpoints. */
+  simulated: boolean;
+  ledger: SendReviewLedger;
+  intentId: string;
+};
+
+const BNB_SWAP_LOCK_KEY = "solportal.bnbSwapFee.v1";
+
+function readBnbSwapRecord(): BnbSwapLockRecord | null | "corrupt" {
+  try { return parseBnbSwapLockRecord(localStorage.getItem(BNB_SWAP_LOCK_KEY)); }
+  catch { return "corrupt"; }
+}
+/**
+ * Compare-and-set record write (review M2): refuse to overwrite an
+ * existing record for a different intent (or a corrupt record), so
+ * a second tab that signed the same nonce can never erase the
+ * first tab's persisted fee leg. Read-check-write is synchronous —
+ * no await between the check and the store.
+ */
+function writeBnbSwapRecord(record: BnbSwapLockRecord): boolean {
+  try {
+    const existing = readBnbSwapRecord();
+    if (existing !== null && (existing === "corrupt" || existing.intentId !== record.intentId))
+      return false;
+    localStorage.setItem(BNB_SWAP_LOCK_KEY, JSON.stringify(record));
+    const back = readBnbSwapRecord();
+    return back !== null && back !== "corrupt" && back.intentId === record.intentId;
+  } catch { return false; }
+}
+/** Clear only this intent's record + lock (M2): another tab's
+ *  record/lock is never erased by this tab's terminal outcome. */
+function clearBnbSwapRecordAndLock(record: BnbSwapLockRecord): void {
+  try {
+    const existing = readBnbSwapRecord();
+    if (existing !== null && existing !== "corrupt" && existing.intentId === record.intentId)
+      localStorage.removeItem(BNB_SWAP_LOCK_KEY);
+  } catch { /* lock clear below still attempted */ }
+  writeBnbLockFor(record.intentId, { kind: "idle" });
+}
+
+/** Sign swap legs; prices fetched HERE fresh, signer pins router/pools/caps/fee. */
+async function signBnbSwap(args: Omit<BnbSwapArgs, "tokenPrices" | "bnbPrices" | "nowMs">): Promise<SignedBnbSwap> {
+  const prices = await fetchBnbSendPrices(args.intent.assetId);
+  const full: BnbSwapArgs = { ...args, tokenPrices: prices.token, bnbPrices: prices.bnb, nowMs: Date.now() };
+  return tonSign((mk, sealed) => sealedSignBnbSwap(mk, sealed, full),
+    async (phrase) => signBnbSwapFromPhrase(phrase, full));
+}
+
+type BnbSwapChainState = {
+  nonce: bigint;
+  bnbBalanceWei: bigint;
+  tokenBalanceUnits: bigint;
+  allowanceUnits: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  quotedOutUnits: bigint;
+  plan: BnbSwapPlan;
+};
+
+/**
+ * The single state read: one parallel batch per endpoint, cross-
+ * checked. Identity (factory getPool == pinned pool, pool
+ * token0/token1/fee, coin decimals 18, router code present) must
+ * agree on both endpoints or the swap refuses before review.
+ */
+async function readBnbSwapState(
+  from: string,
+  base: { assetId: Bep20SendAssetId; direction: BnbSwapDirection; amountInUnits: bigint; expiresAtMs: number },
+): Promise<BnbSwapChainState> {
+  const asset = bep20SendAsset(base.assetId);
+  const pool = bnbSwapPool(base.assetId);
+  if (!asset || !pool)
+    throw new Error("Only the pinned BNB Chain coins (USDT, USDC, ASTER, CAKE, TWT) can be swapped here. Nothing was sent.");
+  if (!Number.isFinite(base.expiresAtMs) || Date.now() > base.expiresAtMs)
+    throw new Error("This swap review expired. Review again before swapping. Nothing was sent.");
+  const quoteData = bnbSwapQuoteCalldata(base);
+  const read = async (source: "primary" | "secondary") => {
+    const [chainId, nonce, bnbBalance, tokenBalance, allowance, block, priority,
+      decimals, factoryPool, poolToken0, poolToken1, poolFee, routerCode, quote] = await Promise.all([
+      bnbRpc(source, "eth_chainId", []),
+      bnbRpc(source, "eth_getTransactionCount", [from, "pending"]),
+      bnbRpc(source, "eth_getBalance", [from, "latest"]),
+      bnbRpc(source, "eth_call", [{ to: asset.contract, data: bep20BalanceOfCalldata(from) }, "latest"]),
+      bnbRpc(source, "eth_call", [{ to: asset.contract, data: bnbSwapAllowanceCalldata(from) }, "latest"]),
+      bnbRpc(source, "eth_getBlockByNumber", ["latest", false]),
+      bnbRpc(source, "eth_maxPriorityFeePerGas", []),
+      bnbRpc(source, "eth_call", [{ to: asset.contract, data: ERC20_DECIMALS_SELECTOR }, "latest"]),
+      bnbRpc(source, "eth_call", [{ to: PANCAKE_V3_FACTORY, data: bnbSwapGetPoolCalldata(asset.id) }, "latest"]),
+      bnbRpc(source, "eth_call", [{ to: pool.pool, data: BNB_SWAP_SELECTORS.poolToken0 }, "latest"]),
+      bnbRpc(source, "eth_call", [{ to: pool.pool, data: BNB_SWAP_SELECTORS.poolToken1 }, "latest"]),
+      bnbRpc(source, "eth_call", [{ to: pool.pool, data: BNB_SWAP_SELECTORS.poolFee }, "latest"]),
+      bnbRpc(source, "eth_getCode", [PANCAKE_SMART_ROUTER, "latest"]),
+      bnbRpc(source, "eth_call", [{ to: PANCAKE_QUOTER_V2, data: quoteData }, "latest"]),
+    ]);
+    const baseFee = (block as { baseFeePerGas?: unknown } | null)?.baseFeePerGas;
+    const addr = (v: unknown) => typeof v === "string" && /^0x[0-9a-fA-F]{64}$/.test(v)
+      ? `0x${v.slice(-40).toLowerCase()}` : null;
+    return {
+      chainId: hexQuantity(chainId, "chain", "BNB Chain"),
+      nonce: hexQuantity(nonce, "nonce", "BNB Chain"),
+      bnbBalance: hexQuantity(bnbBalance, "balance", "BNB Chain"),
+      tokenBalance: hexQuantity(tokenBalance, `${asset.symbol} balance`, "BNB Chain"),
+      allowance: hexQuantity(allowance, "allowance", "BNB Chain"),
+      baseFee: hexQuantity(baseFee, "base fee", "BNB Chain"),
+      priority: hexQuantity(priority, "priority fee", "BNB Chain"),
+      decimals: hexQuantity(decimals, "decimals", "BNB Chain"),
+      factoryPool: addr(factoryPool),
+      poolToken0: addr(poolToken0),
+      poolToken1: addr(poolToken1),
+      poolFee: hexQuantity(poolFee, "pool fee", "BNB Chain"),
+      routerCode,
+      quotedOut: parseBnbSwapQuote(quote),
+    };
+  };
+  const [a, b] = await Promise.all([read("primary"), read("secondary")]);
+  if (a.chainId !== 56n || b.chainId !== 56n)
+    throw new Error("BNB Chain network check failed (wrong chain). Nothing was sent.");
+  if (a.nonce !== b.nonce)
+    throw new Error("BNB Chain reads disagree on the nonce, so swapping is paused. Nothing was sent.");
+  if (typeof a.routerCode !== "string" || a.routerCode === "0x" || a.routerCode !== b.routerCode)
+    throw new Error("The PancakeSwap router couldn't be verified on BNB Chain. Nothing was sent.");
+  const poolId = pool.pool.toLowerCase();
+  const pair = [WBNB_CONTRACT.toLowerCase(), asset.contract.toLowerCase()].sort().join(",");
+  for (const r of [a, b]) {
+    if (r.factoryPool !== poolId || [r.poolToken0, r.poolToken1].sort().join(",") !== pair ||
+        r.poolFee !== BigInt(pool.feeTier))
+      throw new Error(`The PancakeSwap ${asset.symbol}/BNB pool couldn't be verified. Nothing was sent.`);
+    if (r.decimals !== BigInt(asset.decimals))
+      throw new Error(`The ${asset.symbol} contract decimals don't match the pinned ${asset.decimals}, so swapping is paused. Nothing was sent.`);
+  }
+  if (a.quotedOut === null || b.quotedOut === null)
+    throw new Error(`No PancakeSwap quote for ${asset.symbol} right now, so swapping is paused. Nothing was sent.`);
+  // Quote binding: the worse of the two endpoint quotes is the review quote.
+  const quotedOutUnits = a.quotedOut < b.quotedOut ? a.quotedOut : b.quotedOut;
+  const bnbBalanceWei = a.bnbBalance < b.bnbBalance ? a.bnbBalance : b.bnbBalance;
+  const tokenBalanceUnits = a.tokenBalance < b.tokenBalance ? a.tokenBalance : b.tokenBalance;
+  const allowanceUnits = a.allowance < b.allowance ? a.allowance : b.allowance;
+  const { maxFeePerGas, maxPriorityFeePerGas } = bnbFeeFromReads(a, b);
+  const nowMs = Date.now();
+  const intent: BnbSwapIntent = {
+    assetId: asset.id, direction: base.direction, amountInUnits: base.amountInUnits,
+    quotedOutUnits, minOutUnits: bnbSwapMinOut(quotedOutUnits),
+    slippageBps: BNB_SWAP_SLIPPAGE_BPS,
+    deadlineSec: Math.floor((nowMs + 300_000) / 1000),
+    expiresAtMs: base.expiresAtMs,
+  };
+  const prices = await fetchBnbSendPrices(asset.id);
+  const checked = checkBnbSwap({
+    intent, from, maxFeePerGas, maxPriorityFeePerGas,
+    tokenPrices: prices.token, bnbPrices: prices.bnb, nowMs,
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  const plan = checked.value;
+  if (base.direction === "bnb-to-coin") {
+    const need = plan.amountInUnits + plan.feeUnits + plan.gasMaxWei;
+    if (bnbBalanceWei < need)
+      throw new Error(`Not enough BNB: this swap needs up to ${formatBnb(need)} BNB including the 0.85% fee and gas maximums. Nothing was sent.`);
+  } else {
+    if (tokenBalanceUnits < plan.amountInUnits + plan.feeUnits)
+      throw new Error(`Not enough ${asset.symbol} on BNB Chain: balance is ${formatUnits(tokenBalanceUnits, asset.decimals)} ${asset.symbol}, and the swap plus 0.85% fee needs ${formatUnits(plan.amountInUnits + plan.feeUnits, asset.decimals)}. Nothing was sent.`);
+    if (bnbBalanceWei < plan.gasMaxWei)
+      throw new Error(`Not enough BNB for gas: this swap needs up to ${formatBnb(plan.gasMaxWei)} BNB for network fees. Nothing was sent.`);
+  }
+  return {
+    nonce: a.nonce, bnbBalanceWei, tokenBalanceUnits, allowanceUnits,
+    maxFeePerGas, maxPriorityFeePerGas, quotedOutUnits, plan,
+  };
+}
+
+/**
+ * Separate simulation of the exact multicall bytes (built from the
+ * plan, same calldata the signer will sign). Buy always simulates;
+ * sell simulates only when allowance already covers the input —
+ * otherwise returns false and the review copy says so plainly.
+ */
+async function simulateBnbSwap(from: string, plan: BnbSwapPlan, deadlineSec: number, allowanceUnits: bigint): Promise<boolean> {
+  if (plan.direction === "coin-to-bnb" && allowanceUnits < plan.amountInUnits) return false;
+  const data = bytesHex(bnbSwapCalldata(plan, from, deadlineSec));
+  const value = plan.direction === "bnb-to-coin" ? `0x${plan.amountInUnits.toString(16)}` : "0x0";
+  const sim = async (source: "primary" | "secondary") => {
+    try {
+      const r = await bnbRpc(source, "eth_call", [{ from, to: PANCAKE_SMART_ROUTER, data, value }, "latest"]);
+      return typeof r === "string" && /^0x[0-9a-fA-F]*$/.test(r);
+    } catch { return false; }
+  };
+  const [a, b] = await Promise.all([sim("primary"), sim("secondary")]);
+  return a && b;
+}
+
+export async function prepareBnbSwap(base: {
+  assetId: Bep20SendAssetId;
+  direction: BnbSwapDirection;
+  amountInUnits: bigint;
+  expiresAtMs: number;
+}): Promise<PreparedBnbSwap> {
+  if (sendLockBlocks(readBnbLock()) || readBnbSwapRecord() !== null)
+    throw new Error("A previous BNB Chain send or swap is still unconfirmed. Check activity before swapping again. Nothing was sent.");
+  const addresses = await getMultichainAddresses();
+  if (addresses.kind !== "ok")
+    throw new Error("Add companion other-chain addresses in Security first. Nothing was sent.");
+  const from = addresses.addresses.evm;
+  const state = await readBnbSwapState(from, base);
+  const plan = state.plan;
+  const intent: BnbSwapIntent = {
+    assetId: base.assetId, direction: base.direction, amountInUnits: base.amountInUnits,
+    quotedOutUnits: plan.quotedOutUnits, minOutUnits: plan.minOutUnits,
+    slippageBps: BNB_SWAP_SLIPPAGE_BPS,
+    deadlineSec: Math.floor((Date.now() + 300_000) / 1000),
+    expiresAtMs: base.expiresAtMs,
+  };
+  const simulated = await simulateBnbSwap(from, plan, intent.deadlineSec, state.allowanceUnits);
+  // Simulation is deferred only for an allowance-short sell (it
+  // runs after the approval lands, M1). Every other direction
+  // simulated here, so a refusal stops the review.
+  const simDeferred = plan.direction === "coin-to-bnb" &&
+    state.allowanceUnits < plan.amountInUnits;
+  if (!simulated && !simDeferred)
+    throw new Error("This swap would fail on PancakeSwap right now (simulation refused it). Nothing was sent.");
+  const buy = plan.direction === "bnb-to-coin";
+  const inText = buy ? `${formatBnb(plan.amountInUnits)} BNB` : `${formatUnits(plan.amountInUnits, 18)} ${plan.asset.symbol}`;
+  const outText = buy ? `${formatUnits(plan.quotedOutUnits, 18)} ${plan.asset.symbol}` : `${formatBnb(plan.quotedOutUnits)} BNB`;
+  const minText = buy ? `${formatUnits(plan.minOutUnits, 18)} ${plan.asset.symbol}` : `${formatBnb(plan.minOutUnits)} BNB`;
+  const feeText = buy ? `${formatBnb(plan.feeUnits)} BNB` : `${formatUnits(plan.feeUnits, 18)} ${plan.asset.symbol}`;
+  const capLabel = String(plan.asset.capUnits / 10n ** 18n);
+  const ledger = buildSendReviewLedger({
+    youSend: `${inText} → about ${outText}`,
+    youSendUsd: null,
+    network: "BNB Chain · PancakeSwap",
+    assetIdentity: plan.asset.contract,
+    to: from, intentDestination: from,
+    recipientGets: `at least ${minText} (1% slippage floor, in the signed bytes)`,
+    feeEstimate: `0.85% SolPortal fee ${feeText} + up to ${formatBnb(plan.gasMaxWei)} BNB network fees`,
+    feeMaximum: `${formatBnb(plan.gasMaxWei)} BNB gas maximum across ${buy ? "swap + fee" : "approval if needed + swap + fee"} legs`,
+    betaCap: `${capLabel} ${plan.asset.symbol} / 0.2 BNB and 1 SOL of value per swap including fee and gas, lower wins (uses ${plan.capSharePct.toFixed(1)}%)`,
+    capSharePct: plan.capSharePct,
+    leftInWallet: buy
+      ? `${formatBnb(state.bnbBalanceWei - plan.amountInUnits - plan.feeUnits - plan.gasMaxWei)} BNB after fee and gas maximums`
+      : `${formatUnits(state.tokenBalanceUnits - plan.amountInUnits - plan.feeUnits, 18)} ${plan.asset.symbol} · ${formatBnb(state.bnbBalanceWei - plan.gasMaxWei)} BNB after gas maximums`,
+    checkResult: simulated
+      ? "Chain, nonce, balances, pinned pool and exact swap simulation checked on two BNB Chain reads"
+      : "Chain, nonce, balances and pinned pool checked on two BNB Chain reads; simulation runs after the exact-amount approval lands",
+    finality: `Swaps on BNB Chain are final. No undo. Market check: minimum received is worth ${(plan.marketRatio * 100).toFixed(1)}% of what you pay at worst-case prices. The 0.85% fee is a separate transfer to SolPortal after the swap confirms.`,
+    swipeLabel: buy ? `Swipe to swap ${inText} for ${plan.asset.symbol}` : `Swipe to swap ${inText} for BNB`,
+  });
+  if (!ledger.ok) throw new Error(ledger.reason);
+  return {
+    intent, plan, from, nonce: state.nonce,
+    maxFeePerGas: state.maxFeePerGas, maxPriorityFeePerGas: state.maxPriorityFeePerGas,
+    bnbBalanceWei: state.bnbBalanceWei, tokenBalanceUnits: state.tokenBalanceUnits,
+    allowanceUnits: state.allowanceUnits, simulated, ledger: ledger.value,
+    intentId: `bnb-swap:${plan.asset.id}:${plan.direction}:${from.toLowerCase()}:${plan.amountInUnits}:${plan.minOutUnits}:${base.expiresAtMs}`,
+  };
+}
+
+/** Receipt status proven on BOTH endpoints, bound to hash/from/to. */
+async function bnbReceiptStatusBoth(
+  hash: string, from: string, to: string,
+): Promise<BnbSwapReceiptState> {
+  const read = async (source: "primary" | "secondary"): Promise<BnbSwapReceiptState> => {
+    try {
+      const r = await bnbRpc(source, "eth_getTransactionReceipt", [hash]) as
+        { status?: unknown; transactionHash?: unknown; from?: unknown; to?: unknown } | null;
+      if (r === null) return "absent";
+      if (!r || typeof r !== "object") return "unknown";
+      if (typeof r.transactionHash !== "string" || r.transactionHash.toLowerCase() !== hash.toLowerCase()) return "unknown";
+      if (typeof r.from !== "string" || r.from.toLowerCase() !== from.toLowerCase()) return "unknown";
+      if (typeof r.to !== "string" || r.to.toLowerCase() !== to.toLowerCase()) return "unknown";
+      return r.status === "0x1" ? "success" : r.status === "0x0" ? "failed" : "unknown";
+    } catch { return "unknown"; }
+  };
+  const [a, b] = await Promise.all([read("primary"), read("secondary")]);
+  return a === b ? a : "unknown";
+}
+
+function bnbSwapFlowDeps(): BnbSwapFlowDeps {
+  return {
+    rpc: bnbRpc,
+    readReceipt: bnbReceiptStatusBoth,
+    clearRecordAndLock: clearBnbSwapRecordAndLock,
+    nowMs: () => Date.now(),
+    pollAttempts: 30,
+    pollDelayMs: 2_000,
+  };
+}
+
+/**
+ * Drives approve -> simulate -> swap -> fee from persisted signed
+ * legs (bnb-swap-flow.ts, review M1/M3). Used by both the live send
+ * and resume after a closed tab.
+ */
+async function driveBnbSwapRecord(
+  record: BnbSwapLockRecord,
+  onHash?: (hash: string) => void,
+): Promise<string> {
+  return driveBnbSwapRecordFlow(bnbSwapFlowDeps(), record, onHash);
+}
+
+/**
+ * Signs and broadcasts one reviewed BNB swap. Re-reads state once,
+ * refuses inside the approve-aware deadline buffer (105s when an
+ * approval must land first, 30s otherwise — review M3) or on
+ * quote/cap drift, simulates the exact multicall at sign time when
+ * the allowance allows (buy / allowance-covered sell — review M1;
+ * allowance-short sells simulate in the drive after the approval
+ * lands), arms the BNB send lock BEFORE signing (cross-tab race —
+ * review M2), persists the public signed legs compare-and-set
+ * BEFORE any broadcast, then drives approve -> simulate -> swap ->
+ * fee to proven receipts. Pre-broadcast failures clear only this
+ * intent's armed lock; a persisted record is never erased here.
+ */
+export async function signAndSendBnbSwap(p: PreparedBnbSwap, onHash?: (hash: string) => void): Promise<string> {
+  if (usedBnbIntents.has(p.intentId)) throw new Error("This swap was already submitted. Nothing was sent again.");
+  if (sendLockBlocks(readBnbLock()) || readBnbSwapRecord() !== null)
+    throw new Error("A previous BNB Chain send or swap is still unconfirmed. Nothing was sent.");
+  if (bnbNonceInFlight !== null) throw new Error("Another BNB Chain send is in flight. Nothing was sent.");
+  usedBnbIntents.add(p.intentId); // synchronous claim before any await
+  bnbNonceInFlight = p.intentId;
+  let persisted = false;
+  try {
+    const addresses = await getMultichainAddresses();
+    if (addresses.kind !== "ok" || addresses.addresses.evm.toLowerCase() !== p.from.toLowerCase())
+      throw new Error("This wallet isn't the BNB Chain sender. Nothing was sent.");
+    const state = await readBnbSwapState(p.from, {
+      assetId: p.intent.assetId, direction: p.intent.direction,
+      amountInUnits: p.intent.amountInUnits, expiresAtMs: p.intent.expiresAtMs,
+    });
+    if (state.nonce !== p.nonce)
+      throw new Error("BNB Chain nonce changed since review. Review again. Nothing was sent.");
+    if (state.maxFeePerGas > p.maxFeePerGas || state.maxPriorityFeePerGas > p.maxPriorityFeePerGas)
+      throw new Error("BNB Chain fee rose above the reviewed maximum. Review again. Nothing was sent.");
+    if (state.quotedOutUnits < p.intent.minOutUnits)
+      throw new Error("The PancakeSwap quote moved below your minimum received. Review again. Nothing was sent.");
+    const needsApprove = p.intent.direction === "coin-to-bnb" &&
+      state.allowanceUnits < p.intent.amountInUnits;
+    const deadlineBufferMs = needsApprove
+      ? BNB_SWAP_APPROVE_DEADLINE_BUFFER_MS : BNB_SWAP_DEADLINE_MIN_BUFFER_MS;
+    if (p.intent.deadlineSec * 1000 <= Date.now() + deadlineBufferMs)
+      throw new Error("This swap deadline is too close. Review again before swapping. Nothing was sent.");
+    // M1 sign-time simulation: buy and allowance-covered sells
+    // simulate the exact multicall on both endpoints before the
+    // lock arms or anything signs. Allowance-short sells defer to
+    // the drive's post-approval simulation, as the ledger says.
+    if (!needsApprove) {
+      const simulated = await simulateBnbSwap(p.from, p.plan, p.intent.deadlineSec, state.allowanceUnits);
+      if (!simulated)
+        throw new Error("This swap would fail on PancakeSwap right now (simulation refused it). Nothing was sent.");
+    }
+    // M2: arm BEFORE signing, re-checking the swap record in the
+    // same synchronous block. A second tab that loses this race
+    // signs nothing; one that already armed is refused here.
+    if (readBnbSwapRecord() !== null)
+      throw new Error("A previous BNB Chain swap is still unconfirmed. Nothing was sent.");
+    const armed = sendLockReduce(readBnbLock(), { type: "arm", intentId: p.intentId });
+    if (armed.kind !== "armed" || armed.intentId !== p.intentId || !writeBnbLock(armed))
+      throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
+    const signed = await signBnbSwap({
+      intent: p.intent, nonce: p.nonce,
+      maxFeePerGas: p.maxFeePerGas, maxPriorityFeePerGas: p.maxPriorityFeePerGas,
+      expectedFrom: p.from, allowanceUnits: state.allowanceUnits,
+    });
+    touch();
+    if (signed.from.toLowerCase() !== p.from.toLowerCase() ||
+        signed.plan.feeUnits !== p.plan.feeUnits || signed.plan.minOutUnits !== p.plan.minOutUnits ||
+        (signed.approve !== null) !== needsApprove)
+      throw new Error("Signed swap didn't match the review. Nothing was sent.");
+    const record: BnbSwapLockRecord = {
+      v: 1, intentId: p.intentId, from: p.from,
+      assetId: p.intent.assetId, direction: p.intent.direction,
+      approveRawTx: signed.approve?.rawTx ?? null,
+      approveHash: signed.approve?.hash ?? null,
+      swapRawTx: signed.swap.rawTx, swapHash: signed.swap.hash,
+      swapNonce: String(signed.swap.nonce), deadlineSec: p.intent.deadlineSec,
+      feeRawTx: signed.fee.rawTx, feeHash: signed.fee.hash,
+      feeNonce: String(signed.fee.nonce), createdAtMs: Date.now(),
+    };
+    // M2 compare-and-set: never overwrite another intent's record.
+    if (!writeBnbSwapRecord(record))
+      throw new Error("Another BNB Chain swap is already finishing, so this swap was not broadcast. Resume the previous swap instead.");
+    persisted = true;
+    writeBnbLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.swap.hash });
+    return await driveBnbSwapRecord(record, onHash);
+  } catch (error) {
+    if (!persisted) {
+      usedBnbIntents.delete(p.intentId);
+      // Clear only this intent's armed lock (M2): another tab's
+      // lock/record is never erased by this tab's failure.
+      const lock = readBnbLock();
+      if (lock.kind === "armed" && lock.intentId === p.intentId) writeBnbLock({ kind: "idle" });
+    }
+    throw error;
+  } finally {
+    bnbNonceInFlight = null;
+  }
+}
+
+/**
+ * Resume a persisted swap after a closed tab / unknown outcome:
+ * drives the same signed legs forward from proven receipts. Returns
+ * the swap hash when complete, null when no record is waiting.
+ * Corrupt records refuse and keep the lock — recovery is the named
+ * recoverBnbSwapLock path below, never a guess here.
+ */
+export async function resumeBnbSwap(): Promise<string | null> {
+  const record = readBnbSwapRecord();
+  if (record === null) return null;
+  if (record === "corrupt")
+    throw new Error("A previous BNB swap record is damaged. Check activity, then use the unlock recovery in this panel — the swap lock stays on until then.");
+  if (bnbNonceInFlight !== null) throw new Error("Another BNB Chain send is in flight. Nothing was sent.");
+  bnbNonceInFlight = record.intentId;
+  try {
+    const lock = readBnbLock();
+    if (lock.kind === "idle") writeBnbLock({ kind: "unknown", intentId: record.intentId, hash: record.swapHash });
+    return await driveBnbSwapRecord(record);
+  } finally {
+    bnbNonceInFlight = null;
+  }
+}
+
+/**
+ * Named manual recovery for a BNB swap record that can never
+ * finish as signed (review M3). The panel gates this behind
+ * activity-checked + duplicate-ack checkboxes; this function adds
+ * the chain proof a checkbox cannot:
+ * - corrupt record: nothing in it can be trusted or driven, so the
+ *   checkboxes are the recovery (record + lock clear);
+ * - valid record: clears ONLY when the swap receipt is success on
+ *   both endpoints AND the fee leg provably cannot land as signed
+ *   (fee receipt failed on both, or fee receipt absent on both with
+ *   the latest nonce past the fee nonce on both).
+ * Anything else returns false — resume, don't unlock.
+ */
+export async function recoverBnbSwapLock(): Promise<boolean> {
+  const record = readBnbSwapRecord();
+  if (record === null) return false;
+  if (bnbNonceInFlight !== null) return false;
+  if (record === "corrupt") {
+    try { localStorage.removeItem(BNB_SWAP_LOCK_KEY); } catch { return false; }
+    if (readBnbSwapRecord() !== null) return false;
+    writeBnbLock({ kind: "idle" });
+    return true;
+  }
+  const asset = bep20SendAsset(record.assetId)!;
+  const feeTo = record.direction === "bnb-to-coin" ? BNB_SWAP_FEE_WALLET : asset.contract;
+  const [swapStatus, feeStatus] = await Promise.all([
+    bnbReceiptStatusBoth(record.swapHash, record.from, PANCAKE_SMART_ROUTER),
+    bnbReceiptStatusBoth(record.feeHash, record.from, feeTo),
+  ]);
+  if (swapStatus !== "success") return false;
+  let feeCannotLand = feeStatus === "failed";
+  if (!feeCannotLand && feeStatus === "absent") {
+    const latest = await readBnbLatestNonceBoth(bnbRpc, record.from);
+    feeCannotLand = latest !== null && latest > BigInt(record.feeNonce);
+  }
+  if (!feeCannotLand) return false;
+  clearBnbSwapRecordAndLock(record);
+  return readBnbSwapRecord() === null;
+}
+
+export function bnbSwapLockPending(): boolean {
+  return readBnbSwapRecord() !== null;
+}
+
 
 /* ---------------- BNB claim link funding (PR2) ---------------- */
 
@@ -3162,7 +3678,7 @@ export async function signAndSendBnbClaimFund(
   onHashes?: (hashes: { feeHash: string; envelopeHash: string; feeRaw: string; envelopeRaw: string }) => void,
 ): Promise<{ feeHash: string; envelopeHash: string }> {
   if (usedBnbIntents.has(p.intentId)) throw new Error("This claim link was already submitted. Nothing was sent again.");
-  if (sendLockBlocks(readBnbLock())) throw new Error("A previous BNB send is still unconfirmed. Nothing was sent.");
+  if (sendLockBlocks(readBnbLock()) || readBnbSwapRecord() !== null) throw new Error("A previous BNB send or swap is still unconfirmed. Nothing was sent.");
   if (bnbNonceInFlight !== null) throw new Error("Another BNB send is in flight. Nothing was sent.");
   usedBnbIntents.add(p.intentId);
   bnbNonceInFlight = p.intentId;

@@ -265,6 +265,13 @@ export function MarketView() {
               else openMainnetEthSwap(otherDoor.xchainTarget, "sell");
               return;
             }
+            // BNB Market 5 Sell: coin -> BNB direct on PancakeSwap (Practice simulated).
+            if (isBnbMarketGatedCoinId(otherDoor.xchainTarget)) {
+              setToast(null);
+              setOtherDoor(null);
+              setSheet({ kind: "bnb-swap", assetId: otherDoor.xchainTarget, direction: "coin-to-bnb", practice });
+              return;
+            }
             // Exact big-native Sell only: reverse preselected (Practice simulated).
             const dest = xchainDestinationForCoin(otherDoor);
             const route = coinDetailTradeRoute(otherCoinDetail(otherDoor));
@@ -281,6 +288,13 @@ export function MarketView() {
               setOtherDoor(null);
               if (practice) setSheet({ kind: "eth-swap", assetId: otherDoor.xchainTarget, direction: "buy" });
               else openMainnetEthSwap(otherDoor.xchainTarget, "buy");
+              return;
+            }
+            // BNB Market 5 Buy: BNB -> coin direct on PancakeSwap (Practice simulated).
+            if (isBnbMarketGatedCoinId(otherDoor.xchainTarget)) {
+              setToast(null);
+              setOtherDoor(null);
+              setSheet({ kind: "bnb-swap", assetId: otherDoor.xchainTarget, direction: "bnb-to-coin", practice });
               return;
             }
             // Exact big-native Buy with SOL only: same SOL -> coin route as Swap.
@@ -300,6 +314,13 @@ export function MarketView() {
               setOtherDoor(null);
               if (practice) setSheet({ kind: "eth-swap", assetId: otherDoor.xchainTarget, direction: "buy" });
               else openMainnetEthSwap(otherDoor.xchainTarget, "buy");
+              return;
+            }
+            // BNB Market 5 Swap: BNB -> coin direct on PancakeSwap (Practice simulated).
+            if (isBnbMarketGatedCoinId(otherDoor.xchainTarget)) {
+              setToast(null);
+              setOtherDoor(null);
+              setSheet({ kind: "bnb-swap", assetId: otherDoor.xchainTarget, direction: "bnb-to-coin", practice });
               return;
             }
             const dest = xchainDestinationForCoin(otherDoor);

@@ -54,6 +54,11 @@ import {
   type BtcTxPlan, type BtcUtxo,
 } from "./btc-send.ts";
 import { isBtcClaimKey } from "./btc-claim-link.ts";
+import {
+  PANCAKE_SMART_ROUTER, bnbSwapApproveCalldata, bnbSwapCalldata, checkBnbSwap,
+  checkBnbSwapApproveRawTx, checkBnbSwapFeeRawTx, checkBnbSwapRawTx,
+  type BnbSwapIntent, type BnbSwapPlan,
+} from "./bnb-swap.ts";
 import type { PriceQuote } from "./send-contract.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
 import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, type TonClaimNetwork } from "./ton-address-codec.ts";
@@ -1973,6 +1978,100 @@ export function signBep20TransferWithKey(privateKey: Uint8Array, args: Bep20Send
 
 export function signBep20TransferFromPhrase(phrase: string, args: Bep20SendArgs): SignedBep20Transfer {
   return signWithEvmPhrase(phrase, (key) => signBep20TransferWithKey(key, args));
+}
+
+/* ---------------- BNB PancakeSwap direct swap (Joe, 2027-01-01) ---------------- */
+
+/**
+ * Structured intent only: caller names asset id, direction, exact
+ * input, quoted/min-out and deadline. Signer re-checks caps, the
+ * 0.85% fee, worst-case market ratio and fresh two-source prices
+ * (bnb-swap.ts checkBnbSwap), builds approve (coin-in only, exact
+ * amount to the pinned SmartRouter, only when the current allowance
+ * is below the input — review M3 skip-approve) + swap multicall +
+ * fee leg itself, decode-checks every signed byte. Nonce order is
+ * approve (if signed), swap, fee — the fee leg is signed here but
+ * the caller broadcasts it only after the swap receipt succeeds on two endpoints, with
+ * the public fee bytes persisted in the send lock before the swap
+ * broadcast so a closed tab can resume it. No third leg exists.
+ */
+export type BnbSwapArgs = {
+  intent: BnbSwapIntent;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  expectedFrom: string;
+  /** Current SmartRouter allowance read by the caller (coin-in);
+   *  signer approves exact-amount only when this is below the
+   *  input. The cap counts approve gas worst-case either way. */
+  allowanceUnits: bigint;
+  tokenPrices: readonly [PriceQuote | null, PriceQuote | null];
+  bnbPrices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+};
+export type SignedBnbSwapLeg = { rawTx: string; hash: string; nonce: bigint };
+export type SignedBnbSwap = {
+  from: string;
+  plan: BnbSwapPlan;
+  approve: SignedBnbSwapLeg | null;
+  swap: SignedBnbSwapLeg;
+  fee: SignedBnbSwapLeg;
+};
+
+function signBnbSwapLeg(privateKey: Uint8Array, tx: EthTxFields, check: (raw: Uint8Array, tx: EthTxFields) => void): SignedBnbSwapLeg {
+  const digest = keccak_256(ethTxSigningPayload(tx));
+  const sig = secp256k1.sign(digest, privateKey, { prehash: false, format: "recovered" });
+  const raw = ethTxRaw(tx, sig[0]!, BigInt(bytesHex(sig.subarray(1, 33))), BigInt(bytesHex(sig.subarray(33, 65))));
+  check(raw, tx); // decode-check exact bytes before anything broadcasts
+  return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), nonce: tx.nonce };
+}
+
+export function signBnbSwapWithKey(privateKey: Uint8Array, args: BnbSwapArgs): SignedBnbSwap {
+  if (privateKey.length !== 32) throw new Error("Bad BNB Chain key. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xfffffffffffffffcn) throw new Error("Bad BNB Chain nonce. Nothing was sent.");
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
+    throw new Error("This wallet isn't the BNB Chain sender. Nothing was sent.");
+  const checked = checkBnbSwap({
+    intent: args.intent, from, maxFeePerGas: args.maxFeePerGas,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    tokenPrices: args.tokenPrices, bnbPrices: args.bnbPrices, nowMs: args.nowMs,
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  const plan = checked.value;
+  const buy = plan.direction === "bnb-to-coin";
+  let nonce = args.nonce;
+  const base = {
+    chainId: BigInt(BNB_CHAIN_ID),
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    maxFeePerGas: args.maxFeePerGas,
+    accessList: [] as const,
+  };
+  const approve = buy || args.allowanceUnits >= plan.amountInUnits ? null : signBnbSwapLeg(privateKey, {
+    ...base, nonce: nonce++, gasLimit: plan.approveGasLimit,
+    to: plan.asset.contract, value: 0n, data: bnbSwapApproveCalldata(plan.approveUnits),
+  }, checkBnbSwapApproveRawTx);
+  const swap = signBnbSwapLeg(privateKey, {
+    ...base, nonce: nonce++, gasLimit: plan.swapGasLimit,
+    to: PANCAKE_SMART_ROUTER, value: buy ? plan.amountInUnits : 0n,
+    data: bnbSwapCalldata(plan, from, args.intent.deadlineSec),
+  }, checkBnbSwapRawTx);
+  // Fee leg: 0.85% of input to the pinned fee wallet. Fee-owner
+  // exemption mirrors claim links: when the sender IS the pinned
+  // fee wallet the leg pays himself; the destination never moves.
+  const fee = signBnbSwapLeg(privateKey, buy ? {
+    ...base, nonce: nonce++, gasLimit: plan.feeGasLimit,
+    to: plan.feeDestination, value: plan.feeUnits, data: new Uint8Array(0),
+  } : {
+    ...base, nonce: nonce++, gasLimit: plan.feeGasLimit,
+    to: plan.asset.contract, value: 0n,
+    data: bep20TransferCalldata(plan.feeDestination, plan.feeUnits, plan.asset),
+  }, checkBnbSwapFeeRawTx);
+  return { from, plan, approve, swap, fee };
+}
+
+export function signBnbSwapFromPhrase(phrase: string, args: BnbSwapArgs): SignedBnbSwap {
+  return signWithEvmPhrase(phrase, (key) => signBnbSwapWithKey(key, args));
 }
 
 /* ---------------- Bitcoin native BTC sending (PR6) ---------------- */

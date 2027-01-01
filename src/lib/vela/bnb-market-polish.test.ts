@@ -244,7 +244,7 @@ describe("BNB Market polish chart", () => {
       assert.equal(bigFourChartId(want.id), want.chart);
       assert.equal(isBigFourChartId(want.chart), true);
       const source = BIG_FOUR_CHART_SOURCE[want.chart as keyof typeof BIG_FOUR_CHART_SOURCE];
-      assert.match(source, /BNB swap coming/);
+      assert.match(source, /Swap with BNB on PancakeSwap/);
       assert.doesNotMatch(source, /Swap shows a live quote/);
       assert.match(source, new RegExp(`pinned ${want.symbol} contract on BNB Chain`));
     }
@@ -331,14 +331,19 @@ describe("BNB Market polish chart", () => {
 });
 
 describe("BNB Market polish doors + balance", () => {
-  it("gated doors say BNB swap coming, never SOL, never gold; lever opens MOVE", () => {
+  it("open doors say with/for BNB on PancakeSwap, never SOL; Buy gold; lever opens MOVE", () => {
     for (const want of FIVE) {
       const coin = detailCoin(want.id, want.symbol);
       const labels = bnbMarketGatedTradeLabels(coin)!;
+      assert.equal(labels.sell.sublabel, "for BNB");
+      assert.equal(labels.swap.sublabel, `BNB → ${want.symbol}`);
+      assert.equal(labels.buy.sublabel, "with BNB");
+      assert.equal(labels.buy.gold, true, "gold only because the route is open");
+      assert.equal(labels.sell.gold, false);
+      assert.equal(labels.swap.gold, false);
       for (const door of [labels.sell, labels.swap, labels.buy]) {
-        assert.equal(door.sublabel, "BNB swap coming");
-        assert.equal(door.gold, false);
         assert.doesNotMatch(door.ariaLabel, /SOL/);
+        assert.match(door.ariaLabel, /PancakeSwap/);
       }
       assert.match(labels.buy.ariaLabel, new RegExp(`Buy ${want.symbol} with BNB`));
       assert.match(labels.sell.ariaLabel, new RegExp(`Sell ${want.symbol} for BNB`));
@@ -347,9 +352,8 @@ describe("BNB Market polish doors + balance", () => {
       for (const practice of [false, true]) {
         const doors = coinDetailDoors(coin, practice);
         for (const door of [doors.sell, doors.swap, doors.buy]) {
-          assert.equal(door.enabled, false);
-          assert.match(door.reason!, /BNB swap coming/);
-          assert.doesNotMatch(door.reason!, /with SOL|SOL →/);
+          assert.equal(door.enabled, true, "PancakeSwap doors open (Practice simulated)");
+          assert.equal(door.reason, null);
         }
         assert.equal(doors.move[0]?.enabled, true, "Send stays open");
       }
@@ -358,7 +362,8 @@ describe("BNB Market polish doors + balance", () => {
     assert.equal(bnbMarketGatedTradeLabels(bnb), null);
     assert.equal(coinDetailLeverInitialSide(bnb, "trade"), "trade", "other coins keep remembered side");
     const print = coinDetailSmallPrint({ coin: detailCoin("bsc.aster", "ASTER"), practice: false, swapCapSol: 2, xchainCapSol: 1, claimCapSol: 0.5 });
-    assert.match(print, /BNB swap coming/);
+    assert.match(print, /direct on PancakeSwap/);
+    assert.match(print, /0\.85% SolPortal fee/);
     assert.match(print, /beta cap 250 ASTER and 1 SOL of value/);
     assert.doesNotMatch(print, /SOL → ASTER|Instaswap/);
   });

@@ -46,8 +46,12 @@ export type EvmRpcChainConfig = {
   perIpBucket: string;
   /** Exact eth_call shape guards from eth-send.ts (dynamic import). */
   callGuards: readonly ("erc20EthCallOk" | "bep20EthCallOk" | "ethSwapEthCallOk")[];
+  /** Extra eth_call guard (BNB PancakeSwap reads/sim, bnb-swap.ts). */
+  swapCallGuard?: "bnbSwapEthCallOk";
   /** Exact relay shape guards from eth-send.ts (dynamic import). */
   relayGuards: readonly ("parsePlainEthRawTx" | "parseErc20RawTx" | "parsePlainBnbRawTx" | "parseBep20RawTx" | "parseEthSwapRawTx" | "parseEthSwapApproveRawTx")[];
+  /** Extra relay guards (BNB PancakeSwap swap/approve, bnb-swap.ts). */
+  swapRelayGuards?: readonly ("parseBnbSwapRawTx" | "parseBnbSwapApproveRawTx")[];
 };
 
 export const ETH_RPC_CHAIN: EvmRpcChainConfig = {
@@ -57,7 +61,9 @@ export const ETH_RPC_CHAIN: EvmRpcChainConfig = {
 };
 export const BNB_RPC_CHAIN: EvmRpcChainConfig = {
   label: "BNB Chain", endpoints: BNB_ENDPOINTS, ratePrefix: "bnbrpc", perIpBucket: "bnb-rpc",
-  callGuards: ["bep20EthCallOk"], relayGuards: ["parsePlainBnbRawTx", "parseBep20RawTx"],
+  callGuards: ["bep20EthCallOk"], swapCallGuard: "bnbSwapEthCallOk",
+  relayGuards: ["parsePlainBnbRawTx", "parseBep20RawTx"],
+  swapRelayGuards: ["parseBnbSwapRawTx", "parseBnbSwapApproveRawTx"],
 };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
@@ -92,8 +98,8 @@ export function ethRpcParamsOk(method: string, params: unknown): boolean {
         typeof call.data === "string" && /^0x[0-9a-f]+$/.test(call.data) && call.data.length <= 2 + 2 * 640);
     }
     case "eth_sendRawTransaction":
-      // Type-2 only, bounded: plain/ERC-20 sends are ~120-190 bytes,
-      // the Uniswap swap multicall raw tx is ~700 bytes.
+      // Type-2 only, bounded: plain/ERC-20 sends are ~120-190 bytes;
+      // Uniswap/PancakeSwap multicall swap legs are ~660-700 bytes.
       return params.length === 1 && typeof params[0] === "string" && HEX.test(params[0]) &&
         params[0].startsWith("0x02") && params[0].length <= 2 + 2 * 1024;
     default:
@@ -136,9 +142,17 @@ export async function handleEvmRpc(request: Request, deps: EthRpcDeps, chain: Ev
   // transfer. No approvals, permits, copycat contracts, or big value.
   if (method === "eth_call" || method === "eth_sendRawTransaction") {
     const guard = await import("@/lib/vela/eth-send");
-    const ok = method === "eth_call"
+    let ok = method === "eth_call"
       ? chain.callGuards.some((name) => guard[name]((body.params as unknown[])[0]))
       : chain.relayGuards.some((name) => Boolean(guard[name]((body.params as string[])[0]!)));
+    if (!ok && chain.swapCallGuard && method === "eth_call") {
+      const swapGuard = await import("@/lib/vela/bnb-swap");
+      ok = swapGuard[chain.swapCallGuard]((body.params as unknown[])[0], deps.now ?? Date.now());
+    }
+    if (!ok && chain.swapRelayGuards && method === "eth_sendRawTransaction") {
+      const swapGuard = await import("@/lib/vela/bnb-swap");
+      ok = chain.swapRelayGuards.some((name) => Boolean(swapGuard[name]((body.params as string[])[0]!)));
+    }
     if (!ok) return json({ error: `Unsupported ${chain.label} request.` }, 400);
   }
   // Global ceilings (Redis-shared when configured): IP rotation cannot
