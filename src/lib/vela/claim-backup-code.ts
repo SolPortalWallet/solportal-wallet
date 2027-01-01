@@ -174,3 +174,9 @@ export function restoredClaimRecord(code: ClaimBackupCode, secret: StoredClaimSe
     secret,
   };
 }
+
+/** True when pasted text carries the Bitcoin SPT1 prefix (wrong-tab refusal). */
+export function isBtcClaimBackupCodeText(input: string | null | undefined): boolean {
+  if (typeof input !== "string" || input.length > 512) return false;
+  return /^SPT[1IL]/i.test(input.trim().replace(/[\s-]+/g, ""));
+}

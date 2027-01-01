@@ -7,9 +7,13 @@
  * blockstream.info secondary). Reads are untrusted quotes: the
  * client cross-checks both sources (UTXO set intersection, higher
  * fee rate) and the signer enforces caps/fees on exact fields.
- * Broadcast is primary-only and relay-guarded to the exact shape
- * SolPortal signs (parsePlainBtcRawTx, dynamic import: btc-send
- * is keystore-grouped). No caller-supplied URL, no arbitrary path.
+ * Broadcast is primary-only and relay-guarded to the exact shapes
+ * SolPortal signs: plain send (parsePlainBtcRawTx), claim funding
+ * (parseBtcClaimFundingRawTx) or claim sweep
+ * (parseBtcClaimSweepRawTx) — dynamic import, btc-send is
+ * keystore-grouped. No caller-supplied URL, no arbitrary path.
+ * The relay bounds shape/output value only; caps, destinations
+ * and fees are signer-enforced before broadcast.
  */
 import { isFirstPartyBrowserRequest, limitPerIp } from "@/lib/api-guard.server";
 import { readBoundedBody, readBoundedResponseText } from "@/lib/vela/bounded-body.server";
@@ -71,7 +75,9 @@ export async function handleBtcSend(request: Request, deps: BtcSendDeps = {}): P
     return json({ error: "Unsupported Bitcoin request." }, 400);
   if (action === "broadcast") {
     const guard = await import("@/lib/vela/btc-send");
-    if (!guard.parsePlainBtcRawTx(body.rawTx))
+    if (!guard.parsePlainBtcRawTx(body.rawTx) &&
+        !guard.parseBtcClaimFundingRawTx(body.rawTx) &&
+        !guard.parseBtcClaimSweepRawTx(body.rawTx))
       return json({ error: "Unsupported Bitcoin request." }, 400);
   }
   const now = deps.now ?? Date.now();

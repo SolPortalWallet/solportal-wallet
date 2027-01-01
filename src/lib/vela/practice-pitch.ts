@@ -28,6 +28,10 @@ export const PRACTICE_CLAIM_ETH_HONESTY =
 export const PRACTICE_CLAIM_BNB = 0.01;
 export const PRACTICE_CLAIM_BNB_HONESTY =
   "Practice only — no real money moves, caps removed here. On mainnet, BNB claim links are 0.001–0.2 BNB on BNB Chain with a 0.5 SOL of value beta cap and a 0.5% fee on top kept on take-back; anyone with the link can claim it, so private DM only. The address format matches Ethereum — the network does not.";
+/** Fixed demo BTC claim amount; mainnet caps named in honesty copy, Practice caps removed. */
+export const PRACTICE_CLAIM_BTC = 0.0001;
+export const PRACTICE_CLAIM_BTC_HONESTY =
+  "Practice only — no real money moves, caps removed here. On mainnet, BTC claim links are 0.00005–0.002 BTC on Bitcoin with a 0.5 SOL of value beta cap and no SolPortal fee; anyone with the link can claim it, so private DM only. The link opens after Bitcoin confirms the funding, usually about 10 minutes.";
 export const PRACTICE_CLAIM_HONESTY =
   "Practice only — no real money moves. On mainnet, anyone with the link can claim it, links are capped at 0.5 SOL in beta with a 0.5% fee on top (the receiver gets the full amount), so send claim links by private DM only.";
 

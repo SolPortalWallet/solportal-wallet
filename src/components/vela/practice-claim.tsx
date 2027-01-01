@@ -12,6 +12,8 @@ import { useVela } from "@/lib/vela/store";
 import {
   PRACTICE_CLAIM_BNB,
   PRACTICE_CLAIM_BNB_HONESTY,
+  PRACTICE_CLAIM_BTC,
+  PRACTICE_CLAIM_BTC_HONESTY,
   PRACTICE_CLAIM_ETH,
   PRACTICE_CLAIM_ETH_HONESTY,
   PRACTICE_CLAIM_FEE_PCT,
@@ -82,18 +84,21 @@ export function PracticeClaimPage() {
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
   useEffect(() => { if (claimLinkToken) clearClaimLinkToken(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [network, setNetwork] = useState<"solana" | "ethereum" | "bnb">(() => claimLinkToken === "ETH" ? "ethereum" : claimLinkToken === "BNB" ? "bnb" : "solana");
+  const [network, setNetwork] = useState<"solana" | "ethereum" | "bnb" | "btc">(() => claimLinkToken === "ETH" ? "ethereum" : claimLinkToken === "BNB" ? "bnb" : claimLinkToken === "BTC" ? "btc" : "solana");
   const [ethPhase, setEthPhase] = useState<PracticeClaimPhase>("ready");
   const [ethReqPhase, setEthReqPhase] = useState<"none" | "asked" | "paid">("none");
   const [bnbPhase, setBnbPhase] = useState<PracticeClaimPhase>("ready");
   const [bnbReqPhase, setBnbReqPhase] = useState<"none" | "asked" | "paid">("none");
+  const [btcPhase, setBtcPhase] = useState<PracticeClaimPhase>("ready");
+  const [btcReqPhase, setBtcReqPhase] = useState<"none" | "asked" | "paid">("none");
   const isBnb = network === "bnb";
-  const evmPhase = isBnb ? bnbPhase : ethPhase;
-  const setEvmPhase = isBnb ? setBnbPhase : setEthPhase;
-  const evmReqPhase = isBnb ? bnbReqPhase : ethReqPhase;
-  const setEvmReqPhase = isBnb ? setBnbReqPhase : setEthReqPhase;
-  const evmTicker = isBnb ? "BNB" : "ETH";
-  const evmAmount = isBnb ? PRACTICE_CLAIM_BNB : PRACTICE_CLAIM_ETH;
+  const isBtc = network === "btc";
+  const evmPhase = isBtc ? btcPhase : isBnb ? bnbPhase : ethPhase;
+  const setEvmPhase = isBtc ? setBtcPhase : isBnb ? setBnbPhase : setEthPhase;
+  const evmReqPhase = isBtc ? btcReqPhase : isBnb ? bnbReqPhase : ethReqPhase;
+  const setEvmReqPhase = isBtc ? setBtcReqPhase : isBnb ? setBnbReqPhase : setEthReqPhase;
+  const evmTicker = isBtc ? "BTC" : isBnb ? "BNB" : "ETH";
+  const evmAmount = isBtc ? PRACTICE_CLAIM_BTC : isBnb ? PRACTICE_CLAIM_BNB : PRACTICE_CLAIM_ETH;
   const [copied, setCopied] = useState(false);
   const link = practiceClaimLink(typeof window === "undefined" ? "" : window.location.origin);
 
@@ -116,8 +121,8 @@ export function PracticeClaimPage() {
     <div>
       <PageBar title="Claim Links — practice" />
       <div className="px-5 pt-4 pb-8">
-        <div className="mx-auto grid max-w-80 grid-cols-3 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Practice claim network">
-          {([["solana", "Solana"], ["ethereum", "Ethereum"], ["bnb", "BNB"]] as const).map(([n, label]) => (
+        <div className="mx-auto grid max-w-80 grid-cols-4 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Practice claim network">
+          {([["solana", "Solana"], ["ethereum", "Ethereum"], ["bnb", "BNB"], ["btc", "BTC"]] as const).map(([n, label]) => (
             <button key={n} type="button" role="tab" aria-selected={network === n} onClick={() => setNetwork(n)}
               className={`h-10 rounded-full text-sm ${network === n ? "bg-[#e0b86a] font-semibold text-black" : "text-muted"}`}>{label}</button>
           ))}
@@ -131,10 +136,10 @@ export function PracticeClaimPage() {
             <div className="mt-4 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4">
               <ClaimEnvelope state={evmPhase === "sealed" ? "sealed" : evmPhase === "claimed" ? "opened" : evmPhase === "taken-back" ? "recalled" : "open"} className="w-40 max-w-full" />
               <p className="mt-2 text-sm font-semibold tabular-nums">{evmAmount} practice {evmTicker}
-                <span className="block text-xs font-medium text-muted">+ 0.5% fee on top, simulated · receiver gets the full {evmAmount} plus unused gas reserve</span>
+                <span className="block text-xs font-medium text-muted">{isBtc ? `no SolPortal fee · receiver gets the full ${evmAmount} plus unused miner-fee reserve, after confirmation` : `+ 0.5% fee on top, simulated · receiver gets the full ${evmAmount} plus unused gas reserve`}</span>
               </p>
             </div>
-            <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">{isBnb ? PRACTICE_CLAIM_BNB_HONESTY : PRACTICE_CLAIM_ETH_HONESTY}</p>
+            <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">{isBtc ? PRACTICE_CLAIM_BTC_HONESTY : isBnb ? PRACTICE_CLAIM_BNB_HONESTY : PRACTICE_CLAIM_ETH_HONESTY}</p>
             {evmPhase === "sealed" ? (
               <div className="mt-4 rounded-card border border-line bg-surface p-4">
                 <p className="text-xs font-semibold tracking-wide text-muted uppercase">Practice link — no secret in it</p>
@@ -153,7 +158,7 @@ export function PracticeClaimPage() {
             <div className="mt-5 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4">
               <p className="text-sm font-semibold">Request practice {evmTicker}</p>
               <p className="mt-1 text-sm text-pretty text-muted">
-                {evmReqPhase === "none" ? isBnb ? "Ask for BNB by link. They seal it and DM it back, or pay your BNB Chain address directly. Mainnet caps: 0.001–0.2 BNB; seal 0.5 SOL of value, direct 1 SOL of value." : "Ask for ETH by link. They seal it and DM it back, or pay your address directly. Mainnet caps: 0.001–0.04 ETH; seal 0.5 SOL of value, direct 1 SOL of value."
+                {evmReqPhase === "none" ? isBtc ? "Ask for BTC by link. They seal it and DM it back, or pay your Bitcoin address directly. Mainnet caps: 0.00005–0.002 BTC; seal 0.5 SOL of value, direct 1 SOL of value, no SolPortal fee." : isBnb ? "Ask for BNB by link. They seal it and DM it back, or pay your BNB Chain address directly. Mainnet caps: 0.001–0.2 BNB; seal 0.5 SOL of value, direct 1 SOL of value." : "Ask for ETH by link. They seal it and DM it back, or pay your address directly. Mainnet caps: 0.001–0.04 ETH; seal 0.5 SOL of value, direct 1 SOL of value."
                 : evmReqPhase === "asked" ? "Practice request made — no secret in it, safe to post. Simulated payer next."
                 : "Practice request paid, simulated. Nothing broadcast."}
               </p>

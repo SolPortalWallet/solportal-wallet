@@ -9,8 +9,9 @@
 import { validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
 import { validateEthClaimRequest, type EthClaimRequest } from "@/lib/vela/eth-claim-request";
 import { validateBnbClaimRequest, type BnbClaimRequest } from "@/lib/vela/bnb-claim-request";
+import { validateBtcClaimRequest, type BtcClaimRequest } from "@/lib/vela/btc-claim-request";
 
-export type ClaimRequestCard = { token: "SOL" | "USDC" | "ETH" | "BNB"; amount: string; handle: string | null; direct: boolean };
+export type ClaimRequestCard = { token: "SOL" | "USDC" | "ETH" | "BNB" | "BTC"; amount: string; handle: string | null; direct: boolean };
 
 const CARD_KEYS = new Set(["v", "card"]);
 
@@ -24,6 +25,10 @@ export function ethClaimRequestCardFromRequest(req: EthClaimRequest): ClaimReque
 
 export function bnbClaimRequestCardFromRequest(req: BnbClaimRequest): ClaimRequestCard {
   return { token: "BNB", amount: req.amount, handle: req.handle, direct: Boolean(req.address) };
+}
+
+export function btcClaimRequestCardFromRequest(req: BtcClaimRequest): ClaimRequestCard {
+  return { token: "BTC", amount: req.amount, handle: req.handle, direct: Boolean(req.address) };
 }
 
 export function encodeClaimRequestCard(card: ClaimRequestCard): string {
@@ -41,6 +46,14 @@ export function parseClaimRequestCard(search: string | URLSearchParams): ClaimRe
   if (parts.length !== 4) return null;
   const [tokenRaw, amountRaw, handleRaw, mode] = parts;
   if (mode !== "direct" && mode !== "seal") return null;
+  if (tokenRaw === "btc") {
+    const btc = validateBtcClaimRequest({
+      amount: amountRaw?.replace("_", "."),
+      handle: handleRaw === "-" ? null : handleRaw,
+      address: mode === "direct" ? "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4" : null,
+    });
+    return btc ? { token: "BTC", amount: btc.amount, handle: btc.handle, direct: mode === "direct" } : null;
+  }
   if (tokenRaw === "bnb") {
     const bnb = validateBnbClaimRequest({
       amount: amountRaw?.replace("_", "."),
@@ -82,13 +95,15 @@ export function claimRequestCardDescription(card: ClaimRequestCard): string {
     ? (card.direct ? "Beta cap 0.04 ETH and 1 SOL of value." : "Beta cap 0.04 ETH and 0.5 SOL of value.")
     : card.token === "BNB"
       ? (card.direct ? "Beta cap 0.2 BNB and 1 SOL of value." : "Beta cap 0.2 BNB and 0.5 SOL of value.")
-      : "Beta cap 0.5 SOL.";
-  const network = card.token === "ETH" ? " on Ethereum" : card.token === "BNB" ? " on BNB Chain" : "";
+      : card.token === "BTC"
+        ? (card.direct ? "Beta cap 0.002 BTC and 1 SOL of value." : "Beta cap 0.002 BTC and 0.5 SOL of value.")
+        : "Beta cap 0.5 SOL.";
+  const network = card.token === "ETH" ? " on Ethereum" : card.token === "BNB" ? " on BNB Chain" : card.token === "BTC" ? " on Bitcoin" : "";
   return card.direct
     ? `Tap to pay${who} ${card.amount} ${card.token}${network} directly. Check the handle and amount before paying. ${cap}`
     : `Seal ${card.amount} ${card.token}${network} in a claim link and DM it back${who ? ` to${who}` : ""}. Check the handle and amount before paying. ${cap}`;
 }
 
 export function claimRequestCardAlt(card: ClaimRequestCard): string {
-  return `${card.token === "ETH" ? "Black envelope with a gold ETH stamp" : card.token === "BNB" ? "Black envelope with a gold BNB stamp" : "Solomon the SolPortal mail carrier"} beside the words Request ${card.amount} ${card.token}. ${card.direct ? "Tap to pay directly." : "Seal it in a claim link and DM it back."}`;
+  return `${card.token === "ETH" ? "Black envelope with a gold ETH stamp" : card.token === "BNB" ? "Black envelope with a gold BNB stamp" : card.token === "BTC" ? "Black envelope with a gold BTC stamp" : "Solomon the SolPortal mail carrier"} beside the words Request ${card.amount} ${card.token}. ${card.direct ? "Tap to pay directly." : "Seal it in a claim link and DM it back."}`;
 }

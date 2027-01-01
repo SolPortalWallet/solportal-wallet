@@ -40,7 +40,7 @@ import {
   validateBnbClaimRequest, type BnbClaimRequest,
 } from "@/lib/vela/bnb-claim-request";
 import {
-  bnbClaimBackupCodeFromFragment, isEthClaimBackupCodeText, isSolanaClaimBackupCodeText,
+  bnbClaimBackupCodeFromFragment, isBtcClaimBackupCodeText, isEthClaimBackupCodeText, isSolanaClaimBackupCodeText,
   parseBnbClaimBackupCode, restoredBnbClaimRecord,
 } from "@/lib/vela/bnb-claim-backup-code";
 
@@ -413,6 +413,8 @@ export function BnbClaimSender({ requestFrom = null, requestPreviewMismatch = fa
         return setRestoreMsg("That's a Solana take-back code — use the Solana tab above. Nothing was restored.");
       if (isEthClaimBackupCodeText(restoreCode))
         return setRestoreMsg("That's an Ethereum take-back code — use the Ethereum tab above. Nothing was restored.");
+      if (isBtcClaimBackupCodeText(restoreCode))
+        return setRestoreMsg("That's a BTC take-back code — use the BTC tab above. Nothing was restored.");
       const parsed = parseBnbClaimBackupCode(restoreCode);
       if (!parsed) return setRestoreMsg("That code could not be read. Check every group and try again. Nothing was restored.");
       try {

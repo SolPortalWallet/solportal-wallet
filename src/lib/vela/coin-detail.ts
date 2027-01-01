@@ -146,6 +146,8 @@ export type CoinDetailMoveAction =
   | { kind: "send-by-link-eth" }
   /** BNB claim link, exact bsc.bnb identity; Practice twin simulated. BEP-20 gets no claim door in v1. */
   | { kind: "send-by-link-bnb" }
+  /** BTC claim link, exact btc.btc identity; Practice twin simulated. Wrapped BTC gets no claim door. */
+  | { kind: "send-by-link-btc" }
   | { kind: "send-by-link-gram" }
   /** Web/Practice GRAM plain send, exact ton.gram only. */
   | { kind: "send-gram" };
@@ -341,6 +343,16 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       ...on(),
     });
   }
+  if (isBtcCoin(coin)) {
+    doors.push({
+      id: "send-by-link",
+      label: "Send by link",
+      sublabel: practice ? "Practice · simulated" : "private DM",
+      ariaLabel: practice ? "Send practice BTC by link, private DM" : "Send BTC by link on Bitcoin, private DM",
+      action: { kind: "send-by-link-btc" },
+      ...on(),
+    });
+  }
   if (gram) {
     doors.push({
       id: "send-by-link",
@@ -448,7 +460,7 @@ export function coinDetailSmallPrint(input: {
   }
   if (coin.kind === "other") {
     if (isBtcCoin(coin)) {
-      return `Sell: BTC → SOL by external deposit — you send BTC from another wallet to a one-time deposit address; SolPortal signs nothing on Bitcoin and delivery is not proven or guaranteed, start small. Buy and Swap: SOL → BTC cross-chain beta via Instaswap, live quote, ${input.xchainCapSol} SOL cap. Sending BTC from your own balance isn't built yet — receive only.`;
+      return `Send: native BTC from your own bc1q balance, beta cap 0.002 BTC and 1 SOL of value per send including the miner fee, lower wins. Send by link: seal BTC in a DM claim link on Bitcoin, beta cap 0.002 BTC and 0.5 SOL of value, no SolPortal fee, private DM only; it opens after Bitcoin confirms the funding. Sell: BTC → SOL by external deposit — you send BTC from another wallet to a one-time deposit address; SolPortal signs nothing on Bitcoin and delivery is not proven or guaranteed, start small. Buy and Swap: SOL → BTC cross-chain beta via Instaswap, live quote, ${input.xchainCapSol} SOL cap.`;
     }
     const link = isGramCoin(coin)
       ? "Send by link: opens Telegram Claim GRAM — seal GRAM in a link, DM it private, take it back until claimed. "

@@ -41,10 +41,15 @@ import {
   bnbClaimSweep, ethClaimSweep, isBnbClaimKey, isEthClaimKey, BNB_CLAIM_FEE_WALLET,
 } from "./eth-send.ts";
 import {
-  BTC_DUST_SATS, BTC_MAX_INPUTS, BTC_MIN_INPUT_SATS, btcSighashPreimage, bytesToHex,
-  checkBtcRawTx, checkBtcSendCap, p2wpkhScript, p2wpkhScriptCode, selectBtcUtxos,
-  serializeBtcTx, validateBtcDestination, type BtcTxPlan, type BtcUtxo,
+  BTC_DUST_SATS, BTC_MAX_FEE_RATE_SAT_VB, BTC_MAX_INPUTS, BTC_MIN_INPUT_SATS,
+  btcSighashPreimage, btcTxVsize, bytesToHex, checkBtcRawTx, checkBtcSendCap,
+  parseBtcClaimFundingRawTx, parseBtcClaimSweepRawTx, parseBtcRawTx,
+  planBtcClaimFunding, planBtcClaimSweep, p2wpkhScript, p2wpkhScriptCode,
+  selectBtcUtxos, serializeBtcTx, validateBtcDestination,
+  type BtcClaimFundIntent, type BtcClaimFundingPlan, type BtcClaimSweepPlan,
+  type BtcTxPlan, type BtcUtxo,
 } from "./btc-send.ts";
+import { isBtcClaimKey } from "./btc-claim-link.ts";
 import type { PriceQuote } from "./send-contract.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
 import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, type TonClaimNetwork } from "./ton-address-codec.ts";
@@ -1956,13 +1961,14 @@ export function signBtcTransferWithKeys(
       ...(args.changeSats > 0n ? [{ valueSats: args.changeSats, script: changeScript }] : []),
     ],
   };
-  const fromScript = p2wpkhScript(from)!;
-  const scriptCode = p2wpkhScriptCode(fromScript);
-  const witnesses = args.inputs.map((_, i) => {
+  const witnesses = args.inputs.map((u, i) => {
+    const ownerChange = u.owner === "change";
+    const pub = ownerChange ? changePub : fromPub;
+    const scriptCode = p2wpkhScriptCode(p2wpkhScript(ownerChange ? change : from)!);
     const digest = sha256(sha256(btcSighashPreimage(plan, i, scriptCode)));
-    const compact = secp256k1.sign(digest, keys.external, { prehash: false });
+    const compact = secp256k1.sign(digest, ownerChange ? keys.change : keys.external, { prehash: false });
     const sig = concat(derEcdsa(compact), new Uint8Array([0x01])); // SIGHASH_ALL
-    return [sig, fromPub] as const;
+    return [sig, pub] as const;
   });
   const raw = serializeBtcTx(plan, witnesses);
   checkBtcRawTx(raw, plan); // decode-check exact bytes before broadcast
@@ -1997,6 +2003,207 @@ export function signBtcTransferFromPhrase(phrase: string, args: BtcSendArgs): Si
     root.wipePrivateData();
     seed.fill(0);
   }
+}
+
+
+/* ---------------- BTC claim link funding + sweep (PR2) ---------------- */
+
+/**
+ * Fee-free v1 (Joe-approved): ONE funding transaction, sender bc1q
+ * inputs (external + change, each signed by its own key) -> envelope
+ * (amount + miner-fee reserve) + optional change. No fee output.
+ * Signer re-derives the whole plan from the reviewed inputs
+ * (planBtcClaimFunding: deterministic selection, reserve, dual cap
+ * 0.002 BTC envelope ceiling + 0.5 SOL-equivalent total debit, fresh
+ * two-source price) and then re-checks the SIGNED BYTES: exact
+ * funding relay shape, inputs/outputs identical to the plan, and
+ * inputs - outputs == the exact miner fee at a rate under the
+ * ceiling. A caller-supplied fee is never trusted on its own
+ * (PR1 review Low: checkBtcClaimFund alone accepts a mismatched
+ * fee/rate pair; only the byte recheck binds them).
+ */
+export type BtcClaimFundingArgs = {
+  intent: BtcClaimFundIntent;
+  inputs: BtcUtxo[];
+  feeSats: bigint;
+  changeSats: bigint;
+  feeRateSatVb: number;
+  expectedFrom: string;
+  expectedChange: string;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+};
+export type SignedBtcClaimFunding = {
+  rawTx: string; txid: string; from: string; change: string;
+  envelopeAddress: string; plan: BtcClaimFundingPlan;
+};
+
+function btcTxidOf(raw: Uint8Array, witnessCount: number, witnesses: ReadonlyArray<readonly [Uint8Array, Uint8Array]>): string {
+  const stripped = concat(
+    raw.subarray(0, 4),
+    raw.subarray(6, raw.length - witnesses.reduce((n, [s, p]) => n + 1 + 1 + s.length + 1 + p.length, 0) - 4),
+    raw.subarray(raw.length - 4),
+  );
+  void witnessCount;
+  return bytesToHex(new Uint8Array(sha256(sha256(stripped))).reverse());
+}
+
+export function signBtcClaimFundingWithKeys(
+  keys: { external: Uint8Array; change: Uint8Array },
+  args: BtcClaimFundingArgs,
+): SignedBtcClaimFunding {
+  if (keys.external.length !== 32 || keys.change.length !== 32)
+    throw new Error("Bad Bitcoin key. Nothing was sent.");
+  const fromPub = secp256k1.getPublicKey(keys.external);
+  const changePub = secp256k1.getPublicKey(keys.change);
+  const from = btcP2wpkhAddress(fromPub);
+  const change = btcP2wpkhAddress(changePub);
+  if (from !== args.expectedFrom || change !== args.expectedChange)
+    throw new Error("This wallet isn't the Bitcoin sender. Nothing was sent.");
+  if (!Array.isArray(args.inputs) || args.inputs.length === 0 || args.inputs.length > BTC_MAX_INPUTS ||
+      args.inputs.some((u) => u.owner !== "external" && u.owner !== "change"))
+    throw new Error("Bitcoin inputs changed since review. Nothing was sent.");
+  const planned = planBtcClaimFunding({
+    intent: args.intent, senderAddress: from, changeAddress: change,
+    utxos: args.inputs, feeRateSatVb: args.feeRateSatVb,
+    prices: args.prices, nowMs: args.nowMs,
+  });
+  if (!planned.ok) throw new Error(planned.reason);
+  const plan = planned.value;
+  const sameInputs = plan.selection.inputs.length === args.inputs.length &&
+    plan.selection.inputs.every((u, i) => u.txid === args.inputs[i]!.txid &&
+      u.vout === args.inputs[i]!.vout && u.valueSats === args.inputs[i]!.valueSats &&
+      u.owner === args.inputs[i]!.owner);
+  if (!sameInputs || plan.selection.feeSats !== args.feeSats ||
+      plan.selection.changeSats !== args.changeSats || plan.minerFeeSats !== args.feeSats)
+    throw new Error("Bitcoin fee or inputs changed since review. Review again. Nothing was sent.");
+  const txPlan: BtcTxPlan = { inputs: plan.selection.inputs, outputs: plan.outputs };
+  const witnesses = txPlan.inputs.map((u, i) => {
+    const ownerChange = u.owner === "change";
+    const pub = ownerChange ? changePub : fromPub;
+    const scriptCode = p2wpkhScriptCode(p2wpkhScript(ownerChange ? change : from)!);
+    const digest = sha256(sha256(btcSighashPreimage(txPlan, i, scriptCode)));
+    const compact = secp256k1.sign(digest, ownerChange ? keys.change : keys.external, { prehash: false });
+    return [concat(derEcdsa(compact), new Uint8Array([0x01])), pub] as const;
+  });
+  const raw = serializeBtcTx(txPlan, witnesses);
+  // Exact-byte recheck: relay shape, plan identity, fee arithmetic.
+  if (!parseBtcClaimFundingRawTx(bytesToHex(raw)))
+    throw new Error("Signed Bitcoin transaction shape changed. Nothing was sent.");
+  checkBtcRawTx(raw, txPlan);
+  const parsed = parseBtcRawTx(raw)!;
+  const totalIn = txPlan.inputs.reduce((n, u) => n + u.valueSats, 0n);
+  const totalOut = parsed.outputs.reduce((n, o) => n + o.valueSats, 0n);
+  if (totalIn - totalOut !== args.feeSats)
+    throw new Error("Signed Bitcoin fee changed since review. Nothing was sent.");
+  const vsize = btcTxVsize(txPlan.inputs.length, 22, parsed.outputs.length > 1);
+  if (Number(args.feeSats) / vsize > BTC_MAX_FEE_RATE_SAT_VB)
+    throw new Error("Miner fee is above the beta ceiling. Nothing was sent.");
+  if (parsed.outputs[0]!.valueSats !== plan.envelopeValueSats ||
+      bytesToHex(parsed.outputs[0]!.script) !== bytesToHex(p2wpkhScript(plan.envelopeAddress)!))
+    throw new Error("Signed Bitcoin envelope changed since review. Nothing was sent.");
+  parsed.witnesses.forEach(([, pub], i) => {
+    const want = txPlan.inputs[i]!.owner === "change" ? changePub : fromPub;
+    if (bytesToHex(pub) !== bytesToHex(want))
+      throw new Error("Signed Bitcoin inputs changed since review. Nothing was sent.");
+  });
+  return {
+    rawTx: bytesToHex(raw), txid: btcTxidOf(raw, witnesses.length, witnesses),
+    from, change, envelopeAddress: plan.envelopeAddress, plan,
+  };
+}
+
+/** Derive BTC external+change keys from the phrase, sign claim funding once, wipe. */
+export function signBtcClaimFundingFromPhrase(phrase: string, args: BtcClaimFundingArgs): SignedBtcClaimFunding {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  const root = Bip32.fromMasterSeed(seed);
+  try {
+    const external = root.derive(BTC_PATH);
+    const change = root.derive(BTC_CHANGE_PATH);
+    try {
+      if (!external.privateKey || !change.privateKey) throw new Error("Bad Bitcoin key. Nothing was sent.");
+      return signBtcClaimFundingWithKeys({ external: external.privateKey, change: change.privateKey }, args);
+    } finally {
+      external.wipePrivateData();
+      change.wipePrivateData();
+    }
+  } finally {
+    root.wipePrivateData();
+    seed.fill(0);
+  }
+}
+
+/** Envelope bc1q address for a BTC claim key. Key bytes stay with the caller to wipe. */
+export function btcClaimEnvelopeAddress(key: Uint8Array): string {
+  if (!isBtcClaimKey(key)) throw new Error("That claim link is damaged.");
+  return btcP2wpkhAddress(secp256k1.getPublicKey(key));
+}
+
+export type BtcClaimSweepArgs = {
+  destination: string;
+  utxos: BtcUtxo[];
+  feeRateSatVb: number;
+  nowMs: number;
+  expiresAtMs: number;
+};
+export type SignedBtcClaimSweep = {
+  rawTx: string; txid: string; from: string; to: string; plan: BtcClaimSweepPlan;
+};
+
+/**
+ * Claim/take-back sweep signed by the envelope key itself.
+ * planBtcClaimSweep binds confirmed-only inputs (1 confirmation;
+ * unconfirmed refused), marginal-cost dust rule, single output at
+ * or under the 0.002 BTC ceiling; the signed bytes are then
+ * re-checked exact (sweep relay shape, destination script/value,
+ * inputs - output == fee, rate under ceiling). Claim vs take-back
+ * are double-spends: first to confirm lands.
+ */
+export function signBtcClaimSweepWithKey(key: Uint8Array, args: BtcClaimSweepArgs): SignedBtcClaimSweep {
+  if (!isBtcClaimKey(key)) throw new Error("That claim link is damaged. Nothing was sent.");
+  if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
+    throw new Error("This claim review expired. Review again. Nothing was sent.");
+  const pub = secp256k1.getPublicKey(key);
+  const envelopeAddress = btcP2wpkhAddress(pub);
+  const planned = planBtcClaimSweep({
+    envelopeAddress, destination: args.destination,
+    utxos: args.utxos, feeRateSatVb: args.feeRateSatVb,
+  });
+  if (!planned.ok) throw new Error(planned.reason);
+  const plan = planned.value;
+  const dest = validateBtcDestination(plan.destination, { from: envelopeAddress });
+  if (!dest.ok) throw new Error(dest.reason);
+  const txPlan: BtcTxPlan = {
+    inputs: plan.inputs,
+    outputs: [{ valueSats: plan.outputSats, script: dest.value.script }],
+  };
+  const scriptCode = p2wpkhScriptCode(p2wpkhScript(envelopeAddress)!);
+  const witnesses = txPlan.inputs.map((_, i) => {
+    const digest = sha256(sha256(btcSighashPreimage(txPlan, i, scriptCode)));
+    const compact = secp256k1.sign(digest, key, { prehash: false });
+    return [concat(derEcdsa(compact), new Uint8Array([0x01])), pub] as const;
+  });
+  const raw = serializeBtcTx(txPlan, witnesses);
+  if (!parseBtcClaimSweepRawTx(bytesToHex(raw)))
+    throw new Error("Signed Bitcoin transaction shape changed. Nothing was sent.");
+  checkBtcRawTx(raw, txPlan);
+  const parsed = parseBtcRawTx(raw)!;
+  if (plan.totalInSats - parsed.outputs[0]!.valueSats !== plan.feeSats ||
+      parsed.outputs[0]!.valueSats !== plan.outputSats ||
+      bytesToHex(parsed.outputs[0]!.script) !== bytesToHex(dest.value.script))
+    throw new Error("Signed Bitcoin sweep changed since review. Nothing was sent.");
+  if (Number(plan.feeSats) / plan.vsize > BTC_MAX_FEE_RATE_SAT_VB)
+    throw new Error("Miner fee is above the beta ceiling. Nothing was sent.");
+  parsed.witnesses.forEach(([, witnessPub]) => {
+    if (bytesToHex(witnessPub) !== bytesToHex(pub))
+      throw new Error("Signed Bitcoin inputs changed since review. Nothing was sent.");
+  });
+  return {
+    rawTx: bytesToHex(raw), txid: btcTxidOf(raw, witnesses.length, witnesses),
+    from: envelopeAddress, to: dest.value.address, plan,
+  };
 }
 
 /** Own BTC change address for a phrase (public; review identity). */

@@ -91,6 +91,9 @@ const KEY_HELPERS = new Set([
   // PR3: dependency-free ETH cap/RLP/decode-check read by the keystore signer.
   "src/lib/vela/eth-send.ts",
   "src/lib/vela/btc-send.ts",
+  // BTC claim PR2: import-free x1m fragment rules read by the keystore
+  // claim funding/sweep signer (isBtcClaimKey) — pure, no dependencies.
+  "src/lib/vela/btc-claim-link.ts",
   "src/lib/vela/sha256.ts",
 ]);
 

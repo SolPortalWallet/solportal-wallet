@@ -29,7 +29,8 @@
 import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { ripemd160 } from "@noble/hashes/legacy.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { isBtcClaimKey } from "@/lib/vela/btc-claim-link";
+import { decodeBtcClaimFragment, isBtcClaimKey } from "@/lib/vela/btc-claim-link";
+import type { BtcClaimRecord, BtcClaimSecret } from "@/lib/vela/btc-claim-store";
 
 export const BTC_CLAIM_BACKUP_CODE_PREFIX = "SPT1";
 const VERSION = 1;
@@ -270,5 +271,60 @@ export function parseBtcClaimBackupCode(
     senderAddress: hash160ToAddress(sender),
     amountSats,
     expiresAt: expiryUnix * 1000,
+  };
+}
+
+/**
+ * Code for a stored/opened BTC claim fragment, bound to its saved
+ * record. Null if the fragment or record fields are off.
+ */
+export function btcClaimBackupCodeFromFragment(
+  fragment: string,
+  record: Pick<BtcClaimRecord, "id" | "senderAddress" | "amountSats" | "expiresAt">,
+): string | null {
+  const key = decodeBtcClaimFragment(fragment);
+  if (!key) return null;
+  try {
+    return encodeBtcClaimBackupCode({
+      privateKey: key,
+      envelopeAddress: record.id,
+      senderAddress: record.senderAddress,
+      amountSats: BigInt(record.amountSats),
+      expiresAt: record.expiresAt,
+    });
+  } catch {
+    return null;
+  } finally {
+    key.fill(0);
+  }
+}
+
+/**
+ * The saved record a restored code becomes. The caller seals the
+ * fragment first (vault/device seal — never plain in localStorage,
+ * enforced again by btc-claim-store) and passes it in; this helper
+ * only shapes the record. Funding is "broadcast": a code is only
+ * shown after funding broadcast was accepted, and Check reads the
+ * real envelope coins, so a restored row never fakes money.
+ * createdAt is the restore moment (or just before expiry for an
+ * expired code, so the row honestly shows Take back now).
+ */
+export function restoredBtcClaimRecord(
+  code: BtcClaimBackupCode,
+  secret: BtcClaimSecret,
+  nowMs: number,
+): BtcClaimRecord {
+  return {
+    v: 1,
+    id: code.envelopeAddress,
+    chain: "bitcoin",
+    amountSats: code.amountSats.toString(),
+    senderAddress: code.senderAddress,
+    createdAt: Math.min(nowMs, code.expiresAt - 1000),
+    expiresAt: code.expiresAt,
+    funding: "broadcast",
+    takenBack: false,
+    restored: true,
+    secret,
   };
 }
