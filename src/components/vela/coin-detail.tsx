@@ -33,7 +33,7 @@ import {
   coinDetailLeverFooter,
   coinDetailLeverInitialSide,
   coinDetailLeverKey,
-  ethMarketGatedTradeLabels,
+  ethMarketTradeLabels,
   coinDetailSmallPrint,
   coinDetailStatExplain,
   coinDetailStats,
@@ -745,13 +745,13 @@ function VaultLever({
   const moveNames = doors.move.map((door) => door.label).join(" · ");
   const route = coinDetailTradeRoute(coin);
   const externalSell = route?.sellDirection === "other_to_sol";
-  const gatedLabels = ethMarketGatedTradeLabels(coin) ?? bnbMarketGatedTradeLabels(coin);
+  const tradeLabels = ethMarketTradeLabels(coin, practice) ?? bnbMarketGatedTradeLabels(coin);
   const tradeDoors = [
     {
       id: "sell" as const,
       label: "Sell",
-      sublabel: gatedLabels ? gatedLabels.sell.sublabel : route ? (practice ? "simulated" : externalSell ? "external deposit" : "for SOL") : coin.kind === "other" ? "for SOL · via Swap" : isSolCoin(coin) ? "for USDC" : "for SOL",
-      ariaLabel: gatedLabels ? gatedLabels.sell.ariaLabel : route ? (practice ? `Sell practice ${coin.symbol} for practice SOL, simulated` : externalSell ? `Sell ${coin.symbol} for SOL by external deposit` : `Sell ${coin.symbol} for SOL`) : `Sell ${coin.symbol}`,
+      sublabel: tradeLabels ? tradeLabels.sell.sublabel : route ? (practice ? "simulated" : externalSell ? "external deposit" : "for SOL") : coin.kind === "other" ? "for SOL · via Swap" : isSolCoin(coin) ? "for USDC" : "for SOL",
+      ariaLabel: tradeLabels ? tradeLabels.sell.ariaLabel : route ? (practice ? `Sell practice ${coin.symbol} for practice SOL, simulated` : externalSell ? `Sell ${coin.symbol} for SOL by external deposit` : `Sell ${coin.symbol} for SOL`) : `Sell ${coin.symbol}`,
       icon: <ArrowDown className="size-5" aria-hidden />,
       door: doors.sell,
       onClick: onSell,
@@ -760,8 +760,8 @@ function VaultLever({
     {
       id: "swap" as const,
       label: "Swap",
-      sublabel: gatedLabels ? gatedLabels.swap.sublabel : coin.kind === "other" ? `SOL → ${coin.symbol}` : "coin to coin",
-      ariaLabel: gatedLabels ? gatedLabels.swap.ariaLabel : route ? `Swap SOL to ${coin.symbol}` : `Swap ${coin.symbol}`,
+      sublabel: tradeLabels ? tradeLabels.swap.sublabel : coin.kind === "other" ? `SOL → ${coin.symbol}` : "coin to coin",
+      ariaLabel: tradeLabels ? tradeLabels.swap.ariaLabel : route ? `Swap SOL to ${coin.symbol}` : `Swap ${coin.symbol}`,
       icon: <ArrowLeftRight className="size-5" aria-hidden />,
       door: doors.swap,
       onClick: onSwap,
@@ -770,13 +770,13 @@ function VaultLever({
     {
       id: "buy" as const,
       label: "Buy",
-      sublabel: gatedLabels ? gatedLabels.buy.sublabel : route ? (practice ? "practice SOL" : "with SOL") : practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "with SOL · via Swap",
-      ariaLabel: gatedLabels ? gatedLabels.buy.ariaLabel : route ? (practice ? `Buy practice ${coin.symbol} with practice SOL` : `Buy ${coin.symbol} with SOL`) : `Buy ${coin.symbol}`,
+      sublabel: tradeLabels ? tradeLabels.buy.sublabel : route ? (practice ? "practice SOL" : "with SOL") : practice ? "Practice buy" : isSolCoin(coin) ? "Coinbase" : coin.kind === "solana" ? "via Swap" : "with SOL · via Swap",
+      ariaLabel: tradeLabels ? tradeLabels.buy.ariaLabel : route ? (practice ? `Buy practice ${coin.symbol} with practice SOL` : `Buy ${coin.symbol} with SOL`) : `Buy ${coin.symbol}`,
       icon: <Plus className="size-5" aria-hidden />,
       door: doors.buy,
       onClick: onBuy,
       // Gold means tappable-to-trade: a gated Buy never wears it.
-      gold: doors.buy.enabled,
+      gold: tradeLabels ? tradeLabels.buy.gold && doors.buy.enabled : doors.buy.enabled,
     },
   ];
   const chamber = (value: CoinDetailLeverSide, title: string, names: string) => {

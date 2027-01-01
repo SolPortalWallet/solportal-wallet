@@ -132,6 +132,7 @@ export function cancelHomeState(homeResetSeq: number) {
     mainnetAction: null,
     mainnetReceiveChain: null,
     mainnetReceiveCoin: null,
+    mainnetEthSwap: null,
     claimLinkToken: null,
     mainnetSendMint: null,
     swapPrefill: null,
@@ -169,6 +170,8 @@ export type SwapPrefill = {
 export type Sheet =
   | null
   | { kind: "send"; mint?: string }
+  /** Practice ETH <-> ETH Market 5 Uniswap swap, simulated; exact registry id + direction. */
+  | { kind: "eth-swap"; assetId: string; direction: "buy" | "sell" }
   | { kind: "receive"; coinId?: string }
   | { kind: "sign"; intent: TxIntent }
   /** Practice swap approved (Joe, 2026-12-29): gold-check sheet mirroring mainnet Success, exact amounts, no fake tx. Done lands Home. */
@@ -296,6 +299,8 @@ type Ephemeral = {
   claimLinkToken: "SOL" | "USDC" | "ETH" | "BNB" | "BTC" | null;
   /** Registry mint preselected for SPL send by coin door/picker; session only. */
   mainnetSendMint: string | null;
+  /** ETH Market 5 Uniswap swap door (exact registry id + direction); session only, consumed on open. */
+  mainnetEthSwap: { assetId: string; direction: "buy" | "sell" } | null;
   /** Simulated Practice claim phase; session only, reset with the demo. */
   practiceClaimPhase: PracticeClaimPhase;
   /** Bumped by every cancelToHome so the shell scrolls Home to the top. Never persisted. */
@@ -351,6 +356,9 @@ type Actions = {
   clearPracticeXchain: () => void;
   openMainnetAction: (action: "send" | "receive", receiveChain?: "sol" | "eth" | "bsc" | "btc" | "ton", sendMint?: string, receiveCoin?: { id: string; symbol: string; icon: string | null }) => void;
   clearMainnetAction: () => void;
+  /** Open the mainnet ETH Uniswap swap panel for one pinned ETH Market 5 coin. */
+  openMainnetEthSwap: (assetId: string, direction: "buy" | "sell") => void;
+  clearMainnetEthSwap: () => void;
   /** Open Claim Links with this token preselected (exact-identity doors only). */
   openClaimLinks: (token: "SOL" | "USDC" | "ETH" | "BNB" | "BTC") => void;
   clearClaimLinkToken: () => void;
@@ -548,6 +556,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       mainnetAction: null,
       mainnetReceiveChain: null,
     mainnetReceiveCoin: null,
+      mainnetEthSwap: null,
       claimLinkToken: null,
       mainnetSendMint: null,
       practiceClaimPhase: "ready",
@@ -1203,6 +1212,9 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       openMainnetAction: (action, receiveChain, sendMint, receiveCoin) =>
         set({ tab: "more", more: "mainnet", sheet: null, mainnetAction: action, mainnetReceiveChain: receiveChain ?? null, mainnetSendMint: sendMint ?? null, mainnetReceiveCoin: receiveCoin ?? null }),
       clearMainnetAction: () => set({ mainnetAction: null, mainnetReceiveChain: null, mainnetSendMint: null, mainnetReceiveCoin: null }),
+      openMainnetEthSwap: (assetId, direction) =>
+        set({ tab: "more", more: "mainnet", sheet: null, mainnetEthSwap: { assetId, direction } }),
+      clearMainnetEthSwap: () => set({ mainnetEthSwap: null }),
       openClaimLinks: (token) => set({ tab: "more", more: "claim-links", sheet: null, claimLinkToken: token }),
       clearClaimLinkToken: () => set({ claimLinkToken: null }),
 

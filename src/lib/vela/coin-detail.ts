@@ -29,7 +29,7 @@
  */
 import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { splSendEligible, splSendGatedReason } from "@/lib/vela/spl-send";
-import { isBnbMarketGatedCoinId, isEthMarketGatedCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { isBnbMarketGatedCoinId, isEthMarketCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
 export type CoinDetailCoin =
   | {
@@ -78,7 +78,7 @@ export const isEthCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other
 /** Exact pinned ERC-20 identity (stables + ETH Market 5); any other ERC-20/copycat stays gated. */
 export type Erc20CoinDetailAssetId = "eth.usdc" | "eth.usdt" | "eth.link" | "eth.uni" | "eth.pepe" | "eth.aave" | "eth.shib";
 export const erc20SendAssetId = (coin: CoinDetailCoin): Erc20CoinDetailAssetId | null =>
-  coin.kind === "other" && (coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" || isEthMarketGatedCoinId(coin.targetId)) ? coin.targetId : null;
+  coin.kind === "other" && (coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" || isEthMarketCoinId(coin.targetId)) ? coin.targetId : null;
 
 /** Exact native BNB identity; a copycat wearing the BNB symbol gets no BNB doors. */
 export const isBnbCoin = (coin: CoinDetailCoin): boolean => coin.kind === "other" && coin.targetId === "bsc.bnb";
@@ -183,7 +183,7 @@ const off = (reason: string): CoinDetailDoor => ({ enabled: false, reason });
 
 /**
  * Exact other-chain identities whose Receive network is proven: the
- * big four plus the pinned registry coins (Ethereum stables, BNB Market 5). A feed target outside
+ * big four plus the pinned registry coins (Ethereum stables + Market 5, BNB Market 5). A feed target outside
  * this set gets no Receive door — an address on the wrong network,
  * or for an unproven token, is worse than no door.
  */
@@ -403,12 +403,12 @@ export function coinDetailDoors(coin: CoinDetailCoin, practice: boolean): CoinDe
       // both open SOL → coin preselected. Practice twins simulated.
       return { move, sell: on(), swap: on(), buy: on(), stake };
     }
-    if (isEthMarketGatedCoinId(coin.targetId)) {
-      // ETH Market 5: Home/Send/Receive open, Buy/Sell/Swap gated.
-      // Joe, 2027-01-01: the swap for these is ETH for the coin, not
-      // SOL — doors say ETH swap coming until that route is proven.
-      const gated = `ETH swap coming: buying or selling ${coin.symbol} with ETH isn't offered yet. Send and Receive on Ethereum work today.`;
-      return { move, sell: off(gated), swap: off(gated), buy: off(gated), stake };
+    if (isEthMarketCoinId(coin.targetId)) {
+      // ETH Market 5: Buy/Sell/Swap open the direct Uniswap V3
+      // ETH <-> coin swap in-wallet (Joe, 2027-01-01). The swap
+      // for these is ETH for the coin, never SOL. Practice twin
+      // simulated; mainnet caps/fee enforced by the signer.
+      return { move, sell: on(), swap: on(), buy: on(), stake };
     }
     if (isBnbMarketGatedCoinId(coin.targetId)) {
       // BNB Market 5: Home/Send/Receive open, Buy/Sell/Swap gated.
@@ -450,31 +450,33 @@ export function parseCoinDetailLeverSide(value: string | null | undefined): Coin
 }
 
 /**
- * ETH/BNB Market 5 lever always opens on MOVE (Joe, 2027-01-01): TRADE
- * is gated there, so a remembered TRADE side must not greet the user
- * with three dead doors. Flipping to TRADE in-visit still works for
- * the tap-why sheets; it just never becomes the opening side.
+ * Lever opening side: first visit MOVE, then the remembered side
+ * per exact coin. ETH Market 5 TRADE doors are real (Uniswap ETH
+ * swap), so a remembered TRADE side opens TRADE there; BNB Market
+ * 5 TRADE is gated, so it always opens on MOVE (Joe, 2027-01-01)
+ * and never greets the user with three dead doors.
  */
 export function coinDetailLeverInitialSide(coin: CoinDetailCoin, stored: string | null | undefined): CoinDetailLeverSide {
-  if (coin.kind === "other" && isEthMarketGatedCoinId(coin.targetId)) return "move";
   if (coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId)) return "move";
   return parseCoinDetailLeverSide(stored);
 }
 
 /**
- * ETH Market 5 gated TRADE door words: every door names the coming
- * ETH swap (never SOL), none wears gold. Null for every other coin,
- * whose labels stay route-driven in the component.
+ * ETH Market 5 TRADE door words: every door names the ETH swap
+ * (never SOL) — Sell for ETH, Swap ETH -> coin, Buy with ETH.
+ * Buy wears gold because the route is open. Null for every other
+ * coin, whose labels stay route-driven in the component.
  */
-export function ethMarketGatedTradeLabels(
+export function ethMarketTradeLabels(
   coin: CoinDetailCoin,
-): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: false }> | null {
-  if (coin.kind !== "other" || !isEthMarketGatedCoinId(coin.targetId)) return null;
-  const sublabel = "ETH swap coming";
+  practice = false,
+): Record<"sell" | "swap" | "buy", { sublabel: string; ariaLabel: string; gold: boolean }> | null {
+  if (coin.kind !== "other" || !isEthMarketCoinId(coin.targetId)) return null;
+  const practiceWord = practice ? "practice " : "";
   return {
-    sell: { sublabel, ariaLabel: `Sell ${coin.symbol} for ETH — ETH swap coming`, gold: false },
-    swap: { sublabel, ariaLabel: `Swap ETH to ${coin.symbol} — ETH swap coming`, gold: false },
-    buy: { sublabel, ariaLabel: `Buy ${coin.symbol} with ETH — ETH swap coming`, gold: false },
+    sell: { sublabel: "for ETH", ariaLabel: `Sell ${practiceWord}${coin.symbol} for ${practiceWord}ETH on Uniswap`, gold: false },
+    swap: { sublabel: `ETH → ${coin.symbol}`, ariaLabel: `Swap ${practiceWord}ETH to ${practiceWord}${coin.symbol} on Uniswap`, gold: false },
+    buy: { sublabel: "with ETH", ariaLabel: `Buy ${practiceWord}${coin.symbol} with ${practiceWord}ETH on Uniswap`, gold: true },
   };
 }
 
@@ -496,24 +498,23 @@ export function bnbMarketGatedTradeLabels(
 }
 
 /**
- * The ONE Vault Lever footer line, keyed by which gated set applies
- * (eth / bnb / null): ETH five hear only the ETH line, BNB five only
- * the BNB line, every other coin the generic lever line once. The
+ * The ONE Vault Lever footer line, keyed by coin class: ETH five
+ * hear the Uniswap ETH line plus the generic lever line once, BNB
+ * five only the gated BNB line, every other coin the generic lever
+ * line once. The
  * #590/#591 union left both lanes' footer ternaries rendering side
  * by side (both gated lines, or the generic line twice) — this pure
  * rule plus its guard test pin exactly one line per coin class.
  */
 export function coinDetailLeverFooter(coin: CoinDetailCoin, side: CoinDetailLeverSide, moveNames: string): string {
-  const gated =
-    coin.kind !== "other" ? null
-    : isEthMarketGatedCoinId(coin.targetId) ? "eth"
-    : isBnbMarketGatedCoinId(coin.targetId) ? "bnb"
-    : null;
-  if (gated === "eth") return "ETH swap coming — Send and Receive on Ethereum work today. This page opens on MOVE.";
-  if (gated === "bnb") return "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
-  return side === "move"
+  if (coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId))
+    return "BNB swap coming — Send and Receive on BNB Chain work today. This page opens on MOVE.";
+  const generic = side === "move"
     ? "Slide the lever or tap TRADE for Sell · Swap · Buy. Each coin remembers your last side."
     : `Slide the lever or tap MOVE ${coin.symbol} for ${moveNames}. Each coin remembers your last side.`;
+  if (coin.kind === "other" && isEthMarketCoinId(coin.targetId))
+    return `Buy and Sell swap ${coin.symbol} with ETH on Uniswap — never SOL. ${generic}`;
+  return generic;
 }
 
 /**
@@ -544,7 +545,7 @@ export function ethMarketDetailBalance(input: {
   priceUsd: number | null | undefined;
   practice: boolean;
 }): { amount: number | null; usd: number | null; amountText: string | null } {
-  return marketDetailBalance(isEthMarketGatedCoinId(input.targetId), input);
+  return marketDetailBalance(isEthMarketCoinId(input.targetId), input);
 }
 
 export function bnbMarketDetailBalance(input: {
@@ -619,8 +620,10 @@ export function coinDetailSmallPrint(input: {
                 return `Send: ${coin.symbol} on BNB Chain from your own balance, beta cap ${cap} ${coin.symbol} and 1 SOL of value per send including the gas maximum, lower wins. You need BNB for gas. ${identity}`;
               })()
             : "";
-    if (isEthMarketGatedCoinId(coin.targetId))
-      return `${send}ETH swap coming: buying or selling ${coin.symbol} with ETH isn't offered yet. Send and Receive on Ethereum work today.`;
+    if (isEthMarketCoinId(coin.targetId)) {
+      const cap = (otherEcosystemCoin(coin.targetId)?.unitCap ?? 0).toLocaleString("en-US");
+      return `${send}Buy, Sell and Swap trade ${coin.symbol} with ETH directly on Uniswap V3 in this wallet — never SOL. Beta cap: 0.04 ETH and ${cap} ${coin.symbol} and 1 SOL of value per swap including the 0.85% SolPortal fee and gas maximum, lower wins. The fee is charged only if the swap fills; if the price moves past your minimum the swap reverts and no SolPortal fee is charged.`;
+    }
     if (isBnbMarketGatedCoinId(coin.targetId))
       return `${send}BNB swap coming: buying or selling ${coin.symbol} with BNB isn't offered yet. Send and Receive on BNB Chain work today.`;
     const route = coinDetailTradeRoute(coin);
@@ -709,7 +712,7 @@ export function coinDetailStatExplain(
   const pool = coin.poolName ? `the ${coin.poolName} pool` : "one proven pool";
   const poolAddr = coin.poolAddress ? ` Pool address: ${coin.poolAddress}.` : "";
   const bigNative = coin.kind === "other" && coin.targetId !== null && BIG_NATIVE_TARGETS.has(coin.targetId);
-  const ethMarket = coin.kind === "other" && isEthMarketGatedCoinId(coin.targetId);
+  const ethMarket = coin.kind === "other" && isEthMarketCoinId(coin.targetId);
   const bnbMarket = coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId);
   const bnbPeg = coin.targetId === "bsc.usdt" || coin.targetId === "bsc.usdc";
   const wrapped = coin.targetId ? WRAPPED_NAME[coin.targetId] : undefined;

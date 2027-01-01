@@ -5,6 +5,7 @@ import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
 import { writePreference, type WalletNetworkState } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
+import { isEthMarketCoinId } from "@/lib/vela/other-ecosystem-registry";
 import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAIN_ICONS, XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
@@ -64,6 +65,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const openMainnetAction = useVela((state) => state.openMainnetAction);
   const openClaimLinks = useVela((state) => state.openClaimLinks);
   const openXchain = useVela((state) => state.openXchain);
+  const openMainnetEthSwap = useVela((state) => state.openMainnetEthSwap);
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
   // Native coins on other chains (ETH, BNB, BTC, GRAM): balances from this wallet's
@@ -451,6 +453,14 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {
             if (detail.coin.kind === "other") {
+              // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
+              if (isEthMarketCoinId(detail.coin.targetId)) {
+                if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+                setDetail(null);
+                writePreference("mainnet");
+                openMainnetEthSwap(detail.coin.targetId, "sell");
+                return;
+              }
               // Exact big-native Sell: existing reverse preselected
               // (ETH/BNB/BTC external deposit, GRAM ton_to_sol).
               const route = coinDetailTradeRoute(detail.coin);
@@ -469,6 +479,14 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           onSwap={() => {
             const coin = detail.coin;
             if (coin.kind === "other") {
+              // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
+              if (isEthMarketCoinId(coin.targetId)) {
+                if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+                setDetail(null);
+                writePreference("mainnet");
+                openMainnetEthSwap(coin.targetId, "buy");
+                return;
+              }
               if (!coin.targetId) return;
               if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
               setDetail(null);
@@ -489,6 +507,14 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               return;
             }
             if (coin.kind === "other") {
+              // ETH Market 5: direct Uniswap ETH swap, never SOL/xchain.
+              if (isEthMarketCoinId(coin.targetId)) {
+                if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+                setDetail(null);
+                writePreference("mainnet");
+                openMainnetEthSwap(coin.targetId, "buy");
+                return;
+              }
               // Exact big-native Buy with SOL: same SOL -> coin route as Swap, preselected.
               const route = coinDetailTradeRoute(coin);
               if (!route) return;

@@ -10,9 +10,10 @@
  * tokens with 18 decimals, not 6 like Ethereum; ASTER/CAKE/TWT and
  * LINK/UNI/PEPE/AAVE/SHIB are 18 decimals, re-read on-chain before
  * every send. ETH five + ASTER/CAKE/TWT carry no Solana price mint
- * (priceMint null — never a symbol-matched price); ETH five Market
- * Buy/Sell stays gated (no proven cross-chain route), BNB five buy
- * via Instaswap exact-contract catalog. unitCap is the whole-coin
+ * (priceMint null — never a symbol-matched price); ETH five swap
+ * ETH <-> coin directly on Uniswap V3 in-wallet (Joe 2027-01-01,
+ * never SOL, never Instaswap), BNB five buy via Instaswap
+ * exact-contract catalog. unitCap is the whole-coin
  * beta send ceiling (dual cap with 1 SOL-equivalent incl. gas,
  * lower wins; signer copy in eth-send.ts is test-pinned equal).
  * Polish (Joe, 2027-01-01): each ETH five coin carries its real
@@ -258,12 +259,13 @@ export function isSendVisibleOtherEcosystemCoinId(v: unknown): v is OtherEcosyst
 }
 
 /**
- * ETH Market 5: Home detection + Send/Receive are open, Market
- * Buy/Sell/Swap stays gated — no cross-chain route is proven for
- * these coins, so they are deliberately NOT xchain-buyable and the
- * server quote gate keeps refusing them.
+ * ETH Market 5 identity: Home detection + Send/Receive open, and
+ * Buy/Sell/Swap open the direct Uniswap V3 ETH swap (eth-send.ts
+ * ETH_SWAP_ASSETS, drift-test-pinned to this registry). They are
+ * deliberately NOT xchain-buyable: no SOL route exists for them
+ * and the Instaswap server quote gate keeps refusing them.
  */
-export function isEthMarketGatedCoinId(v: unknown): v is Extract<OtherEcosystemCoinId, "eth.link" | "eth.uni" | "eth.pepe" | "eth.aave" | "eth.shib"> {
+export function isEthMarketCoinId(v: unknown): v is Extract<OtherEcosystemCoinId, "eth.link" | "eth.uni" | "eth.pepe" | "eth.aave" | "eth.shib"> {
   return v === "eth.link" || v === "eth.uni" || v === "eth.pepe" || v === "eth.aave" || v === "eth.shib";
 }
 export const SEND_VISIBLE_OTHER_ECOSYSTEM_COINS = OTHER_ECOSYSTEM_COINS.filter((coin) => isSendVisibleOtherEcosystemCoinId(coin.id));
@@ -297,8 +299,8 @@ export function otherEcosystemGasWarning(id: unknown): string {
     const peg = coin.binancePeg ? ` This is a Binance-Peg token on BNB Chain, not ${coin.symbol} on Solana or Ethereum.` : "";
     return `You need BNB in this wallet to pay gas when you send ${coin.symbol} on BNB Chain.${peg} Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} per send and 1 SOL of value including the gas maximum, lower wins. Buying ${coin.symbol} with BNB isn't offered yet — BNB swap coming.`;
   }
-  if (coin && isEthMarketGatedCoinId(coin.id))
-    return `You need ETH in this wallet to pay gas when you send ${coin.symbol} on Ethereum. Sending is beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} per send and 1 SOL of value including the gas maximum. Buying ${coin.symbol} with SOL isn't offered yet.`;
+  if (coin && isEthMarketCoinId(coin.id))
+    return `You need ETH in this wallet to pay gas when you send ${coin.symbol} on Ethereum. Sending and swapping are beta-capped at ${coin.unitCap.toLocaleString("en-US")} ${coin.symbol} and 1 SOL of value including the gas maximum, lower wins. ${coin.symbol} swaps with ETH on Uniswap — buying with SOL isn't offered.`;
   return "You need ETH in this wallet to pay gas when you send USDC/USDT on Ethereum later. Sending is beta-capped at 50 per send and 1 SOL of value including the gas maximum.";
 }
 export const OTHER_ECOSYSTEM_GAS_WARNING = otherEcosystemGasWarning("eth.usdc");

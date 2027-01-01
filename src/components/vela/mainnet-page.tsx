@@ -109,6 +109,7 @@ import { PhraseQuiz } from "@/components/vela/phrase-quiz";
 import { WalletSwitcher } from "@/components/vela/mainnet-wallet-switcher";
 import { markBackupPending } from "@/lib/vela/backup-pending";
 import { SplSendPanel } from "@/components/vela/spl-send-panel";
+import { EthSwapPanel } from "@/components/vela/eth-swap-panel";
 import { SendAmountTemplate, SendReviewTemplate, type SendTemplateCoin } from "@/components/vela/send-amount-review";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
 import { shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
@@ -1288,6 +1289,24 @@ function WalletScreen({
     setHomeSheet(null);
     cancelToHome();
   }, [sendBusy, cancelToHome]);
+  // ETH Market 5 door: direct Uniswap ETH swap sheet over this page.
+  const mainnetEthSwap = useVela((state) => state.mainnetEthSwap);
+  const clearMainnetEthSwap = useVela((state) => state.clearMainnetEthSwap);
+  const [ethSwapDoor, setEthSwapDoor] = useState<{ assetId: string; direction: "buy" | "sell" } | null>(null);
+  useEffect(() => {
+    if (!mainnetEthSwap) return;
+    setGram(false);
+    setSending(false);
+    setShowQr(false);
+    setHomeSheet(null);
+    setEthSwapDoor(mainnetEthSwap);
+    clearMainnetEthSwap();
+  }, [mainnetEthSwap, clearMainnetEthSwap]);
+  const closeEthSwap = useCallback(() => {
+    if (sendBusy) return;
+    setEthSwapDoor(null);
+    cancelToHome();
+  }, [sendBusy, cancelToHome]);
   const [rentMin, setRentMin] = useState(RENT_EXEMPT_MIN_LAMPORTS);
 
   const refresh = useCallback(async () => {
@@ -1531,6 +1550,19 @@ function WalletScreen({
               }}
             />
             )} />
+          </Overlay>
+        ) : null}
+
+        {ethSwapDoor ? (
+          <Overlay label="Swap with ETH on Uniswap" surface="plain" onClose={closeEthSwap}>
+            <EthSwapPanel
+              key={`${ethSwapDoor.assetId}:${ethSwapDoor.direction}`}
+              assetId={ethSwapDoor.assetId}
+              direction={ethSwapDoor.direction}
+              onBusyChange={setSendBusy}
+              onClose={closeEthSwap}
+              onFinished={() => { void refresh(); }}
+            />
           </Overlay>
         ) : null}
 

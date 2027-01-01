@@ -380,7 +380,7 @@ describe("BNB Market polish doors + balance", () => {
   it("component wiring: gold only when enabled, honest chart copy, balance read gated to open door, network label separate", () => {
     const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
     const detail = read("../../components/vela/coin-detail.tsx");
-    assert.match(detail, /gold: doors\.buy\.enabled/);
+    assert.match(detail, /gold: tradeLabels \? tradeLabels\.buy\.gold && doors\.buy\.enabled : doors\.buy\.enabled/);
     assert.doesNotMatch(detail, /Swap shows a live quote before anything moves/);
     assert.match(detail, /bnbMarketGatedTradeLabels\(coin\)/);
     assert.match(detail, /coinDetailLeverInitialSide\(coin,/);

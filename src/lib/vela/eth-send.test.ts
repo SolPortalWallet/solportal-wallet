@@ -153,7 +153,7 @@ describe("PR3 ETH RPC proxy allowlist", () => {
     assert.equal(ethRpcParamsOk("eth_getBalance", [DEST, "0x1234"]), false);
     assert.equal(ethRpcParamsOk("eth_getBalance", ["0x1234", "latest"]), false);
     assert.equal(ethRpcParamsOk("eth_sendRawTransaction", ["0xf871"]), false); // legacy type refused
-    assert.equal(ethRpcParamsOk("eth_sendRawTransaction", [`0x02${"ab".repeat(600)}`]), false);
+    assert.equal(ethRpcParamsOk("eth_sendRawTransaction", [`0x02${"ab".repeat(1100)}`]), false); // >1024-byte bound (swap raw ~700)
     assert.equal(ethRpcParamsOk("eth_getTransactionReceipt", ["0x1234"]), false);
   });
 });
