@@ -10,6 +10,8 @@ import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import {
+  PRACTICE_CLAIM_BNB,
+  PRACTICE_CLAIM_BNB_HONESTY,
   PRACTICE_CLAIM_ETH,
   PRACTICE_CLAIM_ETH_HONESTY,
   PRACTICE_CLAIM_FEE_PCT,
@@ -80,9 +82,18 @@ export function PracticeClaimPage() {
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
   useEffect(() => { if (claimLinkToken) clearClaimLinkToken(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [network, setNetwork] = useState<"solana" | "ethereum">(() => claimLinkToken === "ETH" ? "ethereum" : "solana");
+  const [network, setNetwork] = useState<"solana" | "ethereum" | "bnb">(() => claimLinkToken === "ETH" ? "ethereum" : claimLinkToken === "BNB" ? "bnb" : "solana");
   const [ethPhase, setEthPhase] = useState<PracticeClaimPhase>("ready");
   const [ethReqPhase, setEthReqPhase] = useState<"none" | "asked" | "paid">("none");
+  const [bnbPhase, setBnbPhase] = useState<PracticeClaimPhase>("ready");
+  const [bnbReqPhase, setBnbReqPhase] = useState<"none" | "asked" | "paid">("none");
+  const isBnb = network === "bnb";
+  const evmPhase = isBnb ? bnbPhase : ethPhase;
+  const setEvmPhase = isBnb ? setBnbPhase : setEthPhase;
+  const evmReqPhase = isBnb ? bnbReqPhase : ethReqPhase;
+  const setEvmReqPhase = isBnb ? setBnbReqPhase : setEthReqPhase;
+  const evmTicker = isBnb ? "BNB" : "ETH";
+  const evmAmount = isBnb ? PRACTICE_CLAIM_BNB : PRACTICE_CLAIM_ETH;
   const [copied, setCopied] = useState(false);
   const link = practiceClaimLink(typeof window === "undefined" ? "" : window.location.origin);
 
@@ -105,26 +116,26 @@ export function PracticeClaimPage() {
     <div>
       <PageBar title="Claim Links — practice" />
       <div className="px-5 pt-4 pb-8">
-        <div className="mx-auto grid max-w-72 grid-cols-2 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Practice claim network">
-          {(["solana", "ethereum"] as const).map((n) => (
+        <div className="mx-auto grid max-w-80 grid-cols-3 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Practice claim network">
+          {([["solana", "Solana"], ["ethereum", "Ethereum"], ["bnb", "BNB"]] as const).map(([n, label]) => (
             <button key={n} type="button" role="tab" aria-selected={network === n} onClick={() => setNetwork(n)}
-              className={`h-10 rounded-full text-sm capitalize ${network === n ? "bg-[#e0b86a] font-semibold text-black" : "text-muted"}`}>{n}</button>
+              className={`h-10 rounded-full text-sm ${network === n ? "bg-[#e0b86a] font-semibold text-black" : "text-muted"}`}>{label}</button>
           ))}
         </div>
-        {network === "ethereum" ? (
+        {network !== "solana" ? (
           <div className="pt-4">
             <p className="font-mono text-[11px] font-bold tracking-[0.18em] text-[#e9c47c] uppercase">Demo · practice funds · no real money</p>
             <h2 className="mt-2 text-2xl font-semibold tracking-tight text-balance">
-              {ethPhase === "ready" ? "Seal practice ETH in a link" : ethPhase === "sealed" ? "Sealed. Send it by private DM." : ethPhase === "claimed" ? "Claimed into your practice wallet" : "Taken back to your practice wallet"}
+              {evmPhase === "ready" ? `Seal practice ${evmTicker} in a link` : evmPhase === "sealed" ? "Sealed. Send it by private DM." : evmPhase === "claimed" ? "Claimed into your practice wallet" : "Taken back to your practice wallet"}
             </h2>
             <div className="mt-4 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4">
-              <ClaimEnvelope state={ethPhase === "sealed" ? "sealed" : ethPhase === "claimed" ? "opened" : ethPhase === "taken-back" ? "recalled" : "open"} className="w-40 max-w-full" />
-              <p className="mt-2 text-sm font-semibold tabular-nums">{PRACTICE_CLAIM_ETH} practice ETH
-                <span className="block text-xs font-medium text-muted">+ 0.5% fee on top, simulated · receiver gets the full {PRACTICE_CLAIM_ETH} plus unused gas reserve</span>
+              <ClaimEnvelope state={evmPhase === "sealed" ? "sealed" : evmPhase === "claimed" ? "opened" : evmPhase === "taken-back" ? "recalled" : "open"} className="w-40 max-w-full" />
+              <p className="mt-2 text-sm font-semibold tabular-nums">{evmAmount} practice {evmTicker}
+                <span className="block text-xs font-medium text-muted">+ 0.5% fee on top, simulated · receiver gets the full {evmAmount} plus unused gas reserve</span>
               </p>
             </div>
-            <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">{PRACTICE_CLAIM_ETH_HONESTY}</p>
-            {ethPhase === "sealed" ? (
+            <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">{isBnb ? PRACTICE_CLAIM_BNB_HONESTY : PRACTICE_CLAIM_ETH_HONESTY}</p>
+            {evmPhase === "sealed" ? (
               <div className="mt-4 rounded-card border border-line bg-surface p-4">
                 <p className="text-xs font-semibold tracking-wide text-muted uppercase">Practice link — no secret in it</p>
                 <p className="mt-1 font-mono text-sm break-all">{link}</p>
@@ -132,27 +143,27 @@ export function PracticeClaimPage() {
               </div>
             ) : null}
             <div className="mt-4 flex flex-col gap-2">
-              {ethPhase === "ready" ? <PrimaryButton onClick={() => setEthPhase("sealed")}>Seal {PRACTICE_CLAIM_ETH} practice ETH</PrimaryButton>
-                : ethPhase === "sealed" ? (<>
-                    <PrimaryButton onClick={() => setEthPhase("claimed")}>Claim into practice wallet</PrimaryButton>
-                    <GhostButton onClick={() => setEthPhase("taken-back")}>Take it back</GhostButton>
+              {evmPhase === "ready" ? <PrimaryButton onClick={() => setEvmPhase("sealed")}>Seal {evmAmount} practice {evmTicker}</PrimaryButton>
+                : evmPhase === "sealed" ? (<>
+                    <PrimaryButton onClick={() => setEvmPhase("claimed")}>Claim into practice wallet</PrimaryButton>
+                    <GhostButton onClick={() => setEvmPhase("taken-back")}>Take it back</GhostButton>
                   </>)
-                : <PrimaryButton onClick={() => setEthPhase("ready")}>Seal another practice ETH link</PrimaryButton>}
+                : <PrimaryButton onClick={() => setEvmPhase("ready")}>Seal another practice {evmTicker} link</PrimaryButton>}
             </div>
             <div className="mt-5 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4">
-              <p className="text-sm font-semibold">Request practice ETH</p>
+              <p className="text-sm font-semibold">Request practice {evmTicker}</p>
               <p className="mt-1 text-sm text-pretty text-muted">
-                {ethReqPhase === "none" ? "Ask for ETH by link. They seal it and DM it back, or pay your address directly. Mainnet caps: 0.001–0.04 ETH; seal 0.5 SOL of value, direct 1 SOL of value."
-                : ethReqPhase === "asked" ? "Practice request made — no secret in it, safe to post. Simulated payer next."
+                {evmReqPhase === "none" ? isBnb ? "Ask for BNB by link. They seal it and DM it back, or pay your BNB Chain address directly. Mainnet caps: 0.001–0.2 BNB; seal 0.5 SOL of value, direct 1 SOL of value." : "Ask for ETH by link. They seal it and DM it back, or pay your address directly. Mainnet caps: 0.001–0.04 ETH; seal 0.5 SOL of value, direct 1 SOL of value."
+                : evmReqPhase === "asked" ? "Practice request made — no secret in it, safe to post. Simulated payer next."
                 : "Practice request paid, simulated. Nothing broadcast."}
               </p>
               <div className="mt-3 flex flex-col gap-2">
-                {ethReqPhase === "none" ? <PrimaryButton onClick={() => setEthReqPhase("asked")}>Request {PRACTICE_CLAIM_ETH} practice ETH</PrimaryButton>
-                : ethReqPhase === "asked" ? <PrimaryButton onClick={() => setEthReqPhase("paid")}>Simulate payer sealing it back</PrimaryButton>
-                : <GhostButton onClick={() => setEthReqPhase("none")}>Request again</GhostButton>}
+                {evmReqPhase === "none" ? <PrimaryButton onClick={() => setEvmReqPhase("asked")}>Request {evmAmount} practice {evmTicker}</PrimaryButton>
+                : evmReqPhase === "asked" ? <PrimaryButton onClick={() => setEvmReqPhase("paid")}>Simulate payer sealing it back</PrimaryButton>
+                : <GhostButton onClick={() => setEvmReqPhase("none")}>Request again</GhostButton>}
               </div>
             </div>
-            <p className="mt-3 text-xs text-pretty text-muted">Simulated on this device: no signer, no server, nothing broadcasts. The real ETH Claim Links page is on mainnet.</p>
+            <p className="mt-3 text-xs text-pretty text-muted">Simulated on this device: no signer, no server, nothing broadcasts. The real {evmTicker} Claim Links page is on mainnet.</p>
           </div>
         ) : (<>
         <p className="font-mono text-[11px] font-bold tracking-[0.18em] text-[#e9c47c] uppercase">

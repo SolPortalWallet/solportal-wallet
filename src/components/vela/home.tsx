@@ -447,6 +447,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             else if (action.kind === "receive") setSheet({ kind: "receive", coinId: action.coinId });
             else if (action.kind === "send-by-link") setMore("claim-links");
             else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
+            else if (action.kind === "send-by-link-bnb") openClaimLinks("BNB");
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {

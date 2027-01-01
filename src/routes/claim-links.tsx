@@ -14,7 +14,7 @@ import {
 
 const SITE = "https://app.solportalwallet.com";
 
-type Search = { v?: string | number; request?: string | number; card?: string; ref?: string; chain?: "eth" };
+type Search = { v?: string | number; request?: string | number; card?: string; ref?: string; chain?: "eth" | "bnb" };
 
 function cardFromSearch(search: Search): ClaimRequestCard | null {
   if (!(search.request === "1" || search.request === 1) || !search.card) return null;
@@ -25,7 +25,7 @@ function ClaimLinksRoutePage() {
   const search = Route.useSearch();
   return (
     <main className="safe-page-top mx-auto min-h-dvh max-w-md" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2", minHeight: "100dvh" }} data-testid="claim-links-lifeboat">
-      <ClaimLinksPage initialChain={search.chain === "eth" ? "ethereum" : undefined} />
+      <ClaimLinksPage initialChain={search.chain === "eth" ? "ethereum" : search.chain === "bnb" ? "bnb" : undefined} />
     </main>
   );
 }
@@ -36,21 +36,21 @@ export const Route = createFileRoute("/claim-links")({
     ...(search.request === "1" || search.request === 1 ? { request: search.request } : {}),
     ...(typeof search.card === "string" && search.card.length <= 64 ? { card: search.card } : {}),
     ...(typeof search.ref === "string" && search.ref ? { ref: search.ref } : {}),
-    // Allowlist only: chain=eth or nothing. Unknown values are dropped,
-    // never reflected into meta; the page falls back to plain SOL.
-    ...(claimLinksChainFromSearch(search) ? { chain: "eth" as const } : {}),
+    // Allowlist only: chain=eth/bnb or nothing. Unknown values are
+    // dropped, never reflected into meta; the page falls back to SOL.
+    ...(claimLinksChainFromSearch(search) ? { chain: claimLinksChainFromSearch(search) } : {}),
   }),
   loaderDeps: ({ search }) => ({
     request: search.request === "1" || search.request === 1,
     card: cardFromSearch(search),
-    chainEth: search.chain === "eth",
+    chain: search.chain,
   }),
   loader: ({ deps }) => deps,
   head: ({ loaderData }) => {
     const isRequest = Boolean(loaderData?.request);
     const card = isRequest ? loaderData?.card ?? null : null;
     // Request card keeps precedence over chain; plain visit stays SOL.
-    const head = claimLinksHead({ request: isRequest, hasCard: Boolean(card), chain: loaderData?.chainEth ? "eth" : undefined });
+    const head = claimLinksHead({ request: isRequest, hasCard: Boolean(card), chain: loaderData?.chain });
     const title = card ? claimRequestCardTitle(card) : head!.title;
     const description = card ? claimRequestCardDescription(card) : head!.description;
     const image = `${SITE}${card ? claimRequestOgPath(card) : head!.imagePath}`;

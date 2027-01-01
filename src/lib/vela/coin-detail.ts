@@ -119,6 +119,8 @@ export type CoinDetailMoveAction =
   | { kind: "send-by-link"; token: "SOL" | "USDC" }
   /** ETH claim link, exact eth.eth identity; Practice twin simulated. */
   | { kind: "send-by-link-eth" }
+  /** BNB claim link, exact bsc.bnb identity; Practice twin simulated. BEP-20 gets no claim door in v1. */
+  | { kind: "send-by-link-bnb" }
   | { kind: "send-by-link-gram" }
   /** Web/Practice GRAM plain send, exact ton.gram only. */
   | { kind: "send-gram" };
@@ -304,6 +306,16 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
       ...on(),
     });
   }
+  if (isBnbCoin(coin)) {
+    doors.push({
+      id: "send-by-link",
+      label: "Send by link",
+      sublabel: practice ? "Practice · simulated" : "private DM",
+      ariaLabel: practice ? "Send practice BNB by link, private DM" : "Send BNB by link on BNB Chain, private DM",
+      action: { kind: "send-by-link-bnb" },
+      ...on(),
+    });
+  }
   if (gram) {
     doors.push({
       id: "send-by-link",
@@ -415,7 +427,9 @@ export function coinDetailSmallPrint(input: {
     }
     const link = isGramCoin(coin)
       ? "Send by link: opens Telegram Claim GRAM — seal GRAM in a link, DM it private, take it back until claimed. "
-      : "";
+      : isBnbCoin(coin)
+        ? "Send by link: seal BNB in a DM claim link on BNB Chain, beta cap 0.2 BNB and 0.5 SOL of value, 0.5% fee on top kept on take-back, private DM only. "
+        : "";
     const send = isEthCoin(coin)
       ? "Send: native ETH from your own balance, beta cap 0.04 ETH and 1 SOL of value per send, lower wins. "
       : erc20SendAssetId(coin)

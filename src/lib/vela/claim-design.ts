@@ -68,27 +68,31 @@ export const CLAIM_OG_PATH = "/api/claim/og?v=5";
 export const CLAIM_LINKS_OG_PATH = "/api/claim-links/og?v=3";
 /** Generic ETH envelope preview (#576); zero input, so nothing personal can ride it. */
 export const ETH_CLAIM_LINKS_OG_PATH = "/api/claim-eth/og?v=2";
+/** Generic BNB envelope preview (PR2); zero input, so nothing personal can ride it. */
+export const BNB_CLAIM_LINKS_OG_PATH = "/api/claim-bnb/og?v=1";
 
-export type ClaimLinksChain = "solana" | "ethereum";
+export type ClaimLinksChain = "solana" | "ethereum" | "bnb";
 
 /**
- * Public routing only: the one allowlisted deep-link chain value.
+ * Public routing only: the allowlisted deep-link chain values.
  * Anything else — unknown chain, wrong case, array/object/oversize
  * router values — is dropped and falls back to the plain SOL page;
  * the raw value is never reflected into meta or the page.
  */
-export function claimLinksChainFromSearch(search: Record<string, unknown>): "eth" | undefined {
-  return search.chain === "eth" ? "eth" : undefined;
+export function claimLinksChainFromSearch(search: Record<string, unknown>): "eth" | "bnb" | undefined {
+  return search.chain === "eth" || search.chain === "bnb" ? search.chain : undefined;
 }
 
 /**
- * Which sender tab a visit opens on. An explicit chain=eth deep link
- * wins; otherwise the in-app coin-detail door token decides (ETH door
- * opens Ethereum, everything else Solana, exactly as before).
+ * Which sender tab a visit opens on. An explicit chain=eth/bnb deep
+ * link wins; otherwise the in-app coin-detail door token decides
+ * (ETH door opens Ethereum, BNB door opens BNB Chain, everything
+ * else Solana, exactly as before).
  */
-export function claimLinksInitialChain(chain: "eth" | undefined, claimLinkToken: string | null | undefined): ClaimLinksChain {
+export function claimLinksInitialChain(chain: "eth" | "bnb" | undefined, claimLinkToken: string | null | undefined): ClaimLinksChain {
   if (chain === "eth") return "ethereum";
-  return claimLinkToken === "ETH" ? "ethereum" : "solana";
+  if (chain === "bnb") return "bnb";
+  return claimLinkToken === "ETH" ? "ethereum" : claimLinkToken === "BNB" ? "bnb" : "solana";
 }
 
 export type ClaimLinksHead = { title: string; description: string; imagePath: string; alt: string; ogUrlSuffix: string };
@@ -111,6 +115,15 @@ const ETH_HEAD: ClaimLinksHead = {
   ogUrlSuffix: "?chain=eth&v=4",
 };
 
+const BNB_HEAD: ClaimLinksHead = {
+  title: "Seal BNB in a link · SolPortal",
+  description:
+    "Seal BNB in a link, DM it privately, they claim it to their BNB Chain address. Anyone with the link can claim it, so private DM only. Beta cap 0.2 BNB and 0.5 SOL of value, 0.5% fee on top.",
+  imagePath: BNB_CLAIM_LINKS_OG_PATH,
+  alt: "Black envelope with a gold BNB stamp and wax seal. Seal BNB in a private link; they claim it into their BNB Chain wallet.",
+  ogUrlSuffix: "?chain=bnb&v=4",
+};
+
 const REQUEST_HEAD: ClaimLinksHead = {
   title: "Open request — pay by DM · SolPortal",
   description:
@@ -122,12 +135,12 @@ const REQUEST_HEAD: ClaimLinksHead = {
 
 /**
  * Sender-page share head. Precedence: a parsed public request card
- * first, then a bare open request, then the chain=eth deep link, then
+ * first, then a bare open request, then the chain=eth/bnb deep link, then
  * the plain SOL card byte-identical to before. The request card's own
  * fields are built by claim-request-og; this only decides the rest.
  */
-export function claimLinksHead(input: { request: boolean; hasCard: boolean; chain: "eth" | undefined }): ClaimLinksHead | null {
+export function claimLinksHead(input: { request: boolean; hasCard: boolean; chain: "eth" | "bnb" | undefined }): ClaimLinksHead | null {
   if (input.hasCard) return null;
   if (input.request) return REQUEST_HEAD;
-  return input.chain === "eth" ? ETH_HEAD : SOL_HEAD;
+  return input.chain === "eth" ? ETH_HEAD : input.chain === "bnb" ? BNB_HEAD : SOL_HEAD;
 }

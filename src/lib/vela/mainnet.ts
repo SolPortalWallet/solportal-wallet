@@ -62,6 +62,7 @@ import {
   sealedSignBnbTransfer,
   sealedSignBtcTransfer,
   sealedSignErc20Transfer,
+  sealedSignBnbClaimFunding,
   sealedSignEthClaimFunding,
   sealedSignEthTransfer,
   sealedSignTonProof,
@@ -85,7 +86,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signBep20TransferFromPhrase, signBnbTransferFromPhrase, signBtcTransferFromPhrase, signErc20TransferFromPhrase, signBnbClaimFundingFromPhrase, signEthClaimFundingFromPhrase, signEthTransferFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonClaimSenderAddressFromPhrase, tonConnectAccountFromPhrase, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type Bep20SendArgs, type BnbSendArgs, type BtcSendArgs, type Erc20SendArgs, type BnbClaimFundingArgs, type EthClaimFundingArgs, type EthSendArgs, type SignedBnbClaimFunding, type SignedEthClaimFunding, type SignedBep20Transfer, type SignedBnbTransfer, type SignedBtcTransfer, type SignedErc20Transfer, type SignedEthTransfer, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -124,11 +125,11 @@ import {
 } from "@/lib/vela/spl-send";
 import {
   BEP20_GAS_LIMIT, BNB_GAS_LIMIT, BNB_PRIORITY_FEE_FLOOR, ERC20_DECIMALS_SELECTOR,
-  ERC20_GAS_LIMIT, ETH_CLAIM_FEE_WALLET, ETH_GAS_LIMIT, bep20BalanceOfCalldata, bep20SendAsset, bep20TransferCalldata,
-  bytesHex, checkBep20SendCap, checkBnbSendCap, checkErc20SendCap, checkEthClaimFund, checkEthSendCap,
+  BNB_CLAIM_FEE_WALLET, ERC20_GAS_LIMIT, ETH_CLAIM_FEE_WALLET, ETH_GAS_LIMIT, bep20BalanceOfCalldata, bep20SendAsset, bep20TransferCalldata,
+  bytesHex, checkBep20SendCap, checkBnbClaimFund, checkBnbSendCap, checkErc20SendCap, checkEthClaimFund, checkEthSendCap,
   erc20BalanceOfCalldata, erc20SendAsset, erc20TransferCalldata, ethNotLandedProof,
   formatBnb, formatEth, validateBnbDestination, validateEthDestination,
-  type Bep20SendAsset, type Bep20SendIntent, type BnbSendIntent,
+  type Bep20SendAsset, type Bep20SendIntent, type BnbClaimFundIntent, type BnbClaimFundPlan, type BnbSendIntent,
   type Erc20SendAsset, type Erc20SendIntent, type EthClaimFundIntent, type EthClaimFundPlan, type EthSendIntent,
 } from "@/lib/vela/eth-send";
 import { buildSendReviewLedger, sendLockBlocks, sendLockReduce, type PriceQuote, type SendLockState, type SendReviewLedger } from "@/lib/vela/send-contract";
@@ -2723,6 +2724,206 @@ export async function signAndSendBep20(p: PreparedBep20Send, onSent?: (hash: str
     onSent,
   });
 }
+
+/* ---------------- BNB claim link funding (PR2) ---------------- */
+
+export type PreparedBnbClaimFund = {
+  intent: BnbClaimFundIntent;
+  from: string;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  balanceWei: bigint;
+  plan: BnbClaimFundPlan;
+  ledger: SendReviewLedger;
+  intentId: string;
+};
+
+/** Sign two-leg BNB claim funding; prices fetched HERE fresh, signer pins fee wallet + caps. */
+async function signBnbClaimFunding(args: Omit<BnbClaimFundingArgs, "prices" | "nowMs">): Promise<SignedBnbClaimFunding> {
+  const prices = (await fetchBnbSendPrices()).bnb;
+  const full: BnbClaimFundingArgs = { ...args, prices, nowMs: Date.now() };
+  return tonSign((mk, sealed) => sealedSignBnbClaimFunding(mk, sealed, full),
+    async (phrase) => signBnbClaimFundingFromPhrase(phrase, full));
+}
+
+/**
+ * Two-endpoint cross-checked read for claim funding: chainId 56,
+ * agreeing pending nonce, envelope + fee wallet plain EOAs (no
+ * code), balance covers total debit maximum. The envelope must be
+ * fresh: nonce 0 and zero balance on both reads, or a reused
+ * envelope could already be claimed/swept.
+ */
+async function readBnbClaimFundState(from: string, intent: BnbClaimFundIntent): Promise<{
+  nonce: bigint; balanceWei: bigint; maxFeePerGas: bigint; maxPriorityFeePerGas: bigint; plan: BnbClaimFundPlan;
+}> {
+  if (intent.feeDestination !== BNB_CLAIM_FEE_WALLET)
+    throw new Error("The fee destination isn't SolPortal's pinned BNB Chain fee wallet. Nothing was sent.");
+  const envelope = validateBnbDestination(intent.envelopeAddress, from);
+  if (!envelope.ok) throw new Error(envelope.reason);
+  const read = async (source: "primary" | "secondary") => {
+    const [chainId, nonce, balance, block, priority, envelopeCode, feeCode, envelopeNonce, envelopeBalance] = await Promise.all([
+      bnbRpc(source, "eth_chainId", []),
+      bnbRpc(source, "eth_getTransactionCount", [from, "pending"]),
+      bnbRpc(source, "eth_getBalance", [from, "latest"]),
+      bnbRpc(source, "eth_getBlockByNumber", ["latest", false]),
+      bnbRpc(source, "eth_maxPriorityFeePerGas", []),
+      bnbRpc(source, "eth_getCode", [envelope.value.address, "latest"]),
+      bnbRpc(source, "eth_getCode", [BNB_CLAIM_FEE_WALLET, "latest"]),
+      bnbRpc(source, "eth_getTransactionCount", [envelope.value.address, "latest"]),
+      bnbRpc(source, "eth_getBalance", [envelope.value.address, "latest"]),
+    ]);
+    const baseFee = (block as { baseFeePerGas?: unknown } | null)?.baseFeePerGas;
+    return {
+      chainId: hexQuantity(chainId, "chain", "BNB Chain"), nonce: hexQuantity(nonce, "nonce", "BNB Chain"),
+      balance: hexQuantity(balance, "balance", "BNB Chain"), baseFee: hexQuantity(baseFee, "base fee", "BNB Chain"),
+      priority: hexQuantity(priority, "priority fee", "BNB Chain"), envelopeCode, feeCode,
+      envelopeNonce: hexQuantity(envelopeNonce, "envelope nonce", "BNB Chain"),
+      envelopeBalance: hexQuantity(envelopeBalance, "envelope balance", "BNB Chain"),
+    };
+  };
+  const [a, b] = await Promise.all([read("primary"), read("secondary")]);
+  if (a.chainId !== 56n || b.chainId !== 56n)
+    throw new Error("BNB Chain network check failed (wrong chain). Nothing was sent.");
+  if (a.nonce !== b.nonce)
+    throw new Error("BNB Chain reads disagree on the nonce, so sending is paused. Nothing was sent.");
+  if (a.envelopeCode !== "0x" || b.envelopeCode !== "0x" || a.feeCode !== "0x" || b.feeCode !== "0x")
+    throw new Error("Claim envelope or fee wallet check failed. Nothing was sent.");
+  if (a.envelopeNonce !== 0n || b.envelopeNonce !== 0n || a.envelopeBalance !== 0n || b.envelopeBalance !== 0n)
+    throw new Error("That claim envelope isn't fresh. Make a new link. Nothing was sent.");
+  const balanceWei = a.balance < b.balance ? a.balance : b.balance;
+  // BSC base fee pinned at 0: priority is the whole price (bnbFeeFromReads refuses nonzero).
+  const { maxFeePerGas, maxPriorityFeePerGas: priority } = bnbFeeFromReads(a, b);
+  const prices = (await fetchBnbSendPrices()).bnb;
+  const checked = checkBnbClaimFund({
+    intent, senderAddress: from, maxFeePerGas, maxPriorityFeePerGas: priority,
+    prices, nowMs: Date.now(),
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  if (balanceWei < checked.value.totalDebitWei)
+    throw new Error(`Not enough BNB: this link needs up to ${formatBnb(checked.value.totalDebitWei)} BNB including fee, gas reserve and network fee maximum. Nothing was sent.`);
+  return { nonce: a.nonce, balanceWei, maxFeePerGas, maxPriorityFeePerGas: priority, plan: checked.value };
+}
+
+export async function prepareBnbClaimFund(intent: BnbClaimFundIntent): Promise<PreparedBnbClaimFund> {
+  if (sendLockBlocks(readBnbLock()))
+    throw new Error("A previous BNB send is still unconfirmed. Check activity before sending again. Nothing was sent.");
+  const addresses = await getMultichainAddresses();
+  if (addresses.kind !== "ok")
+    throw new Error("Add companion other-chain addresses in Security first. Nothing was sent.");
+  const from = addresses.addresses.evm;
+  const state = await readBnbClaimFundState(from, intent);
+  const amt = formatBnb(intent.amountWei);
+  const ledger = buildSendReviewLedger({
+    youSend: `${amt} BNB by claim link`,
+    youSendUsd: null,
+    network: "BNB Chain",
+    assetIdentity: "Native coin · claim envelope",
+    to: intent.envelopeAddress, intentDestination: intent.envelopeAddress,
+    recipientGets: `${amt} BNB plus unused gas reserve`,
+    feeEstimate: `0.5% fee ${formatBnb(state.plan.feeWei)} BNB + up to ${formatBnb(state.plan.fundingGasMaxWei)} BNB network fee`,
+    feeMaximum: `${formatBnb(state.plan.totalDebitWei)} BNB maximum total`,
+    betaCap: `0.2 BNB and 0.5 SOL of value per claim link (uses ${state.plan.capSharePct.toFixed(1)}%)`,
+    capSharePct: state.plan.capSharePct,
+    leftInWallet: `${formatBnb(state.balanceWei - state.plan.totalDebitWei)} BNB after the maximum`,
+    checkResult: "Chain, nonce, balance, fresh envelope and pinned fee wallet checked on two BNB Chain reads",
+    finality: "Anyone with the link can claim it. Private DM only. Take it back until it's claimed.",
+    swipeLabel: `Swipe to seal ${amt} BNB in a claim link`,
+  });
+  if (!ledger.ok) throw new Error(ledger.reason);
+  return {
+    intent, from, nonce: state.nonce, maxFeePerGas: state.maxFeePerGas,
+    maxPriorityFeePerGas: state.maxPriorityFeePerGas, balanceWei: state.balanceWei,
+    plan: state.plan, ledger: ledger.value,
+    intentId: `bnb-claim:${from.toLowerCase()}:${intent.envelopeAddress.toLowerCase()}:${intent.amountWei}:${intent.reviewExpiresAtMs}`,
+  };
+}
+
+/**
+ * Broadcasts fee leg (nonce N) then envelope leg (N+1); the link is
+ * revealed by the caller ONLY when this resolves, which requires
+ * both receipts 0x1 on two endpoints. Any unknown outcome keeps
+ * the BNB send lock on and throws — the saved pending dispatch
+ * row is the recovery path (check / take back the envelope).
+ */
+export async function signAndSendBnbClaimFund(
+  p: PreparedBnbClaimFund,
+  onHashes?: (hashes: { feeHash: string; envelopeHash: string; feeRaw: string; envelopeRaw: string }) => void,
+): Promise<{ feeHash: string; envelopeHash: string }> {
+  if (usedBnbIntents.has(p.intentId)) throw new Error("This claim link was already submitted. Nothing was sent again.");
+  if (sendLockBlocks(readBnbLock())) throw new Error("A previous BNB send is still unconfirmed. Nothing was sent.");
+  if (bnbNonceInFlight !== null) throw new Error("Another BNB send is in flight. Nothing was sent.");
+  usedBnbIntents.add(p.intentId);
+  bnbNonceInFlight = p.intentId;
+  let broadcast = false;
+  try {
+    const addresses = await getMultichainAddresses();
+    if (addresses.kind !== "ok" || addresses.addresses.evm.toLowerCase() !== p.from.toLowerCase())
+      throw new Error("This wallet isn't the BNB Chain sender. Nothing was sent.");
+    const state = await readBnbClaimFundState(p.from, p.intent);
+    if (state.nonce !== p.nonce)
+      throw new Error("BNB Chain nonce changed since review. Review again. Nothing was sent.");
+    if (state.maxFeePerGas > p.maxFeePerGas || state.maxPriorityFeePerGas > p.maxPriorityFeePerGas)
+      throw new Error("BNB Chain fee rose above the reviewed maximum. Review again. Nothing was sent.");
+    if (state.plan.envelopeValueWei !== p.plan.envelopeValueWei || state.plan.feeWei !== p.plan.feeWei)
+      throw new Error("Claim amounts changed since review. Review again. Nothing was sent.");
+    const armed = sendLockReduce(readBnbLock(), { type: "arm", intentId: p.intentId });
+    if (armed.kind !== "armed" || armed.intentId !== p.intentId || !writeBnbLock(armed))
+      throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
+    const signed = await signBnbClaimFunding({
+      intent: p.intent, nonce: p.nonce,
+      maxFeePerGas: p.maxFeePerGas, maxPriorityFeePerGas: p.maxPriorityFeePerGas,
+      expectedFrom: p.from,
+    });
+    touch();
+    broadcast = true;
+    const hashes = { feeHash: signed.fee.hash, envelopeHash: signed.envelope.hash };
+    onHashes?.({ ...hashes, feeRaw: signed.fee.rawTx, envelopeRaw: signed.envelope.rawTx });
+    const sendLeg = async (rawTx: string, hash: string) => {
+      try {
+        const result = await bnbRpc("primary", "eth_sendRawTransaction", [rawTx]);
+        if (typeof result !== "string" || result.toLowerCase() !== hash.toLowerCase())
+          throw new Error("BNB Chain broadcast answer didn't match the signed send. Check activity before sending again.");
+      } catch (error) {
+        if (/already known/i.test(errText(error))) return;
+        throw error;
+      }
+    };
+    try {
+      await sendLeg(signed.fee.rawTx, signed.fee.hash);
+      await sendLeg(signed.envelope.rawTx, signed.envelope.hash);
+    } catch (error) {
+      writeBnbLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.envelope.hash });
+      throw error;
+    }
+    writeBnbLockFor(p.intentId, { kind: "unknown", intentId: p.intentId, hash: signed.envelope.hash });
+    // Both receipts must land; pollBnbOutcome clears the lock on the
+    // envelope receipt, so confirm the fee leg first without clearing.
+    let feeOk = false;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const feeReceipt = await readEthReceiptBoth(signed.fee.hash, p.from, BNB_CLAIM_FEE_WALLET, bnbRpc);
+      if (feeReceipt?.status === "0x1") { feeOk = true; break; }
+      if (feeReceipt?.status === "0x0") break;
+      if (attempt < 29) await new Promise((resolve) => setTimeout(resolve, 2_000));
+    }
+    // Envelope poll always runs so the unknown-outcome lock can clear
+    // even when the fee leg failed/timed out (partial-leg recovery).
+    await pollBnbOutcome(p, signed.envelope.hash, p.intent.envelopeAddress);
+    if (!feeOk)
+      throw new Error("BNB claim funding is still unconfirmed. The link was not revealed — Resume it from your dispatches before sending again.");
+    return hashes;
+  } catch (error) {
+    if (!broadcast) {
+      usedBnbIntents.delete(p.intentId);
+      const lock = readBnbLock();
+      if (lock.kind === "armed" && lock.intentId === p.intentId) writeBnbLock({ kind: "idle" });
+    }
+    throw error;
+  } finally {
+    bnbNonceInFlight = null;
+  }
+}
+
 
 /** The shared mainnet connection (same-origin /api/rpc). For previews and simulations. */
 export function mainnetConnection(): Connection {
