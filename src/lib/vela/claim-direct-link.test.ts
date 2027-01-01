@@ -9,7 +9,7 @@ const view = readFileSync("src/components/vela/claim-view.tsx", "utf8");
 
 test("sender route indexable generic OG, never reads fragment", () => {
   assert.match(route, /createFileRoute\("\/claim-links"\)/);
-  assert.match(route, /CLAIM_LINKS_OG_PATH/);
+  assert.match(route, /claimLinksHead/);
   assert.doesNotMatch(route, /\bCLAIM_OG_PATH\b/);
   assert.doesNotMatch(route, /noindex|location\.hash|takeClaimFragment|decodeClaimFragment/);
 });
@@ -27,6 +27,6 @@ test("telegram guard: sender refuses in Mini App however reached", () => {
   assert.match(page, /useTelegramMode/);
   assert.match(page, /Claim links aren&apos;t available in Telegram/);
   // Inner sender only mounts outside Telegram.
-  assert.match(page, /if \(!telegram\) return <ClaimLinksSender \/>/);
+  assert.match(page, /if \(!telegram\) return <ClaimLinksSender initialChain=\{initialChain\} \/>/);
   assert.doesNotMatch(page, /export default function ClaimLinksSender/);
 });
