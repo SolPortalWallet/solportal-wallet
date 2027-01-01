@@ -18,6 +18,7 @@ import { ETH_CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-envelope-asset
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const sender = read("../../components/vela/bnb-claim-sender.tsx");
+const receiver = read("../../components/vela/bnb-claim-receiver-view.tsx");
 
 describe("BNB claim skin parity", () => {
   it("hero/mail/ledger/presets/custom/days/Seal/honesty match the Solana look", () => {
@@ -94,6 +95,16 @@ describe("BNB claim skin parity", () => {
     const ogBytes = Buffer.from(BNB_CLAIM_OG_ENVELOPE_DATA_URL.split(",")[1], "base64");
     assert.equal(createHash("sha256").update(ogBytes).digest("hex"),
       "f6a3b732a228092c2937b30ad8b5e69daf185bf720a3086a2911ce1d931f4549");
+  });
+
+  it("receiver explorer link pins bscscan.com, never the bnberscan lookalike", () => {
+    // Security Reviewer Medium (PR #579): mirroring etherscan.io invented
+    // bnberscan.io. The repo's pinned BNB explorer is bscscan.com
+    // (mainnet-receive.tsx); a wallet must never send receivers to an
+    // unverified explorer domain.
+    assert.ok(receiver.includes("href={`https://bscscan.com/tx/${phase.hash}`}"));
+    assert.ok(receiver.includes(">View on BscScan</a>"));
+    assert.ok(!receiver.includes("bnberscan"), "unverified explorer domain present");
   });
 
   it("money logic call sites untouched by the skin", () => {

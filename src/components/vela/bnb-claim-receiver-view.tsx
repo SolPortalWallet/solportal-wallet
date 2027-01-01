@@ -128,7 +128,7 @@ export function BnbClaimReceiverView() {
           {phase.remainderWei > 0n ? (
             <p className="mt-2 text-sm text-pretty">{formatBnb(phase.remainderWei)} BNB stays in the envelope (beta relay cap per claim). Open this same link again to claim the rest.</p>
           ) : null}
-          <a className="mt-3 inline-block text-sm font-semibold text-[#e0b86a] underline" href={`https://bnberscan.io/tx/${phase.hash}`} target="_blank" rel="noreferrer">View on Bnberscan</a>
+          <a className="mt-3 inline-block text-sm font-semibold text-[#e0b86a] underline" href={`https://bscscan.com/tx/${phase.hash}`} target="_blank" rel="noreferrer">View on BscScan</a>
         </section>
       ) : null}
 
