@@ -104,8 +104,9 @@ describe("coin detail Vault Lever doors", () => {
       // PR3-PR6: exact natives + pinned Ethereum stables Send live; BSC stables gated BNB-only.
       const live = coin.targetId !== "bsc.usdc" && coin.targetId !== "bsc.usdt";
       assert.deepEqual(moveIds(coin, false),
-        coin.targetId === "eth.eth" ? [["send", true], ["receive", true], ["send-by-link", true]] : [["send", live], ["receive", true]], coin.symbol);
+        coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" ? [["send", true], ["receive", true], ["send-by-link", true]] : [["send", live], ["receive", true]], coin.symbol);
       if (coin.targetId === "eth.eth") assert.deepEqual(d.move[2]!.action, { kind: "send-by-link-eth" });
+      if (coin.targetId === "bsc.bnb") assert.deepEqual(d.move[2]!.action, { kind: "send-by-link-bnb" });
       assert.deepEqual(d.move[0]!.action,
         coin.targetId === "eth.eth" ? { kind: "send-eth" }
         : coin.targetId === "eth.usdc" || coin.targetId === "eth.usdt" ? { kind: "send-erc20", assetId: coin.targetId }

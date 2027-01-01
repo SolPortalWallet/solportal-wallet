@@ -2,17 +2,17 @@
 /**
  * Design 5 (Joe-picked 2026-12-31): postmark stamp rail + engraved tickets.
  * Presentation only — every tap still runs the existing claim handlers.
- * BNB/BTC stamps are gated SOON with a tap-why note; they never imply a
- * live claim path (BNB claim PR2 / BTC claim are not built yet).
+ * BTC stamp is gated SOON with a tap-why note; it never implies a live
+ * claim path (BTC claim is not built yet). BNB went live with claim PR2.
  */
 import { useState } from "react";
 
-export type ClaimStampChain = "solana" | "ethereum";
+export type ClaimStampChain = "solana" | "ethereum" | "bnb";
 
 const STAMPS = [
   { id: "solana", ticker: "SOL", name: "Solana", soon: false },
   { id: "ethereum", ticker: "ETH", name: "Ethereum", soon: false },
-  { id: "bnb", ticker: "BNB", name: "BNB Chain", soon: true },
+  { id: "bnb", ticker: "BNB", name: "BNB Chain", soon: false },
   { id: "btc", ticker: "BTC", name: "Bitcoin", soon: true },
   { id: "gram", ticker: "GRAM", name: "Telegram", soon: false },
 ] as const;
@@ -70,7 +70,7 @@ export function ClaimStampRail({ selected, onSelect, onGram }: {
       </div>
       {soon ? (
         <p className="mt-2 text-center text-xs text-pretty text-muted" role="status">
-          {soon} claim links are coming soon — not live yet. SOL, ETH and GRAM work today.
+          {soon} claim links are coming soon — not live yet. SOL, ETH, BNB and GRAM work today.
         </p>
       ) : null}
     </div>

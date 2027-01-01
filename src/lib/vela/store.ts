@@ -293,7 +293,7 @@ type Ephemeral = {
   /** Exact coin preselected by the Receive door (id + symbol + icon); session only, never persisted. */
   mainnetReceiveCoin: { id: string; symbol: string; icon: string | null } | null;
   /** Claim Links token preselected by the door that opened it (coin detail USDC); session only, consumed on open. */
-  claimLinkToken: "SOL" | "USDC" | "ETH" | null;
+  claimLinkToken: "SOL" | "USDC" | "ETH" | "BNB" | null;
   /** Registry mint preselected for SPL send by coin door/picker; session only. */
   mainnetSendMint: string | null;
   /** Simulated Practice claim phase; session only, reset with the demo. */
@@ -352,7 +352,7 @@ type Actions = {
   openMainnetAction: (action: "send" | "receive", receiveChain?: "sol" | "eth" | "bsc" | "btc" | "ton", sendMint?: string, receiveCoin?: { id: string; symbol: string; icon: string | null }) => void;
   clearMainnetAction: () => void;
   /** Open Claim Links with this token preselected (exact-identity doors only). */
-  openClaimLinks: (token: "SOL" | "USDC" | "ETH") => void;
+  openClaimLinks: (token: "SOL" | "USDC" | "ETH" | "BNB") => void;
   clearClaimLinkToken: () => void;
   toggleWatch: (item: Omit<WatchItem, "addedAt">) => void;
   /** Refresh USD prices of runtime tokens from /api/prices. */

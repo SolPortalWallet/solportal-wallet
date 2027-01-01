@@ -20,6 +20,8 @@ import { claimKeypair, decodeClaimFragment, type ClaimNetwork } from "@/lib/vela
 import type { ClaimLinkRecord } from "@/lib/vela/claim-store";
 import { decodeEthClaimFragment } from "@/lib/vela/eth-claim-link";
 import type { EthClaimRecord } from "@/lib/vela/eth-claim-store";
+import { decodeBnbClaimFragment } from "@/lib/vela/bnb-claim-link";
+import type { BnbClaimRecord } from "@/lib/vela/bnb-claim-store";
 
 export const RECALL_INDEX_VERSION = 1;
 export const RECALL_EXPIRY_DAYS = [1, 7, 30] as const;
@@ -53,8 +55,8 @@ export function recallAuthMessage(sender: string, action: "save" | "list", issue
 export type RecallIndexEntry = {
   v: 1;
   claimAddress: string;
-  /** Solana mainnet/devnet, or "ethereum" for ETH claim envelopes (v2 chain tag). */
-  network: ClaimNetwork | "ethereum";
+  /** Solana mainnet/devnet, "ethereum" for ETH or "bnb-chain" for BNB claim envelopes (v2 chain tag). */
+  network: ClaimNetwork | "ethereum" | "bnb-chain";
   createdAt: number;
   expiresAt: number;
   iv: string;
@@ -72,6 +74,10 @@ function aad(sender: string, claimAddress: string): Uint8Array {
 /** ETH entries bind the chain into AAD so a Solana entry can never open as ETH or vice versa. */
 function aadEth(sender: string, claimAddress: string): Uint8Array {
   return new TextEncoder().encode(`solportal.claim-recall-index.v2:ethereum:${sender}:${claimAddress.toLowerCase()}`);
+}
+/** BNB entries bind their own chain tag into AAD so ETH/Solana entries can never open as BNB or vice versa. */
+function aadBnb(sender: string, claimAddress: string): Uint8Array {
+  return new TextEncoder().encode(`solportal.claim-recall-index.v2:bnb-chain:${sender}:${claimAddress.toLowerCase()}`);
 }
 
 async function keyFromSignature(signature: Uint8Array): Promise<CryptoKey> {
@@ -190,6 +196,63 @@ export async function decryptEthRecallEntry(sender: string, entry: RecallIndexEn
   return payload;
 }
 
+type BnbRecallPayload = Omit<BnbClaimRecord, "secret"> & { fragment: string };
+
+/**
+ * BNB take-back save: same wallet-keyed ciphertext index, chain-
+ * tagged "bnb-chain". The fragment must be a valid b1m payload and
+ * the record chain must match; server sees ciphertext only (plus
+ * the envelope address as plaintext recall metadata).
+ */
+export async function encryptBnbRecallEntry(
+  sender: string,
+  record: Omit<BnbClaimRecord, "secret">,
+  fragment: string,
+  keySignature: Uint8Array,
+): Promise<RecallIndexEntry> {
+  const key = decodeBnbClaimFragment(fragment);
+  if (!key || record.chain !== "bnb-chain" || !/^0x[0-9a-fA-F]{40}$/.test(record.id)) {
+    key?.fill(0);
+    throw new Error("That BNB claim link could not be saved for restore. Nothing was saved.");
+  }
+  key.fill(0);
+  const payload: BnbRecallPayload = { ...record, fragment };
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const aes = await keyFromSignature(keySignature);
+  const ct = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: aadBnb(sender, record.id) as BufferSource },
+    aes,
+    new TextEncoder().encode(JSON.stringify(payload)) as BufferSource,
+  ));
+  return { v: 1, claimAddress: record.id, network: "bnb-chain", createdAt: record.createdAt, expiresAt: record.expiresAt, iv: b64(iv), ct: b64(ct) };
+}
+
+export async function decryptBnbRecallEntry(sender: string, entry: RecallIndexEntry, keySignature: Uint8Array): Promise<BnbRecallPayload> {
+  if (!validRecallEntry(entry) || entry.network !== "bnb-chain")
+    throw new Error("A saved BNB take-back copy could not be read. Nothing was restored from it.");
+  let plain: ArrayBuffer;
+  try {
+    const aes = await keyFromSignature(keySignature);
+    plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(entry.iv) as BufferSource, additionalData: aadBnb(sender, entry.claimAddress) as BufferSource },
+      aes,
+      unb64(entry.ct) as BufferSource,
+    );
+  } catch {
+    throw new Error("That wallet could not unlock the saved take-back copies. Nothing was restored.");
+  }
+  let payload: BnbRecallPayload;
+  try { payload = JSON.parse(new TextDecoder().decode(plain)) as BnbRecallPayload; } catch {
+    throw new Error("A saved BNB take-back copy could not be read. Nothing was restored from it.");
+  }
+  const key = typeof payload.fragment === "string" ? decodeBnbClaimFragment(payload.fragment) : null;
+  const ok = Boolean(key) && payload.chain === "bnb-chain" &&
+    typeof payload.id === "string" && payload.id.toLowerCase() === entry.claimAddress.toLowerCase();
+  key?.fill(0);
+  if (!ok) throw new Error("A saved BNB take-back copy did not match its link. Nothing was restored from it.");
+  return payload;
+}
+
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /** Strict entry validation, shared by client and server. Ciphertext only, bounded sizes. */
@@ -198,7 +261,7 @@ export function validRecallEntry(x: unknown): x is RecallIndexEntry {
   const e = x as Record<string, unknown>;
   if (e.v !== 1) return false;
   if (typeof e.claimAddress !== "string") return false;
-  if (e.network === "ethereum") {
+  if (e.network === "ethereum" || e.network === "bnb-chain") {
     if (!/^0x[0-9a-fA-F]{40}$/.test(e.claimAddress) || /^0x0+$/.test(e.claimAddress)) return false;
   } else if (e.network === "mainnet" || e.network === "devnet") {
     try { if (new PublicKey(e.claimAddress).toBase58() !== e.claimAddress) return false; } catch { return false; }

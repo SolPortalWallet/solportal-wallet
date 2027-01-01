@@ -138,6 +138,12 @@ export function parseClaimBackupCode(input: string | null | undefined): ClaimBac
   return { network, seed, claimAddress: new PublicKey(addressBytes).toBase58() };
 }
 
+/** True when pasted text carries the BNB SPN1 prefix (wrong-tab refusal). Prefix-only: no secp256k1 import in this module. */
+export function isBnbClaimBackupCodeText(input: string | null | undefined): boolean {
+  if (typeof input !== "string" || input.length > 512) return false;
+  return /^SPN[1IL]/i.test(input.trim().replace(/[\s-]+/g, ""));
+}
+
 /** True when pasted text carries the Ethereum SPE1 prefix (wrong-tab refusal). */
 export function isEthClaimBackupCodeText(input: string | null | undefined): boolean {
   if (typeof input !== "string" || input.length > 512) return false;

@@ -1,7 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * chain=eth deep link: ETH banner + Ethereum tab on the sender page.
- * The chain value is public routing only — allowlisted exact "eth",
+ * chain=eth/bnb deep links: ETH/BNB banner + matching tab on the
+ * sender page. The chain value is public routing only — allowlisted
+ * exact "eth"/"bnb",
  * everything else dropped to the plain SOL card, never reflected.
  */
 import { test } from "node:test";
@@ -10,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   CLAIM_LINKS_OG_PATH,
+  BNB_CLAIM_LINKS_OG_PATH,
   ETH_CLAIM_LINKS_OG_PATH,
   claimLinksChainFromSearch,
   claimLinksHead,
@@ -21,12 +23,14 @@ const route = read("../../routes/claim-links.tsx");
 const page = read("../../components/vela/claim-links-page.tsx");
 const moreView = read("../../components/vela/more-view.tsx");
 const claimEthRoute = read("../../routes/claim-eth.tsx");
+const claimBnbRoute = read("../../routes/claim-bnb.tsx");
 
-test("only exact chain=eth is accepted; adversarial values are dropped", () => {
+test("only exact chain=eth/bnb are accepted; adversarial values are dropped", () => {
   assert.equal(claimLinksChainFromSearch({ chain: "eth" }), "eth");
+  assert.equal(claimLinksChainFromSearch({ chain: "bnb" }), "bnb");
   const bad: unknown[] = [
-    "bnb", "btc", "sol", "solana", "ethereum", "ETH", "Eth", " eth", "eth ", "", "eth&v=4",
-    ["eth"], ["eth", "eth"], { chain: "eth" }, 1, 0, true, false, null, undefined,
+    "btc", "sol", "solana", "ethereum", "bsc", "ETH", "Eth", "BNB", "Bnb", " eth", "eth ", " bnb", "bnb ", "", "eth&v=4", "bnb&v=4",
+    ["eth"], ["eth", "eth"], ["bnb"], { chain: "eth" }, { chain: "bnb" }, 1, 0, true, false, null, undefined,
     "x".repeat(10_000), "<script>alert(1)</script>", "eth%00", "ｅｔｈ",
   ];
   for (const chain of bad) {
@@ -50,6 +54,21 @@ test("chain=eth head is the generic ETH banner with honest caps and fee", () => 
   assert.match(claimEthRoute, /https:\/\/app\.solportalwallet\.com\/api\/claim-eth\/og\?v=2/);
 });
 
+test("chain=bnb head is the generic BNB banner with honest caps and fee", () => {
+  const head = claimLinksHead({ request: false, hasCard: false, chain: "bnb" });
+  assert.deepEqual(head, {
+    title: "Seal BNB in a link · SolPortal",
+    description:
+      "Seal BNB in a link, DM it privately, they claim it to their BNB Chain address. Anyone with the link can claim it, so private DM only. Beta cap 0.2 BNB and 0.5 SOL of value, 0.5% fee on top.",
+    imagePath: "/api/claim-bnb/og?v=1",
+    alt: "Black envelope with a gold BNB stamp and wax seal. Seal BNB in a private link; they claim it into their BNB Chain wallet.",
+    ogUrlSuffix: "?chain=bnb&v=4",
+  });
+  assert.equal(BNB_CLAIM_LINKS_OG_PATH, "/api/claim-bnb/og?v=1");
+  assert.match(claimBnbRoute, /https:\/\/app\.solportalwallet\.com\/api\/claim-bnb\/og\?v=1/);
+  assert.match(claimBnbRoute, /noindex/);
+});
+
 test("plain visit stays the exact SOL card; unknown chain never reflects", () => {
   const plain = claimLinksHead({ request: false, hasCard: false, chain: undefined });
   assert.deepEqual(plain, {
@@ -61,29 +80,33 @@ test("plain visit stays the exact SOL card; unknown chain never reflects", () =>
     ogUrlSuffix: "",
   });
   assert.equal(CLAIM_LINKS_OG_PATH, "/api/claim-links/og?v=3");
-  for (const chain of ["bnb", "<script>alert(1)</script>", "x".repeat(500)]) {
+  for (const chain of ["btc", "<script>alert(1)</script>", "x".repeat(500)]) {
     const head = claimLinksHead({ request: false, hasCard: false, chain: claimLinksChainFromSearch({ chain }) });
     assert.deepEqual(head, plain);
     assert.ok(!JSON.stringify(head).includes(chain), "raw chain value must not reach meta");
   }
 });
 
-test("request keeps precedence over chain=eth", () => {
+test("request keeps precedence over chain=eth/bnb", () => {
   // Parsed public request card: route builds its own head, chain ignored.
   assert.equal(claimLinksHead({ request: true, hasCard: true, chain: "eth" }), null);
+  assert.equal(claimLinksHead({ request: true, hasCard: true, chain: "bnb" }), null);
   assert.equal(claimLinksHead({ request: true, hasCard: true, chain: undefined }), null);
   // Bare open request also beats the ETH deep link.
-  const bare = claimLinksHead({ request: true, hasCard: false, chain: "eth" });
+  const bare = claimLinksHead({ request: true, hasCard: false, chain: "bnb" });
   assert.equal(bare?.title, "Open request — pay by DM · SolPortal");
   assert.equal(bare?.ogUrlSuffix, "?v=5&request=1");
   assert.equal(bare?.imagePath, CLAIM_LINKS_OG_PATH);
 });
 
-test("page opens Ethereum on chain=eth, Solana otherwise, door token preserved", () => {
+test("page opens Ethereum/BNB on chain=eth/bnb, Solana otherwise, door token preserved", () => {
   assert.equal(claimLinksInitialChain("eth", null), "ethereum");
   assert.equal(claimLinksInitialChain("eth", "SOL"), "ethereum");
   assert.equal(claimLinksInitialChain("eth", "USDC"), "ethereum");
   assert.equal(claimLinksInitialChain(undefined, "ETH"), "ethereum");
+  assert.equal(claimLinksInitialChain("bnb", null), "bnb");
+  assert.equal(claimLinksInitialChain("bnb", "ETH"), "bnb");
+  assert.equal(claimLinksInitialChain(undefined, "BNB"), "bnb");
   assert.equal(claimLinksInitialChain(undefined, "SOL"), "solana");
   assert.equal(claimLinksInitialChain(undefined, "USDC"), "solana");
   assert.equal(claimLinksInitialChain(undefined, null), "solana");
@@ -91,15 +114,16 @@ test("page opens Ethereum on chain=eth, Solana otherwise, door token preserved",
 });
 
 test("route and page wiring: allowlist in, initialChain down, canonical plain", () => {
-  assert.match(route, /claimLinksChainFromSearch\(search\) \? \{ chain: "eth" as const \} : \{\}/);
-  assert.match(route, /chainEth: search\.chain === "eth"/);
-  assert.match(route, /<ClaimLinksPage initialChain=\{search\.chain === "eth" \? "ethereum" : undefined\} \/>/);
+  assert.match(route, /claimLinksChainFromSearch\(search\) \? \{ chain: claimLinksChainFromSearch\(search\) \} : \{\}/);
+  assert.match(route, /chain: search\.chain,/);
+  assert.match(route, /<ClaimLinksPage initialChain=\{search\.chain === "eth" \? "ethereum" : search\.chain === "bnb" \? "bnb" : undefined\} \/>/);
   assert.match(route, /links: \[\{ rel: "canonical", href: `\$\{SITE\}\/claim-links` \}\]/);
-  assert.ok(!/search\.chain[^=]/.test(route.replace(/search\.chain === "eth"/g, "")), "chain value itself is never interpolated");
+  assert.ok(!route.includes("${search.chain}"), "chain value itself is never interpolated");
   assert.match(page, /export default function ClaimLinksPage\(\{ initialChain \}/);
-  assert.match(page, /claimLinksInitialChain\(initialChain === "ethereum" \? "eth" : undefined, claimLinkToken\)/);
+  assert.match(page, /claimLinksInitialChain\(initialChain === "ethereum" \? "eth" : initialChain === "bnb" \? "bnb" : undefined, claimLinkToken\)/);
   // Request hashes override the deep link both ways.
   assert.match(page, /setEthRequestFrom\(ethDecoded\.request\);\s+setClaimChain\("ethereum"\)/);
+  assert.match(page, /setBnbRequestFrom\(bnbDecoded\.request\);\s+setClaimChain\("bnb"\)/);
   assert.match(page, /setRequestFrom\(decoded\.request\);\s+setClaimChain\("solana"\)/);
   // More-view mount unchanged: no prop, plain Solana default.
   assert.match(moreView, /<ClaimLinksPage \/>/);
