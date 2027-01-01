@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
 import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
@@ -15,7 +15,7 @@ import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { engravedGoldButton, engravedSerifTitle, HairlineLabel, TokenMark } from "@/components/vela/ui";
-import { CardNetworkBadge, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
+import { CardNetworkBadge, MainnetUnlock, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { SolomonPassBadge } from "@/components/vela/solomon-pass-view";
 import { fetchBronzeStatus } from "@/lib/vela/solomon-pass-bronze-client";
 import { BalanceCard } from "@/components/vela/balance-card";
@@ -140,6 +140,14 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null } | null>(null);
   const backupPending = useBackupPending(address);
   const [backingUp, setBackingUp] = useState(false);
+  // Locked Home unlocks in place (Joe 2027-01-01): no tab detour to Swap/More
+  // to reach Face ID. Session stays memory-only; reload still locks.
+  const homeLocked = !net.unlocked && Boolean(net.vault);
+  const unlockRef = useRef<HTMLDivElement>(null);
+  function scrollToUnlock() {
+    unlockRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    unlockRef.current?.querySelector<HTMLElement>("button:not([disabled])")?.focus({ preventScroll: true });
+  }
   // Once per app launch: a full-screen reminder while this wallet still isn't backed up.
   const [reminder, setReminder] = useState(() => isBackupPending(address) && takeLaunchReminder());
   const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.chain ? "" : row.mint }));
@@ -181,6 +189,12 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         <SolomonPassBadge bronzeStatus={bronzeStatus} />
       </div>
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
+      {homeLocked ? (
+        <div ref={unlockRef} data-testid="home-unlock-card" className="scroll-mt-4">
+          <MainnetUnlock purpose="see your balances" />
+          <p className="mt-2 text-xs text-muted">Locks on reload and after 30 minutes without use.</p>
+        </div>
+      ) : null}
       {backupPending ? (
         <button
           type="button"
@@ -294,6 +308,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                 priceDelayed={row.priceDelayed}
                 change24hPct={row.change24hPct}
                 onClick={() => {
+                  if (display.amountText === "Locked") { scrollToUnlock(); return; }
                   // Option 2: each coin opens its own detail page; Swap inside is the door.
                   if (row.xchain) {
                     setDetail({
