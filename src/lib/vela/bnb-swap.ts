@@ -42,6 +42,7 @@
  * signed bytes is floor(quoted * 9900 / 10000), deadline in the
  * signed multicall bytes, recipient is always this wallet.
  */
+import { keccak_256 } from "@noble/hashes/sha3.js";
 import type { PriceQuote, SendResult } from "@/lib/vela/send-contract";
 import {
   BEP20_GAS_LIMIT,
@@ -105,6 +106,10 @@ export const BNB_SWAP_FEE_GAS_LIMIT_COIN = BEP20_GAS_LIMIT; // 100k coin transfe
 export const BNB_SWAP_FEE_GAS_LIMIT_BNB = BNB_GAS_LIMIT; // 21k plain BNB
 /** Deadline must sit inside this window at sign time (buffer before broadcast). */
 export const BNB_SWAP_DEADLINE_MIN_BUFFER_MS = 30_000;
+/** Extra headroom demanded at swipe time when an exact-amount
+ *  approval must land first (its poll + post-approve simulation can
+ *  take most of a minute; ETH lane precedent, review M3). */
+export const BNB_SWAP_APPROVE_DEADLINE_BUFFER_MS = 105_000;
 export const BNB_SWAP_DEADLINE_MAX_MS = 600_000;
 
 const PRICE_MAX_AGE_MS = 120_000;
@@ -684,31 +689,51 @@ export function parseBnbSwapLockRecord(raw: string | null): BnbSwapLockRecord | 
       return "corrupt";
     if (typeof p.swapNonce !== "string" || !/^\d+$/.test(p.swapNonce)) return "corrupt";
     if (typeof p.deadlineSec !== "number" || !Number.isSafeInteger(p.deadlineSec)) return "corrupt";
-    if (p.direction === "coin-to-bnb") {
-      if (typeof p.approveRawTx !== "string" || !/^0x02[0-9a-fA-F]+$/.test(p.approveRawTx)) return "corrupt";
-      if (typeof p.approveHash !== "string" || !HASH_RE.test(p.approveHash)) return "corrupt";
-      const approve = parseBnbSwapApproveRawTx(p.approveRawTx);
-      if (!approve || approve.assetId !== p.assetId) return "corrupt";
-    } else if (p.approveRawTx !== null || p.approveHash !== null) return "corrupt";
+    if (typeof p.createdAtMs !== "number" || !Number.isFinite(p.createdAtMs)) return "corrupt";
+    // Hash fields must be the keccak of the stored bytes and nonce
+    // fields must match the decoded legs: resume/recovery decisions
+    // (deadline + nonce proof, fee-nonce-consumed) trust these, so a
+    // tampered record reads corrupt instead of driving broadcasts.
+    const hashOf = (raw: string) => bytesHex(keccak_256(hexBytes(raw))).toLowerCase();
+    if (hashOf(p.swapRawTx) !== p.swapHash.toLowerCase()) return "corrupt";
+    const swapDecoded = decodeType2(hexBytes(p.swapRawTx));
+    if (swapDecoded.nonce !== BigInt(p.swapNonce)) return "corrupt";
     // Swap bytes must still parse as the pinned shape for this coin
     // and direction, judged at record creation time (deadline window).
-    const swapParsed = parseBnbSwapRawTx(p.swapRawTx, p.createdAtMs as number);
+    const swapParsed = parseBnbSwapRawTx(p.swapRawTx, p.createdAtMs);
     if (!swapParsed || swapParsed.assetId !== p.assetId || swapParsed.direction !== p.direction) return "corrupt";
     if (swapParsed.deadlineSec !== p.deadlineSec) return "corrupt";
     if (swapParsed.recipient.toLowerCase() !== (p.from as string).toLowerCase()) return "corrupt";
+    // Approve leg: buys never carry one; sells carry one only when
+    // the allowance was short at sign time (skip-approve, review
+    // M3), exact-amount for this swap at swapNonce - 1.
+    if (p.approveRawTx === null && p.approveHash === null) {
+      // No approval leg: legal for buys and allowance-covered sells.
+    } else if (p.direction === "coin-to-bnb" &&
+        typeof p.approveRawTx === "string" && /^0x02[0-9a-fA-F]+$/.test(p.approveRawTx) &&
+        typeof p.approveHash === "string" && HASH_RE.test(p.approveHash)) {
+      if (hashOf(p.approveRawTx) !== p.approveHash.toLowerCase()) return "corrupt";
+      const approve = parseBnbSwapApproveRawTx(p.approveRawTx);
+      if (!approve || approve.assetId !== p.assetId) return "corrupt";
+      if (approve.amountUnits !== swapParsed.amountInUnits) return "corrupt";
+      if (decodeType2(hexBytes(p.approveRawTx)).nonce !== BigInt(p.swapNonce) - 1n) return "corrupt";
+    } else return "corrupt";
     if (typeof p.feeHash !== "string" || !HASH_RE.test(p.feeHash)) return "corrupt";
     if (typeof p.feeRawTx !== "string" || !/^0x02[0-9a-fA-F]+$/.test(p.feeRawTx) || p.feeRawTx.length > 2 + 2 * 512)
       return "corrupt";
     if (typeof p.feeNonce !== "string" || !/^\d+$/.test(p.feeNonce)) return "corrupt";
-    if (typeof p.createdAtMs !== "number" || !Number.isFinite(p.createdAtMs)) return "corrupt";
-    // The persisted fee bytes must still decode as a fee leg to the
-    // pinned wallet — a tampered record never broadcasts.
+    if (BigInt(p.feeNonce) !== BigInt(p.swapNonce) + 1n) return "corrupt";
+    if (hashOf(p.feeRawTx) !== p.feeHash.toLowerCase()) return "corrupt";
+    // The persisted fee bytes must still decode as the exact 0.85%
+    // fee leg for this swap to the pinned wallet — a tampered
+    // record never broadcasts.
     const d = decodeType2(hexBytes(p.feeRawTx));
     if (d.chainId !== BigInt(BNB_CHAIN_ID) || d.nonce !== BigInt(p.feeNonce)) return "corrupt";
+    const wantFeeUnits = bnbSwapFeeUnits(swapParsed.amountInUnits);
     if (p.direction === "bnb-to-coin") {
       if (d.to !== BNB_SWAP_FEE_WALLET.toLowerCase() || d.data.length !== 0 || d.gas !== BNB_SWAP_FEE_GAS_LIMIT_BNB)
         return "corrupt";
-      if (d.value <= 0n || d.value > bnbSwapFeeUnits(BNB_SWAP_BNB_CAP_WEI)) return "corrupt";
+      if (d.value !== wantFeeUnits) return "corrupt";
     } else {
       const asset = bep20SendAsset(p.assetId)!;
       if (d.to !== asset.contract.toLowerCase() || d.value !== 0n || d.gas !== BNB_SWAP_FEE_GAS_LIMIT_COIN)
@@ -717,7 +742,7 @@ export function parseBnbSwapLockRecord(raw: string | null): BnbSwapLockRecord | 
       const dest = readAddr(d.data, 4);
       const amount = readWord(d.data, 36);
       if (!dest || dest.toLowerCase() !== BNB_SWAP_FEE_WALLET.toLowerCase()) return "corrupt";
-      if (amount === null || amount <= 0n || amount > bnbSwapFeeUnits(asset.capUnits)) return "corrupt";
+      if (amount !== wantFeeUnits) return "corrupt";
     }
     return p as unknown as BnbSwapLockRecord;
   } catch { return "corrupt"; }

@@ -204,11 +204,11 @@ describe("swap calldata strict shape", () => {
 describe("signer legs and relay guards", () => {
   const signBuy = () => signBnbSwapFromPhrase(PHRASE, {
     intent: buyIntent(), nonce: 7n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
-    expectedFrom: FROM, tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
+    expectedFrom: FROM, allowanceUnits: 0n, tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
   });
   const signSell = () => signBnbSwapFromPhrase(PHRASE, {
     intent: sellIntent(), nonce: 7n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
-    expectedFrom: FROM, tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
+    expectedFrom: FROM, allowanceUnits: 0n, tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
   });
 
   it("buy: no approve, swap then fee nonces, relay guards accept exact shapes", () => {
@@ -232,6 +232,25 @@ describe("signer legs and relay guards", () => {
       { assetId: "bsc.usdt", amountUnits: 10n * E18 });
     assert.equal(parseBnbSwapRawTx(signed.swap.rawTx, NOW)?.direction, "coin-to-bnb");
   });
+  it("sell with allowance already covering skips the approve leg (M3)", () => {
+    const covered = signBnbSwapFromPhrase(PHRASE, {
+      intent: sellIntent(), nonce: 7n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
+      expectedFrom: FROM, allowanceUnits: 10n * E18,
+      tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
+    });
+    assert.equal(covered.approve, null);
+    assert.equal(covered.swap.nonce, 7n);
+    assert.equal(covered.fee.nonce, 8n);
+    // One unit short still signs the exact-amount approval first.
+    const short = signBnbSwapFromPhrase(PHRASE, {
+      intent: sellIntent(), nonce: 7n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
+      expectedFrom: FROM, allowanceUnits: 10n * E18 - 1n,
+      tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
+    });
+    assert.equal(short.approve?.nonce, 7n);
+    assert.equal(short.swap.nonce, 8n);
+    assert.equal(short.fee.nonce, 9n);
+  });
   it("tampered signed bytes refuse at the relay guard", () => {
     const signed = signBuy();
     const bytes = hexBytes(signed.swap.rawTx);
@@ -247,12 +266,12 @@ describe("signer legs and relay guards", () => {
   it("wrong sender and over-cap intents sign nothing", () => {
     assert.throws(() => signBnbSwapFromPhrase(PHRASE, {
       intent: buyIntent(), nonce: 0n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
-      expectedFrom: "0x3535353535353535353535353535353535353535",
+      expectedFrom: "0x3535353535353535353535353535353535353535", allowanceUnits: 0n,
       tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
     }), /isn't the BNB Chain sender/);
     assert.throws(() => signBnbSwapFromPhrase(PHRASE, {
       intent: buyIntent({ amountInUnits: 210_000_000_000_000_000n }), nonce: 0n,
-      maxFeePerGas: FEE, maxPriorityFeePerGas: FEE, expectedFrom: FROM,
+      maxFeePerGas: FEE, maxPriorityFeePerGas: FEE, expectedFrom: FROM, allowanceUnits: 0n,
       tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
     }), /Beta cap/);
   });
@@ -288,7 +307,7 @@ describe("persisted fee-leg record and resume decision (M1)", () => {
   const record = (): BnbSwapLockRecord => {
     const signed = signBnbSwapFromPhrase(PHRASE, {
       intent: buyIntent(), nonce: 7n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
-      expectedFrom: FROM, tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
+      expectedFrom: FROM, allowanceUnits: 0n, tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
     });
     return {
       v: 1, intentId: "bnb-swap:test", from: FROM, assetId: "bsc.usdt", direction: "bnb-to-coin",
@@ -310,6 +329,52 @@ describe("persisted fee-leg record and resume decision (M1)", () => {
     assert.equal(parseBnbSwapLockRecord(JSON.stringify(badFrom)), "corrupt");
     const badNonce = { ...rec, feeNonce: "9" };
     assert.equal(parseBnbSwapLockRecord(JSON.stringify(badNonce)), "corrupt");
+  });
+  it("hash, nonce and fee-amount fields are bound to the signed bytes", () => {
+    const rec = record();
+    // Tampered hash fields (reviewer probe: accepted before) corrupt.
+    assert.equal(parseBnbSwapLockRecord(JSON.stringify(
+      { ...rec, swapHash: `0x${"11".repeat(32)}` })), "corrupt");
+    assert.equal(parseBnbSwapLockRecord(JSON.stringify(
+      { ...rec, feeHash: `0x${"22".repeat(32)}` })), "corrupt");
+    // Tampered nonce fields corrupt (resume nonce proofs trust them).
+    assert.equal(parseBnbSwapLockRecord(JSON.stringify(
+      { ...rec, swapNonce: "6", feeNonce: "7" })), "corrupt");
+    assert.equal(parseBnbSwapLockRecord(JSON.stringify(
+      { ...rec, feeNonce: "10" })), "corrupt");
+    // A buy record carrying an approve leg is not a signer shape.
+    const sell = signBnbSwapFromPhrase(PHRASE, {
+      intent: sellIntent(), nonce: 7n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
+      expectedFrom: FROM, allowanceUnits: 0n,
+      tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
+    });
+    assert.equal(parseBnbSwapLockRecord(JSON.stringify(
+      { ...rec, approveRawTx: sell.approve!.rawTx, approveHash: sell.approve!.hash })), "corrupt");
+    // Allowance-covered sell: no approve leg, record round-trips.
+    const covered = signBnbSwapFromPhrase(PHRASE, {
+      intent: sellIntent(), nonce: 7n, maxFeePerGas: FEE, maxPriorityFeePerGas: FEE,
+      expectedFrom: FROM, allowanceUnits: 10n * E18,
+      tokenPrices: USDT_PRICES, bnbPrices: BNB_PRICES, nowMs: NOW,
+    });
+    const coveredRec: BnbSwapLockRecord = {
+      v: 1, intentId: "bnb-swap:test-covered", from: FROM, assetId: "bsc.usdt",
+      direction: "coin-to-bnb", approveRawTx: null, approveHash: null,
+      swapRawTx: covered.swap.rawTx, swapHash: covered.swap.hash, swapNonce: "7",
+      deadlineSec: sellIntent().deadlineSec,
+      feeRawTx: covered.fee.rawTx, feeHash: covered.fee.hash, feeNonce: "8",
+      createdAtMs: NOW,
+    };
+    assert.deepEqual(parseBnbSwapLockRecord(JSON.stringify(coveredRec)), coveredRec);
+    // Approve amount not equal to the swap input corrupts.
+    const sellRec: BnbSwapLockRecord = {
+      ...coveredRec, intentId: "bnb-swap:test-sell",
+      approveRawTx: sell.approve!.rawTx, approveHash: sell.approve!.hash,
+      swapRawTx: sell.swap.rawTx, swapHash: sell.swap.hash, swapNonce: "8",
+      feeRawTx: sell.fee.rawTx, feeHash: sell.fee.hash, feeNonce: "9",
+    };
+    assert.deepEqual(parseBnbSwapLockRecord(JSON.stringify(sellRec)), sellRec);
+    assert.equal(parseBnbSwapLockRecord(JSON.stringify(
+      { ...sellRec, approveRawTx: coveredRec.swapRawTx })), "corrupt");
   });
   it("resume decision table never broadcasts or releases on unknown", () => {
     const d = bnbSwapFeeResumeDecision;
@@ -358,9 +423,27 @@ describe("doors, Practice and source guards", () => {
     assert.match(panel, /0\.85% SolPortal fee/);
     assert.match(panel, /Practice caps removed/);
     assert.match(panel, /Resume previous swap/);
+    assert.match(panel, /Unlock BNB swapping/);
+    assert.match(panel, /recoverBnbSwapLock/);
     const mainnet = readFileSync(new URL("./mainnet.ts", import.meta.url), "utf8");
     assert.match(mainnet, /simulation runs after the exact-amount approval lands/);
     assert.match(mainnet, /writeBnbSwapRecord\(record\)/);
+    // M1/M2/M3 wiring order in signAndSendBnbSwap: sign-time sim,
+    // then arm, then sign, then compare-and-set persist, then drive.
+    const send = mainnet.slice(mainnet.indexOf("export async function signAndSendBnbSwap"),
+      mainnet.indexOf("export async function resumeBnbSwap"));
+    const order = [
+      "BNB_SWAP_APPROVE_DEADLINE_BUFFER_MS",
+      "simulateBnbSwap(p.from, p.plan",
+      'sendLockReduce(readBnbLock(), { type: "arm"',
+      "signBnbSwap({",
+      "writeBnbSwapRecord(record)",
+      "driveBnbSwapRecord(record, onHash)",
+    ].map((needle) => send.indexOf(needle));
+    assert.ok(order.every((at) => at >= 0), `missing wiring: ${order}`);
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
+    assert.match(mainnet, /export async function recoverBnbSwapLock/);
+    assert.match(mainnet, /existing\.intentId !== record\.intentId/);
     const rpc = readFileSync(new URL("./eth-rpc.server.ts", import.meta.url), "utf8");
     assert.match(rpc, /bnbSwapEthCallOk/);
     assert.match(rpc, /parseBnbSwapRawTx/);

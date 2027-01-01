@@ -10,8 +10,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import {
-  bnbSwapLockPending, errText, prepareBnbSwap, resumeBnbSwap, signAndSendBnbSwap,
-  type PreparedBnbSwap,
+  bnbSwapLockPending, errText, prepareBnbSwap, recoverBnbSwapLock, resumeBnbSwap,
+  signAndSendBnbSwap, type PreparedBnbSwap,
 } from "@/lib/vela/mainnet";
 import { formatBnb, parseBnb } from "@/lib/vela/eth-send";
 import { practiceBnbSwapQuote, type BnbSwapDirection } from "@/lib/vela/bnb-swap";
@@ -44,6 +44,9 @@ export function BnbSwapPanel({ assetId, direction: initialDirection, practice }:
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const [error, setError] = useState<string | null>(null);
   const [resumePending, setResumePending] = useState(false);
+  const [resumeFailed, setResumeFailed] = useState(false);
+  const [recoveryChecked, setRecoveryChecked] = useState(false);
+  const [recoveryAck, setRecoveryAck] = useState(false);
   const busyRef = useRef(false);
   const buy = direction === "bnb-to-coin";
   const symbol = coin?.symbol ?? assetId;
@@ -123,8 +126,33 @@ export function BnbSwapPanel({ assetId, direction: initialDirection, practice }:
       const hash = await resumeBnbSwap();
       if (hash) setStage({ kind: "done", hash });
       else { setStage({ kind: "form" }); setResumePending(false); }
+      setResumeFailed(false);
     } catch (e) {
       setStage({ kind: "form" });
+      setError(errText(e));
+      setResumePending(bnbSwapLockPending());
+      setResumeFailed(true);
+    } finally {
+      busyRef.current = false;
+    }
+  };
+
+  const recover = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setError(null);
+    try {
+      const recovered = await recoverBnbSwapLock();
+      if (recovered) {
+        setResumePending(false);
+        setResumeFailed(false);
+        setRecoveryChecked(false);
+        setRecoveryAck(false);
+      } else {
+        setError("Chain proof doesn't allow a manual unlock yet. Resume the previous swap instead, or check activity and try again.");
+        setResumePending(bnbSwapLockPending());
+      }
+    } catch (e) {
       setError(errText(e));
       setResumePending(bnbSwapLockPending());
     } finally {
@@ -168,6 +196,29 @@ export function BnbSwapPanel({ assetId, direction: initialDirection, practice }:
           <p className="text-sm font-semibold">A previous BNB swap is still finishing.</p>
           <p className="mt-1 text-xs text-muted">Resume drives the same signed legs to completion — nothing is signed or charged twice.</p>
           <PrimaryButton className="mt-3 w-full" onClick={() => void resume()}>Resume previous swap</PrimaryButton>
+          {resumeFailed ? (
+            <div className="mt-3 border-t border-[#e0b86a]/30 pt-3">
+              <p className="text-xs text-muted">
+                Only if resume says the record is damaged or the fee leg can no longer land:
+                check your BNB Chain activity first. Unlocking clears the stored swap record —
+                if the swap landed, its 0.85% fee may stay unpaid.
+              </p>
+              <label className="mt-2 flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={recoveryChecked}
+                  onChange={(e) => setRecoveryChecked(e.target.checked)} className="mt-0.5" />
+                I checked my BNB Chain activity for that swap.
+              </label>
+              <label className="mt-2 flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={recoveryAck} disabled={!recoveryChecked}
+                  onChange={(e) => setRecoveryAck(e.target.checked)} className="mt-0.5" />
+                I understand unlocking could leave the swap fee unpaid if it landed.
+              </label>
+              <GhostButton className="mt-3 w-full" disabled={!recoveryChecked || !recoveryAck}
+                onClick={() => void recover()}>
+                Unlock BNB swapping
+              </GhostButton>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

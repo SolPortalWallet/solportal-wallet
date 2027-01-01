@@ -1987,10 +1987,11 @@ export function signBep20TransferFromPhrase(phrase: string, args: Bep20SendArgs)
  * input, quoted/min-out and deadline. Signer re-checks caps, the
  * 0.85% fee, worst-case market ratio and fresh two-source prices
  * (bnb-swap.ts checkBnbSwap), builds approve (coin-in only, exact
- * amount to the pinned SmartRouter) + swap multicall + fee leg
- * itself, decode-checks every signed byte. Nonce order is approve,
- * swap, fee — the fee leg is signed here but the caller broadcasts
- * it only after the swap receipt succeeds on two endpoints, with
+ * amount to the pinned SmartRouter, only when the current allowance
+ * is below the input — review M3 skip-approve) + swap multicall +
+ * fee leg itself, decode-checks every signed byte. Nonce order is
+ * approve (if signed), swap, fee — the fee leg is signed here but
+ * the caller broadcasts it only after the swap receipt succeeds on two endpoints, with
  * the public fee bytes persisted in the send lock before the swap
  * broadcast so a closed tab can resume it. No third leg exists.
  */
@@ -2000,6 +2001,10 @@ export type BnbSwapArgs = {
   maxFeePerGas: bigint;
   maxPriorityFeePerGas: bigint;
   expectedFrom: string;
+  /** Current SmartRouter allowance read by the caller (coin-in);
+   *  signer approves exact-amount only when this is below the
+   *  input. The cap counts approve gas worst-case either way. */
+  allowanceUnits: bigint;
   tokenPrices: readonly [PriceQuote | null, PriceQuote | null];
   bnbPrices: readonly [PriceQuote | null, PriceQuote | null];
   nowMs: number;
@@ -2042,7 +2047,7 @@ export function signBnbSwapWithKey(privateKey: Uint8Array, args: BnbSwapArgs): S
     maxFeePerGas: args.maxFeePerGas,
     accessList: [] as const,
   };
-  const approve = buy ? null : signBnbSwapLeg(privateKey, {
+  const approve = buy || args.allowanceUnits >= plan.amountInUnits ? null : signBnbSwapLeg(privateKey, {
     ...base, nonce: nonce++, gasLimit: plan.approveGasLimit,
     to: plan.asset.contract, value: 0n, data: bnbSwapApproveCalldata(plan.approveUnits),
   }, checkBnbSwapApproveRawTx);
