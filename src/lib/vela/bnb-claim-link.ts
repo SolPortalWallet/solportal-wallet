@@ -1,8 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * BNB claim link — pure rules only (PR1). No route, door, signer
- * wiring, or broadcast ships here; BNB is not claimable until PR2
- * plus a tiny mainnet proof. Design (assessment 2026-12-31):
+ * BNB claim link — pure fragment rules (PR1), wired end to end in
+ * PR2 (sender, /claim-bnb receiver, request, SPN1 take-back code,
+ * recall). Not live or proved until merged, redeployed and
+ * tiny-proved on mainnet. Design (assessment 2026-12-31):
  * fresh secp256k1 envelope keypair in the sender's browser, the
  * 32-byte private key in the URL fragment ONLY under the versioned
  * `b1m…` prefix (the Solana `c1m…` and Ethereum `e1m…` parsers refuse it and vice versa), server/OG/logs/analytics never see the secret or amount.

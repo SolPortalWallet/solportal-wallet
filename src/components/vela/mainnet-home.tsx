@@ -422,6 +422,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             else if (action.kind === "receive") openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
             else if (action.kind === "send-by-link") openClaimLinks(action.token);
             else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
+            else if (action.kind === "send-by-link-bnb") openClaimLinks("BNB");
           }}
           onStake={() => { setDetail(null); setMore("stake"); }}
           onSell={() => {

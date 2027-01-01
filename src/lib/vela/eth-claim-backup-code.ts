@@ -181,6 +181,12 @@ export function ethClaimBackupCodeFromFragment(
   }
 }
 
+/** True when pasted text carries the BNB SPN1 prefix (wrong-tab refusal). */
+export function isBnbClaimBackupCodeText(input: string | null | undefined): boolean {
+  if (typeof input !== "string" || input.length > 512) return false;
+  return /^SPN[1IL]/i.test(input.trim().replace(/[\s-]+/g, ""));
+}
+
 /** True when pasted text carries the Solana SPB1 prefix (wrong-tab refusal). */
 export function isSolanaClaimBackupCodeText(input: string | null | undefined): boolean {
   if (typeof input !== "string" || input.length > 512) return false;

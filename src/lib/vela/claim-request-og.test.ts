@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { claimRequestCardElement, ethClaimCardElement } from "@/lib/vela/claim-og.server";
+import { bnbClaimCardElement, claimRequestCardElement, ethClaimCardElement } from "@/lib/vela/claim-og.server";
 import { ETH_CLAIM_OG_ENVELOPE_DATA_URL } from "@/lib/vela/eth-claim-og-asset";
+import { BNB_CLAIM_OG_ENVELOPE_DATA_URL } from "@/lib/vela/bnb-claim-og-asset";
 import {
   claimRequestCardDescription,
   claimRequestCardTitle,
@@ -67,4 +68,24 @@ test("eth claim banner is generic stamp art, nothing personal rides it", () => {
   assert.doesNotMatch(rendered.replace(ETH_CLAIM_OG_ENVELOPE_DATA_URL, ""), /0x[0-9a-fA-F]{40}|@solportalwallet|#e1m/);
   const ethReq = parseClaimRequestCard("?v=2&card=eth.0_001.-.seal")!;
   assert.ok(JSON.stringify(claimRequestCardElement(ethReq)).includes(ETH_CLAIM_OG_ENVELOPE_DATA_URL.slice(0, 64)));
+});
+
+test("bnb request card parses with bnb caps, no address", () => {
+  const card = parseClaimRequestCard("?v=1&card=bnb.0_01.solportalwallet.direct");
+  assert.deepEqual(card, { token: "BNB", amount: "0.01", handle: "@solportalwallet", direct: true });
+  assert.match(claimRequestCardDescription(card!), /on BNB Chain directly.*1 SOL of value/);
+  assert.match(JSON.stringify(claimRequestCardElement(card!)), /0\.01 BNB/);
+  assert.equal(parseClaimRequestCard("?v=1&card=bnb.0_21.-.seal"), null, "over 0.2 BNB cap");
+  const seal = parseClaimRequestCard("?v=2&card=bnb.0_01.-.seal")!;
+  assert.match(claimRequestCardDescription(seal), /0\.2 BNB and 0\.5 SOL of value/);
+});
+
+test("bnb claim banner is generic stamp art, nothing personal rides it", () => {
+  const rendered = JSON.stringify(bnbClaimCardElement());
+  assert.match(rendered, /Seal BNB/);
+  assert.match(rendered, /Beta cap 0\.2 BNB/);
+  assert.ok(rendered.includes(BNB_CLAIM_OG_ENVELOPE_DATA_URL.slice(0, 64)));
+  assert.doesNotMatch(rendered.replace(BNB_CLAIM_OG_ENVELOPE_DATA_URL, ""), /0x[0-9a-fA-F]{40}|@solportalwallet|#b1m/);
+  const bnbReq = parseClaimRequestCard("?v=2&card=bnb.0_01.-.seal")!;
+  assert.ok(JSON.stringify(claimRequestCardElement(bnbReq)).includes(BNB_CLAIM_OG_ENVELOPE_DATA_URL.slice(0, 64)));
 });

@@ -35,10 +35,10 @@ import {
   BEP20_GAS_LIMIT, BNB_CHAIN_ID, BNB_GAS_LIMIT, ERC20_GAS_LIMIT, ETH_CHAIN_ID, ETH_GAS_LIMIT,
   bep20SendAsset, bep20TransferCalldata, bytesHex, checkBep20RawTx, checkBep20SendCap,
   checkBnbRawTx, checkBnbSendCap, checkErc20RawTx, checkErc20SendCap,
-  checkEthClaimFund, checkEthRawTx, checkEthSendCap, erc20SendAsset, erc20TransferCalldata, ethTxRaw,
+  checkBnbClaimFund, checkEthClaimFund, checkEthRawTx, checkEthSendCap, erc20SendAsset, erc20TransferCalldata, ethTxRaw,
   ethTxSigningPayload, validateBnbDestination, validateEthDestination,
-  type Bep20SendAssetId, type Erc20SendAssetId, type EthClaimFundIntent, type EthClaimFundPlan, type EthTxFields,
-  ethClaimSweep, isEthClaimKey,
+  type Bep20SendAssetId, type BnbClaimFundIntent, type BnbClaimFundPlan, type Erc20SendAssetId, type EthClaimFundIntent, type EthClaimFundPlan, type EthTxFields,
+  bnbClaimSweep, ethClaimSweep, isBnbClaimKey, isEthClaimKey, BNB_CLAIM_FEE_WALLET,
 } from "./eth-send.ts";
 import {
   BTC_DUST_SATS, BTC_MAX_INPUTS, BTC_MIN_INPUT_SATS, btcSighashPreimage, bytesToHex,
@@ -1536,6 +1536,131 @@ export function signEthClaimSweepWithKey(key: Uint8Array, args: EthClaimSweepArg
     chainId: BigInt(ETH_CHAIN_ID), nonce: args.nonce,
     maxPriorityFeePerGas: args.maxPriorityFeePerGas, maxFeePerGas: args.maxFeePerGas,
     gasLimit: ETH_GAS_LIMIT, to, value: sweep.value.valueWei,
+    data: new Uint8Array(0), accessList: [],
+  });
+  return { ...signed, valueWei: sweep.value.valueWei, remainderWei: sweep.value.remainderWei, gasMaxWei: sweep.value.gasMaxWei };
+}
+
+/* ---------------- BNB claim link funding + sweep (PR2) ---------------- */
+
+/**
+ * BNB twin of the ETH claim signer above, chainId 56 with BNB
+ * constants — deliberately NOT a shared abstraction, so the live
+ * ETH path cannot regress. Two-leg funding, one reviewed intent:
+ * fee leg at nonce N to the PINNED BNB fee wallet (same address Joe
+ * confirmed for Ethereum, confirmed for BNB Chain 2026-12-31),
+ * envelope leg at nonce N+1 (amount + gas reserve).
+ * checkBnbClaimFund binds caps/fee/reserve/total debit and the BSC
+ * fee model (priority == maxFee, 0.05 gwei floor) before a
+ * signature exists. Both legs decode-checked exact bytes.
+ */
+export type BnbClaimFundingArgs = {
+  intent: BnbClaimFundIntent;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  expectedFrom: string;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+};
+export type SignedBnbClaimFunding = {
+  fee: SignedEthTransfer;
+  envelope: SignedEthTransfer;
+  plan: BnbClaimFundPlan;
+  from: string;
+};
+
+function signPlainBnbTx(privateKey: Uint8Array, tx: EthTxFields): SignedEthTransfer {
+  const digest = keccak_256(ethTxSigningPayload(tx));
+  const sig = secp256k1.sign(digest, privateKey, { prehash: false, format: "recovered" });
+  const raw = ethTxRaw(tx, sig[0]!, BigInt(bytesHex(sig.subarray(1, 33))), BigInt(bytesHex(sig.subarray(33, 65))));
+  checkBnbRawTx(raw, tx);
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  return { rawTx: bytesHex(raw), hash: bytesHex(keccak_256(raw)), from, to: tx.to };
+}
+
+function checkedBnbAddress(address: string, from: string, allowSelf = false): string {
+  // Fee-owner exemption: the pinned fee wallet is Joe's own Receive
+  // address, so funding FROM it pays the fee leg to himself. Only
+  // the exact pinned wallet gets this; every other self-send refuses.
+  const self = allowSelf && address === BNB_CLAIM_FEE_WALLET &&
+    from.toLowerCase() === BNB_CLAIM_FEE_WALLET.toLowerCase();
+  const dest = validateBnbDestination(address, self ? undefined : from);
+  if (!dest.ok) throw new Error(dest.reason);
+  const to = toChecksumAddress(dest.value.address);
+  if (dest.value.mixedCase && to !== dest.value.address)
+    throw new Error("That BNB Chain address checksum doesn't match — a character may be mistyped. Copy it again. Nothing was sent.");
+  return to;
+}
+
+export function signBnbClaimFundingWithKey(privateKey: Uint8Array, args: BnbClaimFundingArgs): SignedBnbClaimFunding {
+  if (privateKey.length !== 32) throw new Error("Bad BNB Chain key. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xfffffffffffffffen) throw new Error("Bad BNB Chain nonce. Nothing was sent.");
+  const from = evmAddressFromPublicKey(secp256k1.getPublicKey(privateKey));
+  if (from.toLowerCase() !== args.expectedFrom.toLowerCase())
+    throw new Error("This wallet isn't the BNB Chain sender. Nothing was sent.");
+  const checked = checkBnbClaimFund({
+    intent: args.intent, senderAddress: from,
+    maxFeePerGas: args.maxFeePerGas, maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+    prices: args.prices, nowMs: args.nowMs,
+  });
+  if (!checked.ok) throw new Error(checked.reason);
+  const plan = checked.value;
+  const envelopeTo = checkedBnbAddress(plan.envelopeAddress, from);
+  const feeTo = checkedBnbAddress(plan.feeDestination, from, true);
+  const leg = (nonce: bigint, to: string, value: bigint): EthTxFields => ({
+    chainId: BigInt(BNB_CHAIN_ID), nonce,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas, maxFeePerGas: args.maxFeePerGas,
+    gasLimit: BNB_GAS_LIMIT, to, value, data: new Uint8Array(0), accessList: [],
+  });
+  const fee = signPlainBnbTx(privateKey, leg(args.nonce, feeTo, plan.feeWei));
+  const envelope = signPlainBnbTx(privateKey, leg(args.nonce + 1n, envelopeTo, plan.envelopeValueWei));
+  return { fee, envelope, plan: { ...plan, envelopeAddress: envelopeTo, feeDestination: feeTo }, from };
+}
+
+export function signBnbClaimFundingFromPhrase(phrase: string, args: BnbClaimFundingArgs): SignedBnbClaimFunding {
+  return signWithEvmPhrase(phrase, (key) => signBnbClaimFundingWithKey(key, args));
+}
+
+/** Envelope public address for a BNB claim key. Key bytes stay with the caller to wipe. */
+export function bnbClaimEnvelopeAddress(key: Uint8Array): string {
+  if (!isBnbClaimKey(key)) throw new Error("That claim link is damaged.");
+  return evmAddressFromPublicKey(secp256k1.getPublicKey(key));
+}
+
+export type BnbClaimSweepArgs = {
+  destination: string;
+  balanceWei: bigint;
+  nonce: bigint;
+  maxFeePerGas: bigint;
+  maxPriorityFeePerGas: bigint;
+  nowMs: number;
+  expiresAtMs: number;
+};
+export type SignedBnbClaimSweep = SignedEthTransfer & { valueWei: bigint; remainderWei: bigint; gasMaxWei: bigint };
+
+/**
+ * Claim/take-back sweep signed by the envelope key itself. Value is
+ * balance minus claim-gas maximum, chunked at the 0.2 BNB relay cap
+ * (bnbClaimSweep); destination EIP-55 checked; chainId 56 — an
+ * Ethereum-chain sweep can never be signed here.
+ */
+export function signBnbClaimSweepWithKey(key: Uint8Array, args: BnbClaimSweepArgs): SignedBnbClaimSweep {
+  if (!isBnbClaimKey(key)) throw new Error("That claim link is damaged. Nothing was sent.");
+  if (!Number.isFinite(args.nowMs) || !Number.isFinite(args.expiresAtMs) || args.nowMs > args.expiresAtMs)
+    throw new Error("This claim review expired. Review again. Nothing was sent.");
+  if (args.nonce < 0n || args.nonce > 0xffffffffffffffffn) throw new Error("Bad BNB Chain nonce. Nothing was sent.");
+  const envelopeAddress = bnbClaimEnvelopeAddress(key);
+  const sweep = bnbClaimSweep({
+    balanceWei: args.balanceWei, destination: args.destination, envelopeAddress,
+    maxFeePerGas: args.maxFeePerGas, maxPriorityFeePerGas: args.maxPriorityFeePerGas,
+  });
+  if (!sweep.ok) throw new Error(sweep.reason);
+  const to = checkedBnbAddress(sweep.value.destination, envelopeAddress);
+  const signed = signPlainBnbTx(key, {
+    chainId: BigInt(BNB_CHAIN_ID), nonce: args.nonce,
+    maxPriorityFeePerGas: args.maxPriorityFeePerGas, maxFeePerGas: args.maxFeePerGas,
+    gasLimit: BNB_GAS_LIMIT, to, value: sweep.value.valueWei,
     data: new Uint8Array(0), accessList: [],
   });
   return { ...signed, valueWei: sweep.value.valueWei, remainderWei: sweep.value.remainderWei, gasMaxWei: sweep.value.gasMaxWei };
