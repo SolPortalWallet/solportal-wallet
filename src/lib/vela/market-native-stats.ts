@@ -452,8 +452,14 @@ export function enrichBigNativeCoins(
   return coins.map((coin) => {
     const target = coin.xchainTarget;
     const src = target ? BIG_NATIVE_STAT_SOURCES[target] : undefined;
+    // Identity is network + exact address, never address alone: the same
+    // 0x contract string on another chain (e.g. a BSC row carrying an
+    // eth.* target) is a different coin and enriches nothing. The
+    // target's prefix is the coin's network for every source above
+    // (btc.btc's stats read WBTC on eth, but the row itself is btc).
+    const networkMatches = Boolean(target && coin.network === target.split(".")[0]);
     const exactRegistry = Boolean(src && !coin.native && coin.address && coin.address.toLowerCase() === src.address.toLowerCase());
-    if (!target || !src || (!coin.native && !exactRegistry)) return coin;
+    if (!target || !src || !networkMatches || (!coin.native && !exactRegistry)) return coin;
     const stats = statsByTarget[target];
     const quote = quoteByTarget[target] ?? null;
     // Pinned-pool stats (GRAM) overwrite, never fill-only: the explain

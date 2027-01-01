@@ -671,7 +671,7 @@ export function coinDetailStatExplain(
           : coin.kind === "solana"
             ? "Source: Jupiter coin-level market cap for this exact verified mint — the same scope as the Ecosystem board, never a same-symbol coin and never a wrapped token's or one pool's cap."
             : ethMarket
-              ? `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price — never one pool's cap or FDV, and never a same-symbol coin.`
+              ? `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price; if CoinGecko cannot answer, GeckoTerminal's token-level cap for that exact contract under the same supply check — never one pool's cap or FDV, and never a same-symbol coin.`
               : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
         dash: "A dash means we could not read a trustworthy market cap right now. It never means zero.",
       };
