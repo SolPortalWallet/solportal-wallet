@@ -145,8 +145,11 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const homeLocked = !net.unlocked && Boolean(net.vault);
   const unlockRef = useRef<HTMLDivElement>(null);
   function scrollToUnlock() {
-    unlockRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-    unlockRef.current?.querySelector<HTMLElement>("button:not([disabled])")?.focus({ preventScroll: true });
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    unlockRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+    // Focus the card itself, never the first button found (that can be the
+    // show-password eye or Terms "Not now").
+    unlockRef.current?.focus({ preventScroll: true });
   }
   // Once per app launch: a full-screen reminder while this wallet still isn't backed up.
   const [reminder, setReminder] = useState(() => isBackupPending(address) && takeLaunchReminder());
@@ -190,7 +193,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       </div>
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
       {homeLocked ? (
-        <div ref={unlockRef} data-testid="home-unlock-card" className="scroll-mt-4">
+        <div ref={unlockRef} tabIndex={-1} data-testid="home-unlock-card" className="scroll-mt-4 outline-none">
           <MainnetUnlock purpose="see your balances" />
           <p className="mt-2 text-xs text-muted">Locks on reload and after 30 minutes without use.</p>
         </div>
@@ -308,7 +311,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                 priceDelayed={row.priceDelayed}
                 change24hPct={row.change24hPct}
                 onClick={() => {
-                  if (display.amountText === "Locked") { scrollToUnlock(); return; }
+                  if (display.amountText === "Locked" && homeLocked) { scrollToUnlock(); return; }
                   // Option 2: each coin opens its own detail page; Swap inside is the door.
                   if (row.xchain) {
                     setDetail({

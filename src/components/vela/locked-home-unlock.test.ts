@@ -23,8 +23,10 @@ describe("locked Home unlocks in place", () => {
   });
 
   it("Locked row tap scrolls to the unlock card, never coin detail", () => {
-    assert.match(home, /if \(display\.amountText === "Locked"\) \{ scrollToUnlock\(\); return; \}/);
-    assert.match(home, /scrollIntoView\(\{ behavior: "smooth", block: "center" \}\)/);
+    assert.match(home, /if \(display\.amountText === "Locked" && homeLocked\) \{ scrollToUnlock\(\); return; \}/);
+    assert.match(home, /prefers-reduced-motion/);
+    assert.match(home, /tabIndex=\{-1\} data-testid="home-unlock-card"/);
+    assert.doesNotMatch(home, /querySelector.*button/);
   });
 
   it("copy is honest and idle/keys are untouched", () => {
