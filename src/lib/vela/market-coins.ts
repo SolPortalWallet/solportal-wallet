@@ -6,7 +6,7 @@
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
-import { OTHER_ECOSYSTEM_COINS, isEthMarketGatedCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, isBnbMarketGatedCoinId, isEthMarketGatedCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId, otherEcosystemCoin, otherEcosystemDisplayName } from "@/lib/vela/other-ecosystem-registry";
 import { geckoPoolDisplayStats } from "@/lib/vela/token-check";
 import type { WatchItem } from "@/lib/vela/store";
 
@@ -177,7 +177,9 @@ export function parseDexPairs(payload: unknown, network: string): MarketCoin[] {
 
 /** Swap-sheet destination for a market coin, or null when the tap must fall back to the toast. ETH Market 5 coins have no proven route, so they never become a swap destination. */
 export function xchainDestinationForCoin(coin: MarketCoin): XchainDestination | null {
-  if (!coin.xchainTarget || isEthMarketGatedCoinId(coin.xchainTarget)) return null;
+  // Gated Market 5 coins (ETH + BNB) have no proven swap route, so
+  // they never become a SOL-in swap destination.
+  if (!coin.xchainTarget || isEthMarketGatedCoinId(coin.xchainTarget) || isBnbMarketGatedCoinId(coin.xchainTarget)) return null;
   const chain = chainForXchainId(coin.xchainTarget);
   if (!chain) return null;
   return { id: coin.xchainTarget, chain, symbol: coin.symbol, name: coin.name, native: coin.native };
@@ -210,14 +212,15 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     const decorated = decorate(coin, hit);
     if (!decorated.xchainTarget) continue;
     // Big natives pass; registry coins pass ONLY on exact pinned contract (copycat symbol refused).
-    // ETH Market 5 rows list for viewing/Send/Receive; Buy/Sell stays gated in coin-detail.
-    if (!isBigXchainId(decorated.xchainTarget) && !((isXchainBuyableRegistryCoinId(decorated.xchainTarget) || isEthMarketGatedCoinId(decorated.xchainTarget)) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
-    // ETH Market 5 wear their pinned local logo, never the feed's
-    // remote art: identity is already exact-contract proven above, so
-    // a copycat row (dropped) can never borrow the real mark, and a
-    // feed-miss day cannot drop the coin to a letter.
-    const pinnedIcon = isEthMarketGatedCoinId(decorated.xchainTarget) ? otherEcosystemCoin(decorated.xchainTarget)?.icon : null;
-    out.push(pinnedIcon ? { ...decorated, image: pinnedIcon } : decorated);
+    // ETH/BNB Market 5 rows list for viewing/Send/Receive; Buy/Sell stays gated in coin-detail.
+    if (!isBigXchainId(decorated.xchainTarget) && !((isXchainBuyableRegistryCoinId(decorated.xchainTarget) || isEthMarketGatedCoinId(decorated.xchainTarget) || isBnbMarketGatedCoinId(decorated.xchainTarget)) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
+    // ETH/BNB Market 5 wear their pinned local logo + short display
+    // name, never the feed's remote art or long name: identity is
+    // already exact-contract proven above, so a copycat row (dropped)
+    // can never borrow the real mark, and a feed-miss day cannot drop
+    // the coin to a letter or a truncated "Aster on B…".
+    const pinned = isEthMarketGatedCoinId(decorated.xchainTarget) || isBnbMarketGatedCoinId(decorated.xchainTarget) ? otherEcosystemCoin(decorated.xchainTarget) : null;
+    out.push(pinned ? { ...decorated, image: pinned.icon, name: otherEcosystemDisplayName(pinned) } : decorated);
   }
   return out;
 }
@@ -263,27 +266,30 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
 }
 
 /**
- * Pinned registry coins (Ethereum stables; BNB Market 5) the pool feed did not
- * already include. A row is injected ONLY when Instaswap's index carries the
- * exact pinned contract, so the buy door is real; symbol alone never injects.
+ * Pinned registry coins (Ethereum stables; ETH/BNB Market 5) the pool
+ * feed did not already include. Buyable rows inject ONLY when
+ * Instaswap's index carries the exact pinned contract, so the buy
+ * door is real; gated Market 5 rows always inject (Home/Send/Receive
+ * are real, price rides only an exact-contract hit). Symbol alone
+ * never injects.
  */
 export function pinnedOtherEcosystemCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 600;
-  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id) || isEthMarketGatedCoinId(coin.id))) { // PR5: BSC stables are Home/send only, no Market buy row yet
+  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id) || isEthMarketGatedCoinId(coin.id) || isBnbMarketGatedCoinId(coin.id))) {
     if (pin.chain !== network) continue;
     const hit = index.byContract.get(`${network}:${pin.contract.toLowerCase()}`);
     // Buyable rows inject only on an exact-contract index match (the buy
-    // door must be real). ETH Market 5 rows always inject — Home already
-    // reads the balance and Send/Receive work; price rides only an
-    // exact-contract index hit, else it dashes.
+    // door must be real). ETH/BNB Market 5 rows always inject — Home
+    // already reads the balance and Send/Receive work; price rides
+    // only an exact-contract index hit, else it dashes.
     if (isXchainBuyableRegistryCoinId(pin.id) && (!hit || hit.id !== pin.id)) continue;
     rows.push({
       id: `${network}:${pin.contract.toLowerCase()}`,
       network,
       address: pin.contract,
       symbol: pin.symbol,
-      name: pin.name,
+      name: otherEcosystemDisplayName(pin),
       image: pin.icon,
       decimals: pin.decimals,
       verified: true,
@@ -353,7 +359,9 @@ export function watchItemForCoin(coin: MarketCoin, image: string | null): Omit<W
     network: coin.network,
     xchain: xchainDestinationForCoin(coin) ?? (isEthMarketGatedCoinId(coin.xchainTarget)
       ? { id: coin.xchainTarget, chain: "eth" as const, symbol: coin.symbol, name: coin.name, native: false }
-      : null),
+      : isBnbMarketGatedCoinId(coin.xchainTarget)
+        ? { id: coin.xchainTarget, chain: "bsc" as const, symbol: coin.symbol, name: coin.name, native: false }
+        : null),
     priceUsd: coin.priceUsd,
     change24hPct: coin.change24hPct,
     marketCapUsd: coin.marketCapUsd && coin.marketCapUsd > 0 ? coin.marketCapUsd : null,
@@ -399,5 +407,5 @@ export function coinFromWatchItem(item: WatchItem, live?: { priceUsd: number | n
  */
 export function isBigWatchItem(item: WatchItem): boolean {
   if (!item.network || item.network === "sol") return true;
-  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isXchainBuyableRegistryCoinId(item.xchain.id) || isEthMarketGatedCoinId(item.xchain.id)));
+  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isXchainBuyableRegistryCoinId(item.xchain.id) || isEthMarketGatedCoinId(item.xchain.id) || isBnbMarketGatedCoinId(item.xchain.id)));
 }

@@ -11,7 +11,7 @@
  */
 import { cleanCoinCandles, type CoinCandle, type CoinTimeframe } from "@/lib/telegram/coin-chart";
 
-export type BigFourChartId = "btc" | "eth" | "bnb" | "gram" | "usdt-eth" | "usdc-eth" | "link-eth" | "uni-eth" | "pepe-eth" | "aave-eth" | "shib-eth";
+export type BigFourChartId = "btc" | "eth" | "bnb" | "gram" | "usdt-eth" | "usdc-eth" | "link-eth" | "uni-eth" | "pepe-eth" | "aave-eth" | "shib-eth" | "usdt-bsc" | "usdc-bsc" | "aster-bsc" | "cake-bsc" | "twt-bsc";
 
 const TARGET_IDS: Record<string, BigFourChartId> = {
   "btc.btc": "btc",
@@ -28,6 +28,13 @@ const TARGET_IDS: Record<string, BigFourChartId> = {
   "eth.pepe": "pepe-eth",
   "eth.aave": "aave-eth",
   "eth.shib": "shib-eth",
+  // BNB Market 5 (Joe, 2027-01-01 polish): exact pinned BEP-20 ids
+  // only — a same-symbol copycat target charts nothing.
+  "bsc.usdt": "usdt-bsc",
+  "bsc.usdc": "usdc-bsc",
+  "bsc.aster": "aster-bsc",
+  "bsc.cake": "cake-bsc",
+  "bsc.twt": "twt-bsc",
 };
 
 /** Exact target id -> chart coin, or null (no chart door for that coin). */
@@ -36,7 +43,7 @@ export function bigFourChartId(targetId: string | null | undefined): BigFourChar
 }
 
 export function isBigFourChartId(value: unknown): value is BigFourChartId {
-  return value === "btc" || value === "eth" || value === "bnb" || value === "gram" || value === "usdt-eth" || value === "usdc-eth" || value === "link-eth" || value === "uni-eth" || value === "pepe-eth" || value === "aave-eth" || value === "shib-eth";
+  return value === "btc" || value === "eth" || value === "bnb" || value === "gram" || value === "usdt-eth" || value === "usdc-eth" || value === "link-eth" || value === "uni-eth" || value === "pepe-eth" || value === "aave-eth" || value === "shib-eth" || value === "usdt-bsc" || value === "usdc-bsc" || value === "aster-bsc" || value === "cake-bsc" || value === "twt-bsc";
 }
 
 /** Honest source line under the chart: what actually traded to draw it. */
@@ -54,6 +61,13 @@ export const BIG_FOUR_CHART_SOURCE: Record<BigFourChartId, string> = {
   "pepe-eth": "Chart: real GeckoTerminal candles for the pinned PEPE contract on Ethereum. ETH swap coming — Send and Receive work today.",
   "aave-eth": "Chart: real GeckoTerminal candles for the pinned AAVE contract on Ethereum. ETH swap coming — Send and Receive work today.",
   "shib-eth": "Chart: real GeckoTerminal candles for the pinned SHIB contract on Ethereum. ETH swap coming — Send and Receive work today.",
+  // BNB Market 5 trade doors gate until the BNB swap lands, so their
+  // source line must never claim a live swap quote.
+  "usdt-bsc": "Chart: real GeckoTerminal candles for the pinned USDT contract on BNB Chain. BNB swap coming — Send and Receive work today.",
+  "usdc-bsc": "Chart: real GeckoTerminal candles for the pinned USDC contract on BNB Chain. BNB swap coming — Send and Receive work today.",
+  "aster-bsc": "Chart: real GeckoTerminal candles for the pinned ASTER contract on BNB Chain. BNB swap coming — Send and Receive work today.",
+  "cake-bsc": "Chart: real GeckoTerminal candles for the pinned CAKE contract on BNB Chain. BNB swap coming — Send and Receive work today.",
+  "twt-bsc": "Chart: real GeckoTerminal candles for the pinned TWT contract on BNB Chain. BNB swap coming — Send and Receive work today.",
 };
 
 export type BigFourChartAnswer = {

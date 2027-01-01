@@ -916,6 +916,7 @@ export function AssetRow({
   priceDelayed = false,
   change24hPct,
   token2022,
+  networkLabel,
   amountText,
   usdText,
   onClick,
@@ -935,6 +936,8 @@ export function AssetRow({
   priceDelayed?: boolean;
   change24hPct: number | null;
   token2022?: boolean;
+  /** Separate network label chip (registry coins: short name + network, never one truncated string). */
+  networkLabel?: string;
   onClick?: () => void;
 }) {
   return (
@@ -948,6 +951,9 @@ export function AssetRow({
           <p className="font-semibold tracking-wide">{symbol}</p>
           {token2022 ? (
             <span className="rounded-full border border-line px-2 py-0.5 font-mono text-xs text-muted">Token-2022</span>
+          ) : null}
+          {networkLabel ? (
+            <span className="rounded-full border border-[#e0b86a]/35 px-2 py-0.5 text-[10px] font-bold tracking-wide text-[#e0b86a]/90">{networkLabel}</span>
           ) : null}
         </div>
         {priceUsd !== undefined && priceUsd !== null && Number.isFinite(priceUsd) ? (

@@ -10,6 +10,7 @@
  */
 export type OtherCoinStats = {
   /** Feed price/change for the exact target row; header fallback when the door carried none (Home ETH Market 5 rows are unpriced there). */
+  /** Feed price/change for the exact target row; header fallback when the door carried none (Home BNB Market 5 rows are unpriced there). */
   priceUsd: number | null;
   change24hPct: number | null;
   marketCapUsd: number | null;

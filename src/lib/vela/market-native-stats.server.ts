@@ -145,6 +145,10 @@ async function loadStats(target: string, deps: BigNativeStatsDeps, now: number):
       // No retries: one budget spend must equal one upstream call (mirror
       // the CoinGecko leg). A 429/5xx dashes until the 60s fail-retry
       // instead of multiplying calls against the shared Gecko budget.
+      // No retries: one budget spend must equal one upstream call
+      // (mirror the CoinGecko leg; ETH #590 review Medium). A 429/5xx
+      // dashes until the 60s fail-retry instead of multiplying calls
+      // against the shared Gecko budget.
       const fetchJson = deps.fetchJson ?? ((u: string, h: Record<string, string>) => defaultFetchJson(u, h, 1));
       const payload = await fetchJson(url, { accept: "application/json" });
       const value = source.pinnedPoolAddress && source.pinnedPoolBaseAddress && source.pinnedPoolQuoteAddress

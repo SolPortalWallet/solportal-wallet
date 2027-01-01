@@ -24,8 +24,8 @@ import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, mark
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { CoinDetail } from "@/components/vela/coin-detail";
-import { coinDetailTradeRoute, ethMarketDetailBalance, type CoinDetailCoin, type CoinDetailMoveAction } from "@/lib/vela/coin-detail";
-import { isEthMarketGatedCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { bnbMarketDetailBalance, coinDetailTradeRoute, ethMarketDetailBalance, type CoinDetailCoin, type CoinDetailMoveAction } from "@/lib/vela/coin-detail";
+import { isBnbMarketGatedCoinId, isEthMarketGatedCoinId, otherEcosystemCoin, otherEcosystemDisplayName } from "@/lib/vela/other-ecosystem-registry";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import { xchainDestinationForCoin, type MarketCoin } from "@/lib/vela/market-coins";
@@ -67,15 +67,16 @@ export function MarketView() {
   // only, once per mount, no polling and never a read per row; locked,
   // sandbox and watched wallets read nothing (the resolver says what shows).
   const holdings = useMainnetHoldings(net.ready && net.network === "mainnet" && net.unlocked && !watching ? net.mainnetAddress : null);
-  // ETH Market 5 detail balance rides the same Home detection read
+  // ETH/BNB Market 5 detail balance rides the same Home detection read
   // (useOtherChainBalances), enabled only while one of those detail
   // pages is open on mainnet — never a read per board row, never in
   // Practice or watch mode.
   const ethMarketDoor = otherDoor && isEthMarketGatedCoinId(otherDoor.xchainTarget) ? otherDoor : null;
+  const bnbMarketDoor = otherDoor && isBnbMarketGatedCoinId(otherDoor.xchainTarget) ? otherDoor : null;
   const otherBalances = useOtherChainBalances(
     net.mainnetAddress ?? "",
     0,
-    Boolean(ethMarketDoor && net.ready && net.network === "mainnet" && !watching),
+    Boolean((ethMarketDoor || bnbMarketDoor) && net.ready && net.network === "mainnet" && !watching),
   );
   const solBalance = (coin: SolMarketCoin) =>
     solMarketBalanceForWallet(coin, { ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, holdings });
@@ -204,7 +205,15 @@ export function MarketView() {
                   priceUsd: ethMarketDoor.priceUsd,
                   practice,
                 })
-              : { amount: null, usd: null }
+              : bnbMarketDoor
+                ? bnbMarketDetailBalance({
+                    targetId: bnbMarketDoor.xchainTarget,
+                    amount: isBnbMarketGatedCoinId(bnbMarketDoor.xchainTarget) ? otherBalances.tokenAmounts[bnbMarketDoor.xchainTarget] : null,
+                    status: otherBalances.status,
+                    priceUsd: bnbMarketDoor.priceUsd,
+                    practice,
+                  })
+                : { amount: null, usd: null }
           }
           onClose={() => { setToast(null); setOtherDoor(null); cancelToHome(); }}
           onMove={(action) => {
@@ -362,14 +371,17 @@ function MarketCoinDoor({
 
 /** Other-chain ECOSYSTEM row as a coin detail page: feed stats only, Swap is the door. */
 function otherCoinDetail(coin: MarketCoin): CoinDetailCoin {
+  // BNB Market 5 wear the pinned local logo + short display name even
+  // from a stale watch row; network is named separately below.
+  const pinned = isBnbMarketGatedCoinId(coin.xchainTarget) ? otherEcosystemCoin(coin.xchainTarget) : null;
   return {
     kind: "other",
-    // Exact target id (incl. ETH Market 5 gated coins, which have no swap destination).
+    // Exact target id (incl. ETH/BNB Market 5 gated coins, which have no swap destination).
     targetId: coin.xchainTarget ?? null,
     symbol: coin.symbol,
-    name: coin.name,
+    name: pinned ? otherEcosystemDisplayName(pinned) : coin.name,
     networkName: PINNED_NETWORKS.find((n) => n.id === coin.network)?.name ?? coin.network,
-    icon: coin.image,
+    icon: pinned ? pinned.icon : coin.image,
     priceUsd: coin.priceUsd,
     change24hPct: coin.change24hPct,
     marketCapUsd: coin.marketCapUsd,

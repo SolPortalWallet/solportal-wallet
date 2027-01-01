@@ -124,7 +124,8 @@ describe("coin detail Vault Lever doors", () => {
       assert.deepEqual(
         [d.sell.enabled, d.swap.enabled, d.buy.enabled],
         coin.targetId === "btc.btc" || coin.targetId === "eth.eth" || coin.targetId === "bsc.bnb" ? [true, true, true]
-        : [false, true, false], // registry coins: Sell/Buy gated with reason, Swap forward only
+        : coin.targetId?.startsWith("bsc.") ? [false, false, false] // BNB Market 5: all TRADE gated, BNB swap coming
+        : [false, true, false], // Ethereum stables: Sell/Buy gated with reason, Swap forward only
         coin.symbol,
       );
     }

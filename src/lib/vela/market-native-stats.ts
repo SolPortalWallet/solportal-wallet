@@ -48,12 +48,19 @@ export type BigNativeStatSource = {
   supplyMin: number;
   supplyMax: number;
   /**
-   * The pinned contract IS the coin (ETH Market 5 ERC-20s), so the
-   * GeckoTerminal token-level market_cap_usd may fill MC under the
-   * implied-supply guard. Wrapped natives never set this: WETH's cap
-   * is not ETH's. FDV is never read either way.
+   * The pinned contract IS the coin (ETH Market 5 ERC-20s; BNB Market
+   * 5 ASTER/CAKE/TWT), so the GeckoTerminal token-level
+   * market_cap_usd may fill MC under the implied-supply guard.
+   * Wrapped natives never set this: WETH/WBNB cap is not ETH/BNB's.
+   * FDV is never read either way.
    */
   tokenCap?: boolean;
+  /**
+   * MC is the proven CoinGecko coin-level quote or dash — a feed pool
+   * row's cap/FDV and a peg token's own cap (Binance-Peg USDT/USDC
+   * supply is a fraction of the global coin) never pose as market cap.
+   */
+  quoteCapOnly?: boolean;
 };
 
 const ETH: BigNativeStatSource = {
@@ -157,6 +164,60 @@ const SHIB_ETH: BigNativeStatSource = {
   supplyMax: 1_100_000_000_000_000,
 };
 
+/**
+ * BNB Market 5 (Joe, 2027-01-01 polish): the pinned BEP-20 contracts
+ * themselves are the identity — GeckoTerminal token stats for the
+ * exact contract (volume/change/txns/one proven pool, spoof-guarded)
+ * and CoinGecko's coin-level market cap under the same implied-supply
+ * guard. ASTER/CAKE/TWT may fall back to the supply-guarded token
+ * cap; Binance-Peg USDT/USDC may not (peg supply != global supply),
+ * so their MC is quote-or-dash. A pool's cap field is never read as
+ * market cap, and a same-symbol copycat contract enriches nothing
+ * (exact network+address gate in enrichBigNativeCoins + feed caller).
+ * Supply ranges are the coins' real circulating ranges, wide enough
+ * for issuance drift, narrow enough to refuse a wrong-coin quote.
+ */
+const USDT_BSC: BigNativeStatSource = {
+  geckoNetwork: "bsc",
+  address: "0x55d398326f99059fF775485246999027B3197955",
+  coinGeckoId: "tether",
+  quoteCapOnly: true,
+  supplyMin: 10_000_000_000,
+  supplyMax: 500_000_000_000,
+};
+const USDC_BSC: BigNativeStatSource = {
+  geckoNetwork: "bsc",
+  address: "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d",
+  coinGeckoId: "usd-coin",
+  quoteCapOnly: true,
+  supplyMin: 5_000_000_000,
+  supplyMax: 300_000_000_000,
+};
+const ASTER_BSC: BigNativeStatSource = {
+  geckoNetwork: "bsc",
+  address: "0x000ae314e2a2172a039b26378814c252734f556a",
+  coinGeckoId: "aster-2",
+  tokenCap: true,
+  supplyMin: 500_000_000,
+  supplyMax: 8_500_000_000,
+};
+const CAKE_BSC: BigNativeStatSource = {
+  geckoNetwork: "bsc",
+  address: "0x0e09fabb73bd3ade0a17ecc321fd13a19e81ce82",
+  coinGeckoId: "pancakeswap-token",
+  tokenCap: true,
+  supplyMin: 50_000_000,
+  supplyMax: 500_000_000,
+};
+const TWT_BSC: BigNativeStatSource = {
+  geckoNetwork: "bsc",
+  address: "0x4b0f1812e5df2a09796481ff14017e6005508003",
+  coinGeckoId: "trust-wallet-token",
+  tokenCap: true,
+  supplyMin: 1_000_000_000,
+  supplyMax: 10_500_000_000,
+};
+
 /** Keyed by Instaswap target id; ton.ton is the same native coin as ton.gram. */
 export const BIG_NATIVE_STAT_SOURCES: Record<string, BigNativeStatSource> = {
   "eth.eth": ETH,
@@ -171,6 +232,11 @@ export const BIG_NATIVE_STAT_SOURCES: Record<string, BigNativeStatSource> = {
   "eth.pepe": PEPE_ETH,
   "eth.aave": AAVE_ETH,
   "eth.shib": SHIB_ETH,
+  "bsc.usdt": USDT_BSC,
+  "bsc.usdc": USDC_BSC,
+  "bsc.aster": ASTER_BSC,
+  "bsc.cake": CAKE_BSC,
+  "bsc.twt": TWT_BSC,
 };
 
 export type BigNativeStats = {
@@ -185,7 +251,7 @@ export type BigNativeStats = {
   /** The exact pool those two numbers came from, for the explain sheet. */
   poolName: string | null;
   poolAddress: string | null;
-  /** Token-level MC (ETH Market 5 only, supply-guarded); absent/null = dash. */
+  /** Token-level MC (tokenCap sources only, supply-guarded); absent/null = dash. */
   tokenMarketCapUsd?: number | null;
 };
 
@@ -261,7 +327,7 @@ export function parseGeckoTokenStats(
   if (!token) return NO_BIG_NATIVE_STATS;
   const attrs = asRecord(token.attributes);
   const volume24hUsd = volume(asRecord(attrs?.volume_usd)?.h24);
-  // Token-level market cap, ETH Market 5 only (capGuard set): the
+  // Token-level market cap, tokenCap sources only (capGuard set): the
   // exact contract's own cap, accepted only when cap / its own price
   // implies the coin's real supply. fdv_usd is never read — FDV is
   // not market cap — and a pool's cap field never reaches here.
@@ -454,9 +520,11 @@ export function enrichBigNativeCoins(
     const src = target ? BIG_NATIVE_STAT_SOURCES[target] : undefined;
     // Identity is network + exact address, never address alone: the same
     // 0x contract string on another chain (e.g. a BSC row carrying an
-    // eth.* target) is a different coin and enriches nothing. The
-    // target's prefix is the coin's network for every source above
-    // (btc.btc's stats read WBTC on eth, but the row itself is btc).
+    // Identity is network + exact address, never address alone: the
+    // same 0x contract string on another chain is a different coin
+    // and enriches nothing. The target's prefix is the coin's network
+    // for every source above (btc.btc's stats read WBTC on eth, but
+    // the row itself is btc).
     const networkMatches = Boolean(target && coin.network === target.split(".")[0]);
     const exactRegistry = Boolean(src && !coin.native && coin.address && coin.address.toLowerCase() === src.address.toLowerCase());
     if (!target || !src || !networkMatches || (!coin.native && !exactRegistry)) return coin;
@@ -477,8 +545,12 @@ export function enrichBigNativeCoins(
       // ETH Market 5: MC is coin-level only — proven CoinGecko quote,
       // else the supply-guarded token cap, else dash. A feed pool
       // row's cap/FDV field never survives under the Market cap label.
-      marketCapUsd: src.tokenCap
-        ? quote?.marketCapUsd ?? stats?.tokenMarketCapUsd ?? null
+      // ETH/BNB Market 5: MC is coin-level only — proven CoinGecko quote,
+      // else (tokenCap coins) the supply-guarded token cap, else
+      // dash. A feed pool row's cap/FDV or a peg cap never survives
+      // under the Market cap label.
+      marketCapUsd: src.tokenCap || src.quoteCapOnly
+        ? quote?.marketCapUsd ?? (src.tokenCap ? stats?.tokenMarketCapUsd ?? null : null)
         : coin.marketCapUsd ?? quote?.marketCapUsd ?? null,
       txns24h: pinnedStats ? pinnedStats.txns24h : coin.txns24h ?? stats?.txns24h ?? null,
       liquidityUsd: pinnedStats ? pinnedStats.poolLiquidityUsd : coin.liquidityUsd ?? stats?.poolLiquidityUsd ?? null,
