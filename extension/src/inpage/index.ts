@@ -19,11 +19,15 @@ import {
 } from "@wallet-standard/features";
 import {
   SolanaSignAndSendTransaction,
+  SolanaSignIn,
   SolanaSignMessage,
   SolanaSignTransaction,
   type SolanaSignAndSendTransactionFeature,
   type SolanaSignAndSendTransactionInput,
   type SolanaSignAndSendTransactionOutput,
+  type SolanaSignInFeature,
+  type SolanaSignInInput,
+  type SolanaSignInOutput,
   type SolanaSignMessageFeature,
   type SolanaSignMessageInput,
   type SolanaSignMessageOutput,
@@ -43,6 +47,7 @@ const FEATURES = [
   "solana:signTransaction",
   "solana:signAllTransactions",
   "solana:signMessage",
+  "solana:signIn",
 ] as const;
 
 class WalletError extends Error {
@@ -112,6 +117,7 @@ class SolPortalWallet implements Wallet {
     SolanaSignAndSendTransactionFeature &
     SolanaSignTransactionFeature &
     SolanaSignMessageFeature &
+    SolanaSignInFeature &
     Record<"solana:signAllTransactions", { version: "1.0.0"; signAllTransactions: SolanaSignTransactionFeature["solana:signTransaction"]["signTransaction"] }> {
     return {
       [StandardConnect]: { version: "1.0.0", connect: this.#connect },
@@ -130,6 +136,7 @@ class SolPortalWallet implements Wallet {
       // Alias: Wallet Standard expresses signAll as signTransaction(...inputs); kept for callers that look for it.
       "solana:signAllTransactions": { version: "1.0.0", signAllTransactions: this.#signTransaction },
       [SolanaSignMessage]: { version: "1.0.0", signMessage: this.#signMessage },
+      [SolanaSignIn]: { version: "1.0.0", signIn: this.#signIn },
     };
   }
 
@@ -225,6 +232,42 @@ class SolPortalWallet implements Wallet {
         message: b64(input.message),
       });
       outputs.push({ signedMessage: unb64(res.signedMessage), signature: unb64(res.signature), signatureType: "ed25519" });
+    }
+    return outputs;
+  };
+
+  #signIn = async (...inputs: readonly SolanaSignInInput[]): Promise<readonly SolanaSignInOutput[]> => {
+    const outputs: SolanaSignInOutput[] = [];
+    for (const input of inputs) {
+      if (input.useOffchainMessage) {
+        throw new WalletError(ERR.INVALID.code, "SolPortal does not support offchain-message sign-in yet.");
+      }
+      // Only the named SIWS fields cross to the extension; the service worker
+      // forces domain/address/Chain ID and refuses spoofed or expired fields.
+      const res = await call<{ address: string; signedMessage: string; signature: string }>({
+        method: "solana:signIn",
+        input: {
+          domain: input.domain,
+          address: input.address,
+          statement: input.statement,
+          uri: input.uri,
+          version: input.version,
+          chainId: input.chainId,
+          nonce: input.nonce,
+          issuedAt: input.issuedAt,
+          expirationTime: input.expirationTime,
+          notBefore: input.notBefore,
+          requestId: input.requestId,
+          resources: input.resources ? [...input.resources] : undefined,
+        },
+      });
+      this.#setAddress(res.address);
+      outputs.push({
+        account: this.#accounts[0]!,
+        signedMessage: unb64(res.signedMessage),
+        signature: unb64(res.signature),
+        signatureType: "ed25519",
+      });
     }
     return outputs;
   };

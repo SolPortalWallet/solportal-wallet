@@ -5,6 +5,7 @@ What you can do
 • See your SOL balance and send SOL on Solana Mainnet
 • Switch to Devnet anytime to test with free test SOL
 • Connect to Solana apps that support Wallet Standard
+• Sign in to Solana apps with Sign-In With Solana: the approval window shows the exact sign-in text, and the site name in it is forced to the site actually asking
 • Approve or reject every connection and transaction in a clear approval window
 
 Tools in the popup (open on the SolPortal web app)
@@ -15,7 +16,7 @@ Tools in the popup (open on the SolPortal web app)
 • X coin hover card (x.com / twitter.com only): hover or focus a $TICKER or Solana mint in a post to see a read-only SolPortal card. A ticker only gets a Buy door when exactly one verified coin carries that symbol; copycats and unverified tickers stay check-only, with no buy door. Buy opens that exact coin's Token Check page in SolPortal. No trading, signing or keys inside X.
 • Buy SOL: opens the SolPortal web app wallet (separate from this extension wallet); pick an amount there and continue to Coinbase checkout. Bought SOL lands in the web app wallet. Coinbase shows fees and final limits before you pay.
 
-Version 0.3.1 note: adds the X coin hover card on x.com / twitter.com. The card reads the $TICKER or mint text you hover or focus and sends only that ticker or mint to SolPortal to look the coin up; no post content beyond that ticker/mint, no browsing history and no keys are sent. Your wallet and recovery phrase are not changed by the update.
+Version 0.3.3 note: adds Sign-In With Solana for sites that ask you to sign in with your wallet. SolPortal builds the sign-in text itself: the domain is forced to the site asking, the address is your wallet, and the network named in the text matches the network you selected, so a site cannot collect a login signature for another site or network. Expired or mismatched sign-in requests are refused before anything is signed. Your wallet and recovery phrase are not changed by the update.
 
 Built for safety
 • Non-custodial: SolPortal never sees or stores your recovery phrase or keys on a server

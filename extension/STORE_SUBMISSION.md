@@ -1,5 +1,7 @@
 # SolPortal browser extension: Chrome Web Store submission notes (Mainnet beta + Devnet build)
 
+Version 0.3.3 adds Sign-In With Solana (`solana:signIn`, Wallet Standard): the background builds the SIWS text with the domain forced to the requesting origin, the address bound to the wallet and the Chain ID forced to the selected network; spoofed/expired/injection-shaped fields are refused before any window, and the approval window shows the exact text. Approving a sign-in also connects the site. The Firefox/AMO pack for the same version is `extension/FIREFOX_AMO.md` (not submitted; Joe taps AMO, real-Firefox proof owed).
+
 Package: no zip is committed to the repo (a committed build goes stale against source, and CI refuses one). Build it fresh from current source with `npm run package:ext`, which writes a local, gitignored `extension/solportal-extension.zip` (Manifest V3, `manifest.json` at the zip root). `extension/manifest.json` is the version of record. A locally built zip is not claimed to be identical to any build already in the store.
 Source: `extension/` in the solportal-wallet repo. Build with `npm run build:ext`, check and zip with `npm run package:ext`.
 

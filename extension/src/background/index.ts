@@ -45,6 +45,7 @@ import {
 import { computeBudgetOf, decodeTx, summarizeTx, type TxSummary } from "../shared/summary.ts";
 import { signMessage, signTx } from "../shared/sign.ts";
 import { assertMessageBinding, checkMessageToSign } from "../shared/tx-risk.ts";
+import { buildSignInMessage } from "../shared/sign-in.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
 import { blocklistDownloader, checkDomainRisk, domainBlockMessage, domainBlocksOnMainnet, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
@@ -336,6 +337,17 @@ async function handleDappRequest(
       return { done: true, ok: true, result: { address: state.address } };
     }
     if (params.silent) return { done: true, ok: true, result: { address: null } };
+  } else if (params.method === "solana:signIn") {
+    // Sign-in doubles as connect: the approval window shows the exact message,
+    // and approving connects the site. Spoofed/expired fields are refused here,
+    // before any window opens, when the wallet address is known.
+    if (state.address) {
+      try {
+        buildSignInMessage(params.input, { origin, address: state.address, network });
+      } catch (err) {
+        return { done: true, ok: false, error: { code: ERR.INVALID.code, message: err instanceof Error ? err.message : String(err) } };
+      }
+    }
   } else if (!connected.includes(origin) || !state.address) {
     return { done: true, ok: false, error: ERR.UNAUTHORIZED };
   }
@@ -541,7 +553,7 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
   if (p.address && p.address !== kp.publicKey.toBase58())
     throw new Error("The wallet changed since this request. Nothing was signed.");
   // Audit M1: the site may have been disconnected (or the wallet removed) while the window was open.
-  if (p.params.method !== "standard:connect") {
+  if (p.params.method !== "standard:connect" && p.params.method !== "solana:signIn") {
     const { connected = [], address } = await local();
     if (!address || !connected.includes(p.origin))
       throw new Error(`${p.origin} is no longer connected, so nothing was signed.`);
@@ -568,6 +580,25 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
       if (!connected.includes(p.origin))
         await chrome.storage.local.set({ connected: [...connected, p.origin] });
       return { address: kp.publicKey.toBase58() };
+    }
+    case "solana:signIn": {
+      // Rebuild at signing time: domain forced to this origin, address bound to
+      // this wallet, Chain ID forced to the selected network, expiry rechecked.
+      const built = buildSignInMessage(params.input, {
+        origin: p.origin,
+        address: kp.publicKey.toBase58(),
+        network: p.network,
+      });
+      const message = new TextEncoder().encode(built.text);
+      assertMessageBinding(message, { origin: p.origin, address: kp.publicKey.toBase58(), network: p.network });
+      const { connected = [], address } = await local();
+      if (address && address !== kp.publicKey.toBase58())
+        throw new Error("The wallet changed since this request. Nothing was signed.");
+      const signature = signMessage(message, kp);
+      // Approving a sign-in also connects the site (like standard:connect).
+      if (!connected.includes(p.origin))
+        await chrome.storage.local.set({ connected: [...connected, p.origin] });
+      return { address: kp.publicKey.toBase58(), signedMessage: toB64(message), signature: toB64(signature) };
     }
     case "solana:signMessage": {
       const message = fromB64(params.message);
@@ -607,6 +638,22 @@ type UiMsg =
   | { type: "approval:get"; id: string }
   | { type: "approval:summary"; id: string }
   | { type: "approval:decide"; id: string; approve: boolean; ackSimFailure?: boolean; ackUnknownPrograms?: boolean };
+
+/** Exact sign-in text the approval window shows, or the refusal that blocks Approve. */
+function signInPreview(
+  p: Pending,
+  storedAddress: string | undefined,
+): { ok: true; text: string; domain: string; chainId: string } | { ok: false; error: string } | null {
+  if (p.params.method !== "solana:signIn") return null;
+  const address = p.address ?? storedAddress;
+  if (!address) return { ok: false, error: "Create or unlock a wallet in SolPortal first. Nothing was signed." };
+  try {
+    const built = buildSignInMessage(p.params.input, { origin: p.origin, address, network: p.network });
+    return { ok: true, text: built.text, domain: built.domain, chainId: built.chainId };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 async function handleUi(msg: UiMsg): Promise<unknown> {
   switch (msg.type) {
@@ -753,6 +800,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
           p.params.method === "solana:signMessage"
             ? checkMessageToSign(fromB64(p.params.message), { origin: p.origin, address: p.address ?? s.address ?? undefined, network: p.network })
             : null,
+        signIn: signInPreview(p, s.address ?? undefined),
       };
     }
     case "approval:summary": {

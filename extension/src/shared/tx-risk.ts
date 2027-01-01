@@ -110,17 +110,20 @@ function hostOfOrigin(origin: string): string {
 /** Why this SIWS message must not be signed for this requester, or null when it binds. */
 export function siwsMismatch(siws: SiwsFields, ctx: MessageContext): string | null {
   const named = siws.domain.replace(/\.$/, "");
+  // The SIWS domain may carry a port (localhost:5173); host binding compares
+  // the hostname part, or every local-dev sign-in would mismatch itself.
+  const namedHost = named.split(":")[0]!;
   if (ctx.origin) {
     const host = hostOfOrigin(ctx.origin);
     // The named domain must be the requesting host or a parent of it (app.example.com
     // may sign in to example.com); anything else is a login for a different site.
-    if (host !== named && !host.endsWith(`.${named}`))
+    if (host !== namedHost && !host.endsWith(`.${namedHost}`))
       return `Refused: this is a sign-in message for ${named}, but ${host} is asking you to sign it. Signing would let ${host} log in as you at ${named}. Nothing was signed.`;
   }
   if (siws.uri) {
     let uriHost = "";
     try { uriHost = new URL(siws.uri).hostname.toLowerCase(); } catch { /* unparseable URI binds to nothing */ }
-    if (!uriHost || (uriHost !== named && !uriHost.endsWith(`.${named}`)))
+    if (!uriHost || (uriHost !== namedHost && !uriHost.endsWith(`.${namedHost}`)))
       return `Refused: this sign-in message names ${named} but its URI points at ${uriHost || "an unreadable address"}. Nothing was signed.`;
   }
   if (ctx.address && siws.address !== ctx.address)
