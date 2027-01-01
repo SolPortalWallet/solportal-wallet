@@ -517,3 +517,342 @@ export function parsePlainBtcRawTx(rawHex: unknown): ParsedBtcTx | null {
   if (parsed.outputs.some((o) => o.valueSats < BTC_DUST_SATS)) return null;
   return parsed;
 }
+
+/* ---------------- BTC claim links (PR1 pure rules, zero callers) ----------------
+ * Fee-free v1 (Joe-approved 2026-12-31): a 0.5% fee output is below
+ * the 546-sat dust limit at the 0.5 SOL-equivalent value cap, so
+ * there is no fee pin, no fee output and no fee leg anywhere below.
+ * Funding is ONE transaction: sender bc1q inputs -> envelope
+ * (amount + miner-fee reserve) + optional change to sender. The
+ * envelope is P2WPKH bc1q only, the one script this signer spends.
+ * Caps bind total sender debit (amount + reserve + miner fee):
+ * 0.002 BTC envelope ceiling AND 0.5 SOL-equivalent value, fresh
+ * two-source price, lower wins. Sweep spends confirmed envelope
+ * UTXOs only (1 confirmation required; unconfirmed-envelope spend
+ * refused — parent-replacement risk), single destination output,
+ * no change. Claim vs take-back are double-spends of the same
+ * UTXOs: first to confirm lands, never promise otherwise.
+ */
+export const BTC_CLAIM_MIN_SATS = 5_000n; // 0.00005 BTC minimum link
+export const BTC_CLAIM_CAP_SATS = BTC_SEND_CAP_SATS; // 0.002 BTC envelope ceiling
+export const BTC_CLAIM_VALUE_CAP_SOL = 0.5; // 0.5 SOL-equivalent, lower wins
+export const BTC_CLAIM_PRESETS_SATS = [5_000n, 10_000n, 25_000n] as const;
+/** Sweep vsize the reserve is priced on: 1-in/1-out is ~110 vB for a
+ *  bc1q destination, up to ~141 vB for legacy/taproot scripts; 130
+ *  with the 1.5x buffer covers the matrix at funding-time rates. */
+export const BTC_CLAIM_RESERVE_VSIZE = 130;
+export const BTC_CLAIM_RESERVE_MAX_SATS = 5_000n;
+
+/**
+ * Miner-fee reserve placed inside the envelope so the receiver can
+ * claim without holding BTC: funding-time fee rate x 130 vB x 1.5
+ * buffer, capped 5,000 sats, counted inside both caps. Unused
+ * reserve sweeps to the receiver; if fees later spike above the
+ * reserve, claim/take-back waits or anyone tops up the envelope
+ * address (the extra UTXO sweeps too). Null on an unusable rate.
+ */
+export function btcClaimReserveSats(feeRateSatVb: number): bigint | null {
+  if (!Number.isFinite(feeRateSatVb) || feeRateSatVb <= 0 || feeRateSatVb > BTC_MAX_FEE_RATE_SAT_VB)
+    return null;
+  const reserve = BigInt(Math.ceil(feeRateSatVb * BTC_CLAIM_RESERVE_VSIZE * 1.5));
+  return reserve > BTC_CLAIM_RESERVE_MAX_SATS ? BTC_CLAIM_RESERVE_MAX_SATS : reserve;
+}
+
+export type BtcClaimFundIntent = {
+  /** Fresh envelope bc1q address, exactly as reviewed. */
+  envelopeAddress: string;
+  amountSats: bigint;
+  reviewExpiresAtMs: number;
+};
+
+export type BtcClaimFundPlan = {
+  envelopeAddress: string;
+  amountSats: bigint;
+  reserveSats: bigint;
+  envelopeValueSats: bigint;
+  minerFeeSats: bigint;
+  totalDebitSats: bigint;
+  valueSol: number;
+  solPerBtc: number;
+  capSharePct: number;
+};
+
+/**
+ * Dual cap + fee ceilings on the exact funding debit. The miner fee
+ * is the exact selected fee (planBtcClaimFunding derives it from
+ * UTXO selection; the signer re-checks it against the signed bytes
+ * in PR2). Envelope, sender and change must all be P2WPKH bc1q and
+ * pairwise distinct — a change output back to the envelope or an
+ * envelope equal to the sender would fake a seal.
+ */
+export function checkBtcClaimFund(input: {
+  intent: BtcClaimFundIntent;
+  senderAddress: string;
+  changeAddress?: string;
+  minerFeeSats: bigint;
+  feeRateSatVb: number;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+}): SendResult<BtcClaimFundPlan> {
+  const { intent } = input;
+  if (!Number.isFinite(input.nowMs) || !Number.isFinite(intent.reviewExpiresAtMs) ||
+      intent.reviewExpiresAtMs <= input.nowMs || intent.reviewExpiresAtMs > input.nowMs + 600_000)
+    return sendRefuse("unsupported", "This review expired. Review again before creating the link. Nothing was sent.");
+  const envelope = typeof intent.envelopeAddress === "string" ? intent.envelopeAddress.trim().toLowerCase() : "";
+  const sender = typeof input.senderAddress === "string" ? input.senderAddress.trim().toLowerCase() : "";
+  const change = typeof input.changeAddress === "string" ? input.changeAddress.trim().toLowerCase() : "";
+  if (!p2wpkhScript(envelope))
+    return sendRefuse("bad-address", "The claim envelope isn't a valid Bitcoin bc1q address. Nothing was sent.");
+  if (!p2wpkhScript(sender))
+    return sendRefuse("bad-address", "This wallet's Bitcoin address isn't a valid bc1q address. Nothing was sent.");
+  if (change && !p2wpkhScript(change))
+    return sendRefuse("bad-address", "The Bitcoin change address isn't a valid bc1q address. Nothing was sent.");
+  if (envelope === sender || (change && (change === envelope || change === sender)))
+    return sendRefuse("bad-address", "The claim envelope, sender and change addresses must all differ. Nothing was sent.");
+  if (intent.amountSats < BTC_CLAIM_MIN_SATS)
+    return sendRefuse("over-cap", "Minimum BTC claim link is 0.00005 BTC. Nothing was sent.");
+  if (intent.amountSats > BTC_CLAIM_CAP_SATS)
+    return sendRefuse("over-cap", "Beta cap: up to 0.002 BTC per claim link. Nothing was sent.");
+  const reserveSats = btcClaimReserveSats(input.feeRateSatVb);
+  if (reserveSats === null)
+    return sendRefuse("over-cap", "Bitcoin network fees are above the beta ceiling right now. Nothing was sent.");
+  const envelopeValueSats = intent.amountSats + reserveSats;
+  if (envelopeValueSats > BTC_CLAIM_CAP_SATS)
+    return sendRefuse("over-cap", "Amount plus miner-fee reserve is above the beta ceiling right now. Send less or wait for lower fees. Nothing was sent.");
+  if (input.minerFeeSats <= 0n || input.minerFeeSats > BTC_MAX_FEE_SATS)
+    return sendRefuse("over-cap", "Miner fee is above the beta ceiling. Nothing was sent.");
+  const price = freshBtcPrice(input.prices[0], input.prices[1], input.nowMs);
+  if (!price.ok) return price;
+  const totalDebitSats = envelopeValueSats + input.minerFeeSats;
+  const valueSol = (Number(totalDebitSats) / 1e8) * price.value;
+  if (!Number.isFinite(valueSol) || valueSol > BTC_CLAIM_VALUE_CAP_SOL)
+    return sendRefuse("over-cap", "Beta cap: up to 0.5 SOL of value per claim link, including reserve and miner fee. Nothing was sent.");
+  const capSharePct = Math.min(100, Math.max((valueSol / BTC_CLAIM_VALUE_CAP_SOL) * 100,
+    Number((intent.amountSats * 10_000n) / BTC_CLAIM_CAP_SATS) / 100));
+  return {
+    ok: true,
+    value: {
+      envelopeAddress: envelope, amountSats: intent.amountSats, reserveSats,
+      envelopeValueSats, minerFeeSats: input.minerFeeSats, totalDebitSats,
+      valueSol, solPerBtc: price.value, capSharePct,
+    },
+  };
+}
+
+export type BtcClaimFundingPlan = BtcClaimFundPlan & {
+  selection: BtcSelection;
+  /** Exact outputs to sign: [envelope, change?]. No fee output, ever. */
+  outputs: BtcTxOutput[];
+};
+
+/**
+ * Full funding plan from the sender's UTXOs: deterministic selection
+ * (confirmed, >1,000 sats, largest first — the plain-send rule) for
+ * amount + reserve, then the dual cap on the exact selected miner
+ * fee. Change returns only to the sender's change address; a
+ * sub-dust remainder folds into the exact fee (bounded by the fee
+ * ceilings in selection), never into the envelope.
+ */
+export function planBtcClaimFunding(input: {
+  intent: BtcClaimFundIntent;
+  senderAddress: string;
+  changeAddress: string;
+  utxos: readonly BtcUtxo[];
+  feeRateSatVb: number;
+  prices: readonly [PriceQuote | null, PriceQuote | null];
+  nowMs: number;
+}): SendResult<BtcClaimFundingPlan> {
+  const reserveSats = btcClaimReserveSats(input.feeRateSatVb);
+  if (reserveSats === null)
+    return sendRefuse("over-cap", "Bitcoin network fees are above the beta ceiling right now. Nothing was sent.");
+  if (input.intent.amountSats < BTC_CLAIM_MIN_SATS || input.intent.amountSats > BTC_CLAIM_CAP_SATS)
+    return sendRefuse("over-cap", input.intent.amountSats < BTC_CLAIM_MIN_SATS
+      ? "Minimum BTC claim link is 0.00005 BTC. Nothing was sent."
+      : "Beta cap: up to 0.002 BTC per claim link. Nothing was sent.");
+  const envelopeValueSats = input.intent.amountSats + reserveSats;
+  if (envelopeValueSats > BTC_CLAIM_CAP_SATS)
+    return sendRefuse("over-cap", "Amount plus miner-fee reserve is above the beta ceiling right now. Send less or wait for lower fees. Nothing was sent.");
+  const selection = selectBtcUtxos(input.utxos, envelopeValueSats, 22, input.feeRateSatVb);
+  if (!selection.ok) return selection;
+  const checked = checkBtcClaimFund({
+    intent: input.intent, senderAddress: input.senderAddress,
+    changeAddress: input.changeAddress, minerFeeSats: selection.value.feeSats,
+    feeRateSatVb: input.feeRateSatVb, prices: input.prices, nowMs: input.nowMs,
+  });
+  if (!checked.ok) return checked;
+  const envelopeScript = p2wpkhScript(checked.value.envelopeAddress)!;
+  const outputs: BtcTxOutput[] = [{ valueSats: envelopeValueSats, script: envelopeScript }];
+  if (selection.value.changeSats > 0n)
+    outputs.push({ valueSats: selection.value.changeSats, script: p2wpkhScript(input.changeAddress.trim().toLowerCase())! });
+  return { ok: true, value: { ...checked.value, selection: selection.value, outputs } };
+}
+
+export type BtcClaimSweepPlan = {
+  destination: string;
+  destinationKind: BtcScriptKind;
+  inputs: BtcUtxo[];
+  totalInSats: bigint;
+  feeSats: bigint;
+  /** Exact single output: totalIn - fee. Receiver gets amount + unused reserve - fee. */
+  outputSats: bigint;
+  vsize: number;
+  feeRateSatVb: number;
+  /** Confirmed sats left in the envelope (dust top-ups / over-cap / >20 inputs). */
+  leftoverSats: bigint;
+  /** Unconfirmed sats seen and refused (1 confirmation required). */
+  unconfirmedSats: bigint;
+};
+
+/**
+ * Sweep planner for claim and take-back (same shape, destination is
+ * the only difference). Spends ALL confirmed envelope UTXOs whose
+ * value beats their marginal input cost (~68 vB each); dust
+ * top-ups below sweep cost are left behind and reported, never
+ * silently burned into the fee. At most 20 inputs (the strict raw
+ * decoder's cap) and the single output never exceeds the 0.002 BTC
+ * envelope ceiling — an over-cap top-up stays for a second sweep,
+ * the relay guard is never widened. Unconfirmed UTXOs are refused
+ * outright: with zero confirmed coins the link is still sealing.
+ * Output must clear dust or the sweep refuses with top-up copy.
+ */
+export function planBtcClaimSweep(input: {
+  envelopeAddress: string;
+  destination: string;
+  utxos: readonly BtcUtxo[];
+  feeRateSatVb: number;
+}): SendResult<BtcClaimSweepPlan> {
+  const envelope = typeof input.envelopeAddress === "string" ? input.envelopeAddress.trim().toLowerCase() : "";
+  if (!p2wpkhScript(envelope))
+    return sendRefuse("bad-address", "The claim envelope isn't a valid Bitcoin bc1q address. Nothing was sent.");
+  const dest = validateBtcDestination(input.destination, { from: envelope });
+  if (!dest.ok) return dest;
+  if (!Number.isFinite(input.feeRateSatVb) || input.feeRateSatVb <= 0)
+    return sendRefuse("unsupported", "Bitcoin fee rate couldn't be read, so claiming is paused. Nothing was sent.");
+  if (input.feeRateSatVb > BTC_MAX_FEE_RATE_SAT_VB)
+    return sendRefuse("over-cap", "Bitcoin network fees are above the beta ceiling right now. Nothing was sent.");
+  const seen = new Set<string>();
+  const confirmed: BtcUtxo[] = [];
+  let unconfirmedSats = 0n;
+  for (const u of input.utxos) {
+    const key = `${u.txid}:${u.vout}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!/^[0-9a-f]{64}$/.test(u.txid) || !Number.isSafeInteger(u.vout) || u.vout < 0 || u.valueSats <= 0n)
+      continue;
+    if (!u.confirmed) { unconfirmedSats += u.valueSats; continue; }
+    confirmed.push(u);
+  }
+  if (confirmed.length === 0)
+    return sendRefuse("unsupported", unconfirmedSats > 0n
+      ? "Sealing — waiting for Bitcoin confirmation. The link opens after the funding transaction confirms, usually about 10 minutes. Nothing was sent."
+      : "No confirmed BTC is in this link's envelope. It may already be claimed or taken back. Nothing was sent.");
+  confirmed.sort((a, b) =>
+    a.valueSats !== b.valueSats ? (a.valueSats > b.valueSats ? -1 : 1)
+      : a.txid !== b.txid ? (a.txid < b.txid ? -1 : 1) : a.vout - b.vout);
+  const destScriptLen = dest.value.script.length;
+  const feeFor = (n: number) => BigInt(Math.ceil(btcTxVsize(n, destScriptLen, false) * input.feeRateSatVb));
+  const inputs: BtcUtxo[] = [];
+  let totalInSats = 0n;
+  let leftoverSats = 0n;
+  for (const u of confirmed) {
+    if (inputs.length >= BTC_MAX_INPUTS) { leftoverSats += u.valueSats; continue; }
+    // Marginal cost of one more P2WPKH input; a dust top-up worth
+    // less than its own sweep cost stays behind (copy says so).
+    const marginalFee = inputs.length === 0 ? 0n : feeFor(inputs.length + 1) - feeFor(inputs.length);
+    if (inputs.length > 0 && u.valueSats <= marginalFee) { leftoverSats += u.valueSats; continue; }
+    const nextTotal = totalInSats + u.valueSats;
+    if (nextTotal - feeFor(inputs.length + 1) > BTC_CLAIM_CAP_SATS) { leftoverSats += u.valueSats; continue; }
+    inputs.push(u);
+    totalInSats = nextTotal;
+  }
+  if (inputs.length === 0)
+    return sendRefuse("over-cap", "This link's envelope holds more than the beta ceiling in one coin, so it can't sweep in one payment. Nothing was sent.");
+  const vsize = btcTxVsize(inputs.length, destScriptLen, false);
+  const feeSats = feeFor(inputs.length);
+  if (feeSats > BTC_MAX_FEE_SATS)
+    return sendRefuse("over-cap", "Miner fee is above the beta ceiling. Nothing was sent.");
+  const outputSats = totalInSats - feeSats;
+  if (outputSats < BTC_DUST_SATS)
+    return sendRefuse("over-cap", "Network fees would eat this link right now. Wait for lower fees, or top up the envelope address. Nothing was sent.");
+  return {
+    ok: true,
+    value: {
+      destination: dest.value.address, destinationKind: dest.value.kind,
+      inputs, totalInSats, feeSats, outputSats, vsize,
+      feeRateSatVb: input.feeRateSatVb, leftoverSats, unconfirmedSats,
+    },
+  };
+}
+
+/* ---------------- claim relay shapes (server guard, PR2 wiring) ----------------
+ * Exact shapes only, on top of the strict decoder (version 2,
+ * SegWit, sequence pinned, locktime 0, SIGHASH_ALL, no OP_RETURN,
+ * no trailing bytes). parsePlainBtcRawTx is untouched: plain sends
+ * keep their guard, claim funding/sweep get their own. The relay
+ * cannot verify input ownership or the fee (no prevouts), so these
+ * parsers bound shape and output value only — caps, destinations
+ * and fees are signer-enforced before broadcast.
+ */
+const isP2wpkhScript = (script: Uint8Array): boolean =>
+  script.length === 22 && script[0] === 0x00 && script[1] === 0x14;
+
+/** One of the five destination script shapes the validator accepts. */
+function isBtcDestinationScript(script: Uint8Array): boolean {
+  if (isP2wpkhScript(script)) return true;
+  if (script.length === 34 && script[0] === 0x00 && script[1] === 0x20) return true; // P2WSH
+  if (script.length === 34 && script[0] === 0x51 && script[1] === 0x20) return true; // P2TR
+  if (script.length === 25 && script[0] === 0x76 && script[1] === 0xa9 && script[2] === 0x14 &&
+      script[23] === 0x88 && script[24] === 0xac) return true; // P2PKH
+  if (script.length === 23 && script[0] === 0xa9 && script[1] === 0x14 && script[22] === 0x87)
+    return true; // P2SH
+  return false;
+}
+
+function parseClaimRawTx(rawHex: unknown): ParsedBtcTx | null {
+  if (typeof rawHex !== "string" || !/^[0-9a-f]+$/.test(rawHex) || rawHex.length > 2 * 4_096) return null;
+  const parsed = parseBtcRawTx(hexToBytes(rawHex));
+  if (!parsed) return null;
+  const seen = new Set<string>();
+  for (const input of parsed.inputs) {
+    const key = `${input.txid}:${input.vout}`;
+    if (seen.has(key)) return null; // duplicate input: never a SolPortal shape
+    seen.add(key);
+  }
+  return parsed;
+}
+
+/**
+ * Funding shape: <=20 inputs, outputs exactly [envelope P2WPKH
+ * (min link .. 0.002 BTC ceiling), optional change P2WPKH >= dust].
+ * A third output, an OP_RETURN, a non-P2WPKH envelope or change
+ * redirected back into the envelope script all refuse. There is
+ * no fee output in fee-free v1 — a second non-change output is
+ * exactly the shape this parser exists to refuse.
+ */
+export function parseBtcClaimFundingRawTx(rawHex: unknown): ParsedBtcTx | null {
+  const parsed = parseClaimRawTx(rawHex);
+  if (!parsed) return null;
+  const [envelope, change] = parsed.outputs;
+  if (!envelope || !isP2wpkhScript(envelope.script)) return null;
+  if (envelope.valueSats < BTC_CLAIM_MIN_SATS || envelope.valueSats > BTC_CLAIM_CAP_SATS) return null;
+  if (change) {
+    if (!isP2wpkhScript(change.script) || change.valueSats < BTC_DUST_SATS) return null;
+    if (bytesToHex(change.script) === bytesToHex(envelope.script)) return null;
+  }
+  return parsed;
+}
+
+/**
+ * Sweep shape: <=20 envelope inputs, exactly ONE destination output
+ * (any of the five mainnet script kinds) between dust and the
+ * 0.002 BTC ceiling. A second output — change, fee leg or split —
+ * refuses: the sweep spends the envelope whole or not at all.
+ */
+export function parseBtcClaimSweepRawTx(rawHex: unknown): ParsedBtcTx | null {
+  const parsed = parseClaimRawTx(rawHex);
+  if (!parsed || parsed.outputs.length !== 1) return null;
+  const output = parsed.outputs[0]!;
+  if (!isBtcDestinationScript(output.script)) return null;
+  if (output.valueSats < BTC_DUST_SATS || output.valueSats > BTC_CLAIM_CAP_SATS) return null;
+  return parsed;
+}
