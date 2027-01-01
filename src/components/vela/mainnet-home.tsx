@@ -106,6 +106,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     amounts: otherChains.amounts,
     quotedChains: otherInput.filter((c) => c.quote?.priceUsd != null && !c.quote.delayed).map((c) => c.chain),
     evidenced: otherChains.evidenced,
+    tokenAmounts: otherChains.tokenAmounts,
   });
   const market = useMarket();
   const stakeMarket = useStakeMarket();
@@ -130,12 +131,12 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           // Stables price from their Solana mint; ASTER/CAKE/TWT price the
           // exact BSC contract (bscTokenQuotes) — never by symbol.
           const q = coin.priceMint ? mintQuotes[coin.priceMint] : bscTokenQuotes[coin.id as keyof typeof bscTokenQuotes];
-          return { id: coin.id, amount: otherChains.tokenAmounts[coin.id], quote: q ? { priceUsd: q.priceUsd, change24hPct: q.change24hPct, icon: null, delayed: "delayed" in q && q.delayed === true } : null };
+          return { id: coin.id, amount: otherChains.tokenAmounts[coin.id], evidencedHold: otherChains.tokenEvidenced[coin.id], quote: q ? { priceUsd: q.priceUsd, change24hPct: q.change24hPct, icon: null, delayed: "delayed" in q && q.delayed === true } : null };
         }),
       }),
     // held/meta are rebuilt every render; key on their content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput), JSON.stringify(otherChains.tokenAmounts), JSON.stringify(mintQuotes), JSON.stringify(bscTokenQuotes), JSON.stringify(stakeMarket.lsts.map((l) => [l.mint, l.solPerTokenLive ? l.solPerToken : null]))],
+    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput), JSON.stringify(otherChains.tokenAmounts), JSON.stringify(otherChains.tokenEvidenced), JSON.stringify(mintQuotes), JSON.stringify(bscTokenQuotes), JSON.stringify(stakeMarket.lsts.map((l) => [l.mint, l.solPerTokenLive ? l.solPerToken : null]))],
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");

@@ -6,7 +6,7 @@ import { isPinnedOtherEcosystemRow, OTHER_ECOSYSTEM_COINS } from "./other-ecosys
 import { bigXchainDestination, matchOtherChainCoins, resolveXchainTo, targetsOnChain } from "./xchain-targets.ts";
 import { filterSwappable, pinnedOtherEcosystemCoins, withNatives, type MarketCoin } from "./market-coins.ts";
 import { indexInstaswap } from "./instaswap-match.ts";
-import { mainnetPortfolio } from "./mainnet-portfolio.ts";
+import { mainnetHomeBalanceDisplay, mainnetPortfolio, mergeEvidencedTokenHolds, NO_EVIDENCED_TOKEN_HOLDS, NO_OTHER_CHAIN_AMOUNTS, otherChainHomeNote } from "./mainnet-portfolio.ts";
 import { applyPracticeXchainCredit, practiceChainHomeRows, practiceChainUsd, simulatedPracticeEstimate } from "./xchain-practice.ts";
 
 const USDC = OTHER_ECOSYSTEM_COINS[0];
@@ -58,7 +58,7 @@ describe("other-ecosystem Batch 0+1 registry", () => {
     const base = { solLamports: 1_000_000_000, sol: { priceUsd: 60, icon: null, change24hPct: null }, tokens: [], meta: {} };
     const held = mainnetPortfolio({ ...base, otherTokens: [
       { id: "eth.usdc", amount: 12.5, quote: { priceUsd: 1, icon: null, change24hPct: 0 } },
-      { id: "eth.usdt", amount: null, quote: { priceUsd: 1, icon: null, change24hPct: 0 } },
+      { id: "eth.usdt", amount: null, evidencedHold: true, quote: { priceUsd: 1, icon: null, change24hPct: 0 } },
     ] });
     assert.equal(held.rows.find((r) => r.xchain === "eth.usdc")?.name, "USD Coin on Ethereum", "held other stable visible labeled network");
     const usdt = held.rows.find((r) => r.xchain === "eth.usdt")!;
@@ -136,10 +136,10 @@ describe("BNB Market 5 registry/Home/Market/Practice", () => {
     assert.equal(held.chartHoldings.find((h) => h.mint === "flat-bsc-aster")?.amount, 100);
   });
 
-  it("Home: unknown stays unknown, delayed price displays but never totals as live", () => {
+  it("Home: unknown evidenced stays unknown, delayed price displays but never totals as live", () => {
     const unknown = mainnetPortfolio({ ...base, otherTokens: [
-      { id: "bsc.aster", amount: null, quote: { priceUsd: 0.4, icon: null, change24hPct: 0 } },
-      { id: "bsc.usdt", amount: null, quote: { priceUsd: 1, icon: null, change24hPct: 0 } },
+      { id: "bsc.aster", amount: null, evidencedHold: true, quote: { priceUsd: 0.4, icon: null, change24hPct: 0 } },
+      { id: "bsc.usdt", amount: null, evidencedHold: true, quote: { priceUsd: 1, icon: null, change24hPct: 0 } },
     ] });
     for (const id of ["bsc.aster", "bsc.usdt"]) {
       const row = unknown.rows.find((r) => r.xchain === id)!;
@@ -206,5 +206,73 @@ describe("BNB Market 5 registry/Home/Market/Practice", () => {
     assert.equal(copycat.outcome, "refused");
     assert.equal(practiceChainHomeRows({}).some((r) => r.targetId.startsWith("bsc.") && r.targetId !== "bsc.bnb"), false,
       "no zero Practice Home rows for Market 5 coins");
+  });
+
+  it("Home locked/loading/failed: unknown registry coins list nothing without evidenced hold (PR #586 Medium)", () => {
+    const allUnknown = OTHER_ECOSYSTEM_COINS.map((c) => ({ id: c.id, amount: null, quote: { priceUsd: 1, icon: null, change24hPct: 0 } }));
+    const locked = mainnetPortfolio({ ...base, otherTokens: allUnknown });
+    assert.equal(locked.rows.some((r) => r.key.startsWith("token:")), false,
+      "locked/loading/failed with no evidence: zero registry fixtures, incl. BSC USDT/USDC");
+    assert.equal(locked.totalUsd, 60);
+    // One evidenced hold keeps exactly that row, named by state, still null/out of total.
+    const evidenced = mainnetPortfolio({ ...base, otherTokens: allUnknown.map((t) =>
+      t.id === "bsc.usdt" ? { ...t, evidencedHold: true } : t) });
+    const rows = evidenced.rows.filter((r) => r.key.startsWith("token:"));
+    assert.deepEqual(rows.map((r) => r.xchain), ["bsc.usdt"], "only the evidenced coin keeps its row");
+    assert.equal(rows[0]!.amount, null);
+    assert.equal(rows[0]!.usd, null);
+    assert.equal(evidenced.totalUsd, 60);
+    assert.deepEqual(mainnetHomeBalanceDisplay(rows[0]!, { status: "locked", loading: false }), { amountText: "Locked", usdText: "—" });
+    assert.deepEqual(mainnetHomeBalanceDisplay(rows[0]!, { status: "ok", loading: true }), { amountText: "—", usdText: "—" }, "loading dashes");
+    assert.deepEqual(mainnetHomeBalanceDisplay(rows[0]!, { status: "ok", loading: false }), { amountText: "Couldn't read", usdText: "—" }, "settled failed read named on row");
+    // Invalid amount is unknown too: no evidence, no row.
+    const invalid = mainnetPortfolio({ ...base, otherTokens: [{ id: "bsc.cake", amount: Number.NaN, quote: null }] });
+    assert.equal(invalid.rows.some((r) => r.key.startsWith("token:")), false);
+  });
+
+  it("failed-read note names hidden registry coins; locked/loading notes invent no registry wall", () => {
+    const tokenAmounts = Object.fromEntries(OTHER_ECOSYSTEM_COINS.map((c) => [c.id, null]));
+    const failed = otherChainHomeNote({ status: "ok", loading: false,
+      amounts: { eth: 0, bsc: 0, btc: 0, ton: 0 }, tokenAmounts })!;
+    assert.match(failed, /Couldn't read your USDC on Ethereum, USDT on Ethereum, USDC on BNB Chain, USDT on BNB Chain, ASTER on BNB Chain, CAKE on BNB Chain, TWT on BNB Chain balances just now\. Tap refresh/,
+      "settled failed registry reads are named even though rows hide");
+    assert.equal(otherChainHomeNote({ status: "ok", loading: true, amounts: NO_OTHER_CHAIN_AMOUNTS, tokenAmounts }), null, "loading: no note yet");
+    assert.doesNotMatch(otherChainHomeNote({ status: "locked", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS, tokenAmounts })!,
+      /USDT|ASTER/, "locked note stays the unlock line, no registry fixtures named");
+    assert.equal(otherChainHomeNote({ status: "ok", loading: false,
+      amounts: { eth: 0, bsc: 0, btc: 0, ton: 0 },
+      tokenAmounts: Object.fromEntries(OTHER_ECOSYSTEM_COINS.map((c) => [c.id, 0])) }), null, "known-zero registry reads need no note");
+  });
+
+  it("mergeEvidencedTokenHolds: >0 evidences, known 0 clears, unknown keeps evidence only same wallet", () => {
+    const held = { ...NO_EVIDENCED_TOKEN_HOLDS, "bsc.usdt": true, "bsc.aster": true };
+    const unknown = Object.fromEntries(OTHER_ECOSYSTEM_COINS.map((c) => [c.id, null])) as Record<string, number | null>;
+    assert.deepEqual(mergeEvidencedTokenHolds(held, true, unknown as never), held, "failed re-read same wallet keeps evidence");
+    assert.deepEqual(mergeEvidencedTokenHolds(held, false, unknown as never), NO_EVIDENCED_TOKEN_HOLDS, "switch/lock clears");
+    const fresh = { ...unknown, "bsc.usdt": 0, "bsc.aster": 0.000001, "eth.usdc": 5 };
+    const merged = mergeEvidencedTokenHolds(held, true, fresh as never);
+    assert.equal(merged["bsc.usdt"], false, "known 0 clears (spent)");
+    assert.equal(merged["bsc.aster"], true, "dust evidences");
+    assert.equal(merged["eth.usdc"], true);
+    assert.equal(merged["bsc.twt"], false, "never-held unknown evidences nothing");
+  });
+
+  it("held registry coin unpriced/delayed labels the total Partial by network name (PR #586 Low2)", () => {
+    const p = mainnetPortfolio({ ...base, otherTokens: [
+      { id: "bsc.aster", amount: 100, quote: null },
+      { id: "bsc.cake", amount: 10, quote: { priceUsd: 1.5, icon: null, change24hPct: 0, delayed: true } },
+      { id: "bsc.twt", amount: 200, quote: { priceUsd: 0.25, icon: null, change24hPct: 0 } },
+      { id: "bsc.usdt", amount: null, evidencedHold: true, quote: null },
+    ] });
+    assert.deepEqual(p.unpricedHeld, ["Aster on BNB Chain", "PancakeSwap on BNB Chain"],
+      "held unpriced + delayed named; priced held and unknown-evidenced are not Partial-total names");
+    assert.equal(p.totalUsd, 60 + 50, "unpriced/delayed held stay out of total");
+    const home = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
+    assert.match(home, /Partial total · \$\{portfolio\.unpricedHeld\.join\(", "\)\} not priced/);
+    assert.match(home, /evidencedHold: otherChains\.tokenEvidenced\[coin\.id\]/, "Home wires per-coin evidence");
+    assert.match(home, /tokenAmounts: otherChains\.tokenAmounts/, "Home wires failed-read note names");
+    const hook = readFileSync(new URL("./use-other-chain-balances.ts", import.meta.url), "utf8");
+    assert.match(hook, /mergeEvidencedTokenHolds\(sameAddresses \? prev!\.tokenEvidenced : null, sameAddresses, tokenAmounts\)/);
+    assert.match(hook, /tokenEvidenced: current \? current\.tokenEvidenced : NO_EVIDENCED_TOKEN_HOLDS/);
   });
 });
