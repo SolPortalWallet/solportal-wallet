@@ -1637,7 +1637,7 @@ async function fetchEvmSendPrices(path: string, nativeField: string, assetId?: s
 }> {
   const none: [PriceQuote | null, PriceQuote | null] = [null, null];
   try {
-    const res = await fetch(path, { cache: "no-store" });
+    const res = await fetch(assetId ? `${path}?asset=${encodeURIComponent(assetId)}` : path, { cache: "no-store" });
     if (!res.ok) return { native: none, token: none };
     const body = (await res.json()) as {
       quotes?: Array<Record<string, unknown>>;
@@ -2121,7 +2121,7 @@ export async function signAndSendEthClaimFund(
   }
 }
 
-/* ---------------- PR4 Ethereum ERC-20 stable send (USDC/USDT) ---------------- */
+/* ---------------- PR4 Ethereum ERC-20 send (USDC/USDT + ETH Market 5) ---------------- */
 
 export type PreparedErc20Send = {
   intent: Erc20SendIntent;
@@ -2169,14 +2169,14 @@ function erc20SimOk(result: unknown): boolean {
  */
 async function readErc20SendState(from: string, intent: Erc20SendIntent): Promise<Erc20ChainState> {
   const asset = erc20SendAsset(intent.assetId);
-  if (!asset) throw new Error("Only USDC and USDT on Ethereum can be sent here. Nothing was sent.");
+  if (!asset) throw new Error("Only pinned coins on Ethereum can be sent here. Nothing was sent.");
   if (!Number.isFinite(intent.expiresAtMs) || Date.now() > intent.expiresAtMs)
     throw new Error("This send review expired. Review again before sending. Nothing was sent.");
   const dest = validateEthDestination(intent.destination, from);
   if (!dest.ok) throw new Error(dest.reason);
   if (dest.value.address.toLowerCase() === asset.contract.toLowerCase())
     throw new Error(`That's the ${asset.symbol} contract itself, not a wallet. Nothing was sent.`);
-  const transferData = bytesHex(erc20TransferCalldata(dest.value.address, intent.amountUnits));
+  const transferData = bytesHex(erc20TransferCalldata(dest.value.address, intent.amountUnits, asset));
   const read = async (source: "primary" | "secondary") => {
     const [chainId, nonce, ethBalance, tokenBalance, block, priority, destCode, contractCode, sim] = await Promise.all([
       ethRpc(source, "eth_chainId", []),
@@ -2235,7 +2235,7 @@ async function readErc20SendState(from: string, intent: Erc20SendIntent): Promis
 
 export async function prepareErc20Send(intent: Erc20SendIntent): Promise<PreparedErc20Send> {
   const asset = erc20SendAsset(intent.assetId);
-  if (!asset) throw new Error("Only USDC and USDT on Ethereum can be sent here. Nothing was sent.");
+  if (!asset) throw new Error("Only pinned coins on Ethereum can be sent here. Nothing was sent.");
   if (sendLockBlocks(readEthLock()))
     throw new Error("A previous Ethereum send is still unconfirmed. Check activity before sending again. Nothing was sent.");
   const addresses = await getMultichainAddresses();
@@ -2253,7 +2253,7 @@ export async function prepareErc20Send(intent: Erc20SendIntent): Promise<Prepare
     recipientGets: `${amt} ${asset.symbol}`,
     feeEstimate: `up to ${formatEth(state.feeMaxWei)} ETH network fee (gas)`,
     feeMaximum: `${formatEth(state.feeMaxWei)} ETH maximum`,
-    betaCap: `50 ${asset.symbol} and 1 SOL of value per send including gas maximum, lower wins (uses ${state.capSharePct.toFixed(1)}%)`,
+    betaCap: `${asset.capLabel} ${asset.symbol} and 1 SOL of value per send including gas maximum, lower wins (uses ${state.capSharePct.toFixed(1)}%)`,
     capSharePct: state.capSharePct,
     leftInWallet: `${formatUnits(state.tokenBalanceUnits - intent.amountUnits, asset.decimals)} ${asset.symbol} · ${formatEth(state.ethBalanceWei - state.feeMaxWei)} ETH after the fee maximum`,
     checkResult: "Chain, nonce, balances, contract and transfer simulation checked on two Ethereum reads",

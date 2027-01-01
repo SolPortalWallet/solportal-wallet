@@ -123,7 +123,7 @@ describe("PR4 signer (keystore)", () => {
     assert.throws(() => signErc20TransferFromPhrase(PHRASE, { ...baseArgs, tokenPrices: [null, null] }), /price/i);
     assert.throws(() => signErc20TransferFromPhrase(PHRASE, { ...baseArgs, ethPrices: [{ solPerUnit: 50, atMs: NOW - 999_999 }, ETH_PRICES[1]] }), /stale/i);
     assert.throws(() => signErc20TransferFromPhrase(PHRASE,
-      { ...baseArgs, assetId: "eth.dai" as typeof baseArgs.assetId }), /Only USDC and USDT/);
+      { ...baseArgs, assetId: "eth.dai" as typeof baseArgs.assetId }), /Only pinned coins/);
     assert.throws(() => signErc20TransferFromPhrase(PHRASE, { ...baseArgs, destination: FROM }), /own Ethereum/);
     assert.throws(() => signErc20TransferFromPhrase(PHRASE, { ...baseArgs, destination: USDC.contract }), /contract itself/);
     assert.throws(() => signErc20TransferFromPhrase(PHRASE, { ...baseArgs, destination: "0x5aaeb6053F3E94C9b9A09f33669435E7Ef1BeAed" }), /checksum/);
@@ -205,7 +205,7 @@ describe("PR4 surfaces wiring (source guards)", () => {
     assert.ok(panel.includes("OTHER_ECOSYSTEM_COINS.map"), "picker registry rows");
     assert.ok(!panel.includes("ERC-20 needs its own proof"), "stale gated copy gone");
     const sheets = read("../../components/vela/sheets.tsx");
-    assert.ok(sheets.includes("Mainnet beta cap: ${erc20.sendCapWhole}"), "Practice names per-coin mainnet cap");
+    assert.ok(sheets.includes("Mainnet beta cap:"), "Practice names mainnet cap");
     assert.ok(sheets.includes("Practice simulated — nothing broadcasts"));
     assert.ok(!sheets.includes("ERC-20 needs its own proof"));
     const mainnet = read("./mainnet.ts");

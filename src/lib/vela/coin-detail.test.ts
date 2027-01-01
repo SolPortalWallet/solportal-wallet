@@ -142,7 +142,7 @@ describe("coin detail Vault Lever doors", () => {
       const d = coinDetailDoors(coin, false);
       assert.deepEqual(d.move[0]!.action, { kind: "send-gated" }, String(targetId));
       assert.equal(d.move[0]!.enabled, false);
-      assert.match(d.move[0]!.reason!, /only pinned USDC and USDT/);
+      assert.match(d.move[0]!.reason!, /only pinned coins/);
     }
     // Practice twins: pinned Ethereum stables simulated-live, simulated Receive open.
     const usdc: CoinDetailCoin = { kind: "other", targetId: "eth.usdc", symbol: "USDC", name: "USD Coin on Ethereum", networkName: "Ethereum", icon: null, priceUsd: 1, change24hPct: null };

@@ -6,7 +6,7 @@
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, isBigXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
-import { OTHER_ECOSYSTEM_COINS, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, isEthMarketGatedCoinId, isPinnedOtherEcosystemRow, isXchainBuyableRegistryCoinId } from "@/lib/vela/other-ecosystem-registry";
 import { geckoPoolDisplayStats } from "@/lib/vela/token-check";
 import type { WatchItem } from "@/lib/vela/store";
 
@@ -175,9 +175,9 @@ export function parseDexPairs(payload: unknown, network: string): MarketCoin[] {
   return [...best.values()].sort((a, b) => a.coin.rank - b.coin.rank).map((entry) => entry.coin);
 }
 
-/** Swap-sheet destination for a market coin, or null when the tap must fall back to the toast. */
+/** Swap-sheet destination for a market coin, or null when the tap must fall back to the toast. ETH Market 5 coins have no proven route, so they never become a swap destination. */
 export function xchainDestinationForCoin(coin: MarketCoin): XchainDestination | null {
-  if (!coin.xchainTarget) return null;
+  if (!coin.xchainTarget || isEthMarketGatedCoinId(coin.xchainTarget)) return null;
   const chain = chainForXchainId(coin.xchainTarget);
   if (!chain) return null;
   return { id: coin.xchainTarget, chain, symbol: coin.symbol, name: coin.name, native: coin.native };
@@ -210,7 +210,8 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     const decorated = decorate(coin, hit);
     if (!decorated.xchainTarget) continue;
     // Big natives pass; registry coins pass ONLY on exact pinned contract (copycat symbol refused).
-    if (!isBigXchainId(decorated.xchainTarget) && !(isXchainBuyableRegistryCoinId(decorated.xchainTarget) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
+    // ETH Market 5 rows list for viewing/Send/Receive; Buy/Sell stays gated in coin-detail.
+    if (!isBigXchainId(decorated.xchainTarget) && !((isXchainBuyableRegistryCoinId(decorated.xchainTarget) || isEthMarketGatedCoinId(decorated.xchainTarget)) && isPinnedOtherEcosystemRow(coin.network, coin.address, decorated.xchainTarget))) continue;
     out.push(decorated);
   }
   return out;
@@ -264,10 +265,14 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
 export function pinnedOtherEcosystemCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 600;
-  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id))) {
+  for (const pin of OTHER_ECOSYSTEM_COINS.filter((coin) => isXchainBuyableRegistryCoinId(coin.id) || isEthMarketGatedCoinId(coin.id))) { // PR5: BSC stables are Home/send only, no Market buy row yet
     if (pin.chain !== network) continue;
     const hit = index.byContract.get(`${network}:${pin.contract.toLowerCase()}`);
-    if (!hit || hit.id !== pin.id) continue;
+    // Buyable rows inject only on an exact-contract index match (the buy
+    // door must be real). ETH Market 5 rows always inject — Home already
+    // reads the balance and Send/Receive work; price rides only an
+    // exact-contract index hit, else it dashes.
+    if (isXchainBuyableRegistryCoinId(pin.id) && (!hit || hit.id !== pin.id)) continue;
     rows.push({
       id: `${network}:${pin.contract.toLowerCase()}`,
       network,
@@ -277,7 +282,7 @@ export function pinnedOtherEcosystemCoins(index: InstaswapIndex, network: string
       image: pin.icon,
       decimals: pin.decimals,
       verified: true,
-      priceUsd: hit.usdPrice,
+      priceUsd: hit && hit.id === pin.id ? hit.usdPrice : null,
       change1hPct: null,
       change24hPct: null,
       volume1hUsd: null,
@@ -341,7 +346,9 @@ export function watchItemForCoin(coin: MarketCoin, image: string | null): Omit<W
   return {
     ...base,
     network: coin.network,
-    xchain: xchainDestinationForCoin(coin),
+    xchain: xchainDestinationForCoin(coin) ?? (isEthMarketGatedCoinId(coin.xchainTarget)
+      ? { id: coin.xchainTarget, chain: "eth" as const, symbol: coin.symbol, name: coin.name, native: false }
+      : null),
     priceUsd: coin.priceUsd,
     change24hPct: coin.change24hPct,
     marketCapUsd: coin.marketCapUsd && coin.marketCapUsd > 0 ? coin.marketCapUsd : null,
@@ -387,5 +394,5 @@ export function coinFromWatchItem(item: WatchItem, live?: { priceUsd: number | n
  */
 export function isBigWatchItem(item: WatchItem): boolean {
   if (!item.network || item.network === "sol") return true;
-  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isXchainBuyableRegistryCoinId(item.xchain.id)));
+  return Boolean(item.xchain && (isBigXchainId(item.xchain.id) || isXchainBuyableRegistryCoinId(item.xchain.id) || isEthMarketGatedCoinId(item.xchain.id)));
 }

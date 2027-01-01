@@ -683,7 +683,7 @@ function SendSheet({ mint }: { mint?: string }) {
                 : `Practice only — simulated ${symbol} on Ethereum, not ${symbol} on Solana. No real money moves, and never send real ${symbol} to a Practice address.`
               : `Practice only — simulated ${symbol} on ${network}. No real money moves, and never send real ${symbol} to a Practice address.`}
             capLine={erc20
-              ? `Practice caps removed. Mainnet beta cap: ${erc20.sendCapWhole} ${symbol} and 1 SOL of value per send including the gas maximum. SolPortal fee: $0.`
+              ? `Practice caps removed. Mainnet beta cap: ${erc20.unitCap.toLocaleString("en-US")} ${symbol} and 1 SOL of value per send including the gas maximum. SolPortal fee: $0.`
               : `Practice caps removed. Mainnet beta cap: ${isBnb ? "0.2 BNB" : "0.04 ETH"} and 1 SOL of value per send. SolPortal fee: $0.`}
             reviewDisabled={!(value > 0 && (erc20 || isBnb || value <= 0.25) && /^0x[0-9a-fA-F]{40}$/.test(to.trim()))}
             reviewLabel="Review send"

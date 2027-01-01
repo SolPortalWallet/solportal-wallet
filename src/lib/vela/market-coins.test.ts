@@ -93,8 +93,9 @@ describe("market coin list", () => {
   });
 
   it("every non-solana coin the market returns opens the swap sheet", () => {
-    // Big + registry: PEPE never reaches the list, pinned USDT does; the native
-    // ETH row is added, Solana stays, and every row opens its sheet.
+    // Big + registry: exact-contract PEPE lists gated (ETH Market 5),
+    // pinned USDT does; native ETH + the other four gated rows are
+    // added, Solana stays, and every row opens its sheet.
     const rows = withNatives(
       filterSwappable(
         [
@@ -109,7 +110,7 @@ describe("market coin list", () => {
     );
     const opensSheet = (row: MarketCoin) => row.network === "sol" || row.xchainTarget !== null;
     assert.ok(rows.every(opensSheet));
-    assert.deepEqual(rows.map((row) => row.id), ["1", "3", "eth:native:ETH"]);
+    assert.deepEqual(rows.map((row) => row.id), ["1", "2", "3", "eth:native:ETH", "eth:0x514910771af9ca656af840dff83e8264ecf986ca", "eth:0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", "eth:0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9", "eth:0x95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce"]);
     assert.deepEqual(withNatives([], index, "foo"), []);
   });
 

@@ -208,27 +208,21 @@ export function MarketView() {
               openClaimLinks("BTC");
               return;
             }
-            // Send/Receive mirror the credited-coin routing above: exact
-            // asset id into the picker (Practice simulated), Receive
-            // preselects the exact coin. Gated doors never reach here.
-            if (action.kind === "send-erc20" || action.kind === "send-bep20") {
-              setToast(null); setOtherDoor(null);
-              if (practice) setSheet({ kind: "send", mint: action.assetId });
-              else openMainnetAction("send", undefined, action.assetId);
-              return;
-            }
-            if (action.kind === "send-eth" || action.kind === "send-bnb" || action.kind === "send-btc") {
-              setToast(null); setOtherDoor(null);
-              const mint = action.kind === "send-eth" ? "eth.native" : action.kind === "send-bnb" ? "bnb.native" : "btc.native";
-              if (practice) setSheet({ kind: "send", mint });
-              else openMainnetAction("send", undefined, mint);
-              return;
-            }
-            if (action.kind !== "receive") return;
             setToast(null);
             setOtherDoor(null);
-            if (practice) setSheet({ kind: "receive", coinId: action.coinId });
-            else openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
+            if (practice) {
+              if (action.kind === "send-erc20" || action.kind === "send-bep20") setSheet({ kind: "send", mint: action.assetId });
+              else if (action.kind === "send-eth") setSheet({ kind: "send", mint: "eth.native" });
+              else if (action.kind === "send-bnb") setSheet({ kind: "send", mint: "bnb.native" });
+              else if (action.kind === "send-btc") setSheet({ kind: "send", mint: "btc.native" });
+              else if (action.kind === "receive") setSheet({ kind: "receive", coinId: action.coinId });
+              return;
+            }
+            if (action.kind === "send-erc20" || action.kind === "send-bep20") openMainnetAction("send", undefined, action.assetId);
+            else if (action.kind === "send-eth") openMainnetAction("send", undefined, "eth.native");
+            else if (action.kind === "send-bnb") openMainnetAction("send", undefined, "bnb.native");
+            else if (action.kind === "send-btc") openMainnetAction("send", undefined, "btc.native");
+            else if (action.kind === "receive") openMainnetAction("receive", action.chain, undefined, { id: action.coinId, symbol: action.symbol, icon: action.icon });
           }}
           onSell={() => {
             // Exact big-native Sell only: reverse preselected (Practice simulated).
@@ -346,10 +340,10 @@ function MarketCoinDoor({
 
 /** Other-chain ECOSYSTEM row as a coin detail page: feed stats only, Swap is the door. */
 function otherCoinDetail(coin: MarketCoin): CoinDetailCoin {
-  const dest = xchainDestinationForCoin(coin);
   return {
     kind: "other",
-    targetId: dest?.id ?? null,
+    // Exact target id (incl. ETH Market 5 gated coins, which have no swap destination).
+    targetId: coin.xchainTarget ?? null,
     symbol: coin.symbol,
     name: coin.name,
     networkName: PINNED_NETWORKS.find((n) => n.id === coin.network)?.name ?? coin.network,

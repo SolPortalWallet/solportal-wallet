@@ -281,7 +281,7 @@ describe("BNB Market 5: ASTER/CAKE/TWT exact identity + per-coin caps", () => {
       const reg = OTHER_ECOSYSTEM_COINS.find((c) => c.id === asset.id)!;
       assert.equal(asset.contract, reg.contract, asset.id);
       assert.equal(asset.decimals, 18, asset.id);
-      assert.equal(asset.capUnits, BigInt(reg.sendCapWhole) * 10n ** 18n, asset.id);
+      assert.equal(asset.capUnits, BigInt(reg.unitCap) * 10n ** 18n, asset.id);
       const row = sendCapRow(asset.id === "bsc.usdc" || asset.id === "bsc.usdt" ? "bnb.bep20-stable" : `bnb.${asset.symbol.toLowerCase()}`)!;
       assert.equal(row.unitCeiling, asset.capUnits, asset.id);
       assert.equal(row.valueCapSol, 1, asset.id);

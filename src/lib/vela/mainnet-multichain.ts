@@ -1785,14 +1785,14 @@ export function signErc20TransferWithKey(privateKey: Uint8Array, args: Erc20Send
   const asset = erc20SendAsset(args.assetId);
   return signTokenEvmTransferWithKey(privateKey, args, {
     chainId: ETH_CHAIN_ID, gasLimit: ERC20_GAS_LIMIT, network: "Ethereum",
-    onlyMessage: "Only USDC and USDT on Ethereum can be sent here. Nothing was sent.",
+    onlyMessage: "Only pinned coins on Ethereum can be sent here. Nothing was sent.",
     asset, validate: validateEthDestination,
     checkCap: () => asset ? checkErc20SendCap({
       asset, amountUnits: args.amountUnits, maxFeePerGas: args.maxFeePerGas,
       maxPriorityFeePerGas: args.maxPriorityFeePerGas, gasLimit: ERC20_GAS_LIMIT,
       tokenPrices: args.tokenPrices, ethPrices: args.ethPrices, nowMs: args.nowMs,
-    }) : { ok: false as const, reason: "Only USDC and USDT on Ethereum can be sent here. Nothing was sent." },
-    calldata: erc20TransferCalldata, checkRaw: checkErc20RawTx,
+    }) : { ok: false as const, reason: "Only pinned coins on Ethereum can be sent here. Nothing was sent." },
+    calldata: (to, units) => erc20TransferCalldata(to, units, asset ?? undefined), checkRaw: checkErc20RawTx,
   });
 }
 
