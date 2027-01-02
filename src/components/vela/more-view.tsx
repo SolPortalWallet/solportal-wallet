@@ -733,15 +733,17 @@ function ProfileCard({
             ref={(node) => {
               if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedSrc(skin.src);
             }}
-            className="block size-full max-w-full object-cover object-[72%_18%] opacity-40"
+            className="block size-full max-w-full object-cover object-[72%_18%] opacity-80"
           />
-          {/* Heavier than the balance card's scrim: this card is small and every line is text,
-              and the light Cathedral Guard must stay readable under light type too. Art shows right. */}
+          {/* Scrim guards the text on the left and the kind line at the bottom only;
+              the art itself must stay visible on the right (Joe, 2027-01-02: at
+              opacity-40 under a 0.62-0.97 scrim the picture had effectively vanished).
+              Mirrors the balance card: strong where words sit, clear where art shows. */}
           <div
             className="absolute inset-0"
             style={{
               background:
-                "linear-gradient(90deg, rgb(9 9 11 / 0.97) 0%, rgb(9 9 11 / 0.94) 52%, rgb(9 9 11 / 0.78) 82%, rgb(9 9 11 / 0.62) 100%), linear-gradient(0deg, rgb(9 9 11 / 0.9) 0%, rgb(9 9 11 / 0.55) 55%, rgb(9 9 11 / 0.3) 100%)",
+                "linear-gradient(90deg, rgb(9 9 11 / 0.96) 0%, rgb(9 9 11 / 0.9) 45%, rgb(9 9 11 / 0.45) 75%, rgb(9 9 11 / 0.15) 100%), linear-gradient(0deg, rgb(9 9 11 / 0.78) 0%, rgb(9 9 11 / 0.35) 45%, rgb(9 9 11 / 0.1) 100%)",
             }}
           />
         </div>

@@ -24,8 +24,11 @@ describe("card artwork containment on every surface", () => {
   it("More profile/tool cards are paint-contained with a contrast scrim", () => {
     assert.match(more, /relative isolate mt-1 overflow-hidden rounded-card[^"]*\[contain:paint\]/);
     assert.match(more, /data-profile-card-art[^>]*overflow-hidden rounded-\[inherit\] \[contain:paint\]/);
-    assert.match(more, /object-\[72%_18%\] opacity-40/);
-    assert.match(more, /rgb\(9 9 11 \/ 0\.97\) 0%/);
+    assert.match(more, /object-\[72%_18%\] opacity-80/);
+    // Scrim strong under the left text, clear on the right so the art actually shows
+    // (Joe 2027-01-02: opacity-40 under the old 0.62-0.97 scrim hid the picture).
+    assert.match(more, /rgb\(9 9 11 \/ 0\.96\) 0%/);
+    assert.match(more, /rgb\(9 9 11 \/ 0\.15\) 100%/);
     assert.equal((more.match(/\[contain:paint\]/g) ?? []).length >= 4, true);
   });
 
