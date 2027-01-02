@@ -285,6 +285,9 @@ describe("telegram mode visibility", () => {
     assert.match(web, /<HomeWalletSwitcherSheet/);
     assert.match(switcher, /export function HomeWalletSwitcherSheet/);
     assert.match(switcher, /<WalletSwitcher variant="menu" wallets=\{wallets\} active=\{active\} sec=\{sec\} onAdd=\{onAdd\} onDone=\{onClose\} \/>/);
+    // Add from Home's sheet opens the add flow itself and returns Home.
+    assert.match(web, /requestHomeAddWallet\(\);/);
+    assert.match(page, /takeHomeAddWalletRequest\(\)/);
   });
 
   it("Solomon Pass wiring: web Solana settings and Telegram Tools for Solana only", () => {
