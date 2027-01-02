@@ -4,7 +4,7 @@
  * fragment-only ref/exp codec, shared device stores generalized to
  * ethereum/ETH, receipt text/match honest states, seal reconcile from the
  * confirmed claim record, and sender wiring guards. No signer/cap/fee
- * surface is touched; BTC/GRAM stay unwired in this slice.
+ * surface is touched; GRAM stays unwired.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -359,7 +359,7 @@ test("review Lows: amount bounds, delete-all-active, per-chain caps, binding, mi
   assert.equal(directReviewConfirmable({ busy: null, ambiguousHash: TX, reviewSpent: false }), false);
 });
 
-test("ETH sender wiring: mint-on-share, prepared pre-broadcast both doors, guards, no BTC wiring", () => {
+test("ETH sender wiring: mint-on-share, prepared pre-broadcast both doors, guards", () => {
   const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
   const sender = read("../../components/vela/eth-claim-sender.tsx");
   const page = read("../../components/vela/claim-links-page.tsx");
@@ -432,7 +432,5 @@ test("ETH sender wiring: mint-on-share, prepared pre-broadcast both doors, guard
   // Practice ETH simulated receipt, watermarked.
   assert.match(practice, /practiceReceiptText\(String\(PRACTICE_CLAIM_ETH\), "ETH"/);
   assert.match(practice, /data-testid=\{network === "ethereum" \? "practice-eth-request-receipt"/);
-  // Scope: BTC sender stays unwired in this sequential slice (BNB mirror
-  // is its own PR, covered by bnb-request-receipt.test.ts).
-  assert.doesNotMatch(read("../../components/vela/btc-claim-sender.tsx"), /request-reference/);
+  // Scope: GRAM stays unwired (deferred per B).
 });

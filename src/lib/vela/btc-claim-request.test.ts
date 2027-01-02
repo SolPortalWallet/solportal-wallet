@@ -63,7 +63,7 @@ test("UI wiring: toggle, payer modes, plain-send reuse for direct pay", async ()
   assert.match(sender, /data-testid="btc-claim-request"/);
   assert.match(sender, /data-testid="btc-claim-request-from"/);
   assert.match(sender, /prepareBtcSend/);
-  assert.match(sender, /signAndSendBtc\(directReview\)/);
+  assert.match(sender, /signAndSendBtc\(directReview, onSent, onSigned\)/);
   assert.match(sender, /Handle isn't verified/);
   assert.match(sender, /not your SolPortal Bitcoin address/);
   assert.match(page, /decodeBtcClaimRequestHash/);
