@@ -65,7 +65,7 @@ test("legacy devnet rows and receiver links keep working", () => {
   assert.match(view, /Solana devnet · test SOL with no value\./);
   // Receiver never defaults to a devnet label before the link is parsed (Joe screenshot 2026-12-18).
   assert.match(view, /useState<ClaimNetwork \| null>\(null\)/);
-  assert.match(view, /Solana mainnet · real \$\{summary\?\.token \?\? \"SOL\"\} · beta\./);
+  assert.match(view, /Solana mainnet · real \$\{summary\?\.token \?\? "SOL"\} · beta\./);
   assert.match(view, /stamp="EMPTY"/);
   assert.match(view, /Seal your own/);
   assert.match(view, /devnetWalletHint/);
