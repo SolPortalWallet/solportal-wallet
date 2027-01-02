@@ -49,14 +49,10 @@ describe("More emblems Option 1 (Joe-approved still 2026-12-26)", () => {
     assert.match(moreView, /<TonToolCard artSrc=\{CLAIM_ENVELOPE_DATA_URL\} icon=\{Send\} title="Claim GRAM"/);
   });
 
-  it("Staking cards (Practice + mainnet) and the Telegram Stake SOL row share the new emblem", () => {
+  it("Staking card (always on web More) and the Telegram Stake SOL row share the new emblem", () => {
     assert.match(
       moreView,
-      /ready && !onMainnet && show\.solanaStake && wallet \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
-    );
-    assert.match(
-      moreView,
-      /ready && onMainnet && show\.solanaStake && mainnetVault \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
+      /show\.solanaStake \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle=\{stakeIsMainnet \? "Stake SOL: JitoSOL, mSOL, JupSOL" : "Practice: simulated SOL staking"\} onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
     );
     assert.doesNotMatch(moreView, /art="stake\.webp"/, "blue crown clip-art off the More cards");
     assert.match(telegramAssets, /<SettingsRow art="stake-emblem\.svg" icon=\{Layers\} tone="sky" title="Stake SOL" subtitle="Liquid staking in the app"/);
