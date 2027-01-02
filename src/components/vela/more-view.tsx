@@ -397,14 +397,14 @@ function MoreRoot() {
                 <MoreTile art="activity" icon={History} title="Activity" subtitle={onMainnet ? "Solscan" : "Practice"} onClick={() => setMore("activity")} />
                 <MoreTile art="collectibles" icon={Images} title="Collectibles" subtitle="NFTs" onClick={() => setMore("collectibles")} />
                 <MoreTile art="watch" icon={Eye} title="Watch a wallet" subtitle="Any address" onClick={() => setMore("watch")} />
-                <MoreTile icon={Gem} title="GRAM tools" subtitle="in Telegram" href={TELEGRAM_BOT_URL} />
+                <MoreTile art="gram-tools-emblem.svg" icon={Gem} title="GRAM tools" subtitle="in Telegram" href={TELEGRAM_BOT_URL} />
                 <MoreTile art="buy" icon={CreditCard} title="Buy SOL" subtitle={onMainnet ? "with Coinbase" : "Practice buy"} onClick={() => setMore("buy")} />
                 <MoreTile art="support" icon={MessageCircle} title="Support chat" subtitle="Chat the team" onClick={() => setMore("support")} />
                 <MoreTile art="learn" icon={GraduationCap} title="SolPortal guide" subtitle="Learn safely" onClick={() => setLearn(true)} />
                 <ReportProblemRow
                   version={APP_VERSION}
                   telegram={telegram}
-                  renderTrigger={(open) => <MoreTile icon={Bug} title="Report a problem" subtitle="Nothing is sent" onClick={open} />}
+                  renderTrigger={(open) => <MoreTile art="report-problem-emblem.svg" icon={Bug} title="Report a problem" subtitle="Nothing is sent" onClick={open} />}
                 />
                 <MoreTile art="about" icon={Info} title="About SolPortal" subtitle={APP_VERSION} subtitleGold onClick={() => setAbout(true)} />
               </div>

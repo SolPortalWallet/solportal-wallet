@@ -164,10 +164,10 @@ describe("ETH Market polish stats enrichment", () => {
   });
 
   it("CoinGecko quote for PEPE passes supply guard; wrong-coin quote refused", () => {
-    const payload = {
-      pepe: { usd: 0.000004, usd_market_cap: 1_680_000_000, usd_24h_change: 2.5, last_updated_at: NOW / 1000 - 60 },
-      chainlink: { usd: 20, usd_market_cap: 900_000_000_000, last_updated_at: NOW / 1000 - 60 },
-    };
+    const payload = [
+      { id: "pepe", current_price: 0.000004, market_cap: 1_680_000_000, price_change_percentage_24h: 2.5, last_updated: new Date(NOW - 60_000).toISOString() },
+      { id: "chainlink", current_price: 20, market_cap: 900_000_000_000, last_updated: new Date(NOW - 60_000).toISOString() },
+    ];
     const quotes = parseCoinGeckoNativeQuotes(payload, { "eth.pepe": 0.000004, "eth.link": 20 }, NOW);
     assert.equal(quotes["eth.pepe"]?.marketCapUsd, 1_680_000_000);
     assert.equal(quotes["eth.link"], null, "implied supply absurd = not this coin");

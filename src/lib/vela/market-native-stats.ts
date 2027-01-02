@@ -12,8 +12,10 @@
  *   DEX-volume definition every other Market row shows. Change only from a
  *   top pool where the pinned contract is the proven base side; a quote-side
  *   pool's price_change_percentage is the other coin's move.
- * - Price + market cap (+ 24h change fallback): CoinGecko simple/price, the
- *   same budgeted call that already supplied MC. A proven fresh quote's
+ * - Price + market cap (+ 24h change fallback): CoinGecko coins/markets, the
+ *   same one budgeted call that already supplied MC (simple/price stopped
+ *   returning usd_24h_change — field absent live 2027-01-02 — so the
+ *   change fallback was dead and quote-side-pool rows dashed change). A proven fresh quote's
  *   price replaces the catalog-lagged price; its 24h change fills only when
  *   GeckoTerminal change dashes. The wrapped token's own fdv/market_cap
  *   (WETH ~$3B) must never pose as ETH's MC (~$180B), so GeckoTerminal cap
@@ -214,8 +216,10 @@ const TWT_BSC: BigNativeStatSource = {
   address: "0x4b0f1812e5df2a09796481ff14017e6005508003",
   coinGeckoId: "trust-wallet-token",
   tokenCap: true,
-  supplyMin: 1_000_000_000,
-  supplyMax: 10_500_000_000,
+  // Circulating ~417M of 1B total (2027-01-02): the old 1B floor was
+  // total supply, so cap/price implied ~417M and both MC legs dashed.
+  supplyMin: 200_000_000,
+  supplyMax: 1_050_000_000,
 };
 
 /** Keyed by Instaswap target id; ton.ton is the same native coin as ton.gram. */
@@ -269,7 +273,10 @@ export const NO_BIG_NATIVE_STATS: BigNativeStats = {
 /** Sanity bounds: past these the upstream answer is broken data, not a big coin. */
 const MAX_VOLUME_USD = 1e13;
 const MAX_CHANGE_PCT = 1_000;
-const MIN_MARKET_CAP_USD = 1e8;
+// Sanity floor only — the implied-supply guard is the pose protection.
+// $10M, not $100M: TWT's real cap is ~$92M (2027-01-02) and dashed
+// under the old floor beside a correct price.
+const MIN_MARKET_CAP_USD = 1e7;
 const MAX_MARKET_CAP_USD = 5e13;
 /** CoinGecko's own timestamp may lag the fetch a little, never an hour.
  * Judged at serve time for price, MC and change alike (the #442 bound), so
@@ -463,41 +470,54 @@ export type CoinGeckoNativeQuote = {
 };
 
 /**
- * CoinGecko `simple/price?include_market_cap=true&include_24h_change=true&
- * include_last_updated_at=true` -> target id -> proven quote, or null.
- * A quote is accepted only when CoinGecko's price agrees with the row's
- * catalog price (same coin, catalog lag and all), its timestamp is fresh at
- * serve time, and cap / its own price implies a supply inside the coin's
- * real range — so a wrapped cap (WETH ~$3B at ETH's price implies ~2M ETH)
- * can never display as the native coin, whoever sent it. No catalog price
- * means no cross-check, so no quote: the row keeps its dash, never a price
- * proven against nothing. A malformed/absurd 24h change nulls only itself;
- * the proven price and MC still stand.
+ * CoinGecko `coins/markets?vs_currency=usd&ids=...&price_change_percentage=24h`
+ * -> target id -> proven quote, or null. (simple/price stopped returning
+ * usd_24h_change — field absent live 2027-01-02 despite
+ * include_24h_change=true — which killed the change fallback; markets
+ * rows still carry price_change_percentage_24h. Its total_volume is
+ * global spot volume, a different scope from the rows' DEX Vol, and is
+ * deliberately never read.)
+ * A quote is accepted only when exactly one row carries the coin's
+ * CoinGecko id (duplicates are ambiguous and dash), CoinGecko's price
+ * agrees with the row's catalog price (same coin, catalog lag and all),
+ * its timestamp is fresh at serve time, and cap / its own price implies
+ * a supply inside the coin's real range — so a wrapped cap (WETH ~$3B
+ * at ETH's price implies ~2M ETH) can never display as the native coin,
+ * whoever sent it. No catalog price means no cross-check, so no quote:
+ * the row keeps its dash, never a price proven against nothing. A
+ * malformed/absurd 24h change nulls only itself; the proven price and
+ * MC still stand.
  */
 export function parseCoinGeckoNativeQuotes(
   payload: unknown,
   priceByTarget: Record<string, number | null | undefined>,
   now: number,
 ): Record<string, CoinGeckoNativeQuote | null> {
-  const root = asRecord(payload);
+  const byId = new Map<string, Record<string, unknown> | null>();
+  for (const item of asArray(payload)) {
+    const row = asRecord(item);
+    const id = asString(row?.id);
+    if (!row || !id) continue;
+    byId.set(id, byId.has(id) ? null : row); // duplicate id: ambiguous, dash
+  }
   const out: Record<string, CoinGeckoNativeQuote | null> = {};
   for (const [target, source] of Object.entries(BIG_NATIVE_STAT_SOURCES)) {
     out[target] = null;
-    const row = asRecord(root?.[source.coinGeckoId]);
+    const row = byId.get(source.coinGeckoId);
     const price = priceByTarget[target];
-    const cgPrice = decimal(row?.usd);
-    const cap = decimal(row?.usd_market_cap);
-    const updatedAt = decimal(row?.last_updated_at);
+    const cgPrice = decimal(row?.current_price);
+    const cap = decimal(row?.market_cap);
+    const updatedAtMs = typeof row?.last_updated === "string" ? Date.parse(row.last_updated) : Number.NaN;
     if (!row || typeof price !== "number" || !Number.isFinite(price) || price <= 0) continue;
-    if (cgPrice === null || cgPrice <= 0 || cap === null || updatedAt === null) continue;
+    if (cgPrice === null || cgPrice <= 0 || cap === null || !Number.isFinite(updatedAtMs)) continue;
     if (cap < MIN_MARKET_CAP_USD || cap > MAX_MARKET_CAP_USD) continue;
-    const ageMs = now - updatedAt * 1000;
+    const ageMs = now - updatedAtMs;
     if (ageMs > MAX_QUOTE_AGE_MS || ageMs < -MAX_QUOTE_FUTURE_MS) continue;
     const ratio = cgPrice / price;
     if (ratio < 0.8 || ratio > 1.25) continue; // not the same coin the row prices
     const impliedSupply = cap / cgPrice;
     if (impliedSupply < source.supplyMin || impliedSupply > source.supplyMax) continue;
-    out[target] = { priceUsd: cgPrice, marketCapUsd: cap, change24hPct: change(row.usd_24h_change) };
+    out[target] = { priceUsd: cgPrice, marketCapUsd: cap, change24hPct: change(row.price_change_percentage_24h) };
   }
   return out;
 }
