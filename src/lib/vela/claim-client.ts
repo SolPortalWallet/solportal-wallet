@@ -7,8 +7,10 @@
 import { PublicKey, VersionedTransaction, type Connection } from "@solana/web3.js";
 import {
   CLAIM_SPL_ASSETS,
+  PUMP_ATA_SIZE_BYTES,
   TOKEN_ACCOUNT_RENT_LAMPORTS,
   claimMint,
+  claimSplAsset,
   assertClaimNetworkAllowed,
   buildSweepTx,
   claimSimError,
@@ -19,11 +21,13 @@ import {
   holdingsEmpty,
   type AtaState,
   type ClaimHoldings,
+  type ClaimSplAsset,
   type ClaimNetwork,
   type ClaimToken,
   type SweepPlan,
 } from "@/lib/vela/claim-link";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@/lib/vela/spl-lite";
+import { step3RentFallbackLamports } from "@/lib/vela/rent";
 
 type Rpc = Pick<Connection, "getMultipleAccountsInfo" | "getLatestBlockhash" | "simulateTransaction" | "getMinimumBalanceForRentExemption">;
 
@@ -39,21 +43,49 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 
 /**
  * Validates what actually sits at a pinned asset's associated token account address. Existence
- * is not identity: anyone can dust a PDA with plain lamports, so only the Token program's own
- * exact 165-byte account for this exact mint and this token owner, initialized or frozen,
- * counts as that asset's account. Everything else is `unusable` with a coarse reason and is
- * never touched by a sweep. A copycat mint's account sits at a different address and is
+ * is not identity: anyone can dust a PDA with plain lamports, so only the asset program's own
+ * account for this exact mint and this token owner, initialized or frozen, counts as that
+ * asset's account. Classic assets keep the exact 165-byte shape. A Token-2022 account (PUMP)
+ * may carry extensions past 165 bytes; only withheld-fee, immutable-owner and hook-account
+ * extensions are usable — memo-required, confidential, non-transferable, pausable, unknown,
+ * duplicate or malformed extensions are `unusable`, because a transfer into or out of such an
+ * account could fail or strand the amount. Everything else is `unusable` with a coarse reason
+ * and is never touched by a sweep. A copycat mint's account sits at a different address and is
  * never read at all.
  */
-export function parseTokenAccount(info: AccountInfoLike, mint: PublicKey, tokenOwner: PublicKey): AtaState {
+export function parseTokenAccount(info: AccountInfoLike, mint: PublicKey, tokenOwner: PublicKey, asset?: ClaimSplAsset | null): AtaState {
   if (!info) return { kind: "absent" };
-  if (!info.owner.equals(TOKEN_PROGRAM_ID)) return { kind: "unusable", reason: "wrong program" };
+  const programId = asset ? new PublicKey(asset.programId) : TOKEN_PROGRAM_ID;
+  if (!info.owner.equals(programId)) return { kind: "unusable", reason: "wrong program" };
   const data = info.data;
-  if (!data || data.length !== TOKEN_ACCOUNT_SIZE) return { kind: "unusable", reason: "wrong shape" };
+  if (!data || data.length < TOKEN_ACCOUNT_SIZE) return { kind: "unusable", reason: "wrong shape" };
   if (!bytesEqual(data.subarray(0, 32), mint.toBytes())) return { kind: "unusable", reason: "wrong mint" };
   if (!bytesEqual(data.subarray(32, 64), tokenOwner.toBytes())) return { kind: "unusable", reason: "wrong owner" };
   const state = data[TOKEN_STATE_OFFSET];
   if (state !== 1 && state !== 2) return { kind: "unusable", reason: "wrong state" };
+  if (data.length !== TOKEN_ACCOUNT_SIZE) {
+    if (!asset || asset.programId !== TOKEN_2022_PROGRAM_ID.toBase58()) return { kind: "unusable", reason: "wrong shape" };
+    if (data[TOKEN_ACCOUNT_SIZE] !== 2) return { kind: "unusable", reason: "wrong shape" };
+    const seen = new Set<number>();
+    let at = TOKEN_ACCOUNT_SIZE + 1;
+    while (at < data.length) {
+      if (at + 4 > data.length) {
+        if (data.subarray(at).every((b) => b === 0)) break;
+        return { kind: "unusable", reason: "wrong shape" };
+      }
+      const type = data[at]! | (data[at + 1]! << 8);
+      const len = data[at + 2]! | (data[at + 3]! << 8);
+      if (type === 0) {
+        if (!data.subarray(at).every((b) => b === 0)) return { kind: "unusable", reason: "wrong shape" };
+        break;
+      }
+      if (seen.has(type) || at + 4 + len > data.length) return { kind: "unusable", reason: "wrong shape" };
+      seen.add(type);
+      if (type === 8 && len >= 1 && data[at + 4] !== 0) return { kind: "unusable", reason: "memo required" };
+      if (type !== 2 && type !== 7 && type !== 8 && type !== 15) return { kind: "unusable", reason: "unsupported extension" };
+      at += 4 + len;
+    }
+  }
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const amountRaw = view.getBigUint64(64, true);
   return state === 2 ? { kind: "frozen", amountRaw } : { kind: "valid", amountRaw };
@@ -61,21 +93,22 @@ export function parseTokenAccount(info: AccountInfoLike, mint: PublicKey, tokenO
 
 /**
  * SOL and every validated pinned-asset holding of the one-time account (one
- * batched RPC call). Assets not claimable on this network (BONK on devnet)
- * are not read and report absent.
+ * batched RPC call). Assets not claimable on this network (BONK/PUMP on
+ * devnet) are not read and report absent.
  */
 export async function readClaimHoldings(rpc: Rpc, network: ClaimNetwork, claimAddress: string, mainnetEnabled?: boolean): Promise<ClaimHoldings> {
   assertClaimNetworkAllowed(network, mainnetEnabled);
   const owner = new PublicKey(claimAddress);
   const assets = CLAIM_SPL_ASSETS.filter((a) => a.mints[network]);
-  const addresses = [owner, ...assets.map((a) => getAssociatedTokenAddressSync(new PublicKey(a.mints[network]!), owner))];
+  const addresses = [owner, ...assets.map((a) => getAssociatedTokenAddressSync(new PublicKey(a.mints[network]!), owner, false, new PublicKey(a.programId)))];
   const infos = await rpc.getMultipleAccountsInfo(addresses, "confirmed");
   const byToken = new Map<string, AtaState>();
   assets.forEach((a, i) => {
-    byToken.set(a.token, parseTokenAccount(infos[i + 1], new PublicKey(a.mints[network]!), owner));
+    byToken.set(a.token, parseTokenAccount(infos[i + 1], new PublicKey(a.mints[network]!), owner, a));
   });
   const ata = byToken.get("USDC") ?? { kind: "absent" as const };
   const bonkAta = byToken.get("BONK") ?? { kind: "absent" as const };
+  const pumpAta = byToken.get("PUMP") ?? { kind: "absent" as const };
   return {
     lamports: infos[0]?.lamports ?? 0,
     usdcRaw: ata.kind === "valid" || ata.kind === "frozen" ? ata.amountRaw : 0n,
@@ -84,6 +117,9 @@ export async function readClaimHoldings(rpc: Rpc, network: ClaimNetwork, claimAd
     bonkRaw: bonkAta.kind === "valid" || bonkAta.kind === "frozen" ? bonkAta.amountRaw : 0n,
     bonkAccount: bonkAta.kind === "valid" || bonkAta.kind === "frozen",
     bonkAta,
+    pumpRaw: pumpAta.kind === "valid" || pumpAta.kind === "frozen" ? pumpAta.amountRaw : 0n,
+    pumpAccount: pumpAta.kind === "valid" || pumpAta.kind === "frozen",
+    pumpAta,
   };
 }
 
@@ -93,9 +129,10 @@ export async function receiverTokenAta(rpc: Rpc, network: ClaimNetwork, to: stri
   if (!mintAddress) return { kind: "absent" };
   const owner = new PublicKey(to);
   const mint = new PublicKey(mintAddress);
-  const ataAddress = getAssociatedTokenAddressSync(mint, owner, true);
+  const asset = claimSplAsset(token);
+  const ataAddress = getAssociatedTokenAddressSync(mint, owner, true, asset ? new PublicKey(asset.programId) : TOKEN_PROGRAM_ID);
   const [info] = await rpc.getMultipleAccountsInfo([ataAddress], "confirmed");
-  return parseTokenAccount(info, mint, owner);
+  return parseTokenAccount(info, mint, owner, asset);
 }
 
 /** The validated state of the receiver's USDC token account. */
@@ -154,17 +191,19 @@ export async function prepareSweep(rpc: Rpc, network: ClaimNetwork, seed: Uint8A
   const kp = claimKeypair(seed);
   const claimAddress = kp.publicKey.toBase58();
   await checkPastedDestination(rpc, to, claimAddress);
-  const [holdings, receiverAta, receiverBonkAta, rent] = await Promise.all([
+  const [holdings, receiverAta, receiverBonkAta, receiverPumpAta, rent, pumpRent] = await Promise.all([
     readClaimHoldings(rpc, network, claimAddress, mainnetEnabled),
     receiverTokenAta(rpc, network, to, "USDC"),
     receiverTokenAta(rpc, network, to, "BONK"),
+    receiverTokenAta(rpc, network, to, "PUMP"),
     rpc.getMinimumBalanceForRentExemption(165).catch(() => TOKEN_ACCOUNT_RENT_LAMPORTS),
+    rpc.getMinimumBalanceForRentExemption(PUMP_ATA_SIZE_BYTES).catch(() => step3RentFallbackLamports(PUMP_ATA_SIZE_BYTES)),
   ]);
   if (expected && holdingsChanged(expected, holdings)) {
     throw new Error("This link changed since you saw it. Check the new amount and try again. Nothing was sent.");
   }
   if (holdingsEmpty(holdings)) throw new Error("This link is empty. It was already claimed or taken back.");
-  const plan: SweepPlan = { network, claimAddress, to, holdings, receiverAta, receiverBonkAta, tokenRentLamports: rent };
+  const plan: SweepPlan = { network, claimAddress, to, holdings, receiverAta, receiverBonkAta, receiverPumpAta, tokenRentLamports: rent, rentByToken: { PUMP: pumpRent } };
   const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash("confirmed");
   const tx = buildSweepTx(plan, blockhash, lastValidBlockHeight, mainnetEnabled);
   checkSweepTx(tx, plan, mainnetEnabled);

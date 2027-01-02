@@ -22,10 +22,11 @@ export function verifyExternalFundSigned(signed: Uint8Array, plan: FundPlan, sol
 }
 
 /** signAndSend fallback: funded only when amount AND SOL reserve/rent are present. */
-export function externalFunded(holdings: { lamports: number; usdcRaw: bigint; bonkRaw?: bigint }, plan: FundPlan): boolean {
+export function externalFunded(holdings: { lamports: number; usdcRaw: bigint; bonkRaw?: bigint; pumpRaw?: bigint }, plan: FundPlan): boolean {
   if (holdings.lamports < plan.lamports) return false;
   if (plan.token === "SOL") return true;
-  return (plan.token === "BONK" ? (holdings.bonkRaw ?? 0n) : holdings.usdcRaw) >= plan.amountRaw;
+  const raw = plan.token === "BONK" ? (holdings.bonkRaw ?? 0n) : plan.token === "PUMP" ? (holdings.pumpRaw ?? 0n) : holdings.usdcRaw;
+  return raw >= plan.amountRaw;
 }
 
 /**

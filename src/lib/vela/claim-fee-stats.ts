@@ -19,7 +19,7 @@ import { getAssociatedTokenAddressSync } from "@/lib/vela/spl-lite";
 import { PublicKey } from "@solana/web3.js";
 import { base58Decode } from "@/lib/vela/crypto";
 import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
-import { BONK_CLAIM_UNIT_CEILING_RAW, CLAIM_CAP_LAMPORTS, SWEEP_FEE_RESERVE_LAMPORTS, claimFeeRaw, claimSplAsset, type ClaimToken } from "@/lib/vela/claim-link";
+import { BONK_CLAIM_UNIT_CEILING_RAW, CLAIM_CAP_LAMPORTS, PUMP_CLAIM_UNIT_CEILING_RAW, SWEEP_FEE_RESERVE_LAMPORTS, claimFeeRaw, claimSplAsset, type ClaimToken } from "@/lib/vela/claim-link";
 import { pinnedPartnerWallet } from "@/lib/vela/partner-wallets";
 import { isMonthKey, monthKey, parseRefCode } from "@/lib/vela/xchain";
 import type { ClaimFeeRecord } from "@/lib/vela/claim-fee-aggregate";
@@ -42,6 +42,8 @@ const MAX_PARTNER_FEE_RAW: Record<ClaimToken, bigint> = {
   USDC: 50_000_000n,
   // BONK unit ceiling binds exactly: partner half of the fee on a ceiling link.
   BONK: claimFeeRaw(BONK_CLAIM_UNIT_CEILING_RAW) / 2n,
+  // PUMP unit ceiling binds exactly: partner half of the fee on a ceiling link.
+  PUMP: claimFeeRaw(PUMP_CLAIM_UNIT_CEILING_RAW) / 2n,
 };
 
 /** A base58 transaction signature: exactly 64 bytes. */
@@ -60,7 +62,7 @@ export function parseClaimFeePost(body: unknown): ClaimFeePost | null {
   const b = body as Record<string, unknown>;
   const ref = parseRefCode(b.ref);
   if (!ref) return null;
-  if (b.token !== "SOL" && b.token !== "USDC" && b.token !== "BONK") return null;
+  if (b.token !== "SOL" && b.token !== "USDC" && b.token !== "BONK" && b.token !== "PUMP") return null;
   const token = b.token;
   if (typeof b.partnerFeeRaw !== "string" || !/^\d{1,19}$/.test(b.partnerFeeRaw)) return null;
   const partnerFeeRaw = BigInt(b.partnerFeeRaw);
@@ -156,6 +158,7 @@ export function verifyClaimFeeTx(
       const asset = claimSplAsset(post.token);
       if (
         !asset ||
+        ix.programId !== asset.programId ||
         typeof info.authority !== "string" ||
         typeof info.destination !== "string" ||
         info.mint !== asset.mints.mainnet ||
@@ -169,11 +172,13 @@ export function verifyClaimFeeTx(
   }
   if (legs.length !== 3) return null;
 
-  const mint = new PublicKey(claimSplAsset(post.token)?.mints.mainnet ?? "11111111111111111111111111111111");
+  const asset = claimSplAsset(post.token);
+  const mint = new PublicKey(asset?.mints.mainnet ?? "11111111111111111111111111111111");
+  const programId = asset ? new PublicKey(asset.programId) : undefined;
   const partnerDest =
-    post.token === "SOL" ? partnerWallet : getAssociatedTokenAddressSync(mint, new PublicKey(partnerWallet)).toBase58();
+    post.token === "SOL" ? partnerWallet : getAssociatedTokenAddressSync(mint, new PublicKey(partnerWallet), false, programId).toBase58();
   const feeDest =
-    post.token === "SOL" ? DEFAULT_FEE_WALLET : getAssociatedTokenAddressSync(mint, new PublicKey(DEFAULT_FEE_WALLET)).toBase58();
+    post.token === "SOL" ? DEFAULT_FEE_WALLET : getAssociatedTokenAddressSync(mint, new PublicKey(DEFAULT_FEE_WALLET), false, programId).toBase58();
 
   const partnerLeg = legs.find((l) => l.to === partnerDest);
   const feeLeg = legs.find((l) => l.to === feeDest);
@@ -192,6 +197,7 @@ export function verifyClaimFeeTx(
   if (claimAmount <= 0n || claimFeeRaw(claimAmount) !== totalFee) return null;
   if (post.token === "SOL" && claimLeg.amount > BigInt(CLAIM_CAP_LAMPORTS)) return null;
   if (post.token === "BONK" && claimAmount > BONK_CLAIM_UNIT_CEILING_RAW) return null;
+  if (post.token === "PUMP" && claimAmount > PUMP_CLAIM_UNIT_CEILING_RAW) return null;
 
   const at = blockTime * 1000;
   const month = monthKey(at);
@@ -212,7 +218,7 @@ export function parseClaimFeeRecord(raw: unknown): ClaimFeeRecord | null {
   const r = asRecord(v);
   if (!r) return null;
   const ref = parseRefCode(r.ref);
-  if (!ref || (r.token !== "SOL" && r.token !== "USDC" && r.token !== "BONK")) return null;
+  if (!ref || (r.token !== "SOL" && r.token !== "USDC" && r.token !== "BONK" && r.token !== "PUMP")) return null;
   if (typeof r.partnerFeeRaw !== "string" || !/^\d{1,19}$/.test(r.partnerFeeRaw) || BigInt(r.partnerFeeRaw) <= 0n) return null;
   if (!isTxSignature(r.signature) || !isMonthKey(r.month)) return null;
   if (typeof r.at !== "number" || !Number.isSafeInteger(r.at) || r.at <= 0) return null;

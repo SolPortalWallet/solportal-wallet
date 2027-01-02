@@ -15,7 +15,7 @@
  * something plausible. USDC cap equivalence stays with checkClaimAmount
  * (live SOL price) at seal time; SOL is capped here in lamports.
  */
-import { BONK_CLAIM_UNIT_CEILING_RAW, CLAIM_CAP_LAMPORTS, SWEEP_FEE_RESERVE_LAMPORTS, parseAmountRaw, tokenDecimals, type ClaimToken } from "@/lib/vela/claim-link";
+import { BONK_CLAIM_UNIT_CEILING_RAW, CLAIM_CAP_LAMPORTS, PUMP_CLAIM_UNIT_CEILING_RAW, SWEEP_FEE_RESERVE_LAMPORTS, parseAmountRaw, tokenDecimals, type ClaimToken } from "@/lib/vela/claim-link";
 import { parseXHandle } from "@/lib/vela/claim-x-handle";
 import { parseRequestReference } from "@/lib/vela/request-reference";
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
@@ -74,7 +74,7 @@ export function validateClaimRequest(input: {
   expiresAt?: number | null;
   nowMs?: number;
 }): ClaimRequest | null {
-  const token = input.token === "SOL" || input.token === "USDC" || input.token === "BONK" ? input.token : null;
+  const token = input.token === "SOL" || input.token === "USDC" || input.token === "BONK" || input.token === "PUMP" ? input.token : null;
   if (!token) return null;
   const amount = (input.amount ?? "").trim();
   if (!AMOUNT_RE.test(amount) || amount.length > 20) return null;
@@ -83,15 +83,16 @@ export function validateClaimRequest(input: {
   if (token === "SOL" && raw + BigInt(SWEEP_FEE_RESERVE_LAMPORTS) > BigInt(CLAIM_CAP_LAMPORTS)) return null;
   // USDC hard ceiling so a request is never absurd; exact cap is seal-time at live price.
   if (token === "USDC" && raw > 10_000_000_000n) return null;
-  // BONK unit ceiling binds at decode too; the value cap is seal-time at a fresh price.
+  // BONK/PUMP unit ceilings bind at decode too; the value cap is seal-time at a fresh price.
   if (token === "BONK" && raw > BONK_CLAIM_UNIT_CEILING_RAW) return null;
+  if (token === "PUMP" && raw > PUMP_CLAIM_UNIT_CEILING_RAW) return null;
   const handleParsed = parseXHandle(input.handle ?? "");
   if (handleParsed.kind === "invalid") return null;
   const note = cleanRequestNote(input.note);
   if (note === "invalid") return null;
   const address = cleanSolanaAddress(input.address);
   if (address === "invalid") return null;
-  // Direct pay is SOL-only (no guarded USDC/BONK send path yet); a token address would mislead.
+  // Direct pay is SOL-only (no guarded USDC/BONK/PUMP send path yet); a token address would mislead.
   if (address && token !== "SOL") return null;
   // Reference + expiry ride together or not at all: a reference stripped of
   // its expiry (or an expiry with no reference) is a tampered link, never a
