@@ -14,6 +14,7 @@
  */
 import { cleanRequestNote } from "@/lib/vela/claim-request";
 import { parseXHandle } from "@/lib/vela/claim-x-handle";
+import { parseRequestReference } from "@/lib/vela/request-reference";
 // Local decimal parse/format: importing eth-send would pull keystore
 // signer rules into the shell chunk (key-bundle guard).
 function parseEthWei(value: string): bigint | null {
@@ -37,6 +38,15 @@ export type EthClaimRequest = {
   handle: string | null;
   note: string | null;
   address: string | null;
+  /**
+   * Reconciliation reference (fragment-only, SP-ETH-…), minted on first
+   * share/copy/post. Null on old links. Never a secret or payment
+   * authority — anyone holding the link can see it. Paired with
+   * expiresAt; one without the other refuses whole.
+   */
+  reference: string | null;
+  /** Soft expiry (unix ms): after it the payer screen asks for an extra confirm. Null on old links. */
+  expiresAt: number | null;
 };
 
 export function cleanEthRequestAddress(input: string | null | undefined): string | null | "invalid" {
@@ -52,6 +62,9 @@ export function validateEthClaimRequest(input: {
   handle?: string | null;
   note?: string | null;
   address?: string | null;
+  reference?: string | null;
+  expiresAt?: number | null;
+  nowMs?: number;
 }): EthClaimRequest | null {
   const wei = parseEthWei((input.amount ?? "").trim());
   if (wei === null || wei < ETH_REQUEST_MIN_WEI || wei > ETH_REQUEST_MAX_WEI) return null;
@@ -61,19 +74,43 @@ export function validateEthClaimRequest(input: {
   if (note === "invalid") return null;
   const address = cleanEthRequestAddress(input.address);
   if (address === "invalid") return null;
+  // Reference + expiry ride together or not at all: a stripped reference
+  // is a tampered link, never a silent downgrade to an old request. The
+  // asset tag must be ETH — a SOL/USDC reference here refuses whole.
+  const reference = input.reference ?? null;
+  const expiresAt = input.expiresAt ?? null;
+  if ((reference === null) !== (expiresAt === null)) return null;
+  if (reference !== null) {
+    if (!parseRequestReference(reference, "ETH")) return null;
+    const now = input.nowMs ?? Date.now();
+    if (!Number.isInteger(expiresAt) || expiresAt! < Date.UTC(2020, 0, 1) || expiresAt! > now + 366 * 86_400_000) return null;
+  }
   return {
     amount: formatEthWei(wei),
     handle: handleParsed.kind === "ok" ? handleParsed.handle : null,
     note,
     address,
+    reference,
+    expiresAt,
   };
 }
 
 export function buildEthClaimRequestUrl(req: EthClaimRequest, origin = "https://app.solportalwallet.com"): string {
+  // Fail closed: an unpaired or wrong-asset reference must never silently
+  // drop to an old no-reference link the payer believes is reconciled.
+  if ((req.reference === null) !== (req.expiresAt === null) ||
+      (req.reference !== null && (!parseRequestReference(req.reference, "ETH") || !Number.isInteger(req.expiresAt)))) {
+    throw new Error("This request reference could not be shared. Nothing was shared — make the request again.");
+  }
   const params = new URLSearchParams({ amount: req.amount });
   if (req.handle) params.set("handle", req.handle.slice(1));
   if (req.note) params.set("note", req.note);
   if (req.address) params.set("to", req.address);
+  // Reference + expiry are fragment-only: never the query, card, or OG path.
+  if (req.reference && req.expiresAt) {
+    params.set("ref", req.reference);
+    params.set("exp", String(Math.floor(req.expiresAt / 1000)));
+  }
   const card = ["eth", req.amount.replace(".", "_"), req.handle ? req.handle.slice(1) : "-", req.address ? "direct" : "seal"].join(".");
   const query = new URLSearchParams({ v: "5", request: "1", card });
   return `${origin}/claim-links?${query.toString()}#request-eth&${params.toString()}`;
@@ -85,16 +122,21 @@ export function decodeEthClaimRequestHash(hash: string | null | undefined): EthC
   const raw = (hash ?? "").replace(/^#/, "");
   if (!raw.startsWith("request-eth")) return { kind: "none" };
   if (raw !== "request-eth" && !raw.startsWith("request-eth&")) return { kind: "none" };
+  if (raw.length > 2000) return { kind: "invalid" };
   const params = new URLSearchParams(raw.slice("request-eth".length).replace(/^&/, ""));
   for (const key of params.keys()) {
-    if (!["amount", "handle", "note", "to"].includes(key) || params.getAll(key).length > 1)
+    if (!["amount", "handle", "note", "to", "ref", "exp"].includes(key) || params.getAll(key).length > 1)
       return { kind: "invalid" };
   }
+  const expRaw = params.get("exp");
+  const expSeconds = expRaw === null ? null : /^\d{1,12}$/.test(expRaw) ? Number(expRaw) : Number.NaN;
   const request = validateEthClaimRequest({
     amount: params.get("amount"),
     handle: params.get("handle"),
     note: params.get("note"),
     address: params.get("to"),
+    reference: params.get("ref"),
+    expiresAt: expSeconds === null ? null : expSeconds * 1000,
   });
   return request ? { kind: "ok", request } : { kind: "invalid" };
 }
@@ -117,6 +159,8 @@ export function ethClaimRequestPostOnXUrl(req: EthClaimRequest, url: string): st
     !(parsed.searchParams.get("card") ?? "").startsWith("eth.") ||
     !parsed.hash.startsWith("#request-eth&")
   ) throw new Error("Not a request link.");
+  // The link being posted must decode to exactly this request — reference
+  // included — so a swapped fragment can never ride a public post.
   const decoded = decodeEthClaimRequestHash(parsed.hash);
   if (decoded.kind !== "ok" || JSON.stringify(decoded.request) !== JSON.stringify(req))
     throw new Error("Not a request link.");

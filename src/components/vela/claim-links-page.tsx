@@ -443,7 +443,7 @@ function ReceiptCard({ receipt, copy, sealNote = false }: {
           : <>No reference — old request link · {receipt.amount} {receipt.asset} · {receipt.status}</>}
       </p>
       {receipt.tx ? (
-        <a href={explorer("mainnet", receipt.tx)} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-accent underline">View the transaction</a>
+        <a href={receipt.chain === "ethereum" ? `https://etherscan.io/tx/${receipt.tx}` : explorer("mainnet", receipt.tx)} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-accent underline">View the transaction</a>
       ) : null}
       <p className="mt-2 text-xs text-pretty text-muted">
         Saved on this device only. {sealNote ? "DM this receipt with the sealed claim link, never instead of it. " : ""}
@@ -703,9 +703,9 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       setClaimChain("solana");
       setError("That request link isn't valid. Nothing was filled in — check it with the person who sent it.");
     }
-    // Address-bar hygiene: the Solana request fragment (note, address,
+    // Address-bar hygiene: the Solana/ETH request fragment (note, address,
     // reference) leaves the bar once decoded, same as claim receivers.
-    if (window.location.hash.startsWith("#request&")) {
+    if (window.location.hash.startsWith("#request&") || window.location.hash.startsWith("#request-eth&")) {
       try {
         window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
       } catch {
@@ -1426,6 +1426,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
           const mintedForReq = Boolean(req && mintedRequestUsable(minted, {
             asset: req.token, amount: req.amount, handle: req.handle, note: req.note, address: req.address,
           }, outgoing, Date.now()));
+          const solanaOutgoing = outgoing.filter((o) => o.chain === "solana");
           const reqWithRef = req && mintedForReq && minted
             ? validateClaimRequest({ token: req.token, amount: req.amount, handle: req.handle, note: req.note, address: req.address, reference: minted.reference, expiresAt: minted.expiresAt })
             : null;
@@ -1533,11 +1534,11 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 </p>
                 {outgoingCorrupt ? (
                   <p className="mt-2 text-sm text-danger" role="alert">Your saved requests could not be read, so nothing was changed. The saved data was left exactly as it is.</p>
-                ) : outgoing.length === 0 ? (
+                ) : solanaOutgoing.length === 0 ? (
                   <p className="mt-2 text-sm text-muted">No saved requests yet. Sharing a request above saves it here.</p>
                 ) : (
                   <ul className="mt-3 space-y-2">
-                    {outgoing.map((o) => (
+                    {solanaOutgoing.map((o) => (
                       <li key={o.reference} className="flex items-center gap-3 rounded-control border border-line/70 px-3 py-2">
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm tabular-nums">{o.amount} {o.asset} · {o.mode === "direct" ? "direct pay" : "seal back"}{o.handle ? ` · ${o.handle}` : ""}</span>
@@ -1552,7 +1553,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                     ))}
                   </ul>
                 )}
-                {outgoing.length > 10 ? <p className="mt-2 text-xs text-muted">{outgoing.length} saved requests on this device. Delete any of them here.</p> : null}
+                {solanaOutgoing.length > 10 ? <p className="mt-2 text-xs text-muted">{solanaOutgoing.length} saved requests on this device. Delete any of them here.</p> : null}
                 <label className="mt-5 block text-sm font-semibold text-[#f3ead8]" htmlFor="paste-receipt">Check a payer receipt</label>
                 <p className="mt-1 text-xs text-pretty text-muted">Paste the receipt text they sent you. This checks it against your saved requests on this device — then check the transaction itself.</p>
                 <textarea id="paste-receipt" value={pasteReceipt} onChange={(e) => { setPasteReceipt(e.target.value); setMatchResult(null); setMatchTx(null); }}
@@ -1561,8 +1562,9 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                   className={`${engravedInsetTray} mt-2 w-full px-3 py-2 font-mono text-xs`} />
                 <button type="button" className={`${stampedPrimary} mt-2`}
                   onClick={() => {
-                    setMatchResult(matchReceiptText(pasteReceipt, outgoing));
-                    setMatchTx(parseReceiptText(pasteReceipt)?.tx ?? null);
+                    setMatchResult(matchReceiptText(pasteReceipt, solanaOutgoing));
+                    const parsedReceipt = parseReceiptText(pasteReceipt);
+                    setMatchTx(parsedReceipt && parsedReceipt.chain === "solana" ? parsedReceipt.tx : null);
                   }}>
                   Check receipt
                 </button>

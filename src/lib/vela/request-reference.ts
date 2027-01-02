@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Request references + receipts, pure half (Solana slice; core asset tags
- * defined for later chains, only SOL/USDC wired).
+ * Request references + receipts, pure half (Solana + Ethereum slices;
+ * core asset tags defined for later chains, only SOL/USDC/ETH wired).
  *
  * A reference is reconciliation only: it pairs a payer receipt with the
  * requester's saved outgoing request. It is NOT a secret, password, claim
@@ -109,11 +109,14 @@ export function requestExpired(expiresAt: number | null, nowMs: number): boolean
 
 export type RequestMode = "direct" | "seal";
 
+export type RequestChain = "solana" | "ethereum";
+export type WiredRequestAsset = "SOL" | "USDC" | "ETH";
+
 export type OutgoingRequest = {
   v: 1;
   reference: string;
-  chain: "solana";
-  asset: "SOL" | "USDC";
+  chain: RequestChain;
+  asset: WiredRequestAsset;
   amount: string;
   handle: string | null;
   note: string | null;
@@ -130,8 +133,8 @@ export type RequestReceipt = {
   id: string;
   /** Null only for an old no-reference request link. */
   reference: string | null;
-  chain: "solana";
-  asset: "SOL" | "USDC";
+  chain: RequestChain;
+  asset: WiredRequestAsset;
   amount: string;
   mode: RequestMode;
   from: string | null;
@@ -157,31 +160,52 @@ function isRecord(x: unknown): x is Record<string, unknown> {
 const AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const SOLANA_TX_RE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const ETH_TX_RE = /^0x[0-9a-fA-F]{64}$/;
+
+/** Chain and asset must agree: a tampered record pairing ETH with Solana (or the reverse) is untrusted. */
+function chainAssetOk(chain: unknown, asset: unknown): chain is RequestChain {
+  return (chain === "solana" && (asset === "SOL" || asset === "USDC")) ||
+    (chain === "ethereum" && asset === "ETH");
+}
+function validChainAddress(chain: RequestChain, x: unknown): x is string {
+  if (typeof x !== "string") return false;
+  if (chain === "solana") return SOLANA_ADDRESS_RE.test(x);
+  // Zero + precompiles refuse, same rule the ETH request codec applies.
+  return ETH_ADDRESS_RE.test(x) && BigInt(x) >= 256n;
+}
+function validChainTx(chain: RequestChain, x: unknown): x is string {
+  return typeof x === "string" && (chain === "solana" ? SOLANA_TX_RE.test(x) : ETH_TX_RE.test(x));
+}
+/** Address equality: exact on Solana (base58 is case-sensitive), case-folded for 0x addresses. */
+export function requestAddressEqual(chain: RequestChain, a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  return chain === "ethereum" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
 const HANDLE_RE = /^@[A-Za-z0-9_]{1,15}$/;
 
 function validAmount(asset: string, amount: unknown): amount is string {
   if (typeof amount !== "string" || amount.length > 20 || !AMOUNT_RE.test(amount)) return false;
   const frac = amount.split(".")[1] ?? "";
-  if (frac.length > (asset === "USDC" ? 6 : 9)) return false;
+  if (frac.length > (asset === "USDC" ? 6 : asset === "ETH" ? 18 : 9)) return false;
   return /[1-9]/.test(amount);
 }
 
-function validNullableAddress(x: unknown): x is string | null {
-  return x === null || (typeof x === "string" && SOLANA_ADDRESS_RE.test(x));
+function validNullableAddress(chain: RequestChain, x: unknown): x is string | null {
+  return x === null || validChainAddress(chain, x);
 }
 
 export function validOutgoingRequest(x: unknown): x is OutgoingRequest {
-  if (!isRecord(x) || x.v !== 1 || x.chain !== "solana") return false;
-  if (x.asset !== "SOL" && x.asset !== "USDC") return false;
-  if (!parseRequestReference(typeof x.reference === "string" ? x.reference : null, x.asset)) return false;
-  if (!validAmount(x.asset, x.amount)) return false;
+  if (!isRecord(x) || x.v !== 1 || !chainAssetOk(x.chain, x.asset)) return false;
+  if (!parseRequestReference(typeof x.reference === "string" ? x.reference : null, x.asset as WiredRequestAsset)) return false;
+  if (!validAmount(x.asset as string, x.amount)) return false;
   if (x.handle !== null && (typeof x.handle !== "string" || !HANDLE_RE.test(x.handle))) return false;
   if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80 || [...x.note].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))) return false;
-  if (!validNullableAddress(x.address)) return false;
+  if (!validNullableAddress(x.chain, x.address)) return false;
   if (x.mode !== "direct" && x.mode !== "seal") return false;
   // Mode and address must agree: direct carries the address, seal carries none,
-  // and direct pay is SOL-only. A disagreement is a tampered record.
-  if (x.mode === "direct" && (!x.address || x.asset !== "SOL")) return false;
+  // and direct pay is SOL/ETH-only (no guarded USDC send). A disagreement is tampered.
+  if (x.mode === "direct" && (!x.address || x.asset === "USDC")) return false;
   if (x.mode === "seal" && x.address !== null) return false;
   if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
   if (typeof x.expiresAt !== "number" || !Number.isFinite(x.expiresAt) || x.expiresAt <= x.createdAt) return false;
@@ -189,17 +213,20 @@ export function validOutgoingRequest(x: unknown): x is OutgoingRequest {
 }
 
 export function validRequestReceipt(x: unknown): x is RequestReceipt {
-  if (!isRecord(x) || x.v !== 1 || x.chain !== "solana") return false;
+  if (!isRecord(x) || x.v !== 1 || !chainAssetOk(x.chain, x.asset)) return false;
   if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
-  if (x.asset !== "SOL" && x.asset !== "USDC") return false;
-  if (x.reference !== null && !parseRequestReference(typeof x.reference === "string" ? x.reference : null, x.asset)) return false;
-  if (!validAmount(x.asset, x.amount)) return false;
+  if (x.reference !== null && !parseRequestReference(typeof x.reference === "string" ? x.reference : null, x.asset as WiredRequestAsset)) return false;
+  if (!validAmount(x.asset as string, x.amount)) return false;
   if (x.mode !== "direct" && x.mode !== "seal") return false;
-  if (!validNullableAddress(x.from) || !validNullableAddress(x.to) || !validNullableAddress(x.envelope)) return false;
-  if (x.mode === "direct" && (!x.to || x.envelope !== null || x.asset !== "SOL")) return false;
+  if (!validNullableAddress(x.chain, x.from) || !validNullableAddress(x.chain, x.to) || !validNullableAddress(x.chain, x.envelope)) return false;
+  if (x.mode === "direct" && (!x.to || x.envelope !== null || x.asset === "USDC")) return false;
   if (x.mode === "seal" && (x.to !== null || !x.envelope)) return false;
-  if (x.claimRecordId !== null && (typeof x.claimRecordId !== "string" || !SOLANA_ADDRESS_RE.test(x.claimRecordId))) return false;
-  if (x.tx !== null && (typeof x.tx !== "string" || !SOLANA_TX_RE.test(x.tx))) return false;
+  if (x.claimRecordId !== null && !validChainAddress(x.chain, x.claimRecordId)) return false;
+  // An ETH seal receipt's claim record id IS its envelope address; a
+  // disagreement would reconcile against the wrong dispatch.
+  if (x.chain === "ethereum" && x.mode === "seal" &&
+      !requestAddressEqual("ethereum", x.claimRecordId as string | null, x.envelope as string | null)) return false;
+  if (x.tx !== null && !validChainTx(x.chain, x.tx)) return false;
   if (!["prepared", "broadcast", "confirmed", "ambiguous", "failed-known"].includes(x.status as string)) return false;
   // A confirmed/broadcast receipt without a transaction is a claim, not a receipt.
   if ((x.status === "confirmed" || x.status === "broadcast") && !x.tx) return false;
@@ -372,7 +399,7 @@ export function updateReceiptStatus(
   // honestly move (signed bytes in hand, broadcast not yet accepted) is
   // recorded on the prepared/ambiguous receipt instead of being lost if the
   // tab closes. Status itself never moves without evidence.
-  if (patch.tx !== undefined && !SOLANA_TX_RE.test(patch.tx)) throw new Error("That transaction signature could not be saved on the receipt.");
+  if (patch.tx !== undefined && !validChainTx(current.chain, patch.tx)) throw new Error("That transaction could not be saved on the receipt.");
   if (current.tx && patch.tx && current.tx !== patch.tx) throw new Error("This receipt already names a different transaction.");
   const captureOnly = current.status === status && Boolean(patch.tx) && !current.tx;
   if (!captureOnly && !RECEIPT_TRANSITIONS[current.status].includes(status)) {
@@ -400,13 +427,16 @@ export function activeReceiptsFor(records: RequestReceipt[], reference: string):
  * whether to warn "you may have paid this before" on this device.
  */
 export function oldRequestFingerprint(fields: {
+  chain?: RequestChain;
   asset: string;
   amount: string;
   address: string | null;
   handle: string | null;
   note: string | null;
 }): string {
-  const text = ["solana", fields.asset, fields.amount, fields.address ?? "", fields.handle ?? "", fields.note ?? ""].join("|");
+  const chain = fields.chain ?? "solana";
+  const address = chain === "ethereum" ? (fields.address ?? "").toLowerCase() : fields.address ?? "";
+  const text = [chain, fields.asset, fields.amount, address, fields.handle ?? "", fields.note ?? ""].join("|");
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
   for (let i = 0; i < text.length; i++) {
@@ -450,7 +480,7 @@ export function requestSnapshotKey(fields: {
  */
 export function ensureMintedRequest(
   existing: MintedRequest | null,
-  fields: { asset: "SOL" | "USDC"; amount: string; handle: string | null; note: string | null; address: string | null },
+  fields: { asset: WiredRequestAsset; amount: string; handle: string | null; note: string | null; address: string | null },
   opts: { nowMs: number; takenReferences: ReadonlySet<string>; randomBytes?: RandomBytes },
 ): MintedRequest {
   const snapshot = requestSnapshotKey(fields);
@@ -470,8 +500,8 @@ export function ensureMintedRequest(
 
 export type ReceiptTextFields = {
   reference: string | null;
-  chain: "solana";
-  asset: "SOL" | "USDC";
+  chain: RequestChain;
+  asset: WiredRequestAsset;
   amount: string;
   mode: RequestMode;
   from: string | null;
@@ -491,7 +521,7 @@ export function formatReceiptText(fields: ReceiptTextFields, opts: { practice?: 
   const lines = [
     "SolPortal request receipt",
     `Reference: ${fields.reference ?? "none (old request link)"}`,
-    "Chain: Solana",
+    `Chain: ${fields.chain === "ethereum" ? "Ethereum" : "Solana"}`,
     `Amount: ${fields.amount} ${fields.asset}`,
     `Mode: ${fields.mode === "direct" ? "direct pay" : "sealed claim link"}`,
     `From: ${fields.from ?? "not recorded"}`,
@@ -526,7 +556,7 @@ const RECEIPT_LABELS = ["Reference", "Chain", "Amount", "Mode", "From", "To", "E
 export function parseReceiptText(text: string | null | undefined): ReceiptTextFields | null {
   if (typeof text !== "string" || text.length > 4000) return null;
   if (/practice/i.test(text)) return null; // simulated receipts never parse as real
-  if (/#(?:claim|request)|https?:\/\/|c1[md][1-9A-HJ-NP-Za-km-z]{30,}/.test(text)) return null;
+  if (/#(?:claim|request)|https?:\/\/|c1[md][1-9A-HJ-NP-Za-km-z]{30,}|e1m[A-Za-z0-9_-]{43}|SPE1-[0-9A-HJKMNP-TV-Z-]{20,}/.test(text)) return null;
   const lines = text.replace(/\r\n/g, "\n").trim().split("\n").map((l) => l.trim());
   if (lines.length !== 11 || lines[0] !== "SolPortal request receipt") return null;
   if (!lines[10]!.startsWith("Check the transaction")) return null;
@@ -538,19 +568,22 @@ export function parseReceiptText(text: string | null | undefined): ReceiptTextFi
     if (!(RECEIPT_LABELS as readonly string[]).includes(label) || values.has(label)) return null;
     values.set(label, line.slice(at + 2).trim());
   }
-  if (values.get("Chain") !== "Solana") return null;
-  const amountMatch = /^(\S+) (SOL|USDC)$/.exec(values.get("Amount") ?? "");
+  const chainRaw = values.get("Chain");
+  const chain: RequestChain | null = chainRaw === "Solana" ? "solana" : chainRaw === "Ethereum" ? "ethereum" : null;
+  if (!chain) return null;
+  const amountMatch = /^(\S+) (SOL|USDC|ETH)$/.exec(values.get("Amount") ?? "");
   if (!amountMatch || !validAmount(amountMatch[2]!, amountMatch[1])) return null;
-  const asset = amountMatch[2] as "SOL" | "USDC";
+  const asset = amountMatch[2] as WiredRequestAsset;
+  if (!chainAssetOk(chain, asset)) return null;
   const refRaw = values.get("Reference") ?? "";
   const reference = refRaw === "none (old request link)" ? null : refRaw;
   if (reference !== null && !parseRequestReference(reference, asset)) return null;
   const modeRaw = values.get("Mode");
   const mode: RequestMode | null = modeRaw === "direct pay" ? "direct" : modeRaw === "sealed claim link" ? "seal" : null;
   if (!mode) return null;
-  if (mode === "direct" && asset !== "SOL") return null;
+  if (mode === "direct" && asset === "USDC") return null;
   const addr = (v: string | undefined): string | null | "invalid" =>
-    v === "not recorded" ? null : v && SOLANA_ADDRESS_RE.test(v) ? v : "invalid";
+    v === "not recorded" ? null : v && validChainAddress(chain, v) ? v : "invalid";
   const from = addr(values.get("From"));
   const to = mode === "direct" ? addr(values.get("To")) : null;
   const envelope = mode === "seal" ? addr(values.get("Envelope")) : null;
@@ -559,13 +592,13 @@ export function parseReceiptText(text: string | null | undefined): ReceiptTextFi
   if (mode === "seal" && (values.has("To") || !envelope)) return null;
   const txRaw = values.get("Transaction") ?? "";
   const tx = txRaw === "not recorded yet" ? null : txRaw;
-  if (tx !== null && !SOLANA_TX_RE.test(tx)) return null;
+  if (tx !== null && !validChainTx(chain, tx)) return null;
   const status = values.get("Status") as ReceiptStatus;
   if (!["prepared", "broadcast", "confirmed", "ambiguous", "failed-known"].includes(status)) return null;
   if ((status === "confirmed" || status === "broadcast") && !tx) return null;
   const timeMs = Date.parse(values.get("Time") ?? "");
   if (!Number.isFinite(timeMs) || timeMs <= 0) return null;
-  return { reference, chain: "solana", asset, amount: amountMatch[1]!, mode, from, to, envelope, tx, status, timeMs };
+  return { reference, chain, asset, amount: amountMatch[1]!, mode, from, to, envelope, tx, status, timeMs };
 }
 
 export type ReceiptMatch =
@@ -592,9 +625,9 @@ export function matchReceiptText(text: string | null | undefined, outgoing: Outg
   // screen offers both doors), so either door matches when the destination
   // agrees. A seal-only request has no address to pay directly.
   const destinationOk = saved.mode === "direct"
-    ? (parsed.mode === "direct" && parsed.to === saved.address) || (parsed.mode === "seal" && parsed.envelope !== null)
+    ? (parsed.mode === "direct" && requestAddressEqual(saved.chain, parsed.to, saved.address)) || (parsed.mode === "seal" && parsed.envelope !== null)
     : parsed.mode === "seal" && parsed.envelope !== null;
-  const fieldsOk = saved.asset === parsed.asset && saved.amount === parsed.amount && destinationOk;
+  const fieldsOk = saved.chain === parsed.chain && saved.asset === parsed.asset && saved.amount === parsed.amount && destinationOk;
   if (!fieldsOk) return { kind: "fields-mismatch", outgoing: saved };
   // Status-blind matching was a review Medium: a prepared or failed-known
   // receipt is not a payment. Only broadcast/confirmed with a transaction
@@ -684,7 +717,7 @@ export function reconcileSealReceipts(store: KV, claims: ClaimFundingEvidence[],
   const byId = new Map(claims.map((c) => [c.id, c]));
   let changed = 0;
   const next = entries.map((entry) => {
-    if (!validRequestReceipt(entry) || entry.mode !== "seal" || entry.status === "confirmed" || !entry.claimRecordId) return entry;
+    if (!validRequestReceipt(entry) || entry.chain !== "solana" || entry.mode !== "seal" || entry.status === "confirmed" || !entry.claimRecordId) return entry;
     const claim = byId.get(entry.claimRecordId);
     if (!claim || (claim.claimAddress && claim.claimAddress !== entry.envelope)) return entry;
     const sig = claim.fundingSignature ?? null;
@@ -713,18 +746,49 @@ export function mintedRequestUsable(
     nowMs <= minted!.expiresAt && outgoing.some((o) => o.reference === minted!.reference);
 }
 
+export type EthClaimFundingEvidence = {
+  id: string;
+  funding?: string;
+  envelopeHash?: string;
+};
+
+/**
+ * ETH twin of reconcileSealReceipts. The envelope hash alone proves
+ * nothing here — it is saved from the signed legs BEFORE broadcast for
+ * resume — so a receipt upgrades only when its own claim record says
+ * funding "confirmed" (both legs landed) with that envelope hash.
+ */
+export function reconcileEthSealReceipts(store: KV, claims: EthClaimFundingEvidence[], nowMs: number = Date.now()): number {
+  const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
+  const byId = new Map(claims.map((c) => [c.id.toLowerCase(), c]));
+  let changed = 0;
+  const next = entries.map((entry) => {
+    if (!validRequestReceipt(entry) || entry.chain !== "ethereum" || entry.mode !== "seal" || entry.status === "confirmed" || !entry.claimRecordId) return entry;
+    const claim = byId.get(entry.claimRecordId.toLowerCase());
+    if (!claim || claim.funding !== "confirmed") return entry;
+    if (!requestAddressEqual("ethereum", claim.id, entry.envelope)) return entry;
+    const hash = claim.envelopeHash ?? null;
+    if (!hash || !ETH_TX_RE.test(hash)) return entry;
+    if (entry.tx && entry.tx.toLowerCase() !== hash.toLowerCase()) return entry;
+    changed++;
+    return { ...entry, status: "confirmed" as const, tx: hash, updatedAt: Math.max(nowMs, entry.updatedAt) };
+  });
+  if (changed) writeRaw(store, REQUEST_RECEIPTS_KEY, next);
+  return changed;
+}
+
 /** Simulated Practice reference + receipt text. Watermarked; never stored as real. */
-export function practiceReceiptText(amount: string, asset: "SOL" | "USDC", nowMs: number, randomBytes?: RandomBytes): string {
+export function practiceReceiptText(amount: string, asset: WiredRequestAsset, nowMs: number, randomBytes?: RandomBytes): string {
   return formatReceiptText(
     {
       reference: mintRequestReference(asset, randomBytes),
-      chain: "solana",
+      chain: asset === "ETH" ? "ethereum" : "solana",
       asset,
       amount,
       mode: "seal",
       from: null,
       to: null,
-      envelope: "11111111111111111111111111111112",
+      envelope: asset === "ETH" ? "0x1111111111111111111111111111111111111111" : "11111111111111111111111111111112",
       tx: null,
       status: "confirmed",
       timeMs: nowMs,

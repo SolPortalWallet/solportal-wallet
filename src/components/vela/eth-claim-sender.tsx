@@ -26,6 +26,7 @@ import { ETH_CLAIM_FEE_WALLET, formatEth, parseEth } from "@/lib/vela/eth-send";
 import { buildEthClaimUrl, ethEnvelopeAddress, readEthEnvelope, resumeEthClaimFunding, sweepEthEnvelope } from "@/lib/vela/eth-claim-client";
 import { decodeEthClaimFragment } from "@/lib/vela/eth-claim-link";
 import {
+  ETH_CLAIM_LINKS_KEY,
   addEthClaimRecord, addEthClaimRecordsBatch, assertEthClaimStoreWritable,
   readEthClaimState, updateEthClaimRecord, validEthClaimRecord,
   type EthClaimRecord, type EthClaimSecret,
@@ -43,6 +44,17 @@ import {
   ethClaimBackupCodeFromFragment, isBnbClaimBackupCodeText, isBtcClaimBackupCodeText, isSolanaClaimBackupCodeText,
   parseEthClaimBackupCode, restoredEthClaimRecord,
 } from "@/lib/vela/eth-claim-backup-code";
+import {
+  REQUEST_OUTGOING_KEY, REQUEST_RECEIPTS_KEY,
+  addOutgoingRequest, addPreparedReceipt, ensureMintedRequest, formatReceiptText,
+  matchReceiptText, mintedRequestUsable, newReceiptId, oldRequestFingerprint,
+  parseReceiptText, readOutgoingRequests, readRequestReceipts, receiptFailureStatus,
+  receiptTextFields, reconcileEthSealReceipts, removeOutgoingRequest,
+  removeRequestReceipt, requestAddressEqual, requestDoorGuard, requestExpired,
+  shortRequestReference, updateReceiptStatus,
+  type MintedRequest, type OutgoingRequest, type ReceiptAttemptStage,
+  type ReceiptMatch, type ReceiptStatus, type RequestReceipt,
+} from "@/lib/vela/request-reference";
 
 const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
 const SERIF = { fontFamily: "Georgia, 'Times New Roman', serif" } as const;
@@ -94,6 +106,47 @@ async function openFragment(secret: EthClaimSecret, envelopeAddress: string): Pr
   return m.openDeviceData(secret.blob);
 }
 
+/** Payer receipt card: public facts only, copy/download as plain text. Separate tap from any claim link. */
+function EthReceiptCard({ receipt, copy, sealNote = false }: {
+  receipt: RequestReceipt;
+  copy: (text: string, label: string, done?: string) => Promise<boolean>;
+  sealNote?: boolean;
+}) {
+  const text = formatReceiptText(receiptTextFields(receipt));
+  return (
+    <div className="mt-4 rounded-control border border-[#e0b86a]/50 p-4 text-left" data-testid="eth-request-receipt">
+      <p className="font-mono text-[11px] tracking-[0.22em] text-[#e0b86a] uppercase">Request receipt</p>
+      <p className="mt-2 text-sm text-pretty text-muted">
+        {receipt.reference
+          ? <>Reference <span className="font-mono text-[#f3e3bd]">{shortRequestReference(receipt.reference)}</span> · {receipt.amount} {receipt.asset} · {receipt.status}</>
+          : <>No reference — old request link · {receipt.amount} {receipt.asset} · {receipt.status}</>}
+      </p>
+      {receipt.tx ? (
+        <a href={`https://etherscan.io/tx/${receipt.tx}`} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-accent underline">View on Etherscan</a>
+      ) : null}
+      <p className="mt-2 text-xs text-pretty text-muted">
+        Saved on this device only. {sealNote ? "DM this receipt with the sealed claim link, never instead of it. " : ""}
+        It pairs this payment with the request — check the transaction before trusting it.
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button type="button" className={`${stampedPrimary} !w-auto px-2 !text-sm whitespace-nowrap`} onClick={() => void copy(text, "Your request receipt", "Receipt copied")}>
+          <Copy className="mr-2 size-4" aria-hidden /> Copy receipt
+        </button>
+        <button type="button" className={`${stampedPrimary} !w-auto px-2 !text-sm whitespace-nowrap !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+          onClick={() => {
+            const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+            const a = document.createElement("a");
+            a.href = url; a.download = "solportal-request-receipt.txt";
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+          }}>
+          Download .txt
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = false }: {
   requestFrom?: EthClaimRequest | null;
   requestPreviewMismatch?: boolean;
@@ -111,6 +164,22 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
   const [ownEth, setOwnEth] = useState<string | null>(null);
   const [directReview, setDirectReview] = useState<Awaited<ReturnType<Awaited<ReturnType<typeof loadMainnet>>["prepareEthSend"]>> | null>(null);
   const [directPaid, setDirectPaid] = useState<string | null>(null);
+  const [directAmbiguous, setDirectAmbiguous] = useState<string | null>(null);
+  // Request references/receipts (device-only): minted outgoing requests and payer receipts.
+  const [minted, setMinted] = useState<MintedRequest | null>(null);
+  const [mintMsg, setMintMsg] = useState<string | null>(null);
+  const [outgoing, setOutgoing] = useState<OutgoingRequest[]>([]);
+  const [outgoingCorrupt, setOutgoingCorrupt] = useState(false);
+  const [receipts, setReceipts] = useState<RequestReceipt[]>([]);
+  const [receiptCorrupt, setReceiptCorrupt] = useState(false);
+  const [activeReceipt, setActiveReceipt] = useState<RequestReceipt | null>(null);
+  const [payAgainAck, setPayAgainAck] = useState(false);
+  const [expiredAck, setExpiredAck] = useState(false);
+  const [confirmDeleteReceipt, setConfirmDeleteReceipt] = useState(false);
+  const [receiptWarn, setReceiptWarn] = useState<string | null>(null);
+  const [pasteReceipt, setPasteReceipt] = useState("");
+  const [matchResult, setMatchResult] = useState<ReceiptMatch | null>(null);
+  const [matchTx, setMatchTx] = useState<string | null>(null);
   const [expiryDays, setExpiryDays] = useState<number>(7);
   const [prepared, setPrepared] = useState<Prepared | null>(null);
   const pendingRef = useRef<{ fragment: string; record: EthClaimRecord } | null>(null);
@@ -128,14 +197,48 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
   const [backReview, setBackReview] = useState<{ record: EthClaimRecord; balanceWei: bigint; gasMaxWei: bigint } | null>(null);
   const sender = keypair?.publicKey.toBase58() ?? null;
 
+  /** Reads device-only outgoing requests + payer receipts; corrupt reads as corrupt, never empty. */
+  const loadRequestRecords = useCallback((claimRecs: EthClaimRecord[]): { outgoing: OutgoingRequest[]; receipts: RequestReceipt[] } => {
+    // A seal receipt left prepared/ambiguous by a closed tab reconciles
+    // from its claim record once funding is confirmed, on every load.
+    try { reconcileEthSealReceipts(localStorage, claimRecs); } catch { /* corrupt receipt store reads as corrupt below */ }
+    const out = readOutgoingRequests(localStorage);
+    setOutgoingCorrupt(out.kind === "corrupt");
+    const outRecords = out.kind === "corrupt" ? [] : out.records;
+    setOutgoing(outRecords);
+    const rec = readRequestReceipts(localStorage);
+    setReceiptCorrupt(rec.kind === "corrupt");
+    const recRecords = rec.kind === "corrupt" ? [] : rec.records;
+    setReceipts(recRecords);
+    setActiveReceipt((prev) => (prev ? recRecords.find((r) => r.id === prev.id) ?? prev : prev));
+    return { outgoing: outRecords, receipts: recRecords };
+  }, []);
   const load = useCallback(() => {
     const state = readEthClaimState(localStorage);
     setCorrupt(state.kind === "corrupt");
     const recs = state.kind === "corrupt" ? [] : state.records;
     setRecords(recs);
+    loadRequestRecords(recs);
     return recs;
-  }, []);
+  }, [loadRequestRecords]);
   useEffect(() => { load(); }, [load]);
+  // Another tab paying (or deleting) must re-arm this tab's guard: refresh
+  // on storage events, focus, and becoming visible again.
+  useEffect(() => {
+    const refresh = () => { load(); };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === REQUEST_RECEIPTS_KEY || e.key === REQUEST_OUTGOING_KEY || e.key === ETH_CLAIM_LINKS_KEY) refresh();
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [load]);
   useEffect(() => {
     if (!vault || !keypair) { setOwnEth(null); return; }
     let live = true;
@@ -145,11 +248,88 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
     return () => { live = false; };
   }, [vault, keypair]);
 
+  // Payer guards for the opened ETH request. The already-paid guard is
+  // this-device only: another device or payer can still pay, and the copy
+  // must never claim the request is single-use. Own receipt exempts the
+  // guard only while its attempt is in flight; when the attempt ends
+  // (paid, ambiguous, back, seal another, reload) the guard re-arms.
+  const requestIsExpired = requestFrom ? requestExpired(requestFrom.expiresAt, Date.now()) : false;
+  const attemptInFlight = busy === "seal" || busy === "direct-send";
+  const { payerReceipts, alreadyPaidGuard, expiredGuard, doorsBlocked } = requestDoorGuard({
+    receipts, reference: requestFrom?.reference ?? null, expired: requestIsExpired,
+    payAgainAck, expiredAck, attemptInFlight, attemptReceiptId: activeReceipt?.id ?? null,
+  });
+  const oldWarnReceipt = requestFrom && !requestFrom.reference
+    ? receipts.find((r) => r.status !== "failed-known" && r.fingerprint === oldRequestFingerprint({
+        chain: "ethereum", asset: "ETH", amount: requestFrom.amount, address: requestFrom.address,
+        handle: requestFrom.handle, note: requestFrom.note,
+      })) ?? null
+    : null;
+
+  /**
+   * Saves the prepared receipt BEFORE broadcast. A referenced payment whose
+   * receipt cannot be saved refuses here, before any signing; an old
+   * no-reference link warns and may proceed (compatibility).
+   */
+  function prepareReceipt(fields: {
+    mode: "direct" | "seal"; from: string | null; to: string | null;
+    envelope: string | null; claimRecordId: string | null;
+  }): RequestReceipt | null {
+    if (!requestFrom) return null;
+    try {
+      const now = Date.now();
+      const rec: RequestReceipt = {
+        v: 1, id: newReceiptId(), reference: requestFrom.reference, chain: "ethereum",
+        asset: "ETH", amount: requestFrom.amount, mode: fields.mode,
+        from: fields.from, to: fields.to, envelope: fields.envelope,
+        claimRecordId: fields.claimRecordId, tx: null, status: "prepared",
+        fingerprint: requestFrom.reference ? null : oldRequestFingerprint({
+          chain: "ethereum", asset: "ETH", amount: requestFrom.amount, address: requestFrom.address,
+          handle: requestFrom.handle, note: requestFrom.note,
+        }),
+        createdAt: now, updatedAt: now,
+      };
+      addPreparedReceipt(localStorage, rec, { allowSecond: payAgainAck });
+      // Acknowledgements authorize exactly one payment: consumed here, so
+      // the guard re-arms when this attempt ends.
+      setPayAgainAck(false);
+      setExpiredAck(false);
+      setConfirmDeleteReceipt(false);
+      setActiveReceipt(rec);
+      load();
+      return rec;
+    } catch (e) {
+      if (requestFrom.reference) {
+        throw new Error("Your receipt for this request could not be saved on this device, so nothing was sent. " +
+          (e instanceof Error ? e.message : ""));
+      }
+      setReceiptWarn("This old request link has no reference and its receipt could not be saved on this device. The payment can still go ahead — keep the transaction link yourself.");
+      return null;
+    }
+  }
+
+  /** Receipt status moves only on existing evidence; a failed update is named, never hidden. */
+  function moveReceipt(rec: RequestReceipt | null, status: ReceiptStatus, tx?: string): void {
+    if (!rec) return;
+    try {
+      const updated = updateReceiptStatus(localStorage, rec.id, status, { tx });
+      if (updated) setActiveReceipt(updated);
+      load();
+    } catch {
+      setReceiptWarn("The payment evidence stands, but its receipt on this device could not be updated. Keep the transaction link yourself.");
+    }
+  }
+
   async function review() {
     if (busy) return;
     setError(null); setMsg(null);
+    if (requestFrom && doorsBlocked) return setError("Check the request warning above first. Nothing was sent.");
     const amountWei = parseEth(amount);
     if (amountWei === null) return setError("Enter an ETH amount like 0.001. Nothing was sent.");
+    // A seal that does not match the referenced request can never become
+    // its receipt: refuse before any Ethereum read or broadcast.
+    if (requestFrom?.reference && amountWei !== parseEth(requestFrom.amount))
+      return setError(`This seal does not match the request (${requestFrom.amount} ETH), so nothing was sent. Seal the requested amount, or make your own link from Send.`);
     setBusy("review");
     try {
       assertEthClaimStoreWritable(localStorage);
@@ -187,15 +367,43 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
     const pending = pendingRef.current;
     if (!prepared || !pending || busy) return;
     setBusy("seal"); setError(null);
+    let receiptRec: RequestReceipt | null = null;
+    // Structural stage, never error text: failed-known requires proof the
+    // payment was never broadcast (see receiptFailureStatus). The signed
+    // legs callback is that boundary — before it, nothing was broadcast;
+    // after it, the envelope leg may land or be resumed.
+    let stage: ReceiptAttemptStage = "pre-broadcast";
+    let envelopeHash: string | null = null;
     try {
+      if (requestFrom && doorsBlocked)
+        throw new Error("Check the request warning first — go Back to see it and confirm there. Nothing was sent.");
+      const requestMismatch = requestFrom !== null &&
+        prepared.intent.amountWei !== parseEth(requestFrom.amount);
+      if (requestMismatch && requestFrom?.reference)
+        throw new Error(`This seal does not match the request (${requestFrom.amount} ETH), so nothing was sent. Seal the requested amount, or make your own link from Send.`);
+      if (requestMismatch)
+        setReceiptWarn("This seal does not match the old request link, so no receipt will pair them. The sealed link still works on its own.");
+      // Prepared receipt BEFORE the claim record: a referenced refusal here
+      // leaves no orphan claim record, and the receipt is saved before any
+      // funding broadcast. Public envelope + claim record id only, never
+      // the claim link or secret.
+      if (requestFrom && !requestMismatch) {
+        receiptRec = prepareReceipt({ mode: "seal", from: prepared.from, to: null, envelope: pending.record.id, claimRecordId: pending.record.id });
+      }
       // Saved sealed + pending before any money moves.
       addEthClaimRecord(localStorage, pending.record);
       load();
       const m = await loadMainnet();
       const hashes = await m.signAndSendEthClaimFund(prepared, (h) => {
+        stage = "broadcast-unknown";
+        envelopeHash = h.envelopeHash;
+        // Capture the envelope hash as soon as the signed legs exist,
+        // before broadcast, so a closed tab never loses it.
+        moveReceipt(receiptRec, "prepared", h.envelopeHash);
         try { updateEthClaimRecord(localStorage, pending.record.id, h); } catch { /* row stays pending */ }
       });
       updateEthClaimRecord(localStorage, pending.record.id, { funding: "confirmed", ...hashes });
+      moveReceipt(receiptRec, "confirmed", hashes.envelopeHash);
       const record = { ...pending.record, funding: "confirmed" as const, ...hashes };
       setDirectReview(null);
       setMade({
@@ -206,6 +414,12 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
       pendingRef.current = null;
       load();
     } catch (e) {
+      // Failed-known only on structural proof of non-broadcast; a seal that
+      // may have landed (or can be resumed) stays ambiguous with its hash.
+      if (receiptRec) {
+        const failure = receiptFailureStatus(stage, envelopeHash);
+        moveReceipt(receiptRec, failure.status, failure.tx);
+      }
       // Link NOT revealed. Pending row is the recovery path.
       setError(`${await mainnetErrText(e)} The link was not revealed — check the dispatch below, or take the envelope back.`);
       setPrepared(null);
@@ -266,6 +480,7 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
 
   async function startDirectPay() {
     if (!requestFrom?.address || busy) return;
+    if (doorsBlocked) return setError("Check the request warning above first. Nothing was sent.");
     if (ownEth && ownEth.toLowerCase() === requestFrom.address.toLowerCase())
       return setError("That's your own Ethereum address — nothing to pay.");
     setBusy("direct-review"); setError(null);
@@ -279,13 +494,36 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
     } catch (e) { setError(await mainnetErrText(e)); } finally { setBusy(null); }
   }
   async function confirmDirectPay() {
-    if (!directReview || busy) return;
+    if (!directReview || busy || !requestFrom?.address) return;
     setBusy("direct-send"); setError(null);
+    let receiptRec: RequestReceipt | null = null;
+    let stage: ReceiptAttemptStage = "pre-broadcast";
+    let sentHash: string | null = null;
+    const onSent = (hash: string) => { sentHash = hash; stage = "sent"; moveReceipt(receiptRec, "broadcast", hash); };
     try {
+      if (doorsBlocked) throw new Error("Check the request warning first — go Back to see it and confirm there. Nothing was sent.");
+      // Reviewed intent must still be the request: amount + destination bound.
+      if (!requestAddressEqual("ethereum", directReview.intent.destination, requestFrom.address) ||
+          directReview.intent.amountWei !== parseEth(requestFrom.amount))
+        throw new Error("This payment does not match the request, so nothing was sent. Open the request link again.");
+      // Prepared receipt saved before broadcast; referenced refusal happens here.
+      receiptRec = prepareReceipt({ mode: "direct", from: directReview.from, to: directReview.intent.destination, envelope: null, claimRecordId: null });
       const m = await loadMainnet();
-      setDirectPaid(await m.signAndSendEth(directReview));
+      // From here the signer may broadcast; a failure without a sent hash
+      // is ambiguous, never failed-known from error text.
+      stage = "broadcast-unknown";
+      const hash = await m.signAndSendEth(directReview, onSent);
+      moveReceipt(receiptRec, "confirmed", hash);
+      setDirectPaid(hash);
       setDirectReview(null);
-    } catch (e) { setError(await mainnetErrText(e)); } finally { setBusy(null); }
+    } catch (e) {
+      if (sentHash) setDirectAmbiguous(sentHash);
+      if (receiptRec) {
+        const failure = receiptFailureStatus(stage, sentHash);
+        moveReceipt(receiptRec, failure.status, failure.tx);
+      }
+      setError(await mainnetErrText(e));
+    } finally { setBusy(null); }
   }
 
   function signRecall(message: string): Uint8Array {
@@ -326,6 +564,7 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
       if (ok) {
         updateEthClaimRecord(localStorage, r.id, { funding: "confirmed" });
         setMsg("Funding confirmed. Your ETH claim link is ready to copy below.");
+        // load() reconciles any seal receipt for this dispatch to confirmed.
         load();
       } else {
         setMsg("Still unconfirmed. Wait a moment, then Resume again — do not seal a second link for this envelope.");
@@ -467,10 +706,74 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
           </h3>
           {requestPreviewMismatch ? <p className="mx-auto mt-3 max-w-80 rounded-control border border-danger/60 p-3 text-sm text-pretty" role="alert">The link preview didn't match this request. Trust this screen, not the preview.</p> : null}
           {requestFrom.note ? <p className="mt-2 text-sm text-pretty text-muted">“{requestFrom.note}”</p> : null}
+          <p className="mt-2 text-xs text-pretty text-muted">
+            {requestFrom.reference && requestFrom.expiresAt
+              ? <>Reference <span className="font-mono text-[#f3e3bd]">{shortRequestReference(requestFrom.reference)}</span> · {requestIsExpired ? "expired" : `expires ${new Date(requestFrom.expiresAt).toLocaleDateString()}`} · your receipt will carry it so they can match your payment.</>
+              : "Old request link — it has no reference, so a receipt cannot pair this payment with one exact request."}
+          </p>
+          {receiptCorrupt ? (
+            <p className="mx-auto mt-3 max-w-80 rounded-control border border-danger/60 p-3 text-sm text-pretty" role="alert">
+              Saved receipts on this device could not be read, so a referenced payment will refuse rather than pay without a receipt. The saved data was left exactly as it is.
+            </p>
+          ) : null}
+          {alreadyPaidGuard && !made && !directPaid ? (
+            <div className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/60 p-4" role="alert" data-testid="eth-request-already-paid">
+              <p className="text-base font-semibold text-[#f3ead8]">{payerReceipts[0]?.status === "prepared" ? "A payment for this request was prepared on this device." : "You already paid this request on this device."}</p>
+              {payerReceipts[0]?.status === "prepared" ? <p className="mt-1 text-sm text-pretty text-muted">It may not have gone through — check your wallet activity before paying again.</p> : null}
+              <p className="mt-1 text-sm text-pretty text-muted">
+                Both pay doors are hidden so you do not pay twice by accident. This check is this device only —
+                another device or person can still pay it. Requests are not single-use.
+              </p>
+              {payerReceipts[0] && !directAmbiguous ? <EthReceiptCard receipt={payerReceipts[0]} copy={copy} sealNote={payerReceipts[0].mode === "seal"} /> : null}
+              <button type="button" className="mt-3 text-sm text-accent underline" onClick={() => setPayAgainAck(true)}>
+                I understand — pay again anyway
+              </button>
+              <p className="mt-1 text-xs text-muted">Paying again writes a second receipt under the same reference.</p>
+              {confirmDeleteReceipt ? (
+                <div className="mt-3">
+                  <p className="text-sm text-pretty text-muted">Delete this receipt? The already-paid warning for this request will go away on this device.</p>
+                  <button type="button" className="mt-2 text-sm text-danger underline" onClick={() => {
+                    try {
+                      if (payerReceipts[0]) removeRequestReceipt(localStorage, payerReceipts[0].id);
+                      setConfirmDeleteReceipt(false);
+                      load();
+                    } catch (e) {
+                      setReceiptWarn(e instanceof Error ? e.message : "That receipt could not be deleted.");
+                    }
+                  }}>Yes, delete receipt</button>
+                  <button type="button" className="mt-2 ml-4 text-sm text-accent underline" onClick={() => setConfirmDeleteReceipt(false)}>Keep it</button>
+                </div>
+              ) : (
+                <button type="button" className="mt-2 text-xs text-muted underline" onClick={() => setConfirmDeleteReceipt(true)}>
+                  Delete this receipt
+                </button>
+              )}
+            </div>
+          ) : null}
+          {expiredGuard && !made && !directPaid ? (
+            <div className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/60 p-4" role="alert" data-testid="eth-request-expired">
+              <p className="text-base font-semibold text-[#f3ead8]">This request expired.</p>
+              <p className="mt-1 text-sm text-pretty text-muted">Check with the person who sent it that they still want this payment, then confirm to proceed. Your device clock decides this date.</p>
+              <button type="button" className="mt-3 text-sm text-accent underline" onClick={() => setExpiredAck(true)}>
+                I checked — proceed anyway
+              </button>
+            </div>
+          ) : null}
+          {oldWarnReceipt && !directPaid && !made ? (
+            <p className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/50 p-3 text-sm text-pretty" role="alert">
+              You may have paid a request like this before on this device ({oldWarnReceipt.amount} {oldWarnReceipt.asset}, {oldWarnReceipt.status}).
+              Old links carry no reference, so this cannot be told apart from a new identical ask. Check before paying again.
+            </p>
+          ) : null}
+          {receiptWarn ? <p className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/50 p-3 text-sm text-pretty" role="alert">{receiptWarn}</p> : null}
           {requestFrom.address ? (<>
             <p className="mx-auto mt-2 max-w-80 text-sm text-pretty text-muted">Handle isn't verified — anyone can type it. Check this Ethereum address is who you mean to pay. Payment is final, no take-back. No SolPortal fee on direct pay; network gas applies. Direct cap 0.04 ETH and 1 SOL of value.</p>
             <p className="mx-auto mt-2 max-w-80 font-mono text-xs break-all text-[#f3e3bd]">{requestFrom.address}</p>
-            {directPaid ? <p className="mt-3 text-sm" role="status">Paid. Transaction {directPaid}</p>
+            {directPaid ? (<div className="mt-3">
+              <p className="text-sm" role="status">Paid. <a href={`https://etherscan.io/tx/${directPaid}`} target="_blank" rel="noreferrer" className="text-accent underline">View on Etherscan</a></p>
+              {activeReceipt && activeReceipt.mode === "direct" ? <EthReceiptCard receipt={activeReceipt} copy={copy} /> : null}
+              <button type="button" className="mt-3 text-sm font-semibold text-[#e0b86a] underline" onClick={() => { setDirectPaid(null); setActiveReceipt(null); }}>Back to the request</button>
+            </div>)
             : directReview ? (
               <div className={`${engravedGoldCard} mt-4 p-5 text-left`}>
                 <h4 style={SERIF} className="text-2xl text-[#f3ead8]">Pay {formatEth(directReview.intent.amountWei)} ETH directly?</h4>
@@ -482,12 +785,18 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
                   <div className="flex justify-between gap-3"><dt className="text-muted">Beta cap</dt><dd>0.04 ETH · 1 SOL of value</dd></div>
                 </dl>
                 <p className="mt-2 text-xs text-pretty text-muted">Final once mined. No take-back on direct pay.</p>
-                <button type="button" disabled={busy === "direct-send"} className={`${stampedPrimary} mt-4 disabled:opacity-40`} onClick={() => void confirmDirectPay()}>
+                {directAmbiguous ? (<div className="mt-3 rounded-control border border-[#e0b86a]/50 p-3">
+                  <p className="text-sm text-pretty">This payment may already be on its way — check it before paying again.</p>
+                  <a href={`https://etherscan.io/tx/${directAmbiguous}`} target="_blank" rel="noreferrer" className="mt-2 block text-sm text-accent underline">View on Etherscan</a>
+                  {activeReceipt ? <EthReceiptCard receipt={activeReceipt} copy={copy} /> : null}
+                </div>) : null}
+                <button type="button" disabled={busy === "direct-send" || directAmbiguous !== null} className={`${stampedPrimary} mt-4 disabled:opacity-40`} onClick={() => void confirmDirectPay()}>
                   {busy === "direct-send" ? "Paying…" : `Confirm pay ${formatEth(directReview.intent.amountWei)} ETH`}
                 </button>
-                <button type="button" disabled={busy === "direct-send"} className="mt-2 w-full text-sm font-semibold text-muted underline" onClick={() => setDirectReview(null)}>Cancel — nothing sent</button>
+                <button type="button" disabled={busy === "direct-send"} className="mt-2 w-full text-sm font-semibold text-muted underline" onClick={() => { setDirectReview(null); setDirectAmbiguous(null); setActiveReceipt(null); }}>Back</button>
               </div>
-            ) : vault && keypair ? (
+            ) : doorsBlocked ? <p className="mt-3 text-sm text-muted">Pay doors are hidden until you confirm above.</p>
+            : vault && keypair ? (
               <button type="button" disabled={busy !== null} onClick={() => void startDirectPay()} className={`${stampedPrimary} mt-4 disabled:opacity-40`}>
                 {busy === "direct-review" ? "Checking Ethereum…" : `Pay ${requestFrom.amount} ETH directly`}
               </button>
@@ -498,7 +807,37 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
       ) : null}
       {tab === "request" && !requestFrom && !prepared && !made ? (() => {
         const req = validateEthClaimRequest({ amount: reqAmount, handle: reqHandle, note: reqNote, address: reqDirect ? reqAddress : null });
-        const reqUrl = req ? buildEthClaimRequestUrl(req) : null;
+        // Mint-on-share: no reference exists until the first share/copy/post
+        // tap. That tap mints + saves + shows the short reference; the next
+        // tap shares that exact frozen link. Any field change is a new
+        // snapshot and mints a fresh reference on the next tap. Shareable
+        // only while the outgoing record is still saved and unexpired.
+        const mintedForReq = Boolean(req && mintedRequestUsable(minted, {
+          asset: "ETH", amount: req.amount, handle: req.handle, note: req.note, address: req.address,
+        }, outgoing, Date.now()));
+        const reqWithRef = req && mintedForReq && minted
+          ? validateEthClaimRequest({ amount: req.amount, handle: req.handle, note: req.note, address: req.address, reference: minted.reference, expiresAt: minted.expiresAt })
+          : null;
+        const ethOutgoing = outgoing.filter((o) => o.chain === "ethereum");
+        const mintThen = (share: (r: EthClaimRequest, url: string) => void) => {
+          if (!req) return;
+          if (reqWithRef && minted) return share(reqWithRef, buildEthClaimRequestUrl(reqWithRef));
+          try {
+            const fresh = ensureMintedRequest(mintedForReq ? minted : null, {
+              asset: "ETH", amount: req.amount, handle: req.handle, note: req.note, address: req.address,
+            }, { nowMs: Date.now(), takenReferences: new Set(outgoing.map((o) => o.reference)) });
+            addOutgoingRequest(localStorage, {
+              v: 1, reference: fresh.reference, chain: "ethereum", asset: "ETH", amount: req.amount,
+              handle: req.handle, note: req.note, address: req.address,
+              mode: req.address ? "direct" : "seal", createdAt: Date.now(), expiresAt: fresh.expiresAt,
+            });
+            setMinted(fresh);
+            load();
+            setMintMsg(`Reference ${shortRequestReference(fresh.reference)} added and saved on this device only. Tap again to share this exact link.`);
+          } catch (e) {
+            setMintMsg(e instanceof Error ? e.message : "A request reference could not be made. Nothing was shared.");
+          }
+        };
         return (
           <section className="pt-2" data-testid="eth-claim-request">
             <p className="text-center text-sm text-pretty text-muted">{reqDirect ? "They tap Pay. It goes straight to your Ethereum address." : "They seal it and DM the claim link back."}</p>
@@ -539,27 +878,98 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
               className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-base`} />
             {reqAmount && !req ? <p className="mt-2 text-xs text-danger">Check the amount (0.001–0.04 ETH), address, handle and note.</p> : null}
             <div className="mt-4 grid gap-2">
-              <button type="button" disabled={!reqUrl} className={`${stampedPrimary} disabled:opacity-40`}
-                onClick={() => { if (reqUrl) void copy(reqUrl, "Your ETH request link", "ETH request link copied"); }}>
+              <button type="button" disabled={!req} className={`${stampedPrimary} disabled:opacity-40`}
+                onClick={() => mintThen((_r, url) => void copy(url, "Your ETH request link", "ETH request link copied"))}>
                 <Copy className="mr-1.5 size-4" aria-hidden /> Copy request link
               </button>
-              <button type="button" disabled={!req || !reqUrl} className={`${stampedPrimary} disabled:opacity-40`}
-                onClick={() => {
-                  if (!req || !reqUrl) return;
-                  const message = ethClaimRequestMessage(req, reqUrl);
+              <button type="button" disabled={!req} className={`${stampedPrimary} disabled:opacity-40`}
+                onClick={() => mintThen((r, url) => {
+                  const message = ethClaimRequestMessage(r, url);
                   if (navigator.share) void navigator.share({ title: "SolPortal request", text: message }).catch((e: unknown) => {
                     if (!(e instanceof DOMException && e.name === "AbortError")) void copy(message, "Your request message", "Message copied — paste it in a private DM");
                   });
                   else void copy(message, "Your request message", "Message copied — paste it in a private DM");
-                }}>Send privately</button>
-              <a href={req && reqUrl ? ethClaimRequestPostOnXUrl(req, reqUrl) : undefined} target="_blank" rel="noreferrer" aria-disabled={!req || !reqUrl}
-                className={`${stampedPrimary} ${!req || !reqUrl ? "pointer-events-none opacity-40" : ""}`}>Post on X</a>
+                })}>Send privately</button>
+              <button type="button" disabled={!req} className={`${stampedPrimary} disabled:opacity-40`}
+                onClick={() => mintThen((r, url) => window.open(ethClaimRequestPostOnXUrl(r, url), "_blank", "noopener,noreferrer"))}>Post on X</button>
             </div>
+            <p className="mt-2 text-center text-xs text-pretty text-muted" aria-live="polite">
+              {mintedForReq && minted
+                ? `Reference ${shortRequestReference(minted.reference)} · expires ${new Date(minted.expiresAt).toLocaleDateString()} · saved on this device only, so a payer receipt can match this request. Changing any field makes a new reference.`
+                : "First tap adds a reference inside the link only (never the preview), so a payer receipt can match this exact request. It expires in 7 days."}
+            </p>
+            {mintMsg ? <p className="mt-2 text-center text-xs text-pretty text-[#f3e3bd]" aria-live="polite">{mintMsg}</p> : null}
             <p className="mt-3 text-center text-xs text-pretty text-muted">{reqDirect ? "Safe to post — no secret in it, but your address is in it. No SolPortal fee on direct pay." : "Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it."}</p>
+            <div className="mt-6 border-t border-[#e0b86a]/25 pt-4" data-testid="eth-request-outgoing">
+              <h3 className="text-base font-semibold text-[#f3ead8]">Your ETH requests on this device</h3>
+              <p className="mt-1 text-xs text-pretty text-muted">
+                Saved on this device only — never sent to SolPortal. Clearing browser data loses this list and receipt matching with it.
+              </p>
+              {outgoingCorrupt ? (
+                <p className="mt-2 text-sm text-danger" role="alert">Your saved requests could not be read, so nothing was changed. The saved data was left exactly as it is.</p>
+              ) : ethOutgoing.length === 0 ? (
+                <p className="mt-2 text-sm text-muted">No saved ETH requests yet. Sharing a request above saves it here.</p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {ethOutgoing.map((o) => (
+                    <li key={o.reference} className="flex items-center gap-3 rounded-control border border-line/70 px-3 py-2">
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm tabular-nums">{o.amount} {o.asset} · {o.mode === "direct" ? "direct pay" : "seal back"}{o.handle ? ` · ${o.handle}` : ""}</span>
+                        <span className="block truncate font-mono text-[11px] text-muted">{shortRequestReference(o.reference)} · expires {new Date(o.expiresAt).toLocaleDateString()}</span>
+                      </span>
+                      <button type="button" className="shrink-0 px-2 py-2 text-sm text-muted underline"
+                        aria-label={`Delete saved request ${shortRequestReference(o.reference)}`}
+                        onClick={() => { try { removeOutgoingRequest(localStorage, o.reference); load(); } catch (e) { setMintMsg(e instanceof Error ? e.message : "That request could not be deleted."); } }}>
+                        Delete
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {ethOutgoing.length > 10 ? <p className="mt-2 text-xs text-muted">{ethOutgoing.length} saved ETH requests on this device. Delete any of them here.</p> : null}
+              <label className="mt-5 block text-sm font-semibold text-[#f3ead8]" htmlFor="eth-paste-receipt">Check a payer receipt</label>
+              <p className="mt-1 text-xs text-pretty text-muted">Paste the receipt text they sent you. This checks it against your saved ETH requests on this device — then check the transaction itself.</p>
+              <textarea id="eth-paste-receipt" value={pasteReceipt} onChange={(e) => { setPasteReceipt(e.target.value); setMatchResult(null); setMatchTx(null); }}
+                rows={5} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                placeholder="Paste receipt text here"
+                className={`${engravedInsetTray} mt-2 w-full px-3 py-2 font-mono text-xs`} />
+              <button type="button" className={`${stampedPrimary} mt-2`}
+                onClick={() => {
+                  setMatchResult(matchReceiptText(pasteReceipt, ethOutgoing));
+                  const parsed = parseReceiptText(pasteReceipt);
+                  setMatchTx(parsed && parsed.chain === "ethereum" ? parsed.tx : null);
+                }}>
+                Check receipt
+              </button>
+              {matchResult ? (
+                <div className="mt-3 rounded-control border border-[#e0b86a]/50 p-3" aria-live="polite" data-testid="eth-receipt-match">
+                  <p className="text-sm text-pretty">
+                    {matchResult.kind === "matches"
+                      ? `This receipt matches your saved request (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}, ${shortRequestReference(matchResult.outgoing.reference)}). Check the transaction before trusting it — receipt text alone is not proof.`
+                      : matchResult.kind === "prepared"
+                        ? `The reference is one of yours (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}), but this receipt only shows a payment was prepared — not that it was sent. Ask them for the confirmed receipt.`
+                        : matchResult.kind === "ambiguous"
+                          ? `The reference is one of yours (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}), but the payment outcome is unconfirmed. Check the transaction before treating this as paid.`
+                          : matchResult.kind === "failed-known"
+                            ? `The reference is one of yours (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}), but this receipt shows that payment did not go through. Do not treat this as payment.`
+                            : matchResult.kind === "fields-mismatch"
+                        ? `The reference is one of yours, but the fields do not match your saved request (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}). Do not treat this as payment for that request.`
+                        : matchResult.kind === "no-saved"
+                          ? "No saved ETH request on this device matches this receipt. It may belong to another device, or be an old link with no reference."
+                          : "That receipt text could not be read. Ask them to copy the whole receipt again."}
+                  </p>
+                  {matchTx ? <a href={`https://etherscan.io/tx/${matchTx}`} target="_blank" rel="noreferrer" className="mt-2 block text-sm text-accent underline">View on Etherscan</a> : null}
+                </div>
+              ) : null}
+            </div>
           </section>
         );
       })() : null}
-      {tab === "request" && !requestFrom ? null : directReview || directPaid ? null : !vault || !keypair ? (
+      {tab === "request" && !requestFrom ? null : directReview || directPaid ? null : requestFrom && doorsBlocked && !made && !prepared ? (
+        <section className="pt-2 text-center" data-testid="eth-request-doors-blocked">
+          <p className="text-sm text-pretty text-muted">Sealing is hidden too — confirm in the request warning above if you still mean to pay.</p>
+        </section>
+      ) : !vault || !keypair ? (
         <p className="mt-4 text-sm text-pretty">Unlock your SolPortal wallet first. ETH links send from your Ethereum address; companion addresses are in Security.</p>
       ) : made ? (
         <section className={`${engravedGoldCard} mt-5 p-5`}>
@@ -587,7 +997,8 @@ export function EthClaimSender({ requestFrom = null, requestPreviewMismatch = fa
               <p className="mt-2 text-xs text-pretty text-muted">The take-back code could not be made for this link. Save take-back to your wallet above instead.</p>
             )}
           </div>
-          <button type="button" className="mt-3 text-sm font-semibold text-[#e0b86a] underline" onClick={() => { setMade(null); setAmount(""); }}>Seal another ETH link</button>
+          {activeReceipt && activeReceipt.mode === "seal" ? <EthReceiptCard receipt={activeReceipt} copy={copy} sealNote /> : null}
+          <button type="button" className="mt-3 text-sm font-semibold text-[#e0b86a] underline" onClick={() => { setMade(null); setAmount(""); setActiveReceipt(null); }}>Seal another ETH link</button>
         </section>
       ) : prepared ? (
         <section className={`${engravedGoldCard} mt-5 p-5`}>

@@ -56,7 +56,7 @@ test("UI wiring: toggle, payer modes, no new signer", async () => {
   assert.match(sender, /data-testid="eth-claim-request"/);
   assert.match(sender, /data-testid="eth-claim-request-from"/);
   assert.match(sender, /prepareEthSend/);
-  assert.match(sender, /signAndSendEth\(directReview\)/);
+  assert.match(sender, /signAndSendEth\(directReview, onSent\)/);
   assert.match(sender, /Handle isn't verified/);
   assert.match(sender, /not your SolPortal Ethereum address/);
   assert.match(page, /decodeEthClaimRequestHash/);
