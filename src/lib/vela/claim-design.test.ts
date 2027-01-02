@@ -48,7 +48,7 @@ test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => 
   assert.match(page, /const network: ClaimNetwork = "mainnet";/);
   assert.match(page, /search sends what you type to X; recents stay on your phone/);
   assert.ok(!/Who's it for|Who&apos;s it for/.test(page), "Search X name is a visible feature, not hidden");
-  assert.equal(page.match(/Search X name/g)?.length, 3, "Search X name on Send + Request (+ component doc)");
+  assert.equal(page.match(/Search X name/g)?.length, 3, "Search X name on Send + Request (+ component doc); plaque heading derives from the label");
   assert.ok(!/<details/.test(page), "handle field never collapsed");
 });
 
@@ -245,4 +245,30 @@ test("direct-pay request: opt-in default off, payer exact review, no fee", () =>
   assert.match(page, /No SolPortal fee on direct pay/);
   assert.match(page, /directReview\.to/);
   assert.match(page, /prepareTransfer\(sender, requestFrom\.address/);
+});
+
+test("Designer 4 X/text plaque: note field gone, send area unnumbered, handlers identical", () => {
+  // Joe 2027-01-02: remove Note to yourself from the Solana seal form.
+  assert.ok(!/Note to yourself/.test(page), "note-to-self field removed");
+  assert.ok(!/claim-note/.test(page), "note input gone");
+  assert.match(page, /note: null,/, "new records carry no note; old records still display theirs");
+  // Plaque + medallion + silver X row (visual only, wording kept).
+  assert.match(page, /data-testid="claim-x-text-plaque"/);
+  assert.match(page, /data-testid="claim-contact-medallion"/);
+  assert.match(page, /Who&apos;s this for\?/);
+  assert.match(page, /Nothing saves silently\./);
+  assert.match(page, /plaque/, "X field plaque variant");
+  // Ready card: no numbered 1-4 clutter, Copy link only is a real button row,
+  // paste warning is its own card, every handler call unchanged.
+  const ready = page.slice(page.indexOf('data-testid="claim-sealed-ready"'), page.indexOf('data-testid="claim-wallet-save"'));
+  assert.ok(!/>[1-5]<\/span>/.test(ready), "numbered steps removed");
+  assert.match(ready, /data-testid="claim-send-area"/);
+  assert.match(ready, /Copy link only/);
+  assert.match(ready, /Paste in a private DM/);
+  assert.match(ready, /claimSmsHref\(madeClaimText\)/);
+  assert.match(ready, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\)/);
+  assert.match(ready, /navigator\.share\(\{ title: "SolPortal claim link", text: madeClaimText \}\)/);
+  assert.match(ready, /copy\(made\.url, "Your claim link", "Claim link copied", \{ sensitive: true \}\)/);
+  assert.equal(ready.match(/sensitive: true/g)?.length, 3, "Copy DM, share fallback, Copy link stay sensitive copies");
+  assert.match(ready, /rel="noreferrer"/, "X profile link keeps noreferrer");
 });

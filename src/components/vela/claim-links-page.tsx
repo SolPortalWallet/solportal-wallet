@@ -24,7 +24,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, lazy, Suspense } from "react";
 import { PublicKey, TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
-import { ChevronRight, Copy, ExternalLink, Link2, RefreshCw, Send, Share2, Undo2, X } from "lucide-react";
+import { ChevronRight, Copy, ExternalLink, Link2, Lock, MessageCircle, RefreshCw, Search, Send, Share2, Undo2, X } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, } from "@/components/vela/ui";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -390,8 +390,10 @@ type Made = { url: string; backupCode: string; amount: string; token: ClaimToken
 
 /** Search X name: live suggestions (house account), shared by Send + Request.
  * Debounced, abort-stale, silent on failure — typed handles always work. */
-function XHandleSearchField({ id, label, value, onChange, placeholder, invalid }: {
+function XHandleSearchField({ id, label, value, onChange, placeholder, invalid, plaque = false }: {
   id: string; label: string; value: string; onChange: (v: string) => void; placeholder: string; invalid?: boolean;
+  /** Designer 4 seal-form plaque: silver/black X row, wording unchanged. */
+  plaque?: boolean;
 }) {
   const [liveUsers, setLiveUsers] = useState<XUserSuggestion[]>([]);
   const picked = useRef<string | null>(null);
@@ -414,12 +416,27 @@ function XHandleSearchField({ id, label, value, onChange, placeholder, invalid }
   }, [value]);
   return (
     <>
-      <label className="mt-3 block text-xs text-muted" htmlFor={id}>{label}</label>
-      <input id={id} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onBlur={() => { const parsed = parseXHandle(value); if (parsed.kind === "ok") onChange(parsed.handle); }}
-        placeholder={placeholder} aria-invalid={invalid}
-        className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+      {plaque ? (
+        <label className="block" htmlFor={id}>
+          <span className="flex items-center gap-2 text-[15px] font-semibold text-[#f3ead8]"><span aria-hidden className="h-4 w-[3px] rounded bg-[#c9ccd4]" />{label.split(" (")[0]}</span>
+          <span className="mt-0.5 block pl-[11px] text-xs text-muted">({label.split(" (").slice(1).join(" (")}</span>
+        </label>
+      ) : (
+        <label className="mt-3 block text-xs text-muted" htmlFor={id}>{label}</label>
+      )}
+      <div className={plaque ? "relative mt-2" : undefined}>
+        {plaque ? (
+          <span aria-hidden className="absolute top-1/2 left-2 grid size-8 -translate-y-1/2 place-items-center rounded-lg border border-[#c9ccd4]/40 bg-black/60 text-sm font-bold text-[#e8eaef]">X</span>
+        ) : null}
+        <input id={id} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={() => { const parsed = parseXHandle(value); if (parsed.kind === "ok") onChange(parsed.handle); }}
+          placeholder={placeholder} aria-invalid={invalid}
+          className={plaque
+            ? "h-12 w-full rounded-control border border-[#c9ccd4]/35 bg-[linear-gradient(180deg,#14161c,#0a0b0f)] pr-10 pl-12 text-base text-[#e8eaef] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] outline-none placeholder:text-[#8b8f9a] focus:border-[#c9ccd4]/70"
+            : `${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+        {plaque ? <Search aria-hidden className="absolute top-1/2 right-3 size-4 -translate-y-1/2 text-[#9aa0ad]" /> : null}
+      </div>
       {liveUsers.length ? (
         <ul className="mt-2 overflow-hidden rounded-control border border-line/70" aria-label="X suggestions">
           {liveUsers.map((u) => (
@@ -579,7 +596,6 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     coinQuoteState?.token === t ? coinQuoteState.quotes : [null, null];
   const [handle, setHandle] = useState("");
   const [recentHandles, setRecentHandles] = useState<string[]>([]);
-  const [note, setNote] = useState("");
   // Claim Link Contacts: optional name at seal, pending on this device only,
   // save prompt after a proved claim — never a silent save.
   const [contactName, setContactName] = useState("");
@@ -1096,7 +1112,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         token: plan.token,
         amount: formatRaw(plan.amountRaw, tokenDecimals(plan.token)),
         handle: review.handle,
-        note: note.trim().slice(0, 80) || null,
+        note: null,
         createdAt: Date.now(),
         expiresAt: Date.now() + expiryDays * 86_400_000,
         claimAddress: plan.claimAddress,
@@ -1186,7 +1202,6 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       setReview(null);
       setAmount("");
       setHandle("");
-      setNote("");
       setContactName("");
       void refreshStatus(loadLinks());
     } catch (e) {
@@ -1872,58 +1887,74 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
               <span className="min-w-0 truncate text-center">Solana mainnet · beta{made.handle ? ` · for ${made.handle}` : ""}</span>
               <span className="shrink-0">Waiting</span>
             </div>
-            <ol className="mt-4 space-y-2">
-              <li className="flex items-center gap-3">
-                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">1</span>
-                <a href={claimSmsHref(madeClaimText)} className={`${stampedPrimary} flex-1`} data-testid="claim-text-it">
-                  <Send className="mr-2 size-4" aria-hidden /> Text it{made.contactName ? ` to ${made.contactName}` : ""}
-                </a>
-              </li>
-              <li className="flex items-center gap-3">
-                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">2</span>
+            {/* Designer 4 send area: Text it gold, grouped rows, Copy link
+                its own button, private-DM warning card. Handlers unchanged. */}
+            <div className="mt-4" data-testid="claim-send-area">
+              <a href={claimSmsHref(madeClaimText)} data-testid="claim-text-it"
+                className={`${stampedPrimary} !h-14 !justify-between !px-3`}>
+                <span className="flex min-w-0 items-center gap-3">
+                  <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#5c430f]/60 bg-black/25 text-sm font-bold text-[#2a1c05]">
+                    {made.contactName ? made.contactName.trim().slice(0, 1).toUpperCase() : <Send className="size-4" aria-hidden />}
+                  </span>
+                  <span className="truncate">Text it{made.contactName ? ` to ${made.contactName}` : ""}</span>
+                </span>
+                <MessageCircle className="size-5 shrink-0" aria-hidden />
+              </a>
+              <div aria-hidden className="my-3 flex items-center gap-3">
+                <span className="h-px flex-1 bg-[#e0b86a]/30" />
+                <span className="text-xs text-muted">or</span>
+                <span className="h-px flex-1 bg-[#e0b86a]/30" />
+              </div>
+              <div className="overflow-hidden rounded-[14px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,#1c1408,#100b04)] shadow-[inset_0_1px_0_rgba(255,226,160,0.14)]">
                 <button
                   type="button"
-                  className={`${stampedPrimary} flex-1 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+                  className="flex h-14 w-full items-center gap-3 px-3 text-left text-base font-medium text-[#f3ead8] active:bg-[#e0b86a]/10"
                   onClick={() => void copy(claimCopyMessage(made.amount, made.token, made.url), "Your claim message", "Message copied", { sensitive: true })}
                 >
-                  <Copy className="mr-2 size-4" aria-hidden /> Copy DM message
+                  <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 bg-black/40 text-[#e0b86a]"><Copy className="size-4" aria-hidden /></span>
+                  <span className="flex-1">Copy DM message</span>
+                  <ChevronRight className="size-4 shrink-0 text-[#e0b86a]/80" aria-hidden />
                 </button>
-              </li>
-              <li className="flex items-center gap-3">
-                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">3</span>
                 <button
                   type="button"
-                  className="flex h-12 flex-1 items-center justify-center rounded-control border border-line px-4 text-base text-muted"
+                  className="flex h-14 w-full items-center gap-3 border-t border-[#e0b86a]/25 px-3 text-left text-base font-medium text-[#f3ead8] active:bg-[#e0b86a]/10"
                   onClick={() => {
                     if (navigator.share) void navigator.share({ title: "SolPortal claim link", text: madeClaimText }).catch(() => undefined);
                     else void copy(madeClaimText, "Your claim message", "Message copied", { sensitive: true });
                   }}
                 >
-                  <Share2 className="mr-2 size-4" aria-hidden /> Share another way
+                  <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#c9ccd4]/40 bg-black/40 text-[#d7dae1]"><Share2 className="size-4" aria-hidden /></span>
+                  <span className="flex-1">Share another way</span>
+                  <ChevronRight className="size-4 shrink-0 text-[#e0b86a]/80" aria-hidden />
                 </button>
-              </li>
-              {xProfileUrl(made.handle) ? (
-                <li className="flex items-center gap-3">
-                  <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">4</span>
+                {xProfileUrl(made.handle) ? (
                   <a
                     href={xProfileUrl(made.handle)!}
                     target="_blank"
                     rel="noreferrer"
-                    className={`${stampedPrimary} flex-1 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+                    className="flex h-14 w-full items-center gap-3 border-t border-[#e0b86a]/25 px-3 text-left text-base font-medium text-[#f3ead8] active:bg-[#e0b86a]/10"
                   >
-                    Open {made.handle} on X
+                    <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#c9ccd4]/40 bg-black/40 text-sm font-bold text-[#e8eaef]">X</span>
+                    <span className="min-w-0 flex-1 truncate">Open {made.handle} on X</span>
+                    <ChevronRight className="size-4 shrink-0 text-[#e0b86a]/80" aria-hidden />
                   </a>
-                </li>
-              ) : null}
-              <li className="flex items-center gap-3">
-                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">{made.handle ? 5 : 4}</span>
-                <p className="flex-1 text-base font-semibold text-[#f3ead8]">Paste in a private DM{made.handle ? ` to ${made.handle}` : ""}</p>
-              </li>
-            </ol>
-            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Private DM only — group DMs count as public. Text it one-to-one from your own number; SolPortal never sees their number.</p>
-            <button type="button" className="mt-2 block w-full text-center text-sm text-accent underline" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
-              Copy link only
-            </button>
+                ) : null}
+              </div>
+              <button type="button"
+                className="mt-3 flex h-12 w-full items-center gap-3 rounded-[14px] border border-[#e0b86a]/70 bg-[#e0b86a]/5 px-3 text-left text-base font-medium text-[#f3e3bd] active:bg-[#e0b86a]/10"
+                onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
+                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 bg-black/40 text-[#e0b86a]"><Link2 className="size-4" aria-hidden /></span>
+                <span className="flex-1 underline decoration-[#e0b86a]/70 underline-offset-4">Copy link only</span>
+                <Copy className="size-4 shrink-0 text-[#e0b86a]/80" aria-hidden />
+              </button>
+              <div className="mt-3 flex gap-3 rounded-[14px] border border-[#e0b86a]/40 border-l-4 border-l-[#e0b86a] bg-[linear-gradient(180deg,#201606,#120d04)] p-3.5">
+                <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 bg-black/40 text-[#e0b86a]"><Lock className="size-4" aria-hidden /></span>
+                <div className="min-w-0">
+                  <p className="text-base font-semibold text-[#f3ead8]">Paste in a private DM{made.handle ? ` to ${made.handle}` : ""}</p>
+                  <p className="mt-0.5 text-[13px] leading-relaxed text-pretty text-[#d8c9a8]">Anyone with the link can claim it. Private DM only — group DMs count as public. Text it one-to-one from your own number; SolPortal never sees their number.</p>
+                </div>
+              </div>
+            </div>
             <div className="mt-5 border border-[#e0b86a]/50 p-4" data-testid="claim-wallet-save">
               <h3 className="text-base font-semibold text-[#f3ead8]">Save take-back to your wallet</h3>
               <p className="mt-1 text-sm text-pretty text-muted">Best option. SolPortal holds only an encrypted copy. On a new phone, unlock this same wallet to restore take-back. Signing does not move money.</p>
@@ -2130,12 +2161,37 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 Custom amount
               </button>
             )}
-            <label className="mt-3 block text-xs text-muted" htmlFor="claim-contact-name">Who&apos;s this for? (optional — Claim Link Contacts, stays on this device)</label>
-            <input id="claim-contact-name" autoComplete="off" maxLength={32} value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Mike" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} data-testid="claim-contact-name" />
-            <p className="mt-1 text-xs text-pretty text-muted">Text them money. SolPortal remembers them — after they claim, you choose whether to save their address under this name. Nothing saves silently.</p>
-            <XHandleSearchField id="claim-handle" label="Search X name (optional — search sends what you type to X; recents stay on your phone)"
-              value={handle} onChange={setHandle} placeholder="@friend" invalid={handleInvalid} />
-            {handleInvalid ? <p className="mt-1 text-xs text-danger">Use an X handle like @friend.</p> : null}
+            {/* Designer 4 Premium Gold + Color plaque (Joe pick 2027-01-02):
+                gold texting row, silver/black X row, wording unchanged. */}
+            <div className="relative mt-4 rounded-[18px] border border-[#e0b86a]/55 bg-[linear-gradient(165deg,#2a1f0e_0%,#171106_45%,#0d0a05_100%)] p-4 shadow-[inset_0_1px_0_rgba(255,226,160,0.22),0_10px_28px_rgba(0,0,0,0.45)]" data-testid="claim-x-text-plaque">
+              <span aria-hidden className="absolute top-1.5 left-1.5 h-3.5 w-3.5 rounded-tl-[10px] border-t border-l border-[#e0b86a]/70" />
+              <span aria-hidden className="absolute top-1.5 right-1.5 h-3.5 w-3.5 rounded-tr-[10px] border-t border-r border-[#e0b86a]/70" />
+              <span aria-hidden className="absolute bottom-1.5 left-1.5 h-3.5 w-3.5 rounded-bl-[10px] border-b border-l border-[#e0b86a]/70" />
+              <span aria-hidden className="absolute right-1.5 bottom-1.5 h-3.5 w-3.5 rounded-br-[10px] border-r border-b border-[#e0b86a]/70" />
+              <span aria-hidden className="absolute -top-[7px] left-1/2 -translate-x-1/2 bg-[#171106] px-2 text-[9px] text-[#e0b86a]">{"\u25c6"}</span>
+              <label className="block" htmlFor="claim-contact-name">
+                <span className="flex items-center gap-2 text-[15px] font-semibold text-[#f3ead8]"><span aria-hidden className="h-4 w-[3px] rounded bg-[#e0b86a]" />Who&apos;s this for?</span>
+                <span className="mt-0.5 block pl-[11px] text-xs text-muted">(optional — Claim Link Contacts, stays on this device)</span>
+              </label>
+              <div className="relative mt-2">
+                <span aria-hidden data-testid="claim-contact-medallion"
+                  className={`absolute top-1/2 left-2 grid size-9 -translate-y-1/2 place-items-center rounded-full text-sm font-bold ${contactName.trim()
+                    ? "border border-[#8a6420] bg-[radial-gradient(circle_at_35%_30%,#ffe9b8,#e0b86a_55%,#a97e35)] text-[#2a1c05] shadow-[0_2px_8px_rgba(224,184,106,0.45)]"
+                    : "border border-[#e0b86a]/50 bg-black/50 text-[#e0b86a]"}`}>
+                  {contactName.trim() ? contactName.trim().slice(0, 1).toUpperCase() : "?"}
+                </span>
+                <input id="claim-contact-name" autoComplete="off" maxLength={32} value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Mike"
+                  className="h-12 w-full rounded-control border border-[#e0b86a]/60 bg-[linear-gradient(180deg,#241a0a,#120d05)] pr-3 pl-14 text-base text-[#f3ead8] shadow-[inset_0_1px_0_rgba(255,226,160,0.18)] outline-none placeholder:text-[#9a8a68] focus:border-[#e0b86a]" data-testid="claim-contact-name" />
+              </div>
+              <p className="mt-2.5 border-l-2 border-[#e0b86a]/70 pl-2.5 text-[13px] leading-relaxed text-pretty text-[#d8c9a8]"><strong className="text-[#f3e3bd]">Text them money.</strong> SolPortal remembers them — after they claim, you choose whether to save their address under this name. <strong className="text-[#f3e3bd]">Nothing saves silently.</strong></p>
+              <div aria-hidden className="my-3.5 flex items-center gap-2.5">
+                <span className="h-px flex-1 bg-gradient-to-r from-transparent via-[#e0b86a]/45 to-[#e0b86a]/45" />
+                <span className="text-[8px] text-[#e0b86a]">{"\u25c6"}</span>
+                <span className="h-px flex-1 bg-gradient-to-l from-transparent via-[#e0b86a]/45 to-[#e0b86a]/45" />
+              </div>
+              <XHandleSearchField plaque id="claim-handle" label="Search X name (optional — search sends what you type to X; recents stay on your phone)"
+                value={handle} onChange={setHandle} placeholder="@friend" invalid={handleInvalid} />
+              {handleInvalid ? <p className="mt-1 text-xs text-danger">Use an X handle like @friend.</p> : null}
               {handle && handleSuggestions.length ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {handleSuggestions.map((h) => (
@@ -2164,6 +2220,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                   </button>
                 </div>
               ) : null}
+            </div>
               <LedgerRule left="Take-back reminder" />
               <div className="mt-3 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Take-back reminder">
                 {RECALL_EXPIRY_DAYS.map((d) => (
@@ -2173,8 +2230,6 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 ))}
               </div>
               <p className="mt-2 text-xs text-pretty text-muted">After that, the link shows Take back now first when you open SolPortal. It does not return by itself — you tap take-back.</p>
-              <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
-              <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
             <button
               type="button"
