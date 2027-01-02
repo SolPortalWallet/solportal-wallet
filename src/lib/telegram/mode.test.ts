@@ -278,8 +278,13 @@ describe("telegram mode visibility", () => {
     assert.match(page, /takeTonHomeAddWalletRequest\(\)/);
     assert.equal(page.match(/if \(addReturnHome\) returnToTonHome\(\);/g)?.length, 1);
     assert.equal(page.match(/returnToTonHome\(\);/g)?.length, 3);
-    // Web regression: its balance card still opens the Mainnet Wallet page.
-    assert.match(web, /label: "Open Mainnet Wallet", onClick: \(\) => setMore\("mainnet"\)/);
+    // Web Home (Joe 2027-01-02): the chevron promises a dropdown, so the balance
+    // card opens the switcher sheet at Home, never the detail page as a detour.
+    assert.match(web, /label: "Switch wallet", onClick: \(\) => setSwitching\(true\)/);
+    assert.doesNotMatch(web, /label: "Open Mainnet Wallet", onClick: \(\) => setMore\("mainnet"\)/);
+    assert.match(web, /<HomeWalletSwitcherSheet/);
+    assert.match(switcher, /export function HomeWalletSwitcherSheet/);
+    assert.match(switcher, /<WalletSwitcher variant="menu" wallets=\{wallets\} active=\{active\} sec=\{sec\} onAdd=\{onAdd\} onDone=\{onClose\} \/>/);
   });
 
   it("Solomon Pass wiring: web Solana settings and Telegram Tools for Solana only", () => {

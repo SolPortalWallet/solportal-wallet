@@ -33,6 +33,7 @@ import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wall
 import {
   MAINNET_IMPORT_EVENT,
   PHRASE_WALLET_EVENT,
+  HOME_ADD_EVENT,
   TON_HOME_ADD_EVENT,
   clearHomeAfterSwitch,
   clearSwapAfterUnlock,
@@ -41,6 +42,7 @@ import {
   takeFaceIdSetupRequest,
   takeMainnetImportRequest,
   takePhraseWalletRequest,
+  takeHomeAddWalletRequest,
   takeTonHomeAddWalletRequest,
   takeUnlockLanding,
 } from "@/lib/vela/mainnet-intent";
@@ -201,12 +203,22 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
     };
     takeTonHomeAdd();
     window.addEventListener(TON_HOME_ADD_EVENT, takeTonHomeAdd);
+    // Web Home's switcher sheet asked for Add: same hand-off, returns Home either way.
+    const takeHomeAdd = () => {
+      if (takeHomeAddWalletRequest()) {
+        setAddReturnHome(true);
+        setAdding("choose");
+      }
+    };
+    takeHomeAdd();
+    window.addEventListener(HOME_ADD_EVENT, takeHomeAdd);
     const off = onSessionChange(sync);
     return () => {
       off();
       window.removeEventListener(MAINNET_IMPORT_EVENT, takeImport);
       window.removeEventListener(PHRASE_WALLET_EVENT, takePhrase);
       window.removeEventListener(TON_HOME_ADD_EVENT, takeTonHomeAdd);
+      window.removeEventListener(HOME_ADD_EVENT, takeHomeAdd);
     };
   }, []);
 

@@ -225,7 +225,7 @@ function WalletMenu({
  * backdrop, or picking the active wallet) navigates nowhere; picking another wallet stays
  * on TON Home either direction. Add is the caller's deliberate hand-off to the add flow.
  */
-export function TonHomeWalletSwitcherSheet({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {
+function useSwitcherState() {
   const [wallets, setWallets] = useState<MainnetWallet[]>([]);
   const [active, setActive] = useState<MainnetWallet | null>(null);
   const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, tgFaceId: false, unlockedByPassword: false, appUnlocked: false, waiting: [] });
@@ -238,11 +238,33 @@ export function TonHomeWalletSwitcherSheet({ onClose, onAdd }: { onClose: () => 
     sync();
     return onSessionChange(sync);
   }, []);
+  return { wallets, active, sec };
+}
+
+export function TonHomeWalletSwitcherSheet({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {
+  const { wallets, active, sec } = useSwitcherState();
   return (
     <Overlay label="Switch wallet" surface="plain" onClose={onClose}>
       <h2 className="text-xl font-semibold">Switch wallet</h2>
       <p className="mt-1 mb-4 text-sm text-muted">Your TON wallet stays on Home. Solana is under Assets in More.</p>
       {active ? <WalletSwitcher variant="menu" fromTonHome wallets={wallets} active={active} sec={sec} onAdd={onAdd} onDone={onClose} /> : null}
+    </Overlay>
+  );
+}
+
+/**
+ * Web Home's wallet switcher (Joe 2027-01-02): the balance-card name chevron opens
+ * this sheet in place, like TON Home — switching never detours through the wallet
+ * detail screen. Same list and switchWallet call; closing navigates nowhere, and
+ * Add alone hands off to the add flow, which returns Home.
+ */
+export function HomeWalletSwitcherSheet({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {
+  const { wallets, active, sec } = useSwitcherState();
+  return (
+    <Overlay label="Switch wallet" surface="plain" onClose={onClose}>
+      <h2 className="text-xl font-semibold">Switch wallet</h2>
+      <p className="mt-1 mb-4 text-sm text-muted">Pick a wallet. You stay on Home.</p>
+      {active ? <WalletSwitcher variant="menu" wallets={wallets} active={active} sec={sec} onAdd={onAdd} onDone={onClose} /> : null}
     </Overlay>
   );
 }

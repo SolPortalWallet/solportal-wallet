@@ -36,6 +36,8 @@ import { BackupReminder } from "@/components/vela/backup-reminder";
 import { BackupNowFlow } from "@/components/vela/mainnet-reveal";
 import { OTHER_ECOSYSTEM_COINS } from "@/lib/vela/other-ecosystem-registry";
 import { useStakeMarket } from "@/lib/vela/use-stake";
+import { HomeWalletSwitcherSheet } from "@/components/vela/mainnet-wallet-switcher";
+import { requestHomeAddWallet } from "@/lib/vela/mainnet-intent";
 
 
 /**
@@ -172,6 +174,7 @@ function UnlockedMainnetHome({ net }: { net: WalletNetworkState }) {
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
+  const [switching, setSwitching] = useState(false);
   const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null; amountText?: string | null } | null>(null);
   const backupPending = useBackupPending(address);
   const [backingUp, setBackingUp] = useState(false);
@@ -247,7 +250,7 @@ function UnlockedMainnetHome({ net }: { net: WalletNetworkState }) {
         label="Mainnet · real SOL · sends are final"
         address={address}
         onCopy={copy}
-        identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Open Mainnet Wallet", onClick: () => setMore("mainnet") }}
+        identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Switch wallet", onClick: () => setSwitching(true) }}
         badge={<CardNetworkBadge network="mainnet" />}
         amount={amount}
         change={change}
@@ -567,6 +570,19 @@ function UnlockedMainnetHome({ net }: { net: WalletNetworkState }) {
       <div id="incinerator" className="scroll-mt-4">
         <IncineratorCard />
       </div>
+      {/* The wallet name chevron opens the switcher here, in place (Joe 2027-01-02):
+          switching never detours through the wallet detail screen, and closing the
+          sheet navigates nowhere. Add alone hands off to the add flow, which returns Home. */}
+      {switching ? (
+        <HomeWalletSwitcherSheet
+          onClose={() => setSwitching(false)}
+          onAdd={() => {
+            setSwitching(false);
+            requestHomeAddWallet();
+            setMore("mainnet");
+          }}
+        />
+      ) : null}
     </div>
   );
 }
