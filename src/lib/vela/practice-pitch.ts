@@ -32,6 +32,10 @@ export const PRACTICE_CLAIM_BNB_HONESTY =
 export const PRACTICE_CLAIM_BTC = 0.0001;
 export const PRACTICE_CLAIM_BTC_HONESTY =
   "Practice only — no real money moves, caps removed here. On mainnet, BTC claim links are 0.00005–0.002 BTC on Bitcoin with a 0.5 SOL of value beta cap and no SolPortal fee; anyone with the link can claim it, so private DM only. The link opens after Bitcoin confirms the funding, usually about 10 minutes.";
+/** Fixed demo BONK claim amount; mainnet caps named in honesty copy, Practice caps removed. */
+export const PRACTICE_CLAIM_BONK = 100_000;
+export const PRACTICE_CLAIM_BONK_HONESTY =
+  "Practice only — no real money moves, caps removed here. On mainnet, BONK claim links are capped at 1,500,000 BONK and 0.5 SOL of value in beta with a 0.5% fee on top kept on take-back, and the receiver needs no SOL; anyone with the link can claim it, so private DM only.";
 export const PRACTICE_CLAIM_HONESTY =
   "Practice only — no real money moves. On mainnet, anyone with the link can claim it, links are capped at 0.5 SOL in beta with a 0.5% fee on top (the receiver gets the full amount), so send claim links by private DM only.";
 

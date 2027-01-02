@@ -36,7 +36,7 @@ import { claimReturnSlipMessage } from "@/lib/vela/claim-presentation";
 import { assertExternalTerms } from "@/lib/vela/terms-ack";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
-import { CLAIM_DEVNET_ONLY_MESSAGE, claimDust, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, formatRaw, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
+import { CLAIM_DEVNET_ONLY_MESSAGE, claimDust, claimKeypair, claimNetworkAllowed, claimSplAsset, claimSummary, decodeClaimFragment, formatRaw, type ClaimHoldings, type ClaimNetwork, type ClaimSecret, type ClaimToken } from "@/lib/vela/claim-link";
 import { checkPastedDestination, prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
@@ -127,11 +127,18 @@ function ClaimArt() {
 }
 
 /** Photo envelope hero with a state stamp. Generic art only — no amount/secret. */
-function EnvelopeHero({ stamp }: { stamp: string }) {
+function EnvelopeHero({ stamp, token }: { stamp: string; token?: ClaimToken }) {
+  const stampLogo = token ? claimSplAsset(token)?.logoPath : null;
   return (
     <div className="relative mt-6" data-testid="claim-receiver-hero">
       <img src={CLAIM_ENVELOPE_DATA_URL} alt="Black envelope sealed with a gold flame wax seal" className="w-full [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]" draggable={false} />
       <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">{stamp}</span>
+      {stampLogo ? (
+        <span aria-hidden data-testid="claim-coin-stamp" className="absolute top-[10%] right-[7%] flex rotate-6 items-center gap-1.5 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">
+          <img src={stampLogo} alt="" className="size-5 rounded-full" draggable={false} />
+          {token}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -318,9 +325,9 @@ export function ClaimView() {
   return (
     <main className="safe-page-top mx-auto min-h-dvh max-w-md px-5 pb-8" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2", minHeight: "100dvh" }} data-testid="claim-lifeboat">
       <BrandBadge label />
-      <h1 className="mt-6 font-serif text-3xl font-semibold tracking-tight">{phase.kind === "empty" ? "This envelope is empty." : phase.kind === "invalid" ? "This link didn't arrive whole." : "Someone sealed SOL for you."}</h1>
+      <h1 className="mt-6 font-serif text-3xl font-semibold tracking-tight">{phase.kind === "empty" ? "This envelope is empty." : phase.kind === "invalid" ? "This link didn't arrive whole." : `Someone sealed ${summary?.token ?? "SOL"} for you.`}</h1>
       <p className="mt-1 text-sm text-muted">
-        {phase.kind === "invalid" || network === null ? "Solana · claim links are in beta." : phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? "Solana mainnet · real SOL · beta." : "Solana devnet · test SOL with no value."}
+        {phase.kind === "invalid" || network === null ? "Solana · claim links are in beta." : phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? `Solana mainnet · real ${summary?.token ?? "SOL"} · beta.` : "Solana devnet · test SOL with no value."}
       </p>
 
       {phase.kind === "loading" ? <><EnvelopeHero stamp="SOL INSIDE" /><ClaimState title="Checking the seal…">Reading what this link holds from the chain.</ClaimState></> : null}
@@ -357,13 +364,19 @@ export function ClaimView() {
             <div aria-hidden className="absolute size-56 rounded-full border border-[#e0b86a]/25" />
             <div aria-hidden className="absolute size-40 rounded-full border border-[#e0b86a]/35" />
 <img src={CLAIM_ENVELOPE_DATA_URL} alt="Black envelope sealed with a gold flame wax seal" className="relative w-80 max-w-[92%] [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]" draggable={false} />
+            {claimSplAsset(summary.token)?.logoPath ? (
+              <span aria-hidden data-testid="claim-coin-stamp" className="absolute top-3 right-3 flex rotate-6 items-center gap-1.5 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">
+                <img src={claimSplAsset(summary.token)!.logoPath!} alt="" className="size-5 rounded-full" draggable={false} />
+                {summary.token}
+              </span>
+            ) : null}
           </div>
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <p className={engravedKicker}>Sealed claim link</p>
               <p className="mt-2 text-sm text-muted">Someone sealed this for you</p>
               <p className="mt-1 text-3xl font-semibold tabular-nums">
-                {summary.amount} {summary.token}
+                {summary.amount.includes(" + ") ? summary.amount : `${summary.amount} ${summary.token}`}
               </p>
               <p className="mt-1 text-xs text-pretty text-muted">{summary.detail}</p>
               <p className="mt-2 text-sm text-pretty">You need a Solana wallet to claim into — make one free here, connect one, or paste an address.</p>

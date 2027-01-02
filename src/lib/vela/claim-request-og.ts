@@ -11,7 +11,7 @@ import { validateEthClaimRequest, type EthClaimRequest } from "@/lib/vela/eth-cl
 import { validateBnbClaimRequest, type BnbClaimRequest } from "@/lib/vela/bnb-claim-request";
 import { validateBtcClaimRequest, type BtcClaimRequest } from "@/lib/vela/btc-claim-request";
 
-export type ClaimRequestCard = { token: "SOL" | "USDC" | "ETH" | "BNB" | "BTC"; amount: string; handle: string | null; direct: boolean };
+export type ClaimRequestCard = { token: "SOL" | "USDC" | "ETH" | "BNB" | "BTC" | "BONK"; amount: string; handle: string | null; direct: boolean };
 
 const CARD_KEYS = new Set(["v", "card"]);
 
@@ -97,7 +97,9 @@ export function claimRequestCardDescription(card: ClaimRequestCard): string {
       ? (card.direct ? "Beta cap 0.2 BNB and 1 SOL of value." : "Beta cap 0.2 BNB and 0.5 SOL of value.")
       : card.token === "BTC"
         ? (card.direct ? "Beta cap 0.002 BTC and 1 SOL of value." : "Beta cap 0.002 BTC and 0.5 SOL of value.")
-        : "Beta cap 0.5 SOL.";
+        : card.token === "BONK"
+          ? "Beta cap 1,500,000 BONK and 0.5 SOL of value."
+          : "Beta cap 0.5 SOL.";
   const network = card.token === "ETH" ? " on Ethereum" : card.token === "BNB" ? " on BNB Chain" : card.token === "BTC" ? " on Bitcoin" : "";
   return card.direct
     ? `Tap to pay${who} ${card.amount} ${card.token}${network} directly. Check the handle and amount before paying. ${cap}`

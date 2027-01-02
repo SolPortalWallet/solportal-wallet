@@ -54,6 +54,7 @@ export function claimFeesLabel(m: MonthStats): string {
   const parts: string[] = [];
   if (BigInt(m.claimFees.solRaw) > 0n) parts.push(`${formatRawAmount(BigInt(m.claimFees.solRaw), 9)} SOL`);
   if (BigInt(m.claimFees.usdcRaw) > 0n) parts.push(`${formatRawAmount(BigInt(m.claimFees.usdcRaw), 6)} USDC`);
+  if (BigInt(m.claimFees.bonkRaw) > 0n) parts.push(`${formatRawAmount(BigInt(m.claimFees.bonkRaw), 5)} BONK`);
   return parts.length ? parts.join(" + ") : "0";
 }
 

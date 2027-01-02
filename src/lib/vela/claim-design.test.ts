@@ -21,7 +21,7 @@ test("presets are plain field values inside the existing checks", () => {
   assert.match(page, /onClick=\{\(\) => \{ setAmount\(preset\.value\); setCustom\(false\); \}\}/);
   assert.equal(page.match(/preset\.value/g)?.length, 4, "send + request presets: selected state and the field fill only, each (Design 5 tickets)");
   assert.match(page, /validateClaimRequest\(\{ token: reqToken/);
-  assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn \}\)/);
+  assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, coinQuotes: bonkQuotes \}\)/);
 });
 
 test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => {
@@ -65,7 +65,7 @@ test("legacy devnet rows and receiver links keep working", () => {
   assert.match(view, /Solana devnet · test SOL with no value\./);
   // Receiver never defaults to a devnet label before the link is parsed (Joe screenshot 2026-12-18).
   assert.match(view, /useState<ClaimNetwork \| null>\(null\)/);
-  assert.match(view, /Solana mainnet · real SOL · beta\./);
+  assert.match(view, /Solana mainnet · real \$\{summary\?\.token \?\? \"SOL\"\} · beta\./);
   assert.match(view, /stamp="EMPTY"/);
   assert.match(view, /Seal your own/);
   assert.match(view, /devnetWalletHint/);

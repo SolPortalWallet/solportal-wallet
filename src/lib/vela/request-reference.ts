@@ -2,7 +2,7 @@
 /**
  * Request references + receipts, pure half (Solana + Ethereum + BNB
  * Chain + Bitcoin slices; core asset tags defined for later chains,
- * only SOL/USDC/ETH/BNB/BTC wired).
+ * only SOL/USDC/ETH/BNB/BTC/BONK wired).
  *
  * A reference is reconciliation only: it pairs a payer receipt with the
  * requester's saved outgoing request. It is NOT a secret, password, claim
@@ -26,12 +26,14 @@ export const REQUEST_EXPIRY_DAYS = 7;
 export const REQUEST_STORE_CORRUPT_MESSAGE =
   "Saved request records on this device could not be read, so nothing was changed. The saved data was left exactly as it is.";
 
-export type RequestAsset = "SOL" | "USDC" | "ETH" | "BNB" | "BTC" | "GRAM";
-export const REQUEST_ASSETS: readonly RequestAsset[] = ["SOL", "USDC", "ETH", "BNB", "BTC", "GRAM"];
+export type RequestAsset = "SOL" | "USDC" | "ETH" | "BNB" | "BTC" | "GRAM" | "BONK";
+// BONK appended at the END: the checksum binds each asset's index here, so
+// inserting would change every existing reference's check character.
+export const REQUEST_ASSETS: readonly RequestAsset[] = ["SOL", "USDC", "ETH", "BNB", "BTC", "GRAM", "BONK"];
 
 /** Crockford base32: no I, L, O, U — nothing that reads as 1 or 0. */
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const REFERENCE_RE = /^SP-(SOL|USDC|ETH|BNB|BTC|GRAM)-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z])$/;
+const REFERENCE_RE = /^SP-(SOL|USDC|ETH|BNB|BTC|GRAM|BONK)-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z])$/;
 
 function checksumChar(asset: RequestAsset, payload: string): string {
   // Odd weights over Crockford indexes: a single-character change moves the
@@ -113,7 +115,7 @@ export function requestExpired(expiresAt: number | null, nowMs: number): boolean
 export type RequestMode = "direct" | "seal";
 
 export type RequestChain = "solana" | "ethereum" | "bnb-chain" | "bitcoin";
-export type WiredRequestAsset = "SOL" | "USDC" | "ETH" | "BNB" | "BTC";
+export type WiredRequestAsset = "SOL" | "USDC" | "ETH" | "BNB" | "BTC" | "BONK";
 
 export type OutgoingRequest = {
   v: 1;
@@ -227,7 +229,7 @@ function validBtcAddress(raw: string): boolean {
 
 /** Chain and asset must agree: a tampered record pairing ETH with Solana (or the reverse) is untrusted. */
 function chainAssetOk(chain: unknown, asset: unknown): chain is RequestChain {
-  return (chain === "solana" && (asset === "SOL" || asset === "USDC")) ||
+  return (chain === "solana" && (asset === "SOL" || asset === "USDC" || asset === "BONK")) ||
     (chain === "ethereum" && asset === "ETH") ||
     (chain === "bnb-chain" && asset === "BNB") ||
     (chain === "bitcoin" && asset === "BTC");
@@ -274,6 +276,7 @@ const AMOUNT_BOUNDS: Record<string, { decimals: number; minRaw: bigint; maxRaw: 
   ETH: { decimals: 18, minRaw: 1_000_000_000_000_000n, maxRaw: 40_000_000_000_000_000n },
   BNB: { decimals: 18, minRaw: 1_000_000_000_000_000n, maxRaw: 200_000_000_000_000_000n },
   BTC: { decimals: 8, minRaw: 5_000n, maxRaw: 200_000n },
+  BONK: { decimals: 5, minRaw: 1n, maxRaw: 150_000_000_000n },
 };
 
 function validAmount(asset: string, amount: unknown): amount is string {
@@ -306,7 +309,7 @@ export function validOutgoingRequest(x: unknown): x is OutgoingRequest {
   if (x.mode !== "direct" && x.mode !== "seal") return false;
   // Mode and address must agree: direct carries the address, seal carries none,
   // and direct pay is SOL/ETH-only (no guarded USDC send). A disagreement is tampered.
-  if (x.mode === "direct" && (!x.address || x.asset === "USDC")) return false;
+  if (x.mode === "direct" && (!x.address || x.asset === "USDC" || x.asset === "BONK")) return false;
   if (x.mode === "seal" && x.address !== null) return false;
   if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
   if (typeof x.expiresAt !== "number" || !Number.isFinite(x.expiresAt) || x.expiresAt <= x.createdAt) return false;
@@ -320,7 +323,7 @@ export function validRequestReceipt(x: unknown): x is RequestReceipt {
   if (!validAmount(x.asset as string, x.amount)) return false;
   if (x.mode !== "direct" && x.mode !== "seal") return false;
   if (!validNullableAddress(x.chain, x.from) || !validNullableAddress(x.chain, x.to) || !validNullableAddress(x.chain, x.envelope)) return false;
-  if (x.mode === "direct" && (!x.to || x.envelope !== null || x.asset === "USDC")) return false;
+  if (x.mode === "direct" && (!x.to || x.envelope !== null || x.asset === "USDC" || x.asset === "BONK")) return false;
   if (x.mode === "seal" && (x.to !== null || !x.envelope)) return false;
   if (x.claimRecordId !== null && !validChainAddress(x.chain, x.claimRecordId)) return false;
   // An ETH/BNB/BTC seal receipt's claim record id IS its envelope address; a
@@ -755,7 +758,7 @@ export function parseReceiptText(text: string | null | undefined): ReceiptTextFi
   const chainRaw = values.get("Chain");
   const chain: RequestChain | null = chainRaw === "Solana" ? "solana" : chainRaw === "Ethereum" ? "ethereum" : chainRaw === "BNB Chain" ? "bnb-chain" : chainRaw === "Bitcoin" ? "bitcoin" : null;
   if (!chain) return null;
-  const amountMatch = /^(\S+) (SOL|USDC|ETH|BNB|BTC)$/.exec(values.get("Amount") ?? "");
+  const amountMatch = /^(\S+) (SOL|USDC|ETH|BNB|BTC|BONK)$/.exec(values.get("Amount") ?? "");
   if (!amountMatch || !validAmount(amountMatch[2]!, amountMatch[1])) return null;
   const asset = amountMatch[2] as WiredRequestAsset;
   if (!chainAssetOk(chain, asset)) return null;
@@ -765,7 +768,7 @@ export function parseReceiptText(text: string | null | undefined): ReceiptTextFi
   const modeRaw = values.get("Mode");
   const mode: RequestMode | null = modeRaw === "direct pay" ? "direct" : modeRaw === "sealed claim link" ? "seal" : null;
   if (!mode) return null;
-  if (mode === "direct" && asset === "USDC") return null;
+  if (mode === "direct" && (asset === "USDC" || asset === "BONK")) return null;
   const addr = (v: string | undefined): string | null | "invalid" =>
     v === "not recorded" ? null : v && validChainAddress(chain, v) ? v : "invalid";
   const from = addr(values.get("From"));

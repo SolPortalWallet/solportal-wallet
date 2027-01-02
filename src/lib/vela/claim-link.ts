@@ -17,8 +17,15 @@
  * VITE_CLAIM_LINKS_MAINNET is "true" (claim-flags.ts, off by default). With the flag on, what
  * SolPortal will PLACE in one mainnet link is capped at MAINNET_BETA_CAP_SOL (0.5 SOL) of value,
  * rent and reserve included, and simulated before signing. The cap is a creation rule, not a
- * recovery rule: SOL or USDC someone later tops a bearer account up with still sweeps in full,
- * after the exact validated holdings are shown, so outside money can never trap the original.
+ * recovery rule: SOL, USDC or BONK someone later tops a bearer account up with still sweeps in
+ * full, after the exact validated holdings are shown, so outside money can never trap the original.
+ *
+ * SPL assets are one registry descriptor table (CLAIM_SPL_ASSETS): USDC first (grandfathered —
+ * its mint carries a live freeze authority and existing frozen handling), BONK second (Phase 1,
+ * mainnet only, exact pinned mint, no live freeze authority tolerated at seal time). SOL stays
+ * the native special case. The bearer fragment is seed-only and unchanged, so old SOL/USDC links
+ * are byte-identical; the receiver/take-back discovers each pinned asset's token account
+ * on-chain and sweeps every valid holding. Copycat mints are never read.
  */
 import { Buffer } from "buffer";
 import {
@@ -43,13 +50,16 @@ import { assertPriorityWithinCap, readComputeBudget, SEND_PRIORITY_MAX_LAMPORTS 
 import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS, SYSTEM_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
 import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
 import { partnerFeeShareRaw, pinnedPartnerWallet, resolveClaimPartnerSplit, type ClaimPartnerSplit } from "@/lib/vela/partner-wallets";
+import { freshSendPrice, type PriceQuote } from "@/lib/vela/send-contract";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
 }
 
 export type ClaimNetwork = "mainnet" | "devnet";
-export type ClaimToken = "SOL" | "USDC";
+export type ClaimToken = "SOL" | "USDC" | "BONK";
+/** Selector order on the Solana tab: SOL, then USDC, then BONK after USDC. */
+export const CLAIM_TOKENS: readonly ClaimToken[] = ["SOL", "USDC", "BONK"];
 
 export const CLAIM_ORIGIN = "https://app.solportalwallet.com";
 const LAMPORTS = 1_000_000_000;
@@ -60,6 +70,64 @@ export const USDC_MINTS: Record<ClaimNetwork, string> = {
   devnet: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
 };
 export const USDC_DECIMALS = 6;
+
+/** BONK exact pinned mint (registry identity, never symbol). Mainnet only. */
+export const BONK_MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+export const BONK_DECIMALS = 5;
+/** Half the SPL send unit ceiling (3,000,000 BONK in spl-send.ts): 1,500,000 BONK in raw units. */
+export const BONK_CLAIM_UNIT_CEILING_RAW = 150_000_000_000n;
+/** Real hash-pinned BONK logo (send-picker.ts pin; sha256 74c813c7…de68). Never redrawn. */
+export const BONK_LOGO_PATH = `/tokens/market/${BONK_MINT}.svg`;
+
+/**
+ * One claimable SPL asset. `claimable` is per network (a null mint means the
+ * asset is never sealed, read or swept on that network). `freezePolicy`:
+ * USDC is grandfathered (live freeze authority on its mint, existing frozen
+ * handling); a new asset refuses at seal time if a freeze authority is live,
+ * because a frozen receiver account would strand the receiver's full amount.
+ */
+export type ClaimSplAsset = {
+  token: "USDC" | "BONK";
+  mints: Record<ClaimNetwork, string | null>;
+  decimals: number;
+  programId: string;
+  /** Hard amount ceiling in raw units, or null when only the value cap binds. */
+  unitCeilingRaw: bigint | null;
+  freezePolicy: "grandfathered" | "refuse-live";
+  /** Envelope stamp overlay logo, or null to leave the baked art untouched. */
+  logoPath: string | null;
+};
+
+export const CLAIM_SPL_ASSETS: readonly ClaimSplAsset[] = [
+  {
+    token: "USDC",
+    mints: { mainnet: USDC_MINTS.mainnet, devnet: USDC_MINTS.devnet },
+    decimals: USDC_DECIMALS,
+    programId: TOKEN_PROGRAM_ID.toBase58(),
+    unitCeilingRaw: null,
+    freezePolicy: "grandfathered",
+    logoPath: null,
+  },
+  {
+    token: "BONK",
+    mints: { mainnet: BONK_MINT, devnet: null },
+    decimals: BONK_DECIMALS,
+    programId: TOKEN_PROGRAM_ID.toBase58(),
+    unitCeilingRaw: BONK_CLAIM_UNIT_CEILING_RAW,
+    freezePolicy: "refuse-live",
+    logoPath: BONK_LOGO_PATH,
+  },
+];
+
+/** The pinned descriptor for an SPL claim token, or null for SOL/unknown. */
+export function claimSplAsset(token: ClaimToken): ClaimSplAsset | null {
+  return CLAIM_SPL_ASSETS.find((a) => a.token === token) ?? null;
+}
+
+/** Exact pinned mint for a token on a network, or null (SOL, or not claimable there). */
+export function claimMint(token: ClaimToken, network: ClaimNetwork): string | null {
+  return claimSplAsset(token)?.mints[network] ?? null;
+}
 
 /** Mainnet beta: the most one claim link may hold, in SOL of value (the general 0.5 SOL beta limit). */
 export const CLAIM_CAP_SOL = MAINNET_BETA_CAP_SOL;
@@ -176,27 +244,64 @@ export function formatRaw(raw: bigint, decimals: number): string {
 }
 
 export function tokenDecimals(token: ClaimToken): number {
-  return token === "SOL" ? 9 : USDC_DECIMALS;
+  return token === "SOL" ? 9 : (claimSplAsset(token)?.decimals ?? USDC_DECIMALS);
 }
 
 /** SOL that goes into the one-time account (beyond the tokens themselves). */
 export function fundingLamports(token: ClaimToken, amountRaw: bigint): number {
   if (token === "SOL") return Number(amountRaw) + SWEEP_FEE_RESERVE_LAMPORTS;
-  // USDC: rent for the receiver's USDC account (if they don't have one) plus the sweep fee.
+  // SPL (USDC/BONK): rent for the receiver's token account (if they don't have one)
+  // plus the sweep-fee reserve, so the receiver needs no SOL of their own.
   return TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS;
 }
 
 export type LimitCheck = { ok: true } | { ok: false; reason: string };
 
 /**
+ * Parses an /api/send-price response body into the two-source quote pair
+ * freshSendPrice judges (SOL per whole coin, per source). Anything malformed
+ * is a null quote, which freshSendPrice refuses — never a guessed price.
+ */
+export function claimCoinQuotes(body: unknown): [PriceQuote | null, PriceQuote | null] {
+  const quotes = (body as { quotes?: unknown } | null)?.quotes;
+  if (!Array.isArray(quotes)) return [null, null];
+  const parsed = quotes.slice(0, 2).map((q): PriceQuote | null => {
+    const r = q as { tokenUsd?: unknown; solUsd?: unknown; atMs?: unknown } | null;
+    if (!r || typeof r.tokenUsd !== "number" || typeof r.solUsd !== "number" || typeof r.atMs !== "number") return null;
+    if (!Number.isFinite(r.tokenUsd) || !Number.isFinite(r.solUsd) || r.tokenUsd <= 0 || r.solUsd <= 0) return null;
+    return { solPerUnit: r.tokenUsd / r.solUsd, atMs: r.atMs };
+  });
+  return [parsed[0] ?? null, parsed[1] ?? null];
+}
+
+/**
  * Rules before a link can be made. Every network: the one-time account must be rent-exempt.
  * Mainnet: the link's value must fit the 0.5 SOL beta cap (USDC valued at the live SOL price;
- * no price means no link, since the cap can't be checked).
+ * BONK dual-capped — the 1,500,000 BONK unit ceiling AND 0.5 SOL of total debit including the
+ * 0.5% fee, every token-account rent and the sweep reserve, lower wins, valued at a fresh
+ * two-source price; stale, divergent or missing price means no link).
  */
-export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimToken; amountRaw: bigint | null; solPriceUsd: number | null; rentMinLamports?: number; mainnetEnabled?: boolean }): LimitCheck {
+export function checkClaimAmount(input: {
+  network: ClaimNetwork;
+  token: ClaimToken;
+  amountRaw: bigint | null;
+  solPriceUsd: number | null;
+  rentMinLamports?: number;
+  mainnetEnabled?: boolean;
+  /** BONK two-source quotes (SOL per whole BONK) from /api/send-price. */
+  coinQuotes?: [PriceQuote | null, PriceQuote | null];
+  nowMs?: number;
+  /** A referral split adds the partner token-account rent to the BONK total debit. */
+  partnerSplit?: boolean;
+}): LimitCheck {
   const { network, token, amountRaw } = input;
   if (!claimNetworkAllowed(network, input.mainnetEnabled ?? claimLinksMainnetEnabled())) return { ok: false, reason: CLAIM_DEVNET_ONLY_MESSAGE };
   if (amountRaw === null || amountRaw <= 0n) return { ok: false, reason: "Enter an amount." };
+  const asset = claimSplAsset(token);
+  if (asset && !asset.mints[network]) return { ok: false, reason: `${token} claim links are mainnet only.` };
+  if (asset?.unitCeilingRaw !== null && asset?.unitCeilingRaw !== undefined && amountRaw > asset.unitCeilingRaw) {
+    return { ok: false, reason: `Beta limit for claim links: up to ${formatRaw(asset.unitCeilingRaw, asset.decimals)} ${token} per link.` };
+  }
   const rentMin = input.rentMinLamports ?? SYSTEM_RENT_LAMPORTS;
   if (fundingLamports(token, amountRaw) < rentMin) {
     return { ok: false, reason: `Solana needs at least ${formatRaw(BigInt(rentMin - SWEEP_FEE_RESERVE_LAMPORTS), 9)} SOL in a new account. Send a bit more.` };
@@ -204,6 +309,28 @@ export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimTok
   if (network !== "mainnet") return { ok: true };
   if (token === "SOL") {
     return fundingLamports(token, amountRaw) > CLAIM_CAP_LAMPORTS ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
+  }
+  if (token === "BONK") {
+    const quotes = input.coinQuotes ?? [null, null];
+    const price = freshSendPrice(quotes[0], quotes[1], input.nowMs ?? Date.now());
+    if (!price.ok) {
+      return { ok: false, reason: `Can't get a fresh BONK price right now, so the ${CLAIM_CAP_SOL} SOL beta limit can't be checked. Try again shortly.` };
+    }
+    // Total debit, bigint only: amount + 0.5% fee valued at the higher of the
+    // two fresh quotes (freshSendPrice already picked it), plus every SOL
+    // rent/reserve the sender places — receiver rent allowance + sweep
+    // reserve inside fundingLamports, the claim token account's rent, the
+    // fee token account's rent, and the partner's when split. The price is
+    // scaled to nano-lamports per whole coin and rounded UP, and the value
+    // division rounds UP, so float error can only refuse a borderline link.
+    const debitRaw = amountRaw + claimFeeRaw(amountRaw);
+    const nanoLamportsPerCoin = BigInt(Math.ceil(price.value * 1_000_000_000_000_000));
+    if (nanoLamportsPerCoin <= 0n) return { ok: false, reason: OVER_CLAIM_CAP_MESSAGE };
+    const scale = 10n ** BigInt(BONK_DECIMALS) * 1_000_000n;
+    const valueLamports = (debitRaw * nanoLamportsPerCoin + scale - 1n) / scale;
+    const rents = BigInt(fundingLamports(token, amountRaw)) + 2n * BigInt(TOKEN_ACCOUNT_RENT_LAMPORTS) +
+      (input.partnerSplit ? BigInt(TOKEN_ACCOUNT_RENT_LAMPORTS) : 0n);
+    return valueLamports + rents > BigInt(CLAIM_CAP_LAMPORTS) ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
   }
   const price = input.solPriceUsd;
   if (!price || !Number.isFinite(price) || price <= 0) {
@@ -221,6 +348,37 @@ export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimTok
   const usdcLamports = (amountRaw * 1_000_000_000n + priceMicroUsd - 1n) / priceMicroUsd;
   const placed = usdcLamports + BigInt(fundingLamports(token, amountRaw)) + BigInt(TOKEN_ACCOUNT_RENT_LAMPORTS);
   return placed > BigInt(CLAIM_CAP_LAMPORTS) ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
+}
+
+/**
+ * Seal-time mint-state recheck for an SPL claim asset, from raw account bytes.
+ * The pinned mint must still be exactly what the descriptor says: owned by
+ * the pinned program, classic SPL shape (82 bytes — any extension-bearing
+ * account, transfer-fee/hook/default-frozen included, is a different shape
+ * and refuses), pinned decimals, initialized. A live freeze authority
+ * refuses for refuse-live assets (BONK); USDC is grandfathered. Wrong
+ * program/decimals/shape always refuses. Never defaults.
+ */
+export function checkClaimMintState(
+  token: ClaimToken,
+  network: ClaimNetwork,
+  ownerProgram: string,
+  data: Uint8Array,
+): { ok: true } | { ok: false; reason: string } {
+  const asset = claimSplAsset(token);
+  if (!asset || !asset.mints[network]) return { ok: false, reason: `${token} claim links aren't available on this network. Nothing was sent.` };
+  const paused = `This coin's mint doesn't match the pinned registry, so ${token} claim links are paused for it. Nothing was sent.`;
+  if (ownerProgram !== asset.programId) return { ok: false, reason: paused };
+  if (data.length !== 82) return { ok: false, reason: paused };
+  if (data[44] !== asset.decimals) return { ok: false, reason: paused };
+  if (data[45] !== 1) return { ok: false, reason: paused };
+  // Freeze authority COption tag at offset 46 (classic mint layout). A live
+  // freeze authority could freeze the receiver's account and strand the
+  // full amount, so new assets refuse; USDC keeps its existing handling.
+  if (asset.freezePolicy === "refuse-live" && data[46] !== 0) {
+    return { ok: false, reason: `This coin can be frozen by its issuer, so ${token} claim links are paused for it. Nothing was sent.` };
+  }
+  return { ok: true };
 }
 
 /* ---------------- funding (sender signs) ---------------- */
@@ -271,6 +429,8 @@ export function fundPlan(
   partnerWallets?: Readonly<Record<string, string>>,
 ): FundPlan {
   assertClaimNetworkAllowed(input.network, mainnetEnabled);
+  const asset = claimSplAsset(input.token);
+  if (asset && !asset.mints[input.network]) throw new Error(`${input.token} claim links are mainnet only.`);
   const feeRaw = claimFeeRaw(input.amountRaw);
   const { partnerRef, ...rest } = input;
   return {
@@ -306,20 +466,20 @@ export function fundingReview(
   /** True when half the fee goes to the sender's referral partner. Total fee is unchanged. */
   partnerSplit: boolean;
   partnerFeeRaw: bigint;
-  /** Extra USDC token-account rent for the partner leg (0 for SOL or no split), counted in the total. */
+  /** Extra token-account rent for the partner leg (0 for SOL or no split), counted in the total. */
   partnerTokenRentLamports: number;
   networkFeeLamports: number;
   totalSenderSolLamports: number;
 } {
   if (!Number.isFinite(networkFeeLamports) || networkFeeLamports < 0) throw new Error("The network fee could not be read.");
-  const claimTokenRentLamports = plan.token === "USDC" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  const claimTokenRentLamports = plan.token !== "SOL" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
   const feeSolLamports = plan.token === "SOL" ? Number(plan.feeRaw) : 0;
-  // USDC fee account rent is charged only if that account is new; counted in the total either way,
+  // SPL fee account rent is charged only if that account is new; counted in the total either way,
   // same as the claim token rent above, so the total never understates.
-  const feeTokenRentLamports = plan.token === "USDC" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
-  // A split USDC fee needs the partner's USDC account too: same rent rule, counted either way,
+  const feeTokenRentLamports = plan.token !== "SOL" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  // A split SPL fee needs the partner's token account too: same rent rule, counted either way,
   // so a split review total is never understated. A SOL split adds no rent.
-  const partnerTokenRentLamports = plan.token === "USDC" && plan.partner ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  const partnerTokenRentLamports = plan.token !== "SOL" && plan.partner ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
   return {
     linkSolLamports: plan.lamports,
     claimTokenRentLamports,
@@ -383,7 +543,7 @@ export function claimSimUnavailable(): ClaimSimError {
   return { message: "Couldn't check this link on Solana just now. Nothing was sent — try again in a moment.", funds: false };
 }
 
-/** The sender's funding transaction: SOL to the one-time account, plus (USDC) its token account and the tokens. */
+/** The sender's funding transaction: SOL to the one-time account, plus (SPL) its token account and the tokens. */
 export function buildFundTx(plan: FundPlan, priority: Priority | null, blockhash: string, lastValidBlockHeight: number, mainnetEnabled: boolean = claimLinksMainnetEnabled()): Transaction {
   assertClaimNetworkAllowed(plan.network, mainnetEnabled);
   const from = new PublicKey(plan.from);
@@ -399,22 +559,25 @@ export function buildFundTx(plan: FundPlan, priority: Priority | null, blockhash
       tx.add(SystemProgram.transfer({ fromPubkey: from, toPubkey: new PublicKey(plan.partner.wallet), lamports: Number(plan.partner.partnerFeeRaw) }));
     }
   } else {
-    const mint = new PublicKey(USDC_MINTS[plan.network]);
+    const asset = claimSplAsset(plan.token);
+    const mintAddress = asset?.mints[plan.network];
+    if (!asset || !mintAddress) throw new Error(`${plan.token} claim links are mainnet only.`);
+    const mint = new PublicKey(mintAddress);
     const src = getAssociatedTokenAddressSync(mint, from);
     const dst = getAssociatedTokenAddressSync(mint, claim);
     const feeDst = getAssociatedTokenAddressSync(mint, new PublicKey(plan.feeWallet));
     tx.add(
       createAssociatedTokenAccountIdempotentInstruction(from, dst, claim, mint),
-      createTransferCheckedInstruction(src, mint, dst, from, plan.amountRaw, USDC_DECIMALS),
+      createTransferCheckedInstruction(src, mint, dst, from, plan.amountRaw, asset.decimals),
       createAssociatedTokenAccountIdempotentInstruction(from, feeDst, new PublicKey(plan.feeWallet), mint),
-      createTransferCheckedInstruction(src, mint, feeDst, from, solportalFeeRaw(plan), USDC_DECIMALS),
+      createTransferCheckedInstruction(src, mint, feeDst, from, solportalFeeRaw(plan), asset.decimals),
     );
     if (plan.partner) {
       const partnerWallet = new PublicKey(plan.partner.wallet);
       const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet);
       tx.add(
         createAssociatedTokenAccountIdempotentInstruction(from, partnerDst, partnerWallet, mint),
-        createTransferCheckedInstruction(src, mint, partnerDst, from, plan.partner.partnerFeeRaw, USDC_DECIMALS),
+        createTransferCheckedInstruction(src, mint, partnerDst, from, plan.partner.partnerFeeRaw, asset.decimals),
       );
     }
   }
@@ -426,8 +589,9 @@ const COMPUTE_BUDGET_ID = ComputeBudgetProgram.programId.toBase58();
 /**
  * Re-checks the exact instructions about to be signed for a funding transaction (mainnet guard):
  * compute budget within the send priority cap, exactly the expected SOL transfer to the one-time
- * account, and for USDC exactly one idempotent token-account create + one checked transfer of the
- * expected amount into the one-time account's USDC account. Plus the 0.5 SOL beta cap. Throws to abort.
+ * account, and for an SPL asset exactly one idempotent token-account create + one checked transfer of
+ * the expected amount into the one-time account's token account for the exact pinned mint.
+ * Plus the beta caps (BONK: unit ceiling and fresh two-source value cap). Throws to abort.
  */
 export function checkFundInstructions(
   ixs: TransactionInstruction[],
@@ -435,12 +599,13 @@ export function checkFundInstructions(
   solPriceUsd: number | null,
   mainnetEnabled: boolean = claimLinksMainnetEnabled(),
   partnerWallets?: Readonly<Record<string, string>>,
+  coin?: { quotes: [PriceQuote | null, PriceQuote | null]; nowMs?: number },
 ): void {
-  const fail = (why: string): never => {
+  const fail: (why: string) => never = (why) => {
     throw new Error(`${why} Nothing was sent.`);
   };
   if (!claimNetworkAllowed(plan.network, mainnetEnabled)) fail(CLAIM_DEVNET_ONLY_MESSAGE);
-  const cap = checkClaimAmount({ network: plan.network, token: plan.token, amountRaw: plan.amountRaw, solPriceUsd, mainnetEnabled });
+  const cap = checkClaimAmount({ network: plan.network, token: plan.token, amountRaw: plan.amountRaw, solPriceUsd, mainnetEnabled, coinQuotes: coin?.quotes, nowMs: coin?.nowMs, partnerSplit: plan.partner !== null });
   if (!cap.ok) fail(cap.reason);
   assertPriorityWithinCap(readComputeBudget(ixs.map((ix) => ({ programId: ix.programId.toBase58(), data: ix.data }))), SEND_PRIORITY_MAX_LAMPORTS);
   if (plan.feeWallet !== DEFAULT_FEE_WALLET || plan.feeRaw !== claimFeeRaw(plan.amountRaw)) fail("The SolPortal fee changed since review.");
@@ -487,17 +652,20 @@ export function checkFundInstructions(
       if (fee.data.readBigUInt64LE(4) + partnerLeg.data.readBigUInt64LE(4) !== plan.feeRaw) fail("The SolPortal fee changed since review.");
     }
   }
-  if (plan.token === "USDC") {
-    const mint = new PublicKey(USDC_MINTS[plan.network]);
+  if (plan.token !== "SOL") {
+    const asset = claimSplAsset(plan.token);
+    const mintAddress = asset?.mints[plan.network];
+    if (!asset || !mintAddress) fail(`${plan.token} claim links are mainnet only.`);
+    const mint = new PublicKey(mintAddress);
     const dst = getAssociatedTokenAddressSync(mint, claim);
     const create = rest[1]!;
     if (!create.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || create.data.length !== 1 || create.data[0] !== 1 || !create.keys[0]?.pubkey.equals(from) || !create.keys[1]?.pubkey.equals(dst) || !create.keys[2]?.pubkey.equals(claim) || !create.keys[3]?.pubkey.equals(mint)) {
       fail("Unexpected token account in the claim link transaction.");
     }
     const xfer = rest[2]!;
-    if (!xfer.programId.equals(TOKEN_PROGRAM_ID) || xfer.data[0] !== 12 || xfer.data.length !== 10) fail("Expected a USDC transfer to the claim link.");
-    if (!xfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !xfer.keys[1]?.pubkey.equals(mint) || !xfer.keys[2]?.pubkey.equals(dst) || !xfer.keys[3]?.pubkey.equals(from)) fail("The USDC transfer doesn't go to this claim link.");
-    if (xfer.data.readBigUInt64LE(1) !== plan.amountRaw || xfer.data[9] !== USDC_DECIMALS) fail("The USDC amount changed since review.");
+    if (!xfer.programId.equals(TOKEN_PROGRAM_ID) || xfer.data[0] !== 12 || xfer.data.length !== 10) fail(`Expected a ${plan.token} transfer to the claim link.`);
+    if (!xfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !xfer.keys[1]?.pubkey.equals(mint) || !xfer.keys[2]?.pubkey.equals(dst) || !xfer.keys[3]?.pubkey.equals(from)) fail(`The ${plan.token} transfer doesn't go to this claim link.`);
+    if (xfer.data.readBigUInt64LE(1) !== plan.amountRaw || xfer.data[9] !== asset.decimals) fail(`The ${plan.token} amount changed since review.`);
     const feeWallet = new PublicKey(DEFAULT_FEE_WALLET);
     const feeDst = getAssociatedTokenAddressSync(mint, feeWallet);
     const feeCreate = rest[3]!;
@@ -507,7 +675,7 @@ export function checkFundInstructions(
     const feeXfer = rest[4]!;
     if (!feeXfer.programId.equals(TOKEN_PROGRAM_ID) || feeXfer.data[0] !== 12 || feeXfer.data.length !== 10) fail("Expected the SolPortal fee transfer.");
     if (!feeXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !feeXfer.keys[1]?.pubkey.equals(mint) || !feeXfer.keys[2]?.pubkey.equals(feeDst) || !feeXfer.keys[3]?.pubkey.equals(from)) fail("The SolPortal fee doesn't go to SolPortal.");
-    if (feeXfer.data.readBigUInt64LE(1) !== solportalFeeRaw(plan) || feeXfer.data[9] !== USDC_DECIMALS) fail("The SolPortal fee changed since review.");
+    if (feeXfer.data.readBigUInt64LE(1) !== solportalFeeRaw(plan) || feeXfer.data[9] !== asset.decimals) fail("The SolPortal fee changed since review.");
     if (plan.partner) {
       const partnerWallet = new PublicKey(plan.partner.wallet);
       const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet);
@@ -518,7 +686,7 @@ export function checkFundInstructions(
       const partnerXfer = rest[6]!;
       if (!partnerXfer.programId.equals(TOKEN_PROGRAM_ID) || partnerXfer.data[0] !== 12 || partnerXfer.data.length !== 10) fail("Expected the referral partner fee transfer.");
       if (!partnerXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !partnerXfer.keys[1]?.pubkey.equals(mint) || !partnerXfer.keys[2]?.pubkey.equals(partnerDst) || !partnerXfer.keys[3]?.pubkey.equals(from)) fail("The referral partner share doesn't go to the partner.");
-      if (partnerXfer.data.readBigUInt64LE(1) !== plan.partner.partnerFeeRaw || partnerXfer.data[9] !== USDC_DECIMALS) fail("The referral partner share changed since review.");
+      if (partnerXfer.data.readBigUInt64LE(1) !== plan.partner.partnerFeeRaw || partnerXfer.data[9] !== asset.decimals) fail("The referral partner share changed since review.");
       if (feeXfer.data.readBigUInt64LE(1) + partnerXfer.data.readBigUInt64LE(1) !== plan.feeRaw) fail("The SolPortal fee changed since review.");
     }
   }
@@ -527,9 +695,10 @@ export function checkFundInstructions(
 /* ---------------- sweep (claim or take back; the one-time key signs) ---------------- */
 
 /**
- * What a USDC associated token account address actually holds (claim-client.ts validates program
- * owner, exact 165-byte shape, mint, token owner, and state before naming one valid or frozen).
- * `unusable` is anything else sitting at the address: a plain dusted account, the wrong program,
+ * What a pinned asset's associated token account address actually holds
+ * (claim-client.ts validates program owner, exact 165-byte shape, mint, token
+ * owner, and state before naming one valid or frozen). `unusable` is anything
+ * else sitting at the address: a plain dusted account, the wrong program,
  * shape, mint, owner, or state. It is never transferred from or closed.
  */
 export type AtaState =
@@ -547,27 +716,49 @@ export type ClaimHoldings = {
   usdcAccount: boolean;
   /** The validated state of the one-time account's USDC token account. */
   ata: AtaState;
+  /** BONK raw amount in a valid or frozen token account (0n when absent or unusable; mainnet only). */
+  bonkRaw: bigint;
+  /** A correctly identified BONK token account exists (valid or frozen only, never plain dust). */
+  bonkAccount: boolean;
+  /** The validated state of the one-time account's BONK token account. */
+  bonkAta: AtaState;
 };
 
+/** Per-asset view of holdings, in descriptor order (USDC, then BONK). */
+function holdingsAssets(h: ClaimHoldings): Array<{ asset: ClaimSplAsset; raw: bigint; account: boolean; ata: AtaState }> {
+  return CLAIM_SPL_ASSETS.map((asset) =>
+    asset.token === "USDC"
+      ? { asset, raw: h.usdcRaw, account: h.usdcAccount, ata: h.ata }
+      : { asset, raw: h.bonkRaw, account: h.bonkAccount, ata: h.bonkAta },
+  );
+}
+
 export function holdingsEmpty(h: ClaimHoldings): boolean {
-  return h.lamports === 0 && h.ata.kind !== "valid" && h.ata.kind !== "frozen";
+  return h.lamports === 0 && holdingsAssets(h).every((a) => a.ata.kind !== "valid" && a.ata.kind !== "frozen");
 }
 
 /**
- * Something is there, but no more SOL than the sweep's own network fee and no valid USDC or
- * recoverable token-account rent: "too little to pay its network fee", never ready 0 SOL and
- * never falsely empty.
+ * Something is there, but no more SOL than the sweep's own network fee and no valid token
+ * holding or recoverable token-account rent: "too little to pay its network fee", never
+ * ready 0 SOL and never falsely empty.
  */
 export function claimDust(h: ClaimHoldings): boolean {
-  return !holdingsEmpty(h) && h.lamports <= SWEEP_FEE_LAMPORTS && h.ata.kind !== "valid" && h.ata.kind !== "frozen";
+  return !holdingsEmpty(h) && h.lamports <= SWEEP_FEE_LAMPORTS &&
+    holdingsAssets(h).every((a) => a.ata.kind !== "valid" && a.ata.kind !== "frozen");
 }
 
-/** True when two holdings reads disagree on lamports, USDC, or token-account state. */
-export function holdingsChanged(a: ClaimHoldings, b: ClaimHoldings): boolean {
-  if (a.lamports !== b.lamports || a.usdcRaw !== b.usdcRaw || a.usdcAccount !== b.usdcAccount || a.ata.kind !== b.ata.kind) return true;
-  if ((a.ata.kind === "valid" || a.ata.kind === "frozen") && (b.ata.kind === "valid" || b.ata.kind === "frozen")) return a.ata.amountRaw !== b.ata.amountRaw;
-  if (a.ata.kind === "unusable" && b.ata.kind === "unusable") return a.ata.reason !== b.ata.reason;
+function ataChanged(a: AtaState, b: AtaState): boolean {
+  if (a.kind !== b.kind) return true;
+  if ((a.kind === "valid" || a.kind === "frozen") && (b.kind === "valid" || b.kind === "frozen")) return a.amountRaw !== b.amountRaw;
+  if (a.kind === "unusable" && b.kind === "unusable") return a.reason !== b.reason;
   return false;
+}
+
+/** True when two holdings reads disagree on lamports or any pinned asset's state. */
+export function holdingsChanged(a: ClaimHoldings, b: ClaimHoldings): boolean {
+  if (a.lamports !== b.lamports || a.usdcRaw !== b.usdcRaw || a.usdcAccount !== b.usdcAccount) return true;
+  if (a.bonkRaw !== b.bonkRaw || a.bonkAccount !== b.bonkAccount) return true;
+  return ataChanged(a.ata, b.ata) || ataChanged(a.bonkAta, b.bonkAta);
 }
 
 export type SweepPlan = {
@@ -577,25 +768,72 @@ export type SweepPlan = {
   holdings: ClaimHoldings;
   /** The validated state of the receiver's USDC token account. */
   receiverAta: AtaState;
+  /** The validated state of the receiver's BONK token account. */
+  receiverBonkAta: AtaState;
   tokenRentLamports?: number;
 };
 
-/** USDC actually moves only out of a valid account holding some. */
-function usdcMoving(p: SweepPlan): boolean {
-  return p.holdings.ata.kind === "valid" && p.holdings.usdcRaw > 0n;
+type SweepAsset = {
+  asset: ClaimSplAsset;
+  mint: PublicKey;
+  raw: bigint;
+  ata: AtaState;
+  receiverAta: AtaState;
+  /** Tokens actually move only out of a valid account holding some. */
+  moving: boolean;
+  close: boolean;
+};
+
+/** Pinned assets claimable on this network, with this plan's validated states. */
+function sweepAssets(p: SweepPlan): SweepAsset[] {
+  const byToken = new Map(holdingsAssets(p.holdings).map((a) => [a.asset.token, a]));
+  const out: SweepAsset[] = [];
+  for (const asset of CLAIM_SPL_ASSETS) {
+    const mintAddress = asset.mints[p.network];
+    if (!mintAddress) continue;
+    const held = byToken.get(asset.token)!;
+    out.push({
+      asset,
+      mint: new PublicKey(mintAddress),
+      raw: held.raw,
+      ata: held.ata,
+      receiverAta: asset.token === "USDC" ? p.receiverAta : p.receiverBonkAta,
+      moving: held.ata.kind === "valid" && held.raw > 0n,
+      close: held.ata.kind === "valid",
+    });
+  }
+  return out;
+}
+
+/**
+ * Sweep compute budget. One moving/closing asset keeps the exact historical
+ * 60,000 CU (old SOL/USDC sweeps byte-identical); a link topped up with both
+ * pinned assets gets room for the second create+transfer+close, and its fee
+ * math follows the larger budget.
+ */
+export function sweepCuLimit(p: SweepPlan): number {
+  const active = sweepAssets(p).filter((a) => a.close).length;
+  return active > 1 ? 100_000 : SWEEP_CU_LIMIT;
+}
+
+export function sweepFeeLamports(p: SweepPlan): number {
+  return 5_000 + Math.ceil((sweepCuLimit(p) * SWEEP_CU_PRICE_MICRO_LAMPORTS) / 1_000_000);
 }
 
 /**
  * SOL that moves to the receiver in the final transfer (the one-time account ends at exactly 0).
- * Receiver token-account rent comes out only when USDC is actually moving into an absent account:
- * a zero-USDC claim account is simply closed, with no receiver rent deducted.
+ * Receiver token-account rent comes out only when tokens are actually moving into an absent
+ * account: a zero-balance claim account is simply closed, with no receiver rent deducted.
  */
 export function sweepSolLamports(p: SweepPlan): number {
-  const rent = usdcMoving(p) && p.receiverAta.kind === "absent" ? (p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS) : 0;
-  return p.holdings.lamports - SWEEP_FEE_LAMPORTS - rent;
+  const rentEach = p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS;
+  const rent = sweepAssets(p).filter((a) => a.moving && a.receiverAta.kind === "absent").length * rentEach;
+  return p.holdings.lamports - sweepFeeLamports(p) - rent;
 }
 
 export const CLAIM_FROZEN_MESSAGE = "This link's USDC account is frozen, so its USDC can't move. Nothing was sent.";
+export const claimFrozenMessage = (token: ClaimToken): string =>
+  `This link's ${token} account is frozen, so its ${token} can't move. Nothing was sent.`;
 export const CLAIM_DUST_MESSAGE = "This link holds too little to pay its network fee.";
 
 /**
@@ -604,7 +842,7 @@ export const CLAIM_DUST_MESSAGE = "This link holds too little to pay its network
  * No value cap here, deliberately: the 0.5 SOL cap governs what SolPortal places in a link, and
  * an outside topup must not trap the original funds (see the header).
  */
-function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol: number; closeAta: boolean } {
+function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol: number; assets: SweepAsset[] } {
   let claim: PublicKey;
   let to: PublicKey;
   try {
@@ -616,46 +854,56 @@ function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol
   if (claim.toBase58() !== p.claimAddress || to.toBase58() !== p.to) throw new Error("Enter a valid Solana address.");
   if (claim.equals(to)) throw new Error("Pick a different address to receive this.");
   const h = p.holdings;
-  if (!Number.isSafeInteger(h.lamports) || h.lamports < 0 || typeof h.usdcRaw !== "bigint" || h.usdcRaw < 0n) throw new Error("This link's holdings could not be read. Nothing was sent.");
-  if (h.usdcAccount !== (h.ata.kind === "valid" || h.ata.kind === "frozen")) throw new Error("This link's holdings could not be read. Nothing was sent.");
-  if ((h.ata.kind === "valid" || h.ata.kind === "frozen") && h.ata.amountRaw !== h.usdcRaw) throw new Error("This link's holdings could not be read. Nothing was sent.");
-  if ((h.ata.kind === "absent" || h.ata.kind === "unusable") && h.usdcRaw !== 0n) throw new Error("This link's holdings could not be read. Nothing was sent.");
-  if (p.tokenRentLamports !== undefined && (!Number.isSafeInteger(p.tokenRentLamports) || p.tokenRentLamports <= 0)) throw new Error("Token account rent could not be read. Nothing was sent.");
-  // A correctly identified frozen USDC account refuses plainly rather than sweeping the SOL and
-  // stranding the USDC. A frozen account holding no USDC strands nothing, so the SOL still moves
-  // and that account is left untouched.
-  if (h.ata.kind === "frozen" && h.usdcRaw > 0n) throw new Error(CLAIM_FROZEN_MESSAGE);
-  if (usdcMoving(p) && (p.receiverAta.kind === "unusable" || p.receiverAta.kind === "frozen")) {
-    throw new Error("That address's USDC account can't receive USDC. Pick another address. Nothing was sent.");
+  if (!Number.isSafeInteger(h.lamports) || h.lamports < 0) throw new Error("This link's holdings could not be read. Nothing was sent.");
+  for (const a of holdingsAssets(h)) {
+    if (typeof a.raw !== "bigint" || a.raw < 0n) throw new Error("This link's holdings could not be read. Nothing was sent.");
+    if (a.account !== (a.ata.kind === "valid" || a.ata.kind === "frozen")) throw new Error("This link's holdings could not be read. Nothing was sent.");
+    if ((a.ata.kind === "valid" || a.ata.kind === "frozen") && a.ata.amountRaw !== a.raw) throw new Error("This link's holdings could not be read. Nothing was sent.");
+    if ((a.ata.kind === "absent" || a.ata.kind === "unusable") && a.raw !== 0n) throw new Error("This link's holdings could not be read. Nothing was sent.");
+    // A BONK holding on devnet is not a shape this code ever reads or sweeps.
+    if (!a.asset.mints[p.network] && (a.raw !== 0n || a.account || a.ata.kind !== "absent")) {
+      throw new Error("This link's holdings could not be read. Nothing was sent.");
+    }
   }
-  const closeAta = h.ata.kind === "valid";
+  if (p.tokenRentLamports !== undefined && (!Number.isSafeInteger(p.tokenRentLamports) || p.tokenRentLamports <= 0)) throw new Error("Token account rent could not be read. Nothing was sent.");
+  const assets = sweepAssets(p);
+  for (const a of assets) {
+    // A correctly identified frozen token account refuses plainly rather than sweeping the SOL
+    // and stranding the tokens. A frozen account holding none strands nothing, so the SOL
+    // still moves and that account is left untouched.
+    if (a.ata.kind === "frozen" && a.raw > 0n) throw new Error(claimFrozenMessage(a.asset.token));
+    if (a.moving && (a.receiverAta.kind === "unusable" || a.receiverAta.kind === "frozen")) {
+      throw new Error(`That address's ${a.asset.token} account can't receive ${a.asset.token}. Pick another address. Nothing was sent.`);
+    }
+  }
   const sol = sweepSolLamports(p);
   if (sol < 0) throw new Error("This link doesn't hold enough SOL to pay its own network fee.");
-  if (sol === 0 && !usdcMoving(p) && !closeAta) throw new Error(CLAIM_DUST_MESSAGE);
-  return { claim, to, sol, closeAta };
+  if (sol === 0 && !assets.some((a) => a.moving || a.close)) throw new Error(CLAIM_DUST_MESSAGE);
+  return { claim, to, sol, assets };
 }
 
 /**
  * Moves everything from the one-time account to `to`, paid by the one-time account itself:
- * USDC (create the receiver's account only when it is absent and USDC is moving, transfer all,
- * close a valid claim account with its rent to the receiver), then all remaining SOL so the
- * one-time account closes at 0. An unusable account at the claim ATA address is never touched
- * and never blocks the SOL.
+ * each pinned asset in descriptor order (create the receiver's account only when it is absent
+ * and tokens are moving, transfer all, close a valid claim account with its rent to the
+ * receiver), then all remaining SOL so the one-time account closes at 0. An unusable account
+ * at a claim ATA address is never touched and never blocks the SOL. Copycat mints are never
+ * read, so they never move.
  */
 export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeight: number, mainnetEnabled: boolean = claimLinksMainnetEnabled()): Transaction {
   assertClaimNetworkAllowed(p.network, mainnetEnabled);
-  const { claim, to, sol, closeAta } = validateSweepPlan(p);
+  const { claim, to, sol, assets } = validateSweepPlan(p);
   const tx = new Transaction({ feePayer: claim, blockhash, lastValidBlockHeight }).add(
-    ComputeBudgetProgram.setComputeUnitLimit({ units: SWEEP_CU_LIMIT }),
+    ComputeBudgetProgram.setComputeUnitLimit({ units: sweepCuLimit(p) }),
     ComputeBudgetProgram.setComputeUnitPrice({ microLamports: SWEEP_CU_PRICE_MICRO_LAMPORTS }),
   );
-  if (closeAta) {
-    const mint = new PublicKey(USDC_MINTS[p.network]);
-    const ours = getAssociatedTokenAddressSync(mint, claim);
-    if (usdcMoving(p)) {
-      const theirs = getAssociatedTokenAddressSync(mint, to, true);
-      if (p.receiverAta.kind === "absent") tx.add(createAssociatedTokenAccountIdempotentInstruction(claim, theirs, to, mint));
-      tx.add(createTransferCheckedInstruction(ours, mint, theirs, claim, p.holdings.usdcRaw, USDC_DECIMALS));
+  for (const a of assets) {
+    if (!a.close) continue;
+    const ours = getAssociatedTokenAddressSync(a.mint, claim);
+    if (a.moving) {
+      const theirs = getAssociatedTokenAddressSync(a.mint, to, true);
+      if (a.receiverAta.kind === "absent") tx.add(createAssociatedTokenAccountIdempotentInstruction(claim, theirs, to, a.mint));
+      tx.add(createTransferCheckedInstruction(ours, a.mint, theirs, claim, a.raw, a.asset.decimals));
     }
     tx.add(createCloseAccountInstruction(ours, to, claim));
   }
@@ -666,7 +914,7 @@ export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeig
 /**
  * Exact guard on a sweep about to be signed. Independently decodes the whole transaction, not
  * just its destinations: fee payer, exact compute-budget limit and price, the exact optional
- * idempotent token-account create, checked USDC transfer, close, and SOL transfer, in the exact
+ * idempotent token-account creates, checked transfers, closes, and SOL transfer, in the exact
  * sequence and count the validated plan calls for. No extras, duplicates, foreign programs,
  * changed accounts, flags, amounts, or decimals. Deliberately no value cap: validated holdings
  * above the creation cap (an outside topup) sweep in full, because trapping them would trap the
@@ -674,20 +922,20 @@ export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeig
  */
 export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: boolean = claimLinksMainnetEnabled()): void {
   if (!claimNetworkAllowed(p.network, mainnetEnabled)) throw new Error(`${CLAIM_DEVNET_ONLY_MESSAGE} Nothing was sent.`);
-  const fail = (why: string): never => {
+  const fail: (why: string) => never = (why) => {
     throw new Error(`${why} Nothing was sent.`);
   };
-  const { claim, to, sol, closeAta } = validateSweepPlan(p);
+  const { claim, to, sol, assets } = validateSweepPlan(p);
   if (!tx.feePayer?.equals(claim)) fail("Unexpected fee payer in the sweep.");
   const ixs = tx.instructions;
-  const mint = new PublicKey(USDC_MINTS[p.network]);
-  const ours = getAssociatedTokenAddressSync(mint, claim);
-  const theirs = getAssociatedTokenAddressSync(mint, to, true);
-  const want: Array<"limit" | "price" | "create" | "usdc" | "close" | "sol"> = ["limit", "price"];
-  if (usdcMoving(p) && p.receiverAta.kind === "absent") want.push("create");
-  if (usdcMoving(p)) want.push("usdc");
-  if (closeAta) want.push("close");
-  if (sol > 0) want.push("sol");
+  type Want = { kind: "limit" | "price" | "create" | "transfer" | "close" | "sol"; asset?: SweepAsset };
+  const want: Want[] = [{ kind: "limit" }, { kind: "price" }];
+  for (const a of assets) {
+    if (a.moving && a.receiverAta.kind === "absent") want.push({ kind: "create", asset: a });
+    if (a.moving) want.push({ kind: "transfer", asset: a });
+    if (a.close) want.push({ kind: "close", asset: a });
+  }
+  if (sol > 0) want.push({ kind: "sol" });
   if (ixs.length !== want.length) fail("Unexpected instructions in the sweep.");
   const keys = (ix: TransactionInstruction, expected: Array<[PublicKey, boolean, boolean]>) => {
     if (ix.keys.length !== expected.length) fail("Unexpected destination or account in the sweep.");
@@ -696,34 +944,39 @@ export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: bool
       if (!k.pubkey.equals(pubkey) || k.isSigner !== isSigner || k.isWritable !== isWritable) fail("Unexpected destination or account in the sweep.");
     });
   };
-  want.forEach((kind, i) => {
+  want.forEach((w, i) => {
     const ix = ixs[i]!;
-    if (kind === "limit") {
-      if (ix.programId.toBase58() !== COMPUTE_BUDGET_ID || ix.data.length !== 5 || ix.data[0] !== 2 || ix.data.readUInt32LE(1) !== SWEEP_CU_LIMIT) fail("Unexpected compute budget in the sweep.");
+    const a = w.asset;
+    if (w.kind === "limit") {
+      if (ix.programId.toBase58() !== COMPUTE_BUDGET_ID || ix.data.length !== 5 || ix.data[0] !== 2 || ix.data.readUInt32LE(1) !== sweepCuLimit(p)) fail("Unexpected compute budget in the sweep.");
       keys(ix, []);
-    } else if (kind === "price") {
+    } else if (w.kind === "price") {
       if (ix.programId.toBase58() !== COMPUTE_BUDGET_ID || ix.data.length !== 9 || ix.data[0] !== 3 || ix.data.readBigUInt64LE(1) !== BigInt(SWEEP_CU_PRICE_MICRO_LAMPORTS)) fail("Unexpected compute budget in the sweep.");
       keys(ix, []);
-    } else if (kind === "create") {
+    } else if (w.kind === "create" && a) {
+      const theirs = getAssociatedTokenAddressSync(a.mint, to, true);
       if (!ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || ix.data.length !== 1 || ix.data[0] !== 1) fail("Unexpected token account create in the sweep.");
       keys(ix, [
         [claim, true, true],
         [theirs, false, true],
         [to, false, false],
-        [mint, false, false],
+        [a.mint, false, false],
         [SystemProgram.programId, false, false],
         [TOKEN_PROGRAM_ID, false, false],
       ]);
-    } else if (kind === "usdc") {
-      if (!ix.programId.equals(TOKEN_PROGRAM_ID) || ix.data.length !== 10 || ix.data[0] !== 12) fail("Expected a checked USDC transfer in the sweep.");
-      if (ix.data.readBigUInt64LE(1) !== p.holdings.usdcRaw || ix.data[9] !== USDC_DECIMALS) fail("The USDC amount changed since review.");
+    } else if (w.kind === "transfer" && a) {
+      const ours = getAssociatedTokenAddressSync(a.mint, claim);
+      const theirs = getAssociatedTokenAddressSync(a.mint, to, true);
+      if (!ix.programId.equals(TOKEN_PROGRAM_ID) || ix.data.length !== 10 || ix.data[0] !== 12) fail(`Expected a checked ${a.asset.token} transfer in the sweep.`);
+      if (ix.data.readBigUInt64LE(1) !== a.raw || ix.data[9] !== a.asset.decimals) fail(`The ${a.asset.token} amount changed since review.`);
       keys(ix, [
         [ours, false, true],
-        [mint, false, false],
+        [a.mint, false, false],
         [theirs, false, true],
         [claim, true, false],
       ]);
-    } else if (kind === "close") {
+    } else if (w.kind === "close" && a) {
+      const ours = getAssociatedTokenAddressSync(a.mint, claim);
       if (!ix.programId.equals(TOKEN_PROGRAM_ID) || ix.data.length !== 1 || ix.data[0] !== 9) fail("Expected a token account close in the sweep.");
       keys(ix, [
         [ours, false, true],
@@ -755,26 +1008,32 @@ export function claimStatus(h: ClaimHoldings): ClaimStatus {
  * 8,000 sweep fee), so the headline may drop it ONLY when what is left is a clean typed amount
  * (a multiple of 100,000 lamports, i.e. at most four SOL decimals). An arbitrary topup almost
  * never lands there, and the detail always states the exact lamports either way, so the headline
- * can be friendly without ever being the record. USDC detail names the exact USDC and the SOL in
- * the link before the network fee and any receiver token-account rent, because the exact SOL the
- * receiver ends with is not known until their token account is read; it does not guess.
+ * can be friendly without ever being the record. Token detail names each exact pinned holding
+ * and the SOL in the link before the network fee and any receiver token-account rent, because
+ * the exact SOL the receiver ends with is not known until their token accounts are read; it
+ * does not guess.
  */
 export function claimSummary(h: ClaimHoldings): { token: ClaimToken; amount: string; detail: string } | null {
   if (holdingsEmpty(h) || claimDust(h)) return null;
-  if (h.usdcRaw > 0n && (h.ata.kind === "valid" || h.ata.kind === "frozen")) {
-    const usdc = formatRaw(h.usdcRaw, USDC_DECIMALS);
-    const frozen = h.ata.kind === "frozen" ? " This USDC account is frozen, so its USDC can't move." : "";
+  const held = holdingsAssets(h).filter((a) => a.raw > 0n && (a.ata.kind === "valid" || a.ata.kind === "frozen"));
+  if (held.length) {
+    const parts = held.map((a) => `${formatRaw(a.raw, a.asset.decimals)} ${a.asset.token}`);
+    const frozen = held
+      .filter((a) => a.ata.kind === "frozen")
+      .map((a) => ` This ${a.asset.token} account is frozen, so its ${a.asset.token} can't move.`)
+      .join("");
+    const first = held[0]!;
     return {
-      token: "USDC",
-      amount: usdc,
-      detail: `Exactly ${usdc} USDC, plus ${formatRaw(BigInt(h.lamports), 9)} SOL in the link before the network fee and any token-account rent.${frozen}`,
+      token: first.asset.token,
+      amount: held.length === 1 ? formatRaw(first.raw, first.asset.decimals) : parts.join(" + "),
+      detail: `Exactly ${parts.join(", plus ")}, plus ${formatRaw(BigInt(h.lamports), 9)} SOL in the link before the network fee and any token-account rent.${frozen}`,
     };
   }
   const receive = Math.max(0, h.lamports - SWEEP_FEE_LAMPORTS);
   const remainder = SWEEP_FEE_RESERVE_LAMPORTS - SWEEP_FEE_LAMPORTS;
   const clean = receive > remainder && (receive - remainder) % 100_000 === 0 ? receive - remainder : receive;
-  const rent = h.ata.kind === "valid" ? ", plus the closed token account's rent" : "";
-  const unusable = h.ata.kind === "unusable" ? " A token account at this link could not be verified and will not move." : "";
+  const rent = holdingsAssets(h).some((a) => a.ata.kind === "valid") ? ", plus the closed token account's rent" : "";
+  const unusable = holdingsAssets(h).some((a) => a.ata.kind === "unusable") ? " A token account at this link could not be verified and will not move." : "";
   return {
     token: "SOL",
     amount: formatRaw(BigInt(clean), 9),

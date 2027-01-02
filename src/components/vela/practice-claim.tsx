@@ -12,6 +12,8 @@ import { useVela } from "@/lib/vela/store";
 import {
   PRACTICE_CLAIM_BNB,
   PRACTICE_CLAIM_BNB_HONESTY,
+  PRACTICE_CLAIM_BONK,
+  PRACTICE_CLAIM_BONK_HONESTY,
   PRACTICE_CLAIM_BTC,
   PRACTICE_CLAIM_BTC_HONESTY,
   PRACTICE_CLAIM_ETH,
@@ -31,6 +33,8 @@ import { copyTextNow } from "@/lib/vela/copy-text";
 import { practiceReceiptText } from "@/lib/vela/request-reference";
 
 const FEE_SOL = (PRACTICE_CLAIM_SOL * PRACTICE_CLAIM_FEE_PCT) / 100;
+/** Real hash-pinned BONK logo file (exact mint), same asset the mainnet stamp overlays. */
+const BONK_LOGO = "/tokens/market/DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263.svg";
 
 /** Solomon claim banner: first slide of the Practice Home banners carousel (Joe 2026-12-22). Approved art, crop only, practice words. */
 export function PracticeClaimBanner() {
@@ -81,6 +85,9 @@ export function PracticeClaimPage() {
   const setPhase = useVela((state) => state.setPracticeClaimPhase);
   const applyPracticeClaim = useVela((state) => state.applyPracticeClaim);
   const sol = useVela((state) => state.holdings.SOL ?? 0);
+  const bonk = useVela((state) => state.holdings.BONK ?? 0);
+  const [solToken, setSolToken] = useState<"SOL" | "BONK">("SOL");
+  const [sealedToken, setSealedToken] = useState<"SOL" | "BONK">("SOL");
   const watching = useVela((state) => Boolean(state.watchAddress));
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
@@ -112,9 +119,9 @@ export function PracticeClaimPage() {
   function act(action: "seal" | "claim" | "take-back" | "again") {
     const next: PracticeClaimPhase = practiceClaimNext(phase, action);
     if (next === phase && action !== "again") return;
-    if (action === "seal") applyPracticeClaim("seal");
-    if (action === "claim") applyPracticeClaim("claim");
-    if (action === "take-back") applyPracticeClaim("take-back");
+    if (action === "seal") { setSealedToken(solToken); applyPracticeClaim("seal", solToken); }
+    if (action === "claim") applyPracticeClaim("claim", sealedToken);
+    if (action === "take-back") applyPracticeClaim("take-back", sealedToken);
     setCopied(false);
     setPhase(next);
   }
@@ -191,9 +198,18 @@ export function PracticeClaimPage() {
         <p className="font-mono text-[11px] font-bold tracking-[0.18em] text-[#e9c47c] uppercase">
           Demo · practice funds · no real money
         </p>
+        <div className="mt-3 flex items-center gap-2 text-sm" role="radiogroup" aria-label="Practice token">
+          {(["SOL", "BONK"] as const).map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={solToken === t} disabled={phase !== "ready"}
+              onClick={() => setSolToken(t)}
+              className={solToken === t ? "font-semibold text-[#f3e3bd] underline decoration-[#e0b86a] underline-offset-4 disabled:opacity-60" : "text-muted disabled:opacity-60"}>
+              {t === "BONK" ? <img src={BONK_LOGO} alt="" aria-hidden className="mr-1 inline size-4 rounded-full align-[-2px]" /> : null}{t}
+            </button>
+          ))}
+        </div>
         <h2 className="mt-2 text-2xl font-semibold tracking-tight text-balance">
           {phase === "ready"
-            ? "Seal practice SOL in a link"
+            ? `Seal practice ${solToken} in a link`
             : phase === "sealed"
               ? "Sealed. Send it by private DM."
               : phase === "claimed"
@@ -222,16 +238,18 @@ export function PracticeClaimPage() {
               className="w-40 max-w-full"
             />
             <p className="mt-2 text-sm font-semibold tabular-nums">
-              {PRACTICE_CLAIM_SOL} practice SOL
+              {solToken === "BONK" ? `${PRACTICE_CLAIM_BONK.toLocaleString("en-US")} practice BONK` : `${PRACTICE_CLAIM_SOL} practice SOL`}
               <span className="block text-xs font-medium text-muted">
-                + {FEE_SOL.toFixed(4)} SOL fee on top, simulated · receiver gets the full {PRACTICE_CLAIM_SOL}
+                {solToken === "BONK"
+                  ? `+ ${(PRACTICE_CLAIM_BONK * PRACTICE_CLAIM_FEE_PCT / 100).toLocaleString("en-US")} BONK fee on top, simulated · receiver gets the full ${PRACTICE_CLAIM_BONK.toLocaleString("en-US")} and needs no SOL`
+                  : `+ ${FEE_SOL.toFixed(4)} SOL fee on top, simulated · receiver gets the full ${PRACTICE_CLAIM_SOL}`}
               </span>
             </p>
-            <p className="mt-1 text-xs text-muted tabular-nums">Practice balance: {sol.toFixed(4)} SOL</p>
+            <p className="mt-1 text-xs text-muted tabular-nums">Practice balance: {solToken === "BONK" ? `${bonk.toLocaleString("en-US")} BONK` : `${sol.toFixed(4)} SOL`}</p>
           </div>
         </div>
 
-        <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">{PRACTICE_CLAIM_HONESTY}</p>
+        <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">{solToken === "BONK" ? PRACTICE_CLAIM_BONK_HONESTY : PRACTICE_CLAIM_HONESTY}</p>
 
         {phase === "sealed" ? (
           <div className="mt-4 rounded-card border border-line bg-surface p-4">
@@ -251,8 +269,8 @@ export function PracticeClaimPage() {
 
         <div className="mt-4 flex flex-col gap-2">
           {phase === "ready" ? (
-            <PrimaryButton disabled={watching || sol < PRACTICE_CLAIM_SOL + FEE_SOL} onClick={() => act("seal")}>
-              Seal {PRACTICE_CLAIM_SOL} practice SOL
+            <PrimaryButton disabled={watching || (solToken === "BONK" ? bonk < PRACTICE_CLAIM_BONK * 1.005 : sol < PRACTICE_CLAIM_SOL + FEE_SOL)} onClick={() => act("seal")}>
+              Seal {solToken === "BONK" ? PRACTICE_CLAIM_BONK.toLocaleString("en-US") : PRACTICE_CLAIM_SOL} practice {solToken}
             </PrimaryButton>
           ) : phase === "sealed" ? (
             <>
@@ -264,10 +282,10 @@ export function PracticeClaimPage() {
           )}
         </div>
         <div className="mt-5 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4" data-testid="practice-request-receipt">
-          <p className="text-sm font-semibold">Request practice SOL</p>
+          <p className="text-sm font-semibold">Request practice {solToken}</p>
           <p className="mt-1 text-sm text-pretty text-muted">
             {solReqPhase === "none"
-              ? "Ask for SOL by link. On mainnet the first share tap adds a reference inside the link, and the payer gets a receipt that matches it."
+              ? `Ask for ${solToken} by link. On mainnet the first share tap adds a reference inside the link, and the payer gets a receipt that matches it.`
               : solReqPhase === "asked"
                 ? "PRACTICE request made with a simulated reference — no secret in it, safe to post. Simulated payer next."
                 : "PRACTICE request paid, simulated. Nothing broadcast. The receipt below is watermarked and can never pass as a real one."}
@@ -283,8 +301,8 @@ export function PracticeClaimPage() {
             </>
           ) : null}
           <div className="mt-3 flex flex-col gap-2">
-            {solReqPhase === "none" ? <PrimaryButton onClick={() => setSolReqPhase("asked")}>Request {PRACTICE_CLAIM_SOL} practice SOL</PrimaryButton>
-            : solReqPhase === "asked" ? <PrimaryButton onClick={() => { setSolPracticeReceipt(practiceReceiptText(String(PRACTICE_CLAIM_SOL), "SOL", Date.now())); setReceiptCopied(false); setSolReqPhase("paid"); }}>Simulate payer sealing it back</PrimaryButton>
+            {solReqPhase === "none" ? <PrimaryButton onClick={() => setSolReqPhase("asked")}>Request {solToken === "BONK" ? PRACTICE_CLAIM_BONK.toLocaleString("en-US") : PRACTICE_CLAIM_SOL} practice {solToken}</PrimaryButton>
+            : solReqPhase === "asked" ? <PrimaryButton onClick={() => { setSolPracticeReceipt(practiceReceiptText(solToken === "BONK" ? String(PRACTICE_CLAIM_BONK) : String(PRACTICE_CLAIM_SOL), solToken, Date.now())); setReceiptCopied(false); setSolReqPhase("paid"); }}>Simulate payer sealing it back</PrimaryButton>
             : <GhostButton onClick={() => { setSolReqPhase("none"); setSolPracticeReceipt(null); }}>Request again</GhostButton>}
           </div>
         </div>
