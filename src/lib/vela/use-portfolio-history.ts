@@ -85,11 +85,16 @@ export function describeChange(history: PortfolioHistory, range: PortfolioRange)
 
 /** Colors for the portfolio chart when it sits on a balance-card skin. */
 export type ChartTheme = {
-  /** Fixed line color; `null` = gold when up, red when down (Classic). */
+  /** Fixed line color; `null` = gold when up, red when down. Balance-card skins
+   *  pin the solid engraved-gold thread (#e0b86a) in both directions. */
   line: string | null;
   fillOpacity: number;
   /** Optional glow so the line separates from busy artwork. */
   lineShadow: string;
+  /** End-dot color on the last real point: existing positive color when up,
+   *  coral when down. Direction never recolors the gold thread itself. */
+  endDotUp: string;
+  endDotDown: string;
   tabActiveBg: string;
   tabActiveFg: string;
   tabBg: string;
