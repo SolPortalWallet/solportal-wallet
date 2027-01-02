@@ -16,12 +16,19 @@ function chainLabel(id: string): string {
 
 /**
  * Display-only Practice total. A held coin can legitimately have no live
- * Jupiter/Helius price (DEAD in the starter wallet is the live example), so
- * requiring every held coin to be live-priced left the card dashing forever
- * under "Loading live prices…". Once a live snapshot has settled, total only
- * the live-priced holdings and name the missing ones as a partial total.
- * Fallback table prices never enter the sum, so the total cannot jump
- * between price tables. Cap checks keep their own fresh-price gate.
+ * Jupiter/Helius price, so requiring every held coin to be live-priced left
+ * the card dashing forever under "Loading live prices…". Once a live snapshot
+ * has settled, total only the live-priced holdings and name the missing ones
+ * as a partial total. Fallback table prices never enter the sum, so the total
+ * cannot jump between price tables. Cap checks keep their own fresh-price gate.
+ *
+ * One exception: a Practice registry coin already known to be worth $0 (DEAD,
+ * the Incinerator teaching example in the starter wallet) is known-zero, not
+ * missing — otherwise the demo's own dead coin forces a partial total and
+ * suppresses the chart forever. Known-zero needs the exact registry
+ * symbol+mint and a quote for that same mint priced at exactly $0; a live
+ * quote above $0 counts normally, and any other unpriced held coin still
+ * makes the total partial and is named. No price is invented.
  */
 export function practiceBalanceDisplay(input: {
   holdings: Record<string, number>;
@@ -37,6 +44,8 @@ export function practiceBalanceDisplay(input: {
   lstSolPerToken?: Record<string, number | null | undefined>;
   /** Exact-mint custom Practice coins (PUMP etc.); only a fresh quote totals. */
   customTokens?: Array<{ symbol: string; mint: string; priceUsd: number; priceAtMs?: number }>;
+  /** Practice registry coins known to be worth $0, by exact symbol+mint (DEAD). */
+  knownZeroTokens?: ReadonlyArray<{ symbol: string; mint: string }>;
 }): PracticeBalanceDisplay {
   const missing: string[] = [];
   let totalUsd = 0;
@@ -50,6 +59,15 @@ export function practiceBalanceDisplay(input: {
     const quote = input.quotes[symbol];
     if (quote?.source === "live" && Number.isFinite(quote.priceUsd) && quote.priceUsd > 0) {
       totalUsd += amount * quote.priceUsd;
+      priced += 1;
+    } else if (
+      // Known-zero registry coin (DEAD): exact symbol+mint, and the quote in
+      // hand is for that same mint at exactly $0. A copycat mint, a missing
+      // quote, or a nonzero/NaN fallback price is not known-zero and stays
+      // missing below; a live quote above $0 already counted above.
+      quote?.priceUsd === 0 &&
+      (input.knownZeroTokens ?? []).some((token) => token.symbol === symbol && token.mint === quote.mint)
+    ) {
       priced += 1;
     } else {
       // LST receipt already sits in holdings (available SOL went down at stake).

@@ -74,6 +74,15 @@ describe("sandboxIncineratorInputs", () => {
   it("includes seeded dust and the empty SAMO account, but not unused LST slots", () => {
     const inputs = sandboxIncineratorInputs(STARTER_HOLDINGS);
     assert.ok(inputs.some((item) => item.symbol === "WIF" && item.amount === 4.2));
+    assert.ok(
+      inputs.some(
+        (item) =>
+          item.symbol === "DEAD" &&
+          item.amount === 1_250_000 &&
+          item.mint === "8mQy1s2uSRri9uaibZRpw5F79QTpqevyou5tfBExtLqj",
+      ),
+      "known-zero DEAD stays in the Practice Incinerator",
+    );
     assert.ok(inputs.some((item) => item.symbol === "SAMO" && item.amount === 0));
     assert.ok(!inputs.some((item) => item.symbol === "mSOL"));
     assert.ok(inputs.some((item) => item.symbol === "USDC"));

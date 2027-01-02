@@ -143,6 +143,18 @@ export const TOKEN_MAP = Object.fromEntries(TOKENS.map((token) => [token.symbol,
 >;
 
 /**
+ * Practice registry coins already known to be worth $0 (DEAD, the Incinerator
+ * teaching example). Derived once at module load, before syncLivePrices can
+ * mutate a registry price, and frozen: a later live quote above $0 still
+ * counts normally in the Practice total, but the known-zero identity itself
+ * never drifts. Exact symbol+mint pairs only — a copycat mint with the same
+ * symbol is not known-zero.
+ */
+export const PRACTICE_KNOWN_ZERO_TOKENS: ReadonlyArray<{ symbol: string; mint: string }> = Object.freeze(
+  TOKENS.filter((token) => token.priceUsd === 0).map((token) => Object.freeze({ symbol: token.symbol, mint: token.mint })),
+);
+
+/**
  * Fresh Practice seed. PYUSD/JUP/JitoSOL start at 0 (Joe, 2026-12-22): Home is held-only, so
  * they appear only after a Practice buy/stake credits them. Existing persisted Practice
  * wallets keep whatever they already hold — a seeded amount is indistinguishable from a

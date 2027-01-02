@@ -7,6 +7,7 @@ describe("Joe demo fixes 2026-12-31", () => {
   it("Practice balance never totals fallback prices and names a partial live total", () => {
     const home = read("../../components/vela/home.tsx");
     assert.match(home, /practiceBalanceDisplay\(/);
+    assert.match(home, /knownZeroTokens: PRACTICE_KNOWN_ZERO_TOKENS/);
     assert.match(home, /balanceDisplay\.totalUsd === null \? "—" : formatUsd\(balanceDisplay\.totalUsd\)/);
     assert.match(home, /Partial live total/);
     assert.match(home, /Loading live prices/);
