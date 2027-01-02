@@ -41,6 +41,13 @@ export type MarketCoin = {
   poolName?: string | null;
   /** That one pool's reserve in USD, spoof-guarded; null/absent = dash, never a total. */
   liquidityUsd?: number | null;
+  /**
+   * Price is the hour-cached catalog fallback because every fresh leg
+   * (CoinGecko quote, GeckoTerminal exact-contract price) missed: the
+   * row labels it delayed instead of posing live beside fresher prices
+   * for the same asset on Home (Joe, 2027-01-02 ETH $1,511 vs $1,500).
+   */
+  priceDelayed?: boolean;
 };
 
 export function isMarketTab(value: string | null): value is MarketTab {

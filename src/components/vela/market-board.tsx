@@ -13,6 +13,7 @@ import { filterMarketCoins, marketMintCheckHref } from "@/lib/vela/market-search
 import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { marketBalanceTone, type MarketRowBalance } from "@/lib/vela/market-balance-status";
 import { duplicateMintLabel, duplicateSolanaTickers, marketPercentText, marketPriceText } from "@/lib/vela/market-display";
+import { marketStatsRetryDelayMs } from "@/lib/vela/market-stats-retry";
 
 type BoardTab = MarketTab | "watchlist";
 
@@ -123,36 +124,50 @@ export function MarketBoard({
   // here is session-only, so a stored All/other choice can never win.
   useEffect(() => {
     const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setLoading(true);
     // board=top30: web ECOSYSTEM (live + Practice twins share this board)
     // asks for the Jupiter-verified top-30 Solana universe on every tab.
     // Search below only filters these loaded rows, so it cannot bring an
     // impostor back onto the board. Telegram never sends this opt-in.
-    void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${feedTab}&board=top30`, { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: Feed | null) => {
-        // A body for another network or tab is refused, never relabelled.
-        if (!body || !Array.isArray(body.coins) || !marketFeedMatches(body, network, feedTab)) {
-          // Keep only the picker list, so an extra network keeps its own name.
+    // Dashed enriched rows (transient stats-leg failure) refetch at most
+    // twice, spaced past the server backoff — waiting on the BNB Chain
+    // tab used to dash Vol forever (Joe, 2027-01-02).
+    const load = (retries: number) => {
+      void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${feedTab}&board=top30`, { signal: controller.signal })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: Feed | null) => {
+          // A body for another network or tab is refused, never relabelled.
+          if (!body || !Array.isArray(body.coins) || !marketFeedMatches(body, network, feedTab)) {
+            // Keep only the picker list, so an extra network keeps its own name.
+            setFeed((prev) => ({ network, tab: feedTab, coins: [], networks: prev?.networks ?? [], unavailable: true }));
+            return;
+          }
+          setFeed((prev) => ({
+            network,
+            tab: feedTab,
+            coins: body.coins,
+            networks: Array.isArray(body.networks) && body.networks.some((item) => item.id === network) ? body.networks : prev?.networks?.length ? prev.networks : Array.isArray(body.networks) ? body.networks : [],
+            unavailable: Boolean(body.unavailable),
+          }));
+          const delay = marketStatsRetryDelayMs(body.coins, retries);
+          if (delay !== null && !controller.signal.aborted) {
+            timer = setTimeout(() => load(retries + 1), delay);
+          }
+        })
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === "AbortError") return;
           setFeed((prev) => ({ network, tab: feedTab, coins: [], networks: prev?.networks ?? [], unavailable: true }));
-          return;
-        }
-        setFeed((prev) => ({
-          network,
-          tab: feedTab,
-          coins: body.coins,
-          networks: Array.isArray(body.networks) && body.networks.some((item) => item.id === network) ? body.networks : prev?.networks?.length ? prev.networks : Array.isArray(body.networks) ? body.networks : [],
-          unavailable: Boolean(body.unavailable),
-        }));
-      })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setFeed((prev) => ({ network, tab: feedTab, coins: [], networks: prev?.networks ?? [], unavailable: true }));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    };
+    load(0);
+    return () => {
+      if (timer) clearTimeout(timer);
+      controller.abort();
+    };
   }, [network, feedTab, attempt]);
 
   // Rows only from the feed fetched for this exact network and tab; the
@@ -523,6 +538,7 @@ function CoinRow({
           ) : (
             <span className={`block truncate text-xs font-medium tabular-nums ${up ? "text-[#82b99b]" : "text-[#e2947e]"}`}>{marketPercentText(change)}</span>
           )}
+          {coin.priceDelayed ? <span className="block text-[10px] text-muted">delayed</span> : null}
         </span>
       </button>
       {/* Every coin gets a 44px star, on every network, so the rows line up and any coin can go on the watchlist. */}

@@ -69,6 +69,7 @@ import {
   type SolanaCoinChartAnswer,
 } from "@/lib/vela/solana-coin-sheet";
 import { NO_OTHER_COIN_STATS, otherCoinStatsNetwork, parseOtherCoinStats, type OtherCoinStats } from "@/lib/vela/other-coin-stats";
+import { marketStatsRetryDelayMs } from "@/lib/vela/market-stats-retry";
 import { NO_COIN_LEVEL_STATS, parseCoinLevelStatsBody, type CoinLevelStats } from "@/lib/vela/coin-level-stats";
 import { CopyAddressButton } from "@/components/vela/address-actions";
 import { SolanaCoinChartPanel, type SolanaCoinSheetChart, type SolanaCoinSheetPrice } from "@/components/vela/solana-coin-sheet";
@@ -125,13 +126,25 @@ export function CoinDetail({
     if (!network || !otherTarget) return;
     const ctrl = new AbortController();
     let live = true;
-    void fetch(`/api/market-coins?network=${network}&tab=top&board=top30`, { signal: ctrl.signal })
-      .then((r) => r.json().catch(() => null))
-      .catch(() => null)
-      .then((body: unknown) => {
-        if (live) setOtherStats({ target: otherTarget, stats: parseOtherCoinStats(body, otherTarget) });
-      });
-    return () => { live = false; ctrl.abort(); };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Dashed pool/volume/txns (transient stats-leg failure) refetch at
+    // most twice, spaced past the server backoff — BNB detail dashes
+    // used to stick for the whole visit (Joe, 2027-01-02).
+    const load = (retries: number) => {
+      void fetch(`/api/market-coins?network=${network}&tab=top&board=top30`, { signal: ctrl.signal })
+        .then((r) => r.json().catch(() => null))
+        .catch(() => null)
+        .then((body: unknown) => {
+          if (!live) return;
+          const stats = parseOtherCoinStats(body, otherTarget);
+          setOtherStats({ target: otherTarget, stats });
+          const dashed = stats.volume24hUsd === null && stats.liquidityUsd === null && stats.txns24h === null;
+          const delay = dashed ? marketStatsRetryDelayMs([{ network, xchainTarget: otherTarget, volume24hUsd: null }], retries) : null;
+          if (delay !== null) timer = setTimeout(() => load(retries + 1), delay);
+        });
+    };
+    load(0);
+    return () => { live = false; if (timer) clearTimeout(timer); ctrl.abort(); };
   }, [otherTarget]);
   const proved = useRef(new Map<string, SolanaCoinChartAnswer>());
   const key = mint ? `${mint}:${tf}` : bigFour ? `big-four:${bigFour}:${tf}` : "";
@@ -466,7 +479,8 @@ export function CoinDetailView({
             </p>
             <p className={`mt-2 text-base font-semibold tabular-nums ${change === null ? "text-muted" : change < 0 ? "text-danger" : "text-[#82b99b]"}`} data-testid="coin-detail-change">
               {coinSheetChangeText(change)}
-              {coin.kind === "other" && coin.priceDelayed && header.priceUsd !== null ? (
+              {coin.kind === "other" && header.priceUsd !== null &&
+              (coin.priceUsd !== null ? coin.priceDelayed : otherStats.priceDelayed) ? (
                 <span className="text-sm font-medium text-muted"> · delayed price</span>
               ) : null}
             </p>

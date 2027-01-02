@@ -743,7 +743,7 @@ function ProfileCard({
       data-skin={skin?.id}
     >
       {skin?.src ? (
-        <div data-profile-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint]">
+        <div data-profile-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint] [clip-path:inset(0_round_1.25rem)]">
           <img
             key={skin.id}
             src={skin.src}
@@ -801,7 +801,7 @@ function ProfileCard({
         <button
           type="button"
           onClick={onSwitch}
-          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium text-[#e0b86a] active:bg-[#e0b86a]/20 ${skin?.src ? "border-[#e0b86a]/50 bg-black/45 backdrop-blur-sm" : "border-[#e0b86a]/40 bg-[#e0b86a]/10"}`}
+          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium text-[#e0b86a] active:bg-[#e0b86a]/20 ${skin?.src ? "border-[#e0b86a]/50 bg-black/45" : "border-[#e0b86a]/40 bg-[#e0b86a]/10"}`}
         >
           <ArrowLeftRight className="size-3.5" aria-hidden />
           {switchLabel}

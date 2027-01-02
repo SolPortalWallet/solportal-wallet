@@ -257,6 +257,13 @@ export type BigNativeStats = {
   poolAddress: string | null;
   /** Token-level MC (tokenCap sources only, supply-guarded); absent/null = dash. */
   tokenMarketCapUsd?: number | null;
+  /**
+   * The exact pinned contract's GeckoTerminal price_usd. Display
+   * fallback only, behind the proven CoinGecko quote and ratio-guarded
+   * against the catalog row in enrichBigNativeCoins — never a swap
+   * quote, never another token's price.
+   */
+  priceUsd?: number | null;
 };
 
 export const NO_BIG_NATIVE_STATS: BigNativeStats = {
@@ -334,6 +341,10 @@ export function parseGeckoTokenStats(
   if (!token) return NO_BIG_NATIVE_STATS;
   const attrs = asRecord(token.attributes);
   const volume24hUsd = volume(asRecord(attrs?.volume_usd)?.h24);
+  // Exact contract's own price (display fallback; enrich ratio-guards it
+  // against the catalog row before it may replace the catalog price).
+  const rawPrice = decimal(attrs?.price_usd);
+  const priceUsd = rawPrice !== null && rawPrice > 0 && rawPrice <= 1_000_000 ? rawPrice : null;
   // Token-level market cap, tokenCap sources only (capGuard set): the
   // exact contract's own cap, accepted only when cap / its own price
   // implies the coin's real supply. fdv_usd is never read — FDV is
@@ -403,7 +414,7 @@ export function parseGeckoTokenStats(
     }
   }
   if (volume1hUsd !== null && volume24hUsd !== null && volume1hUsd > volume24hUsd) volume1hUsd = null;
-  return { volume1hUsd, volume24hUsd, change1hPct, change24hPct, txns24h, poolLiquidityUsd, poolName, poolAddress, ...(capGuard ? { tokenMarketCapUsd } : {}) };
+  return { volume1hUsd, volume24hUsd, change1hPct, change24hPct, txns24h, poolLiquidityUsd, poolName, poolAddress, priceUsd, ...(capGuard ? { tokenMarketCapUsd } : {}) };
 }
 
 /**
@@ -555,13 +566,33 @@ export function enrichBigNativeCoins(
     // number must not survive under that label.
     const pinned = src.pinnedPoolAddress;
     const pinnedStats = pinned && stats?.poolAddress === pinned ? stats : null;
+    // Price legs, freshest proven first: CoinGecko quote, then the exact
+    // pinned contract's GeckoTerminal price ratio-guarded against the
+    // catalog row (same 0.8–1.25 same-coin band as the quote guard; no
+    // catalog price = no cross-check = no replacement). Only when both
+    // miss does the hour-cached catalog price stand, labelled delayed —
+    // it posed live at $1,511.72 beside Home's fresh $1,499.99 Portal
+    // price (Joe, 2027-01-02). Display only; no swap quote reads this.
+    const gtPrice = stats?.priceUsd ?? null;
+    const gtPriceProven =
+      gtPrice !== null && coin.priceUsd !== null && coin.priceUsd > 0 &&
+      gtPrice / coin.priceUsd >= 0.8 && gtPrice / coin.priceUsd <= 1.25
+        ? gtPrice
+        : null;
+    const freshPrice = quote?.priceUsd ?? gtPriceProven;
     const next: MarketCoin = {
       ...coin,
-      priceUsd: quote?.priceUsd ?? coin.priceUsd,
+      priceUsd: freshPrice ?? coin.priceUsd,
+      priceDelayed: freshPrice === null && coin.priceUsd !== null ? true : undefined,
       change1hPct: coin.change1hPct ?? stats?.change1hPct ?? null,
       change24hPct: coin.change24hPct ?? stats?.change24hPct ?? quote?.change24hPct ?? null,
       volume1hUsd: coin.volume1hUsd ?? stats?.volume1hUsd ?? null,
-      volume24hUsd: pinnedStats ? pinnedStats.volume24hUsd : coin.volume24hUsd ?? stats?.volume24hUsd ?? null,
+      // One Vol definition per list: the exact contract's aggregate DEX
+      // volume overwrites a feed pool row's single-pool volume (USDT on
+      // BNB Chain read $190M pool beside BNB's $250M aggregate while its
+      // own aggregate was $6.38B). No stats answer keeps the pool row's
+      // number; pinned-pool GRAM keeps its pinned overwrite.
+      volume24hUsd: pinnedStats ? pinnedStats.volume24hUsd : stats?.volume24hUsd ?? coin.volume24hUsd ?? null,
       // ETH Market 5: MC is coin-level only — proven CoinGecko quote,
       // else the supply-guarded token cap, else dash. A feed pool
       // row's cap/FDV field never survives under the Market cap label.
@@ -579,6 +610,7 @@ export function enrichBigNativeCoins(
     };
     const changed =
       next.priceUsd !== coin.priceUsd ||
+      (next.priceDelayed ?? false) !== (coin.priceDelayed ?? false) ||
       next.change1hPct !== coin.change1hPct || next.change24hPct !== coin.change24hPct ||
       next.volume1hUsd !== coin.volume1hUsd || next.volume24hUsd !== coin.volume24hUsd ||
       next.marketCapUsd !== coin.marketCapUsd || next.txns24h !== coin.txns24h ||
