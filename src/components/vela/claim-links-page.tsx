@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * More > Claim links (beta): send SOL, USDC or BONK as a link, see "My claim links", take back unclaimed.
+ * More > Claim links (beta): send SOL, USDC, BONK or PUMP as a link, see "My claim links", take back unclaimed.
  * More > Invite friends: the wallet's referral link (InviteCard, also shown on this page). Only with
  * VITE_REFERRAL_LINKS=true; off by default, so no referral UI shows.
  *
@@ -375,7 +375,7 @@ type Review = {
   /** The exact cap price this review used, and when its snapshot was taken. Signing re-checks the age. */
   solPriceUsd: number | null;
   priceUpdatedAt: number;
-  /** BONK two-source quotes this review used; signing re-fetches fresh ones. */
+  /** BONK/PUMP two-source quotes this review used; signing re-fetches fresh ones. */
   coinQuotes: [PriceQuote | null, PriceQuote | null];
   /** Validated @handle snapshot, or null. A label only — never a recipient lock. */
   handle: string | null;
@@ -533,12 +533,12 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   const [matchResult, setMatchResult] = useState<ReceiptMatch | null>(null);
   const [matchTx, setMatchTx] = useState<string | null>(null);
   const [copyChecked, setCopyChecked] = useState<null | boolean>(null);
-  // Coin-detail Send by link preselects its exact token (USDC door
-  // must not default to SOL); consumed once so a later plain visit
-  // starts at SOL again.
+  // Coin-detail Send by link preselects its exact token (USDC/BONK/PUMP
+  // door must not default to SOL); consumed once so a later plain
+  // visit starts at SOL again.
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
-  const [token, setToken] = useState<ClaimToken>(() => claimLinkToken === "USDC" ? "USDC" : "SOL");
+  const [token, setToken] = useState<ClaimToken>(() => claimLinkToken === "USDC" ? "USDC" : claimLinkToken === "BONK" ? "BONK" : claimLinkToken === "PUMP" ? "PUMP" : "SOL");
   // chain=eth/bnb/btc deep link opens that tab; otherwise the coin-detail door token decides.
   const [claimChain, setClaimChain] = useState<ClaimLinksChain>(() => claimLinksInitialChain(initialChain === "ethereum" ? "eth" : initialChain === "bnb" ? "bnb" : initialChain === "btc" ? "btc" : undefined, claimLinkToken));
   useEffect(() => {
@@ -547,28 +547,33 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   }, []);
   const [amount, setAmount] = useState("");
   const [custom, setCustom] = useState(false);
-  // BONK cap price: two-source quotes from /api/send-price (exact pinned mint).
-  // Fetched when BONK is selected and refreshed while it stays selected;
-  // review and signing each re-fetch, so a stale snapshot never signs.
-  const [bonkQuotes, setBonkQuotes] = useState<[PriceQuote | null, PriceQuote | null]>([null, null]);
-  const fetchBonkQuotes = useCallback(async (): Promise<[PriceQuote | null, PriceQuote | null]> => {
+  // BONK/PUMP cap price: two-source quotes from /api/send-price (exact pinned
+  // mint), kept per coin so one coin's quotes never price another's cap.
+  // Fetched when a unit-ceiling coin is selected and refreshed while it stays
+  // selected; review and signing each re-fetch, so a stale snapshot never signs.
+  const [coinQuoteState, setCoinQuoteState] = useState<{ token: ClaimToken; quotes: [PriceQuote | null, PriceQuote | null] } | null>(null);
+  const fetchCoinQuotes = useCallback(async (t: ClaimToken): Promise<[PriceQuote | null, PriceQuote | null]> => {
     try {
-      const mint = claimMint("BONK", "mainnet");
-      const res = await fetch(`/api/send-price?mint=${encodeURIComponent(mint ?? "")}`, { cache: "no-store" });
+      const mint = claimMint(t, "mainnet");
+      if (!mint) return [null, null];
+      const res = await fetch(`/api/send-price?mint=${encodeURIComponent(mint)}`, { cache: "no-store" });
       if (!res.ok) return [null, null];
       return claimCoinQuotes(await res.json().catch(() => null));
     } catch {
       return [null, null];
     }
   }, []);
+  const pricedToken = claimSplAsset(token)?.unitCeilingRaw != null ? token : claimSplAsset(reqToken)?.unitCeilingRaw != null ? reqToken : null;
   useEffect(() => {
-    if (token !== "BONK" && reqToken !== "BONK") return;
+    if (!pricedToken) return;
     let live = true;
-    const load = () => { void fetchBonkQuotes().then((q) => { if (live) setBonkQuotes(q); }); };
+    const load = () => { void fetchCoinQuotes(pricedToken).then((q) => { if (live) setCoinQuoteState({ token: pricedToken, quotes: q }); }); };
     load();
     const t = setInterval(load, 60_000);
     return () => { live = false; clearInterval(t); };
-  }, [token, reqToken, fetchBonkQuotes]);
+  }, [pricedToken, fetchCoinQuotes]);
+  const coinQuotesFor = (t: ClaimToken): [PriceQuote | null, PriceQuote | null] =>
+    coinQuoteState?.token === t ? coinQuoteState.quotes : [null, null];
   const [handle, setHandle] = useState("");
   const [recentHandles, setRecentHandles] = useState<string[]>([]);
   const [note, setNote] = useState("");
@@ -804,7 +809,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   }, [fundingIds, checkLink, loadLinks]);
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
-  const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, coinQuotes: bonkQuotes });
+  const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, coinQuotes: coinQuotesFor(token) });
   const sender = keypair?.publicKey.toBase58() ?? external?.address ?? null;
   const handleParsed = parseXHandle(handle);
   const handleInvalid = handleParsed.kind === "invalid";
@@ -905,12 +910,12 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       // (or none) from here and signing never re-reads it.
       const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw, partnerRef: readPartnerRef()?.code ?? null });
       const conn = await connFor(network);
-      // BONK cap price is re-fetched fresh for this review; stale/divergent/
-      // missing quotes refuse in the guard below, never a guessed cap.
-      const coinQuotes = token === "BONK" ? await fetchBonkQuotes() : bonkQuotes;
-      if (token === "BONK") setBonkQuotes(coinQuotes);
+      // BONK/PUMP cap price is re-fetched fresh for this review; stale/
+      // divergent/missing quotes refuse in the guard below, never a guessed cap.
+      const coinQuotes = claimSplAsset(token)?.unitCeilingRaw != null ? await fetchCoinQuotes(token) : coinQuotesFor(token);
+      if (claimSplAsset(token)?.unitCeilingRaw != null) setCoinQuoteState({ token, quotes: coinQuotes });
       // Seal-time mint-state recheck: the pinned mint must still be exactly
-      // the descriptor (program, decimals, shape; no live freeze for BONK).
+      // the descriptor (program, decimals, shape/extensions; no live freeze).
       const mintAddress = claimMint(token, network);
       if (mintAddress) {
         const mintInfo = await conn.getAccountInfo(new PublicKey(mintAddress), "confirmed");
@@ -984,11 +989,11 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       // A review priced on an old snapshot never signs: fresh review, or nothing.
       if (plan.token === "USDC" && !capPriceFresh(review.priceUpdatedAt))
         throw new Error("The SOL price behind this review is too old. Nothing was sent — go back and review again.");
-      // BONK signing re-fetches the two-source cap price and re-checks the
-      // pinned mint state; the exact guard below refuses stale/divergent
+      // BONK/PUMP signing re-fetches the two-source cap price and re-checks
+      // the pinned mint state; the exact guard below refuses stale/divergent
       // quotes, an over-cap total debit, or a changed mint.
-      const coinQuotes = plan.token === "BONK" ? await fetchBonkQuotes() : review.coinQuotes;
-      if (plan.token === "BONK") setBonkQuotes(coinQuotes);
+      const coinQuotes = claimSplAsset(plan.token)?.unitCeilingRaw != null ? await fetchCoinQuotes(plan.token) : review.coinQuotes;
+      if (claimSplAsset(plan.token)?.unitCeilingRaw != null) setCoinQuoteState({ token: plan.token, quotes: coinQuotes });
       const mintAddress = claimMint(plan.token, plan.network);
       if (mintAddress) {
         const mintConn = await connFor(plan.network);
@@ -2306,7 +2311,7 @@ export default function ClaimLinksPage({ initialChain }: { initialChain?: ClaimL
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
       <p className="text-base text-pretty text-fg">Claim links aren&apos;t available in Telegram.</p>
-      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL, USDC, BONK, ETH, BNB or BTC with a sealed link. GRAM claim links live in Telegram.</p>
+      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL, USDC, BONK, PUMP, ETH, BNB or BTC with a sealed link. GRAM claim links live in Telegram.</p>
       <a href="/" className="flex h-12 items-center justify-center rounded-control bg-accent px-6 text-base font-bold text-on-accent">
         Back to wallet
       </a>

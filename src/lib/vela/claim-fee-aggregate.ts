@@ -28,9 +28,10 @@ export type MonthClaimFees = {
   solRaw: string;
   usdcRaw: string;
   bonkRaw: string;
+  pumpRaw: string;
 };
 
-export const EMPTY_CLAIM_FEES = (month: string): MonthClaimFees => ({ month, claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0" });
+export const EMPTY_CLAIM_FEES = (month: string): MonthClaimFees => ({ month, claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0", pumpRaw: "0" });
 
 /** One ref's claim-fee totals for one month. Other refs' records are ignored. */
 export function claimFeesFor(ref: string, month: string, records: ClaimFeeRecord[]): MonthClaimFees {
@@ -39,14 +40,16 @@ export function claimFeesFor(ref: string, month: string, records: ClaimFeeRecord
   let sol = 0n;
   let usdc = 0n;
   let bonk = 0n;
+  let pump = 0n;
   for (const r of records) {
     if (!code || r.ref !== code || r.month !== month) continue;
     claims += 1;
     if (r.token === "SOL") sol += BigInt(r.partnerFeeRaw);
     else if (r.token === "BONK") bonk += BigInt(r.partnerFeeRaw);
+    else if (r.token === "PUMP") pump += BigInt(r.partnerFeeRaw);
     else usdc += BigInt(r.partnerFeeRaw);
   }
-  return { month, claims, solRaw: sol.toString(), usdcRaw: usdc.toString(), bonkRaw: bonk.toString() };
+  return { month, claims, solRaw: sol.toString(), usdcRaw: usdc.toString(), bonkRaw: bonk.toString(), pumpRaw: pump.toString() };
 }
 
 /** Raw units -> plain decimal string, for partner-facing labels. */
