@@ -59,7 +59,7 @@ test("UI wiring: toggle, payer modes, no new signer", async () => {
   assert.match(sender, /data-testid="bnb-claim-request"/);
   assert.match(sender, /data-testid="bnb-claim-request-from"/);
   assert.match(sender, /prepareBnbSend/);
-  assert.match(sender, /signAndSendBnb\(directReview\)/);
+  assert.match(sender, /signAndSendBnb\(directReview, onSent, onSigned\)/);
   assert.match(sender, /Handle isn't verified/);
   assert.match(sender, /not your SolPortal BNB Chain address/);
   assert.match(page, /decodeBnbClaimRequestHash/);

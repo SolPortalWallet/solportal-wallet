@@ -104,6 +104,7 @@ export function PracticeClaimPage() {
   const [solReqPhase, setSolReqPhase] = useState<"none" | "asked" | "paid">("none");
   const [solPracticeReceipt, setSolPracticeReceipt] = useState<string | null>(null);
   const [ethPracticeReceipt, setEthPracticeReceipt] = useState<string | null>(null);
+  const [bnbPracticeReceipt, setBnbPracticeReceipt] = useState<string | null>(null);
   const [receiptCopied, setReceiptCopied] = useState(false);
   const link = practiceClaimLink(typeof window === "undefined" ? "" : window.location.origin);
 
@@ -160,18 +161,18 @@ export function PracticeClaimPage() {
                   </>)
                 : <PrimaryButton onClick={() => setEvmPhase("ready")}>Seal another practice {evmTicker} link</PrimaryButton>}
             </div>
-            <div className="mt-5 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4" data-testid={network === "ethereum" ? "practice-eth-request-receipt" : undefined}>
+            <div className="mt-5 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4" data-testid={network === "ethereum" ? "practice-eth-request-receipt" : network === "bnb" ? "practice-bnb-request-receipt" : undefined}>
               <p className="text-sm font-semibold">Request practice {evmTicker}</p>
               <p className="mt-1 text-sm text-pretty text-muted">
-                {evmReqPhase === "none" ? isBtc ? "Ask for BTC by link. They seal it and DM it back, or pay your Bitcoin address directly. Mainnet caps: 0.00005–0.002 BTC; seal 0.5 SOL of value, direct 1 SOL of value, no SolPortal fee." : isBnb ? "Ask for BNB by link. They seal it and DM it back, or pay your BNB Chain address directly. Mainnet caps: 0.001–0.2 BNB; seal 0.5 SOL of value, direct 1 SOL of value." : "Ask for ETH by link. On mainnet the first share tap adds a reference inside the link, and the payer gets a receipt that matches it. They seal it and DM it back, or pay your address directly. Mainnet caps: 0.001–0.04 ETH; seal 0.5 SOL of value, direct 1 SOL of value."
-                : evmReqPhase === "asked" ? network === "ethereum" ? "PRACTICE request made with a simulated reference — no secret in it, safe to post. Simulated payer next." : "Practice request made — no secret in it, safe to post. Simulated payer next."
-                : network === "ethereum" ? "PRACTICE request paid, simulated. Nothing broadcast. The receipt below is watermarked and can never pass as a real one." : "Practice request paid, simulated. Nothing broadcast."}
+                {evmReqPhase === "none" ? isBtc ? "Ask for BTC by link. They seal it and DM it back, or pay your Bitcoin address directly. Mainnet caps: 0.00005–0.002 BTC; seal 0.5 SOL of value, direct 1 SOL of value, no SolPortal fee." : isBnb ? "Ask for BNB by link. On mainnet the first share tap adds a reference inside the link, and the payer gets a receipt that matches it. They seal it and DM it back, or pay your BNB Chain address directly. Mainnet caps: 0.001–0.2 BNB; seal 0.5 SOL of value, direct 1 SOL of value." : "Ask for ETH by link. On mainnet the first share tap adds a reference inside the link, and the payer gets a receipt that matches it. They seal it and DM it back, or pay your address directly. Mainnet caps: 0.001–0.04 ETH; seal 0.5 SOL of value, direct 1 SOL of value."
+                : evmReqPhase === "asked" ? network === "ethereum" || network === "bnb" ? "PRACTICE request made with a simulated reference — no secret in it, safe to post. Simulated payer next." : "Practice request made — no secret in it, safe to post. Simulated payer next."
+                : network === "ethereum" || network === "bnb" ? "PRACTICE request paid, simulated. Nothing broadcast. The receipt below is watermarked and can never pass as a real one." : "Practice request paid, simulated. Nothing broadcast."}
               </p>
-              {network === "ethereum" && evmReqPhase === "paid" && ethPracticeReceipt ? (
+              {evmReqPhase === "paid" && (network === "ethereum" ? ethPracticeReceipt : network === "bnb" ? bnbPracticeReceipt : null) ? (
                 <>
-                  <pre className="mt-3 overflow-x-auto rounded-control border border-line bg-surface p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">{ethPracticeReceipt}</pre>
+                  <pre className="mt-3 overflow-x-auto rounded-control border border-line bg-surface p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">{network === "ethereum" ? ethPracticeReceipt : bnbPracticeReceipt}</pre>
                   <div className="mt-3">
-                    <PrimaryButton onClick={() => void copyTextNow(ethPracticeReceipt).then(setReceiptCopied)}>
+                    <PrimaryButton onClick={() => void copyTextNow((network === "ethereum" ? ethPracticeReceipt : bnbPracticeReceipt)!).then(setReceiptCopied)}>
                       {receiptCopied ? "PRACTICE receipt copied" : "Copy PRACTICE receipt"}
                     </PrimaryButton>
                   </div>
@@ -179,8 +180,8 @@ export function PracticeClaimPage() {
               ) : null}
               <div className="mt-3 flex flex-col gap-2">
                 {evmReqPhase === "none" ? <PrimaryButton onClick={() => setEvmReqPhase("asked")}>Request {evmAmount} practice {evmTicker}</PrimaryButton>
-                : evmReqPhase === "asked" ? <PrimaryButton onClick={() => { if (network === "ethereum") { setEthPracticeReceipt(practiceReceiptText(String(PRACTICE_CLAIM_ETH), "ETH", Date.now())); setReceiptCopied(false); } setEvmReqPhase("paid"); }}>Simulate payer sealing it back</PrimaryButton>
-                : <GhostButton onClick={() => { setEvmReqPhase("none"); if (network === "ethereum") setEthPracticeReceipt(null); }}>Request again</GhostButton>}
+                : evmReqPhase === "asked" ? <PrimaryButton onClick={() => { if (network === "ethereum") { setEthPracticeReceipt(practiceReceiptText(String(PRACTICE_CLAIM_ETH), "ETH", Date.now())); setReceiptCopied(false); } if (network === "bnb") { setBnbPracticeReceipt(practiceReceiptText(String(PRACTICE_CLAIM_BNB), "BNB", Date.now())); setReceiptCopied(false); } setEvmReqPhase("paid"); }}>Simulate payer sealing it back</PrimaryButton>
+                : <GhostButton onClick={() => { setEvmReqPhase("none"); if (network === "ethereum") setEthPracticeReceipt(null); if (network === "bnb") setBnbPracticeReceipt(null); }}>Request again</GhostButton>}
               </div>
             </div>
             <p className="mt-3 text-xs text-pretty text-muted">Simulated on this device: no signer, no server, nothing broadcasts. The real {evmTicker} Claim Links page is on mainnet.</p>
