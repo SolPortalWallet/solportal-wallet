@@ -532,12 +532,12 @@ export function ClaimView() {
           </a>
           <a href={phase.own ? `/xray?address=${phase.to}` : "/xray"} className={`${stampedPrimary} mt-4`} data-testid="claim-done-xray">Check this wallet free — Wallet X-ray</a>
           <div className="mt-2 grid grid-cols-1 gap-2">
-            <a href="/burn" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Clean dead tokens — Incinerator</a>
-            <a href={CHROME_STORE_URL} target="_blank" rel="noreferrer" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Get SolPortal in Chrome</a>
-            <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Open in Telegram</a>
+            <a href="/burn" className={`flex h-11 items-center justify-center rounded-control px-3 text-sm ${engravedGoldButton}`}>Clean dead tokens — Incinerator</a>
+            <a href={CHROME_STORE_URL} target="_blank" rel="noreferrer" className={`flex h-11 items-center justify-center rounded-control px-3 text-sm ${engravedGoldButton}`}>Get SolPortal in Chrome</a>
+            <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer" className={`flex h-11 items-center justify-center rounded-control px-3 text-sm ${engravedGoldButton}`}>Open in Telegram</a>
           </div>
           <a href="/claim-links" className={`${stampedPrimary} mt-3`} data-testid="claim-seal-one-back">Seal one back</a>
-          <button type="button" className="mt-2 flex h-11 w-full items-center justify-center rounded-control border border-line text-sm font-semibold" onClick={() => window.location.assign("/")}>
+          <button type="button" className={`mt-2 flex h-11 w-full items-center justify-center rounded-control px-3 text-sm ${engravedGoldButton}`} onClick={() => window.location.assign("/")}>
             Open SolPortal
           </button>
         </section>
