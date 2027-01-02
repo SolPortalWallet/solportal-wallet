@@ -2,12 +2,20 @@
 /**
  * Server loader for big-four native Market stats (see market-native-stats.ts).
  * Volume/change: keyless GeckoTerminal, spent through the shared upstream
- * budget like every other GeckoTerminal call. Price/MC/change-fallback: one
- * CoinGecko simple/price call for all four ids through the existing
+ * budget like every other GeckoTerminal call — ONE batched tokens/multi
+ * call per network, not one call per coin: the per-coin parallel burst
+ * (6 BSC / 8 ETH, attempts=1, per-instance cache) emptied against
+ * keyless GT on shared egress and dashed whole networks' Vol/change
+ * (Joe, 2027-01-02). Price/MC/change-fallback: one
+ * CoinGecko coins/markets call for all ids through the existing
  * coingeckoConfig + shared CoinGecko budget, cached 10 minutes — the same
- * call that already supplied MC, with extra fields requested, so price
- * freshness adds zero upstream spends. NOTE: CoinGecko Analyst credits end
- * 2026-12-31; if keyless simple/price then fails, price falls back to the
+ * one call that already supplied MC, so price freshness adds zero
+ * upstream spends. (simple/price stopped returning usd_24h_change,
+ * field absent live 2027-01-02; coins/markets still carries
+ * price_change_percentage_24h. Its total_volume is global spot volume
+ * and is never read as the rows' DEX Vol.) NOTE: CoinGecko Analyst
+ * credits end 2026-12-31; if keyless coins/markets then fails, price
+ * falls back to the
  * catalog and MC dashes — deliberately: DexScreener/Jupiter/GeckoTerminal
  * cannot supply a true global MC for ETH/BNB/BTC/GRAM, and a wrapped
  * token's cap must never pose as the native coin's (2026-12-29 backup
@@ -79,7 +87,7 @@ export function marketMcBudgetOps(plan: string): RateConsume[] {
 type Stamp<T> = { at: number; value: T; failAt: number };
 
 const statsCache = new Map<string, Stamp<BigNativeStats>>();
-const statsInflight = new Map<string, Promise<BigNativeStats>>();
+const statsInflight = new Map<string, Promise<Record<string, BigNativeStats>>>();
 let cgCache: Stamp<unknown> | null = null;
 let cgInflight: Promise<unknown> | null = null;
 
@@ -128,43 +136,86 @@ function safeConfig(deps: BigNativeStatsDeps): CoinGeckoConfig | null {
   }
 }
 
-async function loadStats(target: string, deps: BigNativeStatsDeps, now: number): Promise<BigNativeStats> {
-  const source = BIG_NATIVE_STAT_SOURCES[target]!;
-  const hit = statsCache.get(target);
-  if (hit && now - hit.at < STATS_TTL_MS) return hit.value;
-  if (hit && now - hit.failAt < FAIL_RETRY_MS) return now - hit.at < STATS_STALE_MS ? hit.value : NO_BIG_NATIVE_STATS;
-  const running = statsInflight.get(target);
-  if (running) return running;
-  const job = (async (): Promise<BigNativeStats> => {
-    const url = source.pinnedPoolAddress
-      ? `https://api.geckoterminal.com/api/v2/networks/${source.geckoNetwork}/pools/multi/${encodeURIComponent(source.pinnedPoolAddress)}?include=base_token,quote_token`
-      : `https://api.geckoterminal.com/api/v2/networks/${source.geckoNetwork}/tokens/multi/${encodeURIComponent(source.address)}?include=top_pools`;
-    try {
-      const spend = deps.spendGecko ?? ((u: string) => spendUpstream(u));
-      if (!(await spend(url))) throw new Error("budget");
-      // No retries: one budget spend must equal one upstream call (mirror
-      // the CoinGecko leg). A 429/5xx dashes until the 60s fail-retry
-      // instead of multiplying calls against the shared Gecko budget.
-      // No retries: one budget spend must equal one upstream call
-      // (mirror the CoinGecko leg; ETH #590 review Medium). A 429/5xx
-      // dashes until the 60s fail-retry instead of multiplying calls
-      // against the shared Gecko budget.
-      const fetchJson = deps.fetchJson ?? ((u: string, h: Record<string, string>) => defaultFetchJson(u, h, 1));
-      const payload = await fetchJson(url, { accept: "application/json" });
-      const value = source.pinnedPoolAddress && source.pinnedPoolBaseAddress && source.pinnedPoolQuoteAddress
-        ? parseGeckoPinnedPoolStats(payload, { poolAddress: source.pinnedPoolAddress, baseAddress: source.pinnedPoolBaseAddress, quoteAddress: source.pinnedPoolQuoteAddress })
-        : parseGeckoTokenStats(payload, source.address, source.tokenCap ? { supplyMin: source.supplyMin, supplyMax: source.supplyMax } : undefined);
-      if (value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null && !value.tokenMarketCapUsd) throw new Error("empty");
-      statsCache.set(target, { at: now, value, failAt: 0 });
-      return value;
-    } catch {
-      if (hit) statsCache.set(target, { ...hit, failAt: now });
-      else statsCache.set(target, { at: 0, value: NO_BIG_NATIVE_STATS, failAt: now });
-      return hit && now - hit.at < STATS_STALE_MS ? hit.value : NO_BIG_NATIVE_STATS;
+function statsEmpty(value: BigNativeStats): boolean {
+  return value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null && !value.tokenMarketCapUsd;
+}
+
+/**
+ * GeckoTerminal stats for every wanted target, batched: one
+ * tokens/multi call per geckoNetwork carrying every exact pinned
+ * address that needs a refresh (sparklines precedent), parsed back
+ * per coin by exact address — a token missing from the batch dashes
+ * only itself. GRAM's pinned pool stays its own pools/multi call
+ * (ton.gram/ton.ton share it). One budget spend = one upstream call,
+ * no retries (ETH #590 review Medium): a 429/5xx dashes/stale-serves
+ * until the 60s fail-retry instead of multiplying calls against the
+ * shared Gecko budget. Per-target cache/stale bounds unchanged.
+ */
+async function loadAllStats(targets: string[], deps: BigNativeStatsDeps, now: number): Promise<Record<string, BigNativeStats>> {
+  const out: Record<string, BigNativeStats> = {};
+  const groups = new Map<string, string[]>();
+  for (const target of targets) {
+    const hit = statsCache.get(target);
+    if (hit && now - hit.at < STATS_TTL_MS) { out[target] = hit.value; continue; }
+    if (hit && now - hit.failAt < FAIL_RETRY_MS) {
+      out[target] = now - hit.at < STATS_STALE_MS ? hit.value : NO_BIG_NATIVE_STATS;
+      continue;
     }
-  })().finally(() => statsInflight.delete(target));
-  statsInflight.set(target, job);
-  return job;
+    const source = BIG_NATIVE_STAT_SOURCES[target]!;
+    const key = source.pinnedPoolAddress ? `pool:${source.geckoNetwork}:${source.pinnedPoolAddress}` : `tokens:${source.geckoNetwork}`;
+    groups.set(key, [...(groups.get(key) ?? []), target]);
+  }
+  await Promise.all([...groups.values()].map(async (group) => {
+    // Join an identical in-flight refresh instead of spending twice.
+    const running = group.map((t) => statsInflight.get(t)).find(Boolean);
+    if (running && group.every((t) => statsInflight.get(t) === running)) {
+      const values = await running;
+      for (const t of group) out[t] = values[t] ?? NO_BIG_NATIVE_STATS;
+      return;
+    }
+    const first = BIG_NATIVE_STAT_SOURCES[group[0]!]!;
+    const url = first.pinnedPoolAddress
+      ? `https://api.geckoterminal.com/api/v2/networks/${first.geckoNetwork}/pools/multi/${encodeURIComponent(first.pinnedPoolAddress)}?include=base_token,quote_token`
+      : `https://api.geckoterminal.com/api/v2/networks/${first.geckoNetwork}/tokens/multi/${group.map((t) => encodeURIComponent(BIG_NATIVE_STAT_SOURCES[t]!.address)).join(",")}?include=top_pools`;
+    const job = (async (): Promise<Record<string, BigNativeStats>> => {
+      const values: Record<string, BigNativeStats> = {};
+      try {
+        const spend = deps.spendGecko ?? ((u: string) => spendUpstream(u));
+        if (!(await spend(url))) throw new Error("budget");
+        const fetchJson = deps.fetchJson ?? ((u: string, h: Record<string, string>) => defaultFetchJson(u, h, 1));
+        const payload = await fetchJson(url, { accept: "application/json" });
+        for (const target of group) {
+          const source = BIG_NATIVE_STAT_SOURCES[target]!;
+          const value = source.pinnedPoolAddress && source.pinnedPoolBaseAddress && source.pinnedPoolQuoteAddress
+            ? parseGeckoPinnedPoolStats(payload, { poolAddress: source.pinnedPoolAddress, baseAddress: source.pinnedPoolBaseAddress, quoteAddress: source.pinnedPoolQuoteAddress })
+            : parseGeckoTokenStats(payload, source.address, source.tokenCap ? { supplyMin: source.supplyMin, supplyMax: source.supplyMax } : undefined);
+          const hit = statsCache.get(target);
+          if (statsEmpty(value)) {
+            // Empty for this coin (missing/429-shaped answer): fail-retry
+            // backoff + bounded stale, exactly as a failed call.
+            if (hit) statsCache.set(target, { ...hit, failAt: now });
+            else statsCache.set(target, { at: 0, value: NO_BIG_NATIVE_STATS, failAt: now });
+            values[target] = hit && now - hit.at < STATS_STALE_MS ? hit.value : NO_BIG_NATIVE_STATS;
+          } else {
+            statsCache.set(target, { at: now, value, failAt: 0 });
+            values[target] = value;
+          }
+        }
+      } catch {
+        for (const target of group) {
+          const hit = statsCache.get(target);
+          if (hit) statsCache.set(target, { ...hit, failAt: now });
+          else statsCache.set(target, { at: 0, value: NO_BIG_NATIVE_STATS, failAt: now });
+          values[target] = hit && now - hit.at < STATS_STALE_MS ? hit.value : NO_BIG_NATIVE_STATS;
+        }
+      }
+      return values;
+    })().finally(() => { for (const t of group) if (statsInflight.get(t) === job) statsInflight.delete(t); });
+    for (const t of group) statsInflight.set(t, job);
+    const values = await job;
+    for (const t of group) out[t] = values[t] ?? NO_BIG_NATIVE_STATS;
+  }));
+  return out;
 }
 
 /** Bounded-stale CoinGecko payload, or null (catalog/dash). Freshness is re-judged at parse time. */
@@ -193,12 +244,12 @@ async function loadCgPayload(deps: BigNativeStatsDeps, now: number): Promise<unk
       });
     if (!(await spend())) throw new Error("budget");
     const ids = [...new Set(Object.values(BIG_NATIVE_STAT_SOURCES).map((s) => s.coinGeckoId))].join(",");
-    const url = `${cfg.baseUrl}/simple/price?ids=${ids}&vs_currencies=usd&include_market_cap=true&include_24h_change=true&include_last_updated_at=true`;
+    const url = `${cfg.baseUrl}/coins/markets?vs_currency=usd&ids=${ids}&price_change_percentage=24h`;
     // No retries: one budget spend must equal one upstream call, and a
     // transient failure just serves catalog/dash until the 20m backoff ends.
     const fetchJson = deps.fetchJson ?? ((u: string, h: Record<string, string>) => defaultFetchJson(u, h, 1));
     const payload = await fetchJson(url, cfg.headers);
-    if (!payload || typeof payload !== "object") throw new Error("empty");
+    if (!Array.isArray(payload) || !payload.length) throw new Error("empty");
     cgCache = { at: now, value: payload, failAt: 0 };
     return payload;
   })()
@@ -228,14 +279,14 @@ export async function loadBigNativeStats(
   const now = (deps.now ?? Date.now)();
   const deadlineMs = deps.deadlineMs ?? DEFAULT_DEADLINE_MS;
   const wanted = [...new Set(targets.filter((t) => BIG_NATIVE_STAT_SOURCES[t]))];
-  const [statRows, cgPayload] = await Promise.all([
-    Promise.all(
-      wanted.map(async (t) => [t, await bounded(loadStats(t, deps, now), NO_BIG_NATIVE_STATS, deadlineMs)] as const),
-    ),
+  const [stats, cgPayload] = await Promise.all([
+    wanted.length
+      ? bounded(loadAllStats(wanted, deps, now), Object.fromEntries(wanted.map((t) => [t, NO_BIG_NATIVE_STATS])), deadlineMs)
+      : Promise.resolve({} as Record<string, BigNativeStats>),
     wanted.length ? bounded(loadCgPayload(deps, now), null, deadlineMs) : Promise.resolve(null),
   ]);
   return {
-    stats: Object.fromEntries(statRows),
+    stats,
     // Freshness is judged at serve time, so fetch lag + stale-serve together
     // can never display a price/MC/change older than the parser's 60m bound.
     quotes: parseCoinGeckoNativeQuotes(cgPayload, priceByTarget, now),

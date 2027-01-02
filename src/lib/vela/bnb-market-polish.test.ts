@@ -191,10 +191,10 @@ describe("BNB Market polish stats enrichment", () => {
   });
 
   it("CoinGecko quote passes supply guard for ASTER; wrong-coin quote refused", () => {
-    const payload = {
-      "aster-2": { usd: 0.4, usd_market_cap: 1_000_000_000, usd_24h_change: -1.5, last_updated_at: NOW / 1000 - 60 },
-      "pancakeswap-token": { usd: 1.48, usd_market_cap: 900_000_000_000, last_updated_at: NOW / 1000 - 60 },
-    };
+    const payload = [
+      { id: "aster-2", current_price: 0.4, market_cap: 1_000_000_000, price_change_percentage_24h: -1.5, last_updated: new Date(NOW - 60_000).toISOString() },
+      { id: "pancakeswap-token", current_price: 1.48, market_cap: 900_000_000_000, last_updated: new Date(NOW - 60_000).toISOString() },
+    ];
     const quotes = parseCoinGeckoNativeQuotes(payload, { "bsc.aster": 0.4, "bsc.cake": 1.48 }, NOW);
     assert.equal(quotes["bsc.aster"]?.marketCapUsd, 1_000_000_000);
     assert.equal(quotes["bsc.cake"], null, "implied supply absurd = not this coin");
