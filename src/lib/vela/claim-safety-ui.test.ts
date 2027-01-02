@@ -165,6 +165,14 @@ test("funnel 1-4: done doors, needs-wallet line, create return, destination orde
   assert.match(done, /CHROME_STORE_URL/);
   assert.match(done, /TELEGRAM_BOT_URL/);
   assert.ok(!/utm_|[?&]ref=/.test(done), "no tracking params on done doors");
+  // Joe 2027-01-02: this claimed screen only, all six buttons stamped gold.
+  assert.match(done, /stampedPrimary[^>]*>Check this wallet free/);
+  assert.match(done, /engravedGoldButton[^>]*>Clean dead tokens/);
+  assert.match(done, /engravedGoldButton[^>]*>Get SolPortal in Chrome/);
+  assert.match(done, /engravedGoldButton[^>]*>Open in Telegram/);
+  assert.match(done, /stampedPrimary[^>]*>Seal one back/);
+  assert.match(done, /engravedGoldButton[\s\S]*?>\s*Open SolPortal/);
+  assert.ok(!/border border-line/.test(done), "no dark ghost button left on the claimed screen");
   assert.match(view, /You need a Solana wallet to claim into — make one free here, connect one, or paste an address\./);
   assert.match(view, /Keep this tab open — this link is the key\./);
   assert.match(view, /addEventListener\("focus", onStorage\)/);
