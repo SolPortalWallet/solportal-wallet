@@ -23,6 +23,7 @@ type Banner = {
 };
 
 function useHomeBanners(practice = false): Banner[] {
+  const setMore = useVela((state) => state.setMore);
   return [
     {
       id: "incinerate",
@@ -46,13 +47,17 @@ function useHomeBanners(practice = false): Banner[] {
       go: () => window.location.assign(practice ? PRACTICE_XRAY : "/xray"),
     },
     {
-      id: "token-check",
-      kicker: "Before you swap",
-      title: "Check any token",
-      body: "Spot rugs and risky mints first.",
-      cta: "Open Token Check",
-      image: "/banners/token-check.webp",
-      go: () => window.location.assign(practice ? PRACTICE_TOKEN_CHECK_USDC : "/token-check"),
+      // Joe 2027-01-02: mail banner replaces Token Check on Home (Explore
+      // keeps Token Check). Same 1000x558 slide/art size as the others.
+      id: "claim-links-mail",
+      kicker: "Claim Links",
+      title: "Seal it. DM it. Take it back.",
+      body: "SOL · ETH · BNB · BTC · GRAM",
+      cta: "Open Claim Links",
+      image: "/banners/claim-links-mail.svg",
+      // Practice opens the simulated in-app claim page, never the mainnet
+      // sender (that route ignores any practice search param).
+      go: practice ? () => setMore("claim-links") : () => window.location.assign("/claim-links"),
     },
   ];
 }
@@ -73,7 +78,7 @@ function useBanners(practice = false): Banner[] {
 export function HomeBanners(props: { mainnet?: boolean; practice?: boolean; leadingSlide?: ReactNode } = {}) {
   const banners = useHomeBanners(props.practice === true);
   const visibility = useVisibility();
-  // Promo banners point at Solana cleanup, X-ray and Token Check: never inside Telegram, wherever
+  // Promo banners point at Solana cleanup, X-ray and Claim Links: never inside Telegram, wherever
   // a caller mounts them.
   if (!visibility.homeBanners) return null;
   return (
