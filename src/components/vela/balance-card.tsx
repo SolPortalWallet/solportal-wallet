@@ -180,7 +180,11 @@ export function BalanceCard({
       style={{ color: colors.fg }}
     >
       {skin.src ? (
-        <div data-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint]">
+        // clip-path insets the art in the compositor as well as layout:
+        // contain:paint alone still let card art wash over other screens
+        // after scroll/nav in Joe's Chrome (2027-01-02), and no
+        // backdrop-blur sits inside this clipped card for the same reason.
+        <div data-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint] [clip-path:inset(0_round_28px)]">
           <img
             key={skin.id}
             src={skin.src}
@@ -219,7 +223,7 @@ export function BalanceCard({
               type="button"
               aria-label="Card style"
               onClick={() => setSheet({ kind: "card-skin" })}
-              className="grid size-9 shrink-0 place-items-center rounded-full border backdrop-blur-sm"
+              className="grid size-9 shrink-0 place-items-center rounded-full border"
               style={chip}
             >
               <Palette className="size-4" />
@@ -233,7 +237,7 @@ export function BalanceCard({
             onClick={onCopy}
             disabled={!address}
             aria-label={copyLabel}
-            className="inline-flex h-7 w-fit items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] backdrop-blur-sm"
+            className="inline-flex h-7 w-fit items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px]"
             style={chip}
           >
             {address ? shortAddr(address) : "—"}
@@ -307,7 +311,7 @@ export function CardSkinSheet() {
                 className="block w-full text-left"
               >
                 <span
-                  className={`relative isolate block aspect-[16/10] overflow-hidden rounded-2xl border-2 [contain:paint] ${
+                  className={`relative isolate block aspect-[16/10] overflow-hidden rounded-2xl border-2 [contain:paint] [clip-path:inset(0_round_16px)] ${
                     selected ? "border-accent" : "border-line"
                   }`}
                 >

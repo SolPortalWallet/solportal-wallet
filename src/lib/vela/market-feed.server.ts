@@ -22,6 +22,7 @@ import { TOKENS } from "@/lib/vela/tokens";
 import { isXchainChainId } from "@/lib/vela/xchain-targets";
 import { BIG_NATIVE_STAT_SOURCES, enrichBigNativeCoins } from "@/lib/vela/market-native-stats";
 import { clearBigNativeStatsCache, loadBigNativeStats } from "@/lib/vela/market-native-stats.server";
+import { feedCacheTtlMs } from "@/lib/vela/market-stats-retry";
 import { withTransientRetry } from "@/lib/retry-429.server";
 import { spendUpstream } from "@/lib/upstream-budget.server";
 import { ECOSYSTEM_TOP30_BOARD, parseJupiterVerifiedTop30 } from "@/lib/vela/ecosystem-top30";
@@ -352,7 +353,10 @@ export async function loadMarketCoins(networkRaw: string, tabRaw: string, boardR
   const key = `${network}:${tab}:${board ?? ""}`;
   const now = Date.now();
   const hit = feedCache.get(key);
-  if (hit && now - hit.at < FEED_TTL_MS) return hit.value;
+  // A feed whose enriched rows still dash Vol (transient GeckoTerminal
+  // leg failure) caches only briefly, so the next look can heal instead
+  // of serving dashes for the full TTL (Joe, 2027-01-02 BNB Chain).
+  if (hit && now - hit.at < feedCacheTtlMs(hit.value.coins)) return hit.value;
   const running = feedInflight.get(key);
   if (running) return running;
   const job = build(network, tab, board)

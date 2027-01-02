@@ -46,6 +46,22 @@ export const POPULAR_TOKENS: Array<Pick<PickerToken, "symbol" | "mint" | "name" 
   ...xstocks.map((coin) => ({ symbol: coin.symbol, name: coin.name, mint: coin.mint, decimals: coin.decimals })),
 ];
 
+/**
+ * Legacy Sollet bridge mints, exact identity only. soETH (Wrapped
+ * Ethereum (Sollet)) trades far below ETH ($108 vs ~$1,500, Joe
+ * 2027-01-02) because the Sollet bridge is defunct — that is its real
+ * market price, not a pricing bug, and it must never read as native
+ * ETH or Ether (Portal). The label names the bridge so the discount
+ * explains itself; the price itself is never "corrected".
+ */
+const LEGACY_BRIDGE_LABELS: Record<string, string> = {
+  "2FPyTwcZLUg1MDrwsyoP4D6s1tM7hAkHYRjkNb5w6Pxk": "Legacy Sollet bridge — not native ETH",
+};
+
+export function legacyBridgeLabel(mint: string | null | undefined): string | null {
+  return mint ? LEGACY_BRIDGE_LABELS[mint] ?? null : null;
+}
+
 export function shortMint(mint: string): string {
   return mint.length <= 10 ? mint : `${mint.slice(0, 4)}…${mint.slice(-4)}`;
 }

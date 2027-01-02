@@ -137,7 +137,7 @@ function safeConfig(deps: BigNativeStatsDeps): CoinGeckoConfig | null {
 }
 
 function statsEmpty(value: BigNativeStats): boolean {
-  return value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null && !value.tokenMarketCapUsd;
+  return value.volume24hUsd === null && value.change24hPct === null && value.poolLiquidityUsd === null && value.txns24h === null && !value.tokenMarketCapUsd && !value.priceUsd;
 }
 
 /**

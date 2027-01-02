@@ -431,6 +431,7 @@ function otherCoinDetail(coin: MarketCoin): CoinDetailCoin {
     networkName: PINNED_NETWORKS.find((n) => n.id === coin.network)?.name ?? coin.network,
     icon: pinned ? pinned.icon : coin.image,
     priceUsd: coin.priceUsd,
+    priceDelayed: coin.priceDelayed,
     change24hPct: coin.change24hPct,
     marketCapUsd: coin.marketCapUsd,
     volume24hUsd: coin.volume24hUsd,

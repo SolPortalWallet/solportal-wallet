@@ -185,7 +185,7 @@ describe("coingecko quotes (fresh price + true global MC only)", () => {
         geckoPayload({ volume_usd: { h24: bad } }, { volume_usd: { h1: bad }, price_change_percentage: { h1: bad, h24: bad } }),
         WETH,
       );
-      assert.deepEqual(s, { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null });
+      assert.deepEqual(s, { volume1hUsd: null, volume24hUsd: null, change1hPct: null, change24hPct: null, txns24h: null, poolLiquidityUsd: null, poolName: null, poolAddress: null, priceUsd: 1469.56 });
     }
   });
 
@@ -283,8 +283,10 @@ describe("price freshness (catalog lag vs proven CoinGecko quote)", () => {
       const quotes = parseCoinGeckoNativeQuotes(cgPayload({ last_updated_at: at }), { "eth.eth": 1463.55 }, NOW);
       assert.equal(quotes["eth.eth"], null);
       const [out] = enrichBigNativeCoins([eth], {}, quotes);
-      assert.equal(out, eth); // untouched: catalog price, change dash
+      // Catalog price stands, now labelled delayed (Joe, 2027-01-02:
+      // it posed live beside Home's fresh price); change still dashes.
       assert.equal(out!.priceUsd, 1463.55);
+      assert.equal(out!.priceDelayed, true);
       assert.equal(out!.change24hPct, null);
     }
     // Exactly at the #442 serve-time bound still counts as fresh.
@@ -298,7 +300,9 @@ describe("price freshness (catalog lag vs proven CoinGecko quote)", () => {
     for (const current_price of [2927.1, 731.78]) {
       const quotes = parseCoinGeckoNativeQuotes(cgPayload({ current_price }), { "eth.eth": 1463.55 }, NOW);
       assert.equal(quotes["eth.eth"], null);
-      assert.equal(enrichBigNativeCoins([eth], {}, quotes)[0], eth);
+      const [out] = enrichBigNativeCoins([eth], {}, quotes);
+      assert.equal(out!.priceUsd, 1463.55); // catalog stands, labelled delayed
+      assert.equal(out!.priceDelayed, true);
     }
     // Fresh price but wrapped-scale cap: implied supply trips, price not taken.
     const pose = parseCoinGeckoNativeQuotes(cgPayload({ market_cap: 3_000_000_000 }), { "eth.eth": 1463.55 }, NOW);
@@ -325,10 +329,14 @@ describe("price freshness (catalog lag vs proven CoinGecko quote)", () => {
     assert.equal(parseCoinGeckoNativeQuotes([{ id: "ethereum" }], { "eth.eth": 1463.55 }, NOW)["eth.eth"], null);
   });
 
-  it("no proven quote and no stats: catalog row returned untouched (same object)", () => {
+  it("no proven quote and no stats: catalog price stands, labelled delayed", () => {
     const eth = coin({ priceUsd: 1463.55 });
-    assert.equal(enrichBigNativeCoins([eth], {}, { "eth.eth": null })[0], eth);
-    assert.equal(enrichBigNativeCoins([eth], {}, {})[0], eth);
+    for (const quotes of [{ "eth.eth": null }, {}]) {
+      const [out] = enrichBigNativeCoins([eth], {}, quotes);
+      assert.equal(out!.priceUsd, 1463.55);
+      assert.equal(out!.priceDelayed, true);
+      assert.equal(out!.volume24hUsd, null);
+    }
   });
 });
 

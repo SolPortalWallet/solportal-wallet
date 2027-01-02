@@ -12,6 +12,8 @@ export type OtherCoinStats = {
   /** Feed price/change for the exact target row; header fallback when the door carried none (Home ETH Market 5 rows are unpriced there). */
   /** Feed price/change for the exact target row; header fallback when the door carried none (Home BNB Market 5 rows are unpriced there). */
   priceUsd: number | null;
+  /** Feed price is the hour-cached catalog fallback; label it delayed. */
+  priceDelayed: boolean;
   change24hPct: number | null;
   marketCapUsd: number | null;
   volume24hUsd: number | null;
@@ -24,6 +26,7 @@ export type OtherCoinStats = {
 
 export const NO_OTHER_COIN_STATS: OtherCoinStats = {
   priceUsd: null,
+  priceDelayed: false,
   change24hPct: null,
   marketCapUsd: null,
   volume24hUsd: null,
@@ -70,6 +73,7 @@ export function parseOtherCoinStats(body: unknown, targetId: string | null | und
   const change = typeof row.change24hPct === "number" && Number.isFinite(row.change24hPct) && Math.abs(row.change24hPct) <= 1_000 ? row.change24hPct : null;
   return {
     priceUsd: pos(row.priceUsd),
+    priceDelayed: row.priceDelayed === true,
     change24hPct: change,
     marketCapUsd: pos(row.marketCapUsd),
     volume24hUsd: pos(row.volume24hUsd),
