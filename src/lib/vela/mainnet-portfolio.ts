@@ -6,6 +6,7 @@
  */
 import type { NativePriceId } from "@/lib/vela/native-prices";
 import { OTHER_ECOSYSTEM_COINS, otherEcosystemCoin, otherEcosystemDisplayName, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { pinnedSolanaMarketCoin } from "@/lib/vela/pinned-solana-market";
 import { otherChainRowVisible } from "./other-chain-visibility.ts";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -219,6 +220,10 @@ export function mainnetPortfolio(input: {
     .map((t) => {
       const m = input.meta[t.mint];
       const lst = LST_BY_MINT[t.mint];
+      // Joe-pinned Market coins wear pinned identity on Home by exact
+      // mint, so a bought coin is named/logoed even when meta misses;
+      // a same-symbol copycat mint keeps its own meta identity.
+      const pinned = pinnedSolanaMarketCoin(t.mint);
       const rate = lst ? input.lstSolPerTokenByMint?.[t.mint] : null;
       const solPrice = priced(input.sol?.priceUsd);
       // Staking swapped available SOL for this receipt: count the receipt once.
@@ -229,9 +234,9 @@ export function mainnetPortfolio(input: {
       return {
         key: t.account,
         mint: t.mint,
-        symbol: lst?.symbol ?? m?.symbol ?? `${t.mint.slice(0, 4)}…`,
-        name: lst?.name ?? m?.name ?? `${t.mint.slice(0, 4)}…${t.mint.slice(-4)}`,
-        icon: m?.icon ?? null,
+        symbol: lst?.symbol ?? pinned?.symbol ?? m?.symbol ?? `${t.mint.slice(0, 4)}…`,
+        name: lst?.name ?? pinned?.name ?? m?.name ?? `${t.mint.slice(0, 4)}…${t.mint.slice(-4)}`,
+        icon: pinned?.icon ?? m?.icon ?? null,
         amount: t.uiAmount,
         decimals: t.decimals,
         priceUsd: price,
