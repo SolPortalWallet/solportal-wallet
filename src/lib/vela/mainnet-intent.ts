@@ -149,6 +149,28 @@ export function takeTonHomeAddWalletRequest(): boolean {
   return r;
 }
 
+/* ---------------- "add a wallet, from web Home" hand-off (memory only) ---------------- */
+
+let homeAddRequested = false;
+export const HOME_ADD_EVENT = "solportal:home-add-wallet";
+
+/**
+ * Asks the Mainnet Wallet page to open straight on Add (every option, as its own switcher
+ * offers), asked for from web Home's switcher sheet (Joe 2027-01-02): saving or cancelling
+ * returns to Home instead of stranding the user on the wallet detail screen.
+ */
+export function requestHomeAddWallet(): void {
+  homeAddRequested = true;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(HOME_ADD_EVENT));
+}
+
+/** Read once by the Mainnet Wallet page. */
+export function takeHomeAddWalletRequest(): boolean {
+  const r = homeAddRequested;
+  homeAddRequested = false;
+  return r;
+}
+
 /* ---------------- "land on Home after switching wallets" hand-off (memory only) ---------------- */
 
 let homeIntent: { walletId: string; at: number } | null = null;
