@@ -8,7 +8,7 @@ import { formatTokenPrice } from "@/lib/vela/explore-search";
 import type { FungibleHolding, NftHolding, WatchedWallet } from "@/lib/vela/helius-parse";
 import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
-import { customTokenLookup, holdingsUsd, tokenLookup, walletTokens } from "@/lib/vela/tokens";
+import { customTokenLookup, holdingsUsd, PRACTICE_KNOWN_ZERO_TOKENS, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { practiceBalanceDisplay } from "@/lib/vela/practice-balance";
 import { engravedGhostButton, engravedSerifTitle, HairlineLabel, medallionRing, SectionLabel, TokenMark } from "@/components/vela/ui";
@@ -165,8 +165,10 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     practiceChainUsd(practiceChainHoldings, chainLivePrices) +
     nativeStakedSol * (prices.SOL ?? 0);
   // Fallback table prices never total as live. A held coin with no live price
-  // (starter DEAD) makes the settled total partial and named, not a forever
-  // "Loading live prices…" dash.
+  // makes the settled total partial and named, not a forever "Loading live
+  // prices…" dash. The starter DEAD coin is the one exception: the Practice
+  // registry already knows it is worth $0, so it does not hold the total
+  // partial or suppress the chart; a live DEAD quote above $0 still counts.
   const balanceDisplay = practiceBalanceDisplay({
     holdings,
     quotes: market.tokens,
@@ -177,6 +179,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     nativeStakes,
     lstSolPerToken,
     customTokens,
+    knownZeroTokens: PRACTICE_KNOWN_ZERO_TOKENS,
   });
   const pricesReady = balanceDisplay.state === "complete";
   const chartHoldings = useMemo(() => {
