@@ -607,12 +607,6 @@ export function SwapView() {
             className="pointer-events-none absolute top-0 right-0 h-full w-[150px] object-cover object-[50%_18%] [mask-image:linear-gradient(90deg,transparent_0%,black_40%)] [-webkit-mask-image:linear-gradient(90deg,transparent_0%,black_40%)]"
           />
           <span aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,#050505_38%,rgba(5,5,5,0.72)_62%,rgba(5,5,5,0)_90%)]" />
-          <span
-            aria-hidden
-            className="absolute top-0 left-1/2 grid h-[15px] w-[26px] -translate-x-1/2 place-items-center bg-[#ffd21f] text-[8px] font-black text-black [clip-path:polygon(18%_0,82%_0,100%_100%,0_100%)]"
-          >
-            ◆
-          </span>
           <div className="relative px-4 py-3.5 pr-[104px]">
             <p className="text-[11px] font-extrabold tracking-[0.34em] text-[#ffd21f]">◆ SOLPORTAL</p>
             <h1 className="mt-1 text-[34px] leading-[1.05] font-extrabold tracking-tight text-white">Swap</h1>
