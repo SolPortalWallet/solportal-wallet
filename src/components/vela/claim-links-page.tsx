@@ -1895,8 +1895,13 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                   type="button"
                   className="flex h-12 flex-1 items-center justify-center rounded-control border border-line px-4 text-base text-muted"
                   onClick={() => {
-                    if (navigator.share) void navigator.share({ title: "SolPortal claim link", text: madeClaimText }).catch(() => undefined);
-                    else void copy(madeClaimText, "Your claim message", "Message copied", { sensitive: true });
+                    // Never silent (Joe iPhone 2027-01-02): a share refusal falls back to
+                    // sensitive copy with feedback, like the request-share twins. Only a
+                    // user cancel (AbortError) stays quiet — they chose to stop.
+                    if (navigator.share) void navigator.share({ title: "SolPortal claim link", text: madeClaimText }).catch((e: unknown) => {
+                      if (!(e instanceof DOMException && e.name === "AbortError")) void copy(madeClaimText, "Your claim message", "Message copied — paste it in a private DM", { sensitive: true });
+                    });
+                    else void copy(madeClaimText, "Your claim message", "Message copied — paste it in a private DM", { sensitive: true });
                   }}
                 >
                   <Share2 className="mr-2 size-4" aria-hidden /> Share another way
