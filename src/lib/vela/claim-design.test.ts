@@ -271,6 +271,6 @@ test("Designer 4 X/text plaque: note field gone, send area unnumbered, handlers 
   assert.match(ready, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\)/);
   assert.match(ready, /navigator\.share\(\{ title: "SolPortal claim link", text: madeClaimText \}\)/);
   assert.match(ready, /copy\(made\.url, "Your claim link", "Claim link copied", \{ sensitive: true \}\)/);
-  assert.equal(ready.match(/sensitive: true/g)?.length, 3, "Copy DM, share fallback, Copy link stay sensitive copies");
+  assert.equal(ready.match(/sensitive: true/g)?.length, 4, "Copy DM, share refusal + no-share fallbacks, Copy link stay sensitive copies");
   assert.match(ready, /rel="noreferrer"/, "X profile link keeps noreferrer");
 });
