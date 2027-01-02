@@ -11,6 +11,7 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   coinDetailCapsLedger,
+  coinDetailCapsRowDoor,
   coinDetailDoors,
   coinDetailSafetyLine,
   LOWER_BNB_SEND_CAP,
@@ -263,10 +264,10 @@ describe("lower detail component guards", () => {
     assert.match(detail, /Buy \/ sell split unavailable/);
     assert.doesNotMatch(detail, /transactions <span/);
   });
-  it("Token Check card renders only on the Solana branch; safety line is the else branch", () => {
+  it("Token Check card renders only on the Solana branch; contract safety line is the else branch", () => {
     const solanaBranch = detail.indexOf('coin.kind === "solana" ? (');
     const tokenCheck = detail.indexOf('data-testid="coin-detail-token-check"');
-    const safetyBranch = detail.indexOf(") : safety ? (");
+    const safetyBranch = detail.indexOf(') : safety?.kind === "contract" ? (');
     const safety = detail.indexOf('data-testid="coin-detail-safety"');
     assert.ok(solanaBranch >= 0 && tokenCheck > solanaBranch, "Token Check not inside Solana branch");
     assert.ok(safetyBranch > tokenCheck && safety > safetyBranch, "safety line not in else branch");
@@ -279,6 +280,110 @@ describe("lower detail component guards", () => {
   });
   it("example still figures never hardcoded", () => {
     for (const sample of ["58.8B", "7.44M", "221,446", "Updated just now"]) assert.ok(!detail.includes(sample), sample);
+  });
+});
+
+describe("caps ledger rows tap to the same door as the lever (Joe 2027-01-02)", () => {
+  it("BNB native rows open the exact lever doors", () => {
+    assert.deepEqual(coinDetailCapsRowDoor("send", bnb, false), {
+      kind: "move", action: { kind: "send-bnb" }, ariaLabel: "Send BNB on BNB Chain to a BNB Chain address",
+    });
+    assert.equal(coinDetailCapsRowDoor("claim", bnb, false)?.kind, "move");
+    assert.deepEqual(
+      (coinDetailCapsRowDoor("claim", bnb, false) as { action: unknown }).action,
+      { kind: "send-by-link-bnb" },
+    );
+    assert.equal(coinDetailCapsRowDoor("sell", bnb, false)?.kind, "sell");
+    assert.equal(coinDetailCapsRowDoor("swap", bnb, false)?.kind, "swap");
+  });
+  it("Solana rows: send/claim/swap only when the lever door is enabled", () => {
+    assert.deepEqual(
+      (coinDetailCapsRowDoor("send", sol, false) as { action: unknown }).action,
+      { kind: "send" },
+    );
+    assert.equal(coinDetailCapsRowDoor("swap", sol, false)?.kind, "swap");
+    const solNull = { ...sol, decimals: null };
+    assert.equal(coinDetailCapsRowDoor("swap", solNull, false), null, "decimals-null swap row must not tap");
+    const bonkNull = { ...bonk, decimals: null };
+    assert.equal(coinDetailCapsRowDoor("send", bonkNull, false), null, "decimals-null send row must not tap");
+    assert.equal(coinDetailCapsRowDoor("swap", bonkNull, false), null);
+    // Claim door stays open for SOL/USDC regardless of decimals.
+    assert.equal(coinDetailCapsRowDoor("claim", solNull, false)?.kind, "move");
+  });
+  it("copycat / gated / unknown rows never tap", () => {
+    for (const id of ["send", "claim", "sell", "swap", "practice", "bogus"])
+      assert.equal(coinDetailCapsRowDoor(id, fakeBnb, false), null, `copycat ${id}`);
+    // Fallback coin Swap offers: swap taps, sell stays gated like the lever.
+    assert.equal(coinDetailCapsRowDoor("swap", doge, false)?.kind, "swap");
+    assert.equal(coinDetailCapsRowDoor("sell", doge, false), null);
+    assert.equal(coinDetailCapsRowDoor("send", doge, false), null);
+  });
+  it("ETH/BNB market Buy/Sell row taps the buy-side swap door the lever Swap opens", () => {
+    assert.match(coinDetailCapsRowDoor("swap", link, false)!.ariaLabel, /Buy LINK with ETH on Uniswap/);
+    assert.match(coinDetailCapsRowDoor("swap", cake, false)!.ariaLabel, /Buy CAKE with BNB on PancakeSwap/);
+    // No separate sell ledger row exists for market coins; the sell
+    // door mapping still names ETH/BNB, never SOL, if one is added.
+    assert.ok(!coinDetailCapsLedger({ coin: link, practice: false, ...caps }).some((r) => r.id === "sell"));
+    assert.match(coinDetailCapsRowDoor("sell", link, false)!.ariaLabel, /Sell LINK for ETH on Uniswap/);
+    assert.match(coinDetailCapsRowDoor("sell", cake, false)!.ariaLabel, /Sell CAKE for BNB on PancakeSwap/);
+  });
+  it("Practice rows never tap toward a mainnet sender", () => {
+    for (const coin of [sol, usdc, bnb, eth, btc, gram, link, cake, fakeBnb])
+      for (const id of ["send", "claim", "sell", "swap", "practice"])
+        assert.equal(coinDetailCapsRowDoor(id, coin, true), null, `practice ${coin.symbol} ${id}`);
+  });
+  it("every ledger row door agrees with coinDetailDoors enabled facts", () => {
+    for (const coin of [sol, usdc, bonk, eth, bnb, btc, gram, tonTon, link, cake, ethUsdc, bscUsdt, doge, fakeBnb]) {
+      const doors = coinDetailDoors(coin, false);
+      for (const row of coinDetailCapsLedger({ coin, practice: false, ...caps })) {
+        const door = coinDetailCapsRowDoor(row.id, coin, false);
+        if (row.id === "send") assert.equal(door !== null, doors.move.find((d) => d.id === "send")?.enabled ?? false, `${coin.symbol} send`);
+        if (row.id === "claim") assert.equal(door !== null, doors.move.find((d) => d.id === "send-by-link")?.enabled ?? false, `${coin.symbol} claim`);
+        if (row.id === "sell") assert.equal(door !== null, doors.sell.enabled, `${coin.symbol} sell`);
+        if (row.id === "swap") assert.equal(door !== null, doors.swap.enabled, `${coin.symbol} swap`);
+      }
+    }
+  });
+});
+
+describe("lower detail order, Bronze art and emblem seals (Joe 2027-01-02)", () => {
+  const detail = readFileSync(new URL("../../components/vela/coin-detail.tsx", import.meta.url), "utf8");
+  it("About plate and native-coin line render below caps ledger and Bronze", () => {
+    const caps = detail.indexOf('data-testid="coin-detail-caps-ledger"');
+    const bronze = detail.indexOf('data-testid="coin-detail-bronze"');
+    const about = detail.indexOf('data-testid="coin-detail-about"');
+    const native = detail.indexOf('data-testid="coin-detail-native-safety"');
+    assert.ok(caps >= 0 && bronze > caps, "Bronze below caps ledger");
+    assert.ok(about > bronze, "About below Bronze");
+    assert.ok(native > about, "native-coin line at the very bottom, below About");
+  });
+  it("contract safety line stays above the caps ledger where it protects", () => {
+    const contract = detail.indexOf('data-testid="coin-detail-safety"');
+    const caps = detail.indexOf('data-testid="coin-detail-caps-ledger"');
+    assert.ok(contract >= 0 && contract < caps, "exact-contract line must not sink below the doors ledger");
+  });
+  it("Bronze tier art is whole: contain in a wider frame, never cover-clipped in a circle", () => {
+    assert.match(detail, /solomon-pass-tier-earned\.svg/);
+    assert.doesNotMatch(detail, /scale-\[2\.7\]/);
+    const bronzeImg = detail.slice(detail.indexOf("solomon-pass-tier-earned.svg") - 400, detail.indexOf("solomon-pass-tier-earned.svg") + 400);
+    assert.match(bronzeImg, /object-contain/);
+    assert.doesNotMatch(bronzeImg, /object-cover|rounded-full/);
+  });
+  it("Bronze row is a real button to the existing Solomon Pass surface", () => {
+    assert.match(detail, /data-testid="coin-detail-bronze"[\s\S]{0,600}window\.location\.assign\("\/solomon-pass"\)|window\.location\.assign\("\/solomon-pass"\)[\s\S]{0,600}data-testid="coin-detail-bronze"/);
+    assert.match(detail, /aria-label="Solomon Pass Bronze/);
+  });
+  it("caps seals and postmark are engraved emblems, not dashed circles; seal facts stay in row text", () => {
+    assert.match(detail, /coin-detail-emblem-seal/);
+    assert.doesNotMatch(detail, /border-dashed border-\[#e0b86a\]\/75/);
+    assert.doesNotMatch(detail, /border-dashed border-\[#e0b86a\]\/70 bg-black\/55/);
+    assert.match(detail, /row\.value/);
+    assert.match(detail, /row\.subValue/);
+  });
+  it("clickable caps rows are buttons with chevron and 44px targets; Practice row has no door", () => {
+    assert.match(detail, /coinDetailCapsRowDoor\(row\.id, coin, practice\)/);
+    assert.match(detail, /ChevronRight/);
+    assert.match(detail, /min-h-\[64px\]/);
   });
 });
 

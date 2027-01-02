@@ -1110,3 +1110,58 @@ export function coinDetailCapsLedger(input: {
     sealTop: "QUOTE", sealBottom: "FIRST",
   }];
 }
+
+/**
+ * Which existing lever door a caps-ledger row taps (Joe, 2027-01-02:
+ * "what can we make clickable"). The row opens the SAME door action
+ * the Vault Lever uses for that row, and only when that door is
+ * enabled by the exact coinDetailDoors facts — gated, copycat and
+ * decimals-null rows return null and render non-clickable, never a
+ * promised door. Practice always returns null: the Practice ledger
+ * is one simulated row, and a tap there must never reach a mainnet
+ * sender. Stats already tap to their source sheet; no explorer URL
+ * is invented here.
+ */
+export type CoinDetailCapsRowDoor =
+  | { kind: "move"; action: CoinDetailMoveAction; ariaLabel: string }
+  | { kind: "sell" | "swap"; ariaLabel: string };
+
+export function coinDetailCapsRowDoor(
+  rowId: string,
+  coin: CoinDetailCoin,
+  practice: boolean,
+): CoinDetailCapsRowDoor | null {
+  if (practice) return null;
+  const doors = coinDetailDoors(coin, false);
+  if (rowId === "send" || rowId === "claim") {
+    const door = doors.move.find((d) => d.id === (rowId === "send" ? "send" : "send-by-link"));
+    return door?.enabled ? { kind: "move", action: door.action, ariaLabel: door.ariaLabel } : null;
+  }
+  if (rowId === "sell") {
+    if (!doors.sell.enabled) return null;
+    const ariaLabel =
+      coin.kind === "other" && isEthMarketCoinId(coin.targetId)
+        ? `Sell ${coin.symbol} for ETH on Uniswap`
+        : coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId)
+          ? `Sell ${coin.symbol} for BNB on PancakeSwap`
+          : `Sell ${coin.symbol} for SOL`;
+    return { kind: "sell", ariaLabel };
+  }
+  if (rowId === "swap") {
+    if (!doors.swap.enabled) return null;
+    // The lever Swap door's own destination names the tap honestly:
+    // ETH/BNB Market rows open the buy side of their direct swap,
+    // natives/fallback open SOL -> coin cross-chain, Solana swaps
+    // in-wallet. Never promise the sell side from this row.
+    const ariaLabel =
+      coin.kind === "other" && isEthMarketCoinId(coin.targetId)
+        ? `Buy ${coin.symbol} with ETH on Uniswap`
+        : coin.kind === "other" && isBnbMarketGatedCoinId(coin.targetId)
+          ? `Buy ${coin.symbol} with BNB on PancakeSwap`
+          : coin.kind === "solana"
+            ? `Swap ${coin.symbol} on Solana`
+            : `Buy / Swap SOL to ${coin.symbol} cross-chain`;
+    return { kind: "swap", ariaLabel };
+  }
+  return null;
+}

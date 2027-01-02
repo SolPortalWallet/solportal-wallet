@@ -23,11 +23,12 @@
  * a late price/chart/Token Check for a coin already left is dropped.
  */
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Info, Mail, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, Info, Mail, Plus, X } from "lucide-react";
 import type { CoinTimeframe } from "@/lib/telegram/coin-chart";
 import {
   coinDetailAbout,
   coinDetailCapsLedger,
+  coinDetailCapsRowDoor,
   coinDetailSafetyLine,
   coinDetailDoors,
   bnbMarketGatedTradeLabels,
@@ -554,16 +555,12 @@ export function CoinDetailView({
             Designer 5 stamps below the doors. Postmark sits at the
             top of this section, never over door logic. */}
         <div className="relative mt-6">
-          <div
-            aria-hidden
-            data-testid="coin-detail-postmark"
-            className="pointer-events-none absolute -top-3 right-1 z-10 grid size-[72px] rotate-[8deg] place-items-center rounded-full border border-dashed border-[#e0b86a]/70 bg-black/55 text-center shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
-          >
-            <span className="px-1 leading-tight">
+          <div aria-hidden data-testid="coin-detail-postmark" className="pointer-events-none absolute -top-3 right-0 z-10">
+            <EmblemSeal size={68}>
               <span className="block text-[7px] font-bold tracking-[0.22em] text-[#e0b86a]">SOLPORTAL</span>
-              <span className="block truncate font-serif text-[13px] font-bold text-[#f6ecd4]">{coin.symbol}</span>
+              <span className="block max-w-[50px] truncate font-serif text-[13px] leading-tight font-bold text-[#f6ecd4]">{coin.symbol}</span>
               <span className="block text-[7px] font-bold tracking-[0.3em] text-[#e0b86a]">DETAIL</span>
-            </span>
+            </EmblemSeal>
           </div>
 
           <div className="flex items-center gap-2 pr-20">
@@ -653,7 +650,10 @@ export function CoinDetailView({
               </div>
               <p className="mt-2 text-[11px] text-muted">Signals only — not a safety verdict. A dash means unread, never safe.</p>
             </div>
-          ) : safety ? (
+          ) : safety?.kind === "contract" ? (
+            // Exact-contract warning stays above the caps ledger
+            // where it protects; only the native-coin line moves to
+            // the bottom with About (Joe, 2027-01-02).
             <p
               className="mt-4 flex items-start gap-2.5 rounded-[14px] border border-[#e0b86a]/40 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.3)_65%)] px-3.5 py-3 text-sm text-pretty text-[#f6ecd4]"
               data-testid="coin-detail-safety"
@@ -665,7 +665,109 @@ export function CoinDetailView({
             </p>
           ) : null}
 
-          <div className="relative mt-4 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.35)_60%)] px-3.5 py-3">
+          {capsLedger.length > 0 ? (
+          <>
+          <div className="mt-5 flex items-center justify-between gap-2">
+            <StampLabel>WHAT YOU CAN DO</StampLabel>
+            <span className="shrink-0 rounded-full border border-[#e0b86a]/50 px-2.5 py-1 text-[10px] font-bold tracking-[0.18em] text-[#e0b86a]">
+              {practice ? "PRACTICE" : "BETA CAPS"}
+            </span>
+          </div>
+          <div
+            className="relative mt-2 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.35)_60%)]"
+            data-testid="coin-detail-caps-ledger"
+          >
+            <Rivets />
+            {capsLedger.map((row, i) => {
+              // Real doors only: the row taps the same action the
+              // Vault Lever uses, only when that door is enabled.
+              // Gated/copycat/decimals-null and every Practice row
+              // stay plain, non-clickable ledger lines.
+              const door = coinDetailCapsRowDoor(row.id, coin, practice);
+              const inner = (
+                <>
+                  <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-[#e0b86a]/80" />
+                  <span className="w-[104px] shrink-0 min-w-0">
+                    <span className="block truncate font-serif text-[17px] leading-tight font-bold text-[#f6ecd4]">{row.label}</span>
+                    <span className="block text-xs leading-tight text-pretty text-muted">{row.sub}</span>
+                  </span>
+                  <span className="min-w-0 flex-1 text-right">
+                    <span className="block text-[15px] leading-tight font-bold text-pretty tabular-nums text-[#f6ecd4]">{row.value}</span>
+                    <span className="block text-xs leading-tight text-pretty text-muted">{row.subValue}</span>
+                  </span>
+                  <EmblemSeal size={56}>
+                    <span className="block text-[7px] font-bold tracking-[0.18em] text-[#c9a45c]">{row.sealTop}</span>
+                    <span className={`block leading-tight font-extrabold text-pretty text-[#f6ecd4] ${row.sealBottom.length > 10 ? "text-[7.5px]" : "text-[9px]"}`}>{row.sealBottom}</span>
+                  </EmblemSeal>
+                  {door ? <ChevronRight className="size-4 shrink-0 text-[#e0b86a]" aria-hidden /> : null}
+                </>
+              );
+              const rowClass = `flex min-h-[64px] w-full items-center gap-2 px-3.5 py-2.5 text-left ${i > 0 ? "border-t border-[#e0b86a]/20" : ""}`;
+              return door ? (
+                <button
+                  key={row.id}
+                  type="button"
+                  data-testid={`coin-detail-caps-row-${row.id}`}
+                  aria-label={`${door.ariaLabel} — ${row.value}. ${row.subValue}`}
+                  onClick={() => (door.kind === "move" ? onMove(door.action) : door.kind === "sell" ? onSell() : onSwap())}
+                  className={`${rowClass} active:bg-[#e0b86a]/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#e0b86a]`}
+                >
+                  {inner}
+                </button>
+              ) : (
+                <div key={row.id} data-testid={`coin-detail-caps-row-${row.id}`} className={rowClass}>
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+          </>
+          ) : null}
+
+          <button
+            type="button"
+            data-testid="coin-detail-bronze"
+            aria-label="Solomon Pass Bronze — free, no NFT. See the tiers"
+            onClick={() => window.location.assign("/solomon-pass")}
+            className="relative mt-4 block w-full overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.14),rgba(0,0,0,0.35)_60%)] px-3.5 py-3 text-left active:bg-[#e0b86a]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a]"
+          >
+            <Rivets />
+            <span className="flex items-center gap-3">
+              {/* Whole Bronze tier card, contain in its own wider
+                  frame — the wide art was cover-clipped inside a
+                  circle, cutting the wing and card words (Joe
+                  2027-01-02 screenshot). No dedicated Bronze-only
+                  medallion asset exists in repo, so the real tier
+                  art shows whole instead of redrawn. */}
+              <span className="block w-[108px] shrink-0 overflow-hidden rounded-[10px] border border-[#e0b86a]/60 bg-black shadow-[0_2px_10px_rgba(0,0,0,0.5)]">
+                <img
+                  src="/solomon-pass-tier-earned.svg"
+                  alt="Bronze Solomon Pass tier card"
+                  draggable={false}
+                  className="block aspect-[720/577] w-full object-contain"
+                />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-serif text-[18px] leading-tight font-bold text-[#f6ecd4]">Solomon Pass · Bronze</span>
+                <span className="mt-1.5 inline-block rounded-full border border-[#e0b86a]/50 px-2 py-0.5 text-[9px] font-bold tracking-[0.16em] text-[#e0b86a]">FREE · NO NFT</span>
+              </span>
+              <ChevronRight className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
+            </span>
+            <span className="mt-2.5 block text-[13px] leading-snug text-pretty text-muted">
+              {practice ? "Practice doesn't earn it — mainnet only. " : ""}A fee-paying Solana mainnet swap or reclaim activates it: <strong className="text-[#f6ecd4]">1 free burn/reclaim a month</strong> (≤10 accounts, fee waived ≤0.0005 SOL). Earn and free-burn phone proof still being checked.
+            </span>
+          </button>
+
+          <p className="mt-3 text-center text-[11px] text-pretty text-muted" data-testid="coin-detail-small-print">{smallPrint}</p>
+          {gatedReasons.length ? (
+            <ul className="mt-1 space-y-0.5 text-[11px] text-pretty text-muted" data-testid="coin-detail-gated">
+              {[...new Set(gatedReasons)].map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          ) : null}
+          {sol && practice ? <p className="mt-1 text-[11px] text-muted">Practice Buy never reaches Coinbase.</p> : null}
+          <div data-testid="coin-detail-about" className="relative mt-4 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.35)_60%)] px-3.5 py-3">
             <Rivets />
             <h3 className="font-serif text-lg font-bold text-[#f6ecd4]">About {coin.symbol}</h3>
             {about ? <p className="mt-1 text-sm text-pretty text-muted">{about}</p> : null}
@@ -681,81 +783,18 @@ export function CoinDetailView({
             </p>
           </div>
 
-          {capsLedger.length > 0 ? (
-          <>
-          <div className="mt-5 flex items-center justify-between gap-2">
-            <StampLabel>WHAT YOU CAN DO</StampLabel>
-            <span className="shrink-0 rounded-full border border-[#e0b86a]/50 px-2.5 py-1 text-[10px] font-bold tracking-[0.18em] text-[#e0b86a]">
-              {practice ? "PRACTICE" : "BETA CAPS"}
-            </span>
-          </div>
-          <div
-            className="relative mt-2 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.35)_60%)]"
-            data-testid="coin-detail-caps-ledger"
-          >
-            <Rivets />
-            {capsLedger.map((row, i) => (
-              <div key={row.id} className={`flex items-center gap-2 px-3.5 py-3 ${i > 0 ? "border-t border-[#e0b86a]/20" : ""}`}>
-                <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-[#e0b86a]/80" />
-                <span className="w-[112px] shrink-0 min-w-0">
-                  <span className="block truncate font-serif text-[17px] leading-tight font-bold text-[#f6ecd4]">{row.label}</span>
-                  <span className="block text-xs leading-tight text-pretty text-muted">{row.sub}</span>
-                </span>
-                <span className="min-w-0 flex-1 text-right">
-                  <span className="block text-[15px] leading-tight font-bold text-pretty tabular-nums text-[#f6ecd4]">{row.value}</span>
-                  <span className="block text-xs leading-tight text-pretty text-muted">{row.subValue}</span>
-                </span>
-                <span aria-hidden className="h-11 shrink-0 border-l border-dashed border-[#e0b86a]/40" />
-                <span
-                  aria-hidden
-                  className="grid size-12 shrink-0 -rotate-6 place-items-center rounded-full border border-dashed border-[#e0b86a]/75 bg-black/40 text-center"
-                >
-                  <span className="px-0.5 leading-tight">
-                    <span className="block text-[7px] font-bold tracking-[0.18em] text-[#c9a45c]">{row.sealTop}</span>
-                    <span className="block text-[9px] font-extrabold whitespace-nowrap text-[#f6ecd4]">{row.sealBottom}</span>
-                  </span>
-                </span>
-              </div>
-            ))}
-          </div>
-          </>
+          {safety?.kind === "native" ? (
+            <p
+              className="mt-3 flex items-start gap-2.5 rounded-[14px] border border-[#e0b86a]/40 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.3)_65%)] px-3.5 py-3 text-sm text-pretty text-[#f6ecd4]"
+              data-testid="coin-detail-native-safety"
+            >
+              <span aria-hidden className="mt-0.5 grid size-6 shrink-0 rotate-45 place-items-center rounded-[5px] border border-[#e0b86a]/70">
+                <span className="size-1.5 rounded-full bg-[#e0b86a]" />
+              </span>
+              <span>{safety.text}</span>
+            </p>
           ) : null}
-
-          <div
-            className="relative mt-4 flex items-center gap-3 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.14),rgba(0,0,0,0.35)_60%)] px-3.5 py-3"
-            data-testid="coin-detail-bronze"
-          >
-            <Rivets />
-            <span className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-full border border-dashed border-[#e0b86a]/70 p-1">
-              <img
-                src="/solomon-pass-tier-earned.svg"
-                alt="Bronze Solomon Pass medallion"
-                draggable={false}
-                className="size-full scale-[2.7] rounded-full object-cover object-[10%_40%]"
-              />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex flex-wrap items-center gap-2">
-                <span className="font-serif text-[17px] font-bold text-[#f6ecd4]">Solomon Pass · Bronze</span>
-                <span className="rounded-full border border-[#e0b86a]/50 px-2 py-0.5 text-[9px] font-bold tracking-[0.16em] text-[#e0b86a]">FREE · NO NFT</span>
-              </span>
-              <span className="mt-1 block text-[13px] leading-snug text-pretty text-muted">
-                {practice ? "Practice doesn't earn it — mainnet only. " : ""}A fee-paying Solana mainnet swap or reclaim activates it: <strong className="text-[#f6ecd4]">1 free burn/reclaim a month</strong> (≤10 accounts, fee waived ≤0.0005 SOL). Earn and free-burn phone proof still being checked.
-              </span>
-            </span>
-          </div>
-
-          <p className="mt-3 text-center text-[11px] text-pretty text-muted" data-testid="coin-detail-small-print">{smallPrint}</p>
         </div>
-
-        {gatedReasons.length ? (
-          <ul className="mt-1 space-y-0.5 text-[11px] text-pretty text-muted" data-testid="coin-detail-gated">
-            {[...new Set(gatedReasons)].map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
-        ) : null}
-        {sol && practice ? <p className="mt-1 text-[11px] text-muted">Practice Buy never reaches Coinbase.</p> : null}
 
         {detailsOpen && check.kind === "done" ? <TokenCheckSheet result={check.result} onClose={() => setDetailsOpen(false)} /> : null}
         {explainStat ? (
@@ -1139,6 +1178,35 @@ function CoinIcon({ symbol, src }: { symbol: string; src: string | null }) {
   return (
     <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-black/60 font-mono text-xs text-[#e0b86a]">
       {symbol.slice(0, 1)}
+    </span>
+  );
+}
+
+/**
+ * Engraved emblem medallion (Joe, 2027-01-02: "the circles with cap
+ * and the big circle can we make them an emblem / or something
+ * better"): stamp-tooth outer ring, inner ring, four rivets, dark
+ * bronze centre. The seal names the row's real cap/fee/quote-first
+ * limit; the same facts stay in the visible row text, never
+ * seal-only. Decoration only — aria-hidden, facts read from text.
+ */
+function EmblemSeal({ size, children }: { size: number; children: React.ReactNode }) {
+  const rivet = "absolute size-[3px] rounded-full bg-[radial-gradient(circle_at_35%_35%,#ffe9b8,#a97e35)]";
+  return (
+    <span
+      aria-hidden
+      data-testid="coin-detail-emblem-seal"
+      className="relative grid shrink-0 place-items-center rounded-full p-[3px] shadow-[0_2px_8px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(240,205,132,0.35)] [background:repeating-conic-gradient(from_0deg,#c9a45c_0deg_5deg,#6d5322_5deg_10deg)]"
+      style={{ width: size, height: size }}
+    >
+      <span className="relative grid size-full place-items-center rounded-full border border-[#e0b86a]/85 bg-[radial-gradient(circle_at_50%_38%,#2a2010_0%,#171106_58%,#0b0805_100%)] shadow-[inset_0_0_0_2px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(240,205,132,0.3)]">
+        <span className="pointer-events-none absolute inset-[3px] rounded-full border border-[#e0b86a]/35" />
+        <span className={`${rivet} top-[5px] left-1/2 -translate-x-1/2`} />
+        <span className={`${rivet} bottom-[5px] left-1/2 -translate-x-1/2`} />
+        <span className={`${rivet} top-1/2 left-[5px] -translate-y-1/2`} />
+        <span className={`${rivet} top-1/2 right-[5px] -translate-y-1/2`} />
+        <span className="px-1.5 text-center leading-tight">{children}</span>
+      </span>
     </span>
   );
 }
