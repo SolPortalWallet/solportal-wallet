@@ -11,6 +11,8 @@ import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   coinDetailCapsLedger,
+  coinDetailCapsRowDoor,
+  coinDetailStatExplain,
   coinDetailDoors,
   coinDetailSafetyLine,
   LOWER_BNB_SEND_CAP,
@@ -263,13 +265,34 @@ describe("lower detail component guards", () => {
     assert.match(detail, /Buy \/ sell split unavailable/);
     assert.doesNotMatch(detail, /transactions <span/);
   });
-  it("Token Check card renders only on the Solana branch; safety line is the else branch", () => {
+  it("Token Check card renders only on the Solana branch; safety line moved to the bottom (Joe 2027-01-02)", () => {
     const solanaBranch = detail.indexOf('coin.kind === "solana" ? (');
     const tokenCheck = detail.indexOf('data-testid="coin-detail-token-check"');
-    const safetyBranch = detail.indexOf(") : safety ? (");
     const safety = detail.indexOf('data-testid="coin-detail-safety"');
     assert.ok(solanaBranch >= 0 && tokenCheck > solanaBranch, "Token Check not inside Solana branch");
-    assert.ok(safetyBranch > tokenCheck && safety > safetyBranch, "safety line not in else branch");
+    assert.ok(safety > tokenCheck, "safety line not below Token Check");
+    assert.equal(coinDetailSafetyLine(sol), null, "Solana never gets the safety line");
+  });
+  it("lower order: stats, WHAT YOU CAN DO, Bronze, native safety, About last", () => {
+    const at = (needle: string) => {
+      const i = detail.indexOf(needle);
+      assert.ok(i >= 0, needle);
+      return i;
+    };
+    const stats = at('data-testid="coin-detail-stats"');
+    const caps = at("WHAT YOU CAN DO");
+    const bronze = at('data-testid="coin-detail-bronze"');
+    const safety = at('data-testid="coin-detail-safety"');
+    const about = at("About {coin.symbol}");
+    assert.ok(stats < caps && caps < bronze && bronze < safety && safety < about, "lower section order moved");
+  });
+  it("caps rows are buttons only through the lever door map; Bronze opens Solomon Pass; seals are emblems", () => {
+    assert.match(detail, /coinDetailCapsRowDoor\(row, coin, practice\)/);
+    assert.match(detail, /door\.kind === "move" \? onMove\(door\.action\)/);
+    assert.match(detail, /window\.location\.assign\("\/solomon-pass"\)/);
+    assert.match(detail, /coin-detail-emblem-seal/);
+    assert.doesNotMatch(detail, /scale-\[2\.7\]|object-\[10%_40%\]/, "Bronze art still cropped");
+    assert.match(detail, /object-contain/, "Bronze art contained uncropped");
   });
   it("empty ledger hides the WHAT YOU CAN DO section; Bronze names Practice/mainnet honestly", () => {
     assert.match(detail, /capsLedger\.length > 0/);
@@ -311,5 +334,74 @@ describe("lower detail mirrors pinned to signer constants (keystore chunk stays 
     assert.equal(LOWER_GRAM_CLAIM_FEE_BPS, TON_CLAIM_FEE_BPS);
     assert.equal(XCHAIN_MAX_SOL, MAINNET_SEND_CAP_SOL);
     assert.match(readFileSync(new URL("../../components/vela/coin-detail.tsx", import.meta.url), "utf8"), /xchainCapSol: XCHAIN_MAX_SOL/);
+  });
+});
+
+describe("WHAT YOU CAN DO rows redirect to the same lever doors (Joe 2027-01-02)", () => {
+  const rowsFor = (coin: CoinDetailCoin, practice = false) =>
+    coinDetailCapsLedger({ coin, practice, ...caps }).map((row) => ({ row, door: coinDetailCapsRowDoor(row, coin, practice) }));
+  it("BNB rows map Send/Claim to MOVE actions, Sell to sell, Buy/Swap to swap", () => {
+    const byId = new Map(rowsFor(bnb).map(({ row, door }) => [row.id, door]));
+    assert.deepEqual(byId.get("send"), { kind: "move", action: { kind: "send-bnb" }, ariaLabel: "Send BNB — BNB Chain address" });
+    assert.equal(byId.get("claim")?.kind, "move");
+    assert.deepEqual((byId.get("claim") as { action: unknown }).action, { kind: "send-by-link-bnb" });
+    assert.equal(byId.get("sell")?.kind, "sell");
+    assert.equal(byId.get("swap")?.kind, "swap");
+  });
+  it("SOL rows reuse send / send-by-link SOL / swap doors exactly", () => {
+    const byId = new Map(rowsFor(sol).map(({ row, door }) => [row.id, door]));
+    assert.deepEqual((byId.get("send") as { action: unknown }).action, { kind: "send" });
+    assert.deepEqual((byId.get("claim") as { action: unknown }).action, { kind: "send-by-link", token: "SOL" });
+    assert.equal(byId.get("swap")?.kind, "swap");
+  });
+  it("every clickable row's door is an enabled lever door for that coin (no new money path)", () => {
+    for (const coin of [sol, usdc, bonk, eth, bnb, btc, gram, link, cake, ethUsdc, ethUsdt, bscUsdc, bscUsdt, doge]) {
+      const doors = coinDetailDoors(coin, false);
+      for (const { row, door } of rowsFor(coin)) {
+        assert.ok(door, `${coin.symbol} ${row.id} row present but no door`);
+        if (door.kind === "move") {
+          const lever = doors.move.find((d) => JSON.stringify(d.action) === JSON.stringify(door.action));
+          assert.ok(lever?.enabled, `${coin.symbol} ${row.id} action is not an enabled lever door`);
+        } else {
+          assert.equal(doors[door.kind].enabled, true, `${coin.symbol} ${row.id} trade door gated`);
+        }
+      }
+    }
+  });
+  it("gated/copycat/decimals-null rows are absent, never clickable", () => {
+    assert.deepEqual(rowsFor(fakeBnb), []);
+    assert.deepEqual(rowsFor({ ...bonk, decimals: null } as CoinDetailCoin), []);
+    // SOL decimals-null keeps only the claim row, and its door is the enabled claim door.
+    const solNull = rowsFor({ ...sol, decimals: null } as CoinDetailCoin);
+    assert.deepEqual(solNull.map(({ row }) => row.id), ["claim"]);
+    assert.equal(solNull[0]!.door?.kind, "move");
+  });
+  it("Practice row never maps to a door (simulated only, no mainnet cap promised)", () => {
+    for (const coin of [sol, bnb, eth]) {
+      const rows = rowsFor(coin, true);
+      assert.deepEqual(rows.map(({ row }) => row.id), ["practice"], coin.symbol);
+      assert.equal(rows[0]!.door, null, coin.symbol);
+    }
+  });
+});
+
+describe("stat sheet copy is short and invents no freshness (Joe 2027-01-02)", () => {
+  const coins = [
+    { kind: "solana" as const, symbol: "SOL", networkName: "Solana", targetId: null, poolName: null, poolAddress: null },
+    { kind: "other" as const, symbol: "BNB", networkName: "BNB Chain", targetId: "bsc.bnb", poolName: "WBNB / USDT", poolAddress: "0xabc" },
+    { kind: "other" as const, symbol: "LINK", networkName: "Ethereum", targetId: "eth.link", poolName: null, poolAddress: null },
+    { kind: "other" as const, symbol: "CAKE", networkName: "BNB Chain", targetId: "bsc.cake", poolName: null, poolAddress: null },
+  ];
+  it("meaning/source/dash stay one short line each, no updated-at claim", () => {
+    for (const coin of coins) {
+      for (const id of ["market-cap", "pool-liquidity", "volume-24h", "transactions-24h", "holders"] as const) {
+        const x = coinDetailStatExplain(id, coin);
+        assert.ok(x.meaning.length <= 130, `${coin.symbol} ${id} meaning ${x.meaning.length}: ${x.meaning}`);
+        assert.ok(x.source.length <= 190, `${coin.symbol} ${id} source ${x.source.length}: ${x.source}`);
+        assert.ok(x.dash.length <= 80, `${coin.symbol} ${id} dash: ${x.dash}`);
+        assert.doesNotMatch(`${x.meaning} ${x.source} ${x.dash}`, /updated|just now|fresh|seconds ago/i, `${coin.symbol} ${id} fake freshness`);
+        assert.match(x.dash, /[Dd]ash =/, `${coin.symbol} ${id} dash line`);
+      }
+    }
   });
 });

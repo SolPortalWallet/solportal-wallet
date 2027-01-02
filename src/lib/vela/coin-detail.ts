@@ -692,8 +692,10 @@ const WRAPPED_NAME: Record<string, string> = {
 };
 
 /**
- * Plain-words explain sheet for a tapped stat box: what it means,
- * where the number came from, and what a dash means. Sources are
+ * Plain-words explain sheet for a tapped stat box (Joe 2027-01-02:
+ * shorter — value, 1-2 line meaning, one source line, short dash
+ * line; no freshness is claimed because no stat payload carries a
+ * real updated-at). Sources are
  * named exactly as the feed proves them — big natives' market cap is
  * CoinGecko's true global cap (never the wrapped token's), volume /
  * liquidity / transactions are GeckoTerminal's for the pinned
@@ -723,66 +725,66 @@ export function coinDetailStatExplain(
     case "market-cap":
       return {
         title: "Market cap",
-        meaning: `Roughly what all ${coin.symbol} in circulation is worth at the current price. Bigger usually means a more established coin — it is not money you can take out.`,
+        meaning: `What all ${coin.symbol} in circulation is worth at today's price. Not money you can take out.`,
         source: bigNative
           ? isGramCoinTarget(coin.targetId)
-            ? `Source: CoinGecko's global market cap for ${coin.symbol}.`
-            : `Source: CoinGecko's global market cap for ${coin.symbol}. The wrapped token used for the chart has its own much smaller cap — that number is never shown here.`
+            ? `Source: CoinGecko global market cap for ${coin.symbol}.`
+            : `Source: CoinGecko global market cap for ${coin.symbol} — never the wrapped token's smaller cap.`
           : coin.kind === "solana"
-            ? "Source: Jupiter coin-level market cap for this exact verified mint — the same scope as the Ecosystem board, never a same-symbol coin and never a wrapped token's or one pool's cap."
+            ? "Source: Jupiter coin-level market cap for this exact mint. Never a same-symbol coin or one pool's cap."
             : ethMarket
-              ? `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price; if CoinGecko cannot answer, GeckoTerminal's token-level cap for that exact contract under the same supply check — never one pool's cap or FDV, and never a same-symbol coin.`
+              ? `Source: CoinGecko coin-level cap for ${coin.symbol}, checked against the exact pinned contract (GeckoTerminal exact-contract cap if CoinGecko can't answer). Never one pool or a same-symbol coin.`
             : bnbMarket
               ? bnbPeg
-                ? `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price — never the Binance-Peg token's own smaller cap, one pool's cap or FDV, and never a same-symbol coin.`
-                : `Source: CoinGecko's coin-level market cap for ${coin.symbol}, cross-checked against the exact pinned contract's price; if CoinGecko cannot answer, GeckoTerminal's token-level cap for that exact contract under the same supply check — never one pool's cap or FDV, and never a same-symbol coin.`
-              : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}, never a same-symbol coin.`,
-        dash: "A dash means we could not read a trustworthy market cap right now. It never means zero.",
+                ? `Source: CoinGecko coin-level cap for ${coin.symbol}, checked against the exact pinned contract. Never the Binance-Peg token's own cap.`
+                : `Source: CoinGecko coin-level cap for ${coin.symbol}, checked against the exact pinned contract (GeckoTerminal exact-contract cap if CoinGecko can't answer). Never one pool or a same-symbol coin.`
+              : `Source: Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
+        dash: "Dash = couldn't read it right now. Never zero.",
       };
     case "pool-liquidity":
       return {
         title: "Pool liquidity",
-        meaning: `How much money sits in ${pool} for trading. It is one pool only, not every pool added together, and it is not a promise you can sell at the shown price.`,
+        meaning: `Money sitting in ${pool} for trading — one pool only, not a promise you can sell at the shown price.`,
         source:
           coin.kind === "solana"
             ? `Source: reported for the one credited GeckoTerminal chart pool for this exact mint.${poolAddr}`
             : isGramCoinTarget(coin.targetId)
-              ? `Source: GeckoTerminal reserve for ${pool}, SolPortal's pinned DeDust GRAM/USDT pool.${poolAddr}`
-              : `Source: GeckoTerminal reserve for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ` for the exact pinned ${coin.symbol} contract`}.${poolAddr}`,
-        dash: "A dash means that pool's liquidity could not be read or did not pass our spoof check. It never means zero.",
+              ? `Source: GeckoTerminal reserve for ${pool} — pinned DeDust GRAM/USDT pool.${poolAddr}`
+              : `Source: GeckoTerminal reserve for ${pool}${wrapped ? `, top pool for ${wrapped}` : ` for the exact pinned ${coin.symbol} contract`}.${poolAddr}`,
+        dash: "Dash = pool couldn't be read or failed our spoof check. Never zero.",
       };
     case "volume-24h":
       return {
         title: "Volume 24h",
-        meaning: `How much ${coin.symbol} changed hands on decentralized exchanges in the past 24 hours. More volume usually means easier trading.`,
+        meaning: `${coin.symbol} traded on decentralized exchanges in 24 hours. More usually means easier trading.`,
         source: bigNative
           ? isGramCoinTarget(coin.targetId)
-            ? `Source: GeckoTerminal trading volume in ${pool}, SolPortal's pinned DeDust GRAM/USDT pool. That is one pool's DEX volume, not every exchange in the world.${poolAddr}`
-            : `Source: GeckoTerminal trading volume for ${wrapped ?? coin.symbol}. That is DEX volume, not every exchange in the world.`
+            ? `Source: GeckoTerminal volume in ${pool} — pinned DeDust GRAM/USDT pool, one pool's DEX volume.${poolAddr}`
+            : `Source: GeckoTerminal DEX volume for ${wrapped ?? coin.symbol} — not every exchange in the world.`
           : coin.kind === "solana"
-            ? "Source: Jupiter coin-level buy plus sell volume for this exact verified mint, past 24 hours — the same scope as the Ecosystem board, not one pool's volume."
+            ? "Source: Jupiter coin-level buy plus sell volume for this exact mint, past 24 hours. Not one pool's volume."
             : ethMarket
-              ? `Source: GeckoTerminal trading volume for the exact pinned ${coin.symbol} contract on Ethereum. That is DEX volume, not every exchange in the world.`
+              ? `Source: GeckoTerminal DEX volume for the exact pinned ${coin.symbol} contract on Ethereum.`
             : bnbMarket
-              ? `Source: GeckoTerminal trading volume for the exact pinned ${coin.symbol} contract on BNB Chain. That is DEX volume, not every exchange in the world.`
-              : `Source: the Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
-        dash: "A dash means volume could not be read right now. It never means zero trades.",
+              ? `Source: GeckoTerminal DEX volume for the exact pinned ${coin.symbol} contract on BNB Chain.`
+              : `Source: Market feed row for the exact pinned ${coin.symbol} contract on ${coin.networkName}.`,
+        dash: "Dash = couldn't read it right now. Never zero trades.",
       };
     case "transactions-24h":
       return {
         title: "Transactions 24h",
-        meaning: `How many buys plus sells happened in ${pool} in the past 24 hours. It counts trades in that one pool, not every transfer on ${coin.networkName}.`,
+        meaning: `Buys plus sells in ${pool} in 24 hours — that one pool, not every ${coin.networkName} transfer.`,
         source: isGramCoinTarget(coin.targetId)
-          ? `Source: GeckoTerminal buy and sell counts for ${pool}, SolPortal's pinned DeDust GRAM/USDT pool.${poolAddr}`
-          : `Source: GeckoTerminal buy and sell counts for ${pool}${wrapped ? `, the top pool for ${wrapped}` : ""}.${poolAddr}`,
-        dash: "A dash means the count could not be read right now. It is never zero — we do not guess a number.",
+          ? `Source: GeckoTerminal buy/sell counts for ${pool} — pinned DeDust GRAM/USDT pool.${poolAddr}`
+          : `Source: GeckoTerminal buy/sell counts for ${pool}${wrapped ? `, top pool for ${wrapped}` : ""}.${poolAddr}`,
+        dash: "Dash = couldn't read it right now. Never zero.",
       };
     case "holders":
       return {
         title: "Holders",
-        meaning: `How many wallets hold ${coin.symbol}. More holders can mean wider spread, but one person can own many wallets.`,
+        meaning: `Wallets holding ${coin.symbol}. One person can own many wallets.`,
         source: "Source: Token Check for this exact mint.",
-        dash: "A dash means the holder count could not be read right now. It never means zero holders.",
+        dash: "Dash = couldn't read it right now. Never zero holders.",
       };
   }
 }
@@ -1109,4 +1111,35 @@ export function coinDetailCapsLedger(input: {
     value: `≤ ${num(input.xchainCapSol)} SOL`, subValue: "live quote · start small",
     sealTop: "QUOTE", sealBottom: "FIRST",
   }];
+}
+
+/**
+ * WHAT YOU CAN DO row tap (Joe 2027-01-02): a caps-ledger row opens
+ * the SAME door the Vault Lever already opens for that row — Send /
+ * Claim link reuse the exact MOVE door action, Sell / Swap reuse the
+ * TRADE handlers — and only while that lever door is enabled, so
+ * gated, copycat and decimals-null rows stay absent or display-only
+ * with no chevron. No new money path: caps, fees and signers live in
+ * the doors themselves, untouched. The Practice row never maps to a
+ * door (it promises no mainnet cap and implies no earning).
+ */
+export type CoinDetailCapsRowDoor =
+  | { kind: "move"; action: CoinDetailMoveAction; ariaLabel: string }
+  | { kind: "sell" | "swap"; ariaLabel: string };
+
+export function coinDetailCapsRowDoor(
+  row: Pick<CoinDetailCapsRow, "id" | "label" | "sub">,
+  coin: CoinDetailCoin,
+  practice: boolean,
+): CoinDetailCapsRowDoor | null {
+  if (practice) return null;
+  const doors = coinDetailDoors(coin, practice);
+  const ariaLabel = `${row.label} ${coin.symbol} — ${row.sub}`;
+  if (row.id === "send" || row.id === "claim") {
+    const door = doors.move.find((d) => d.id === (row.id === "send" ? "send" : "send-by-link"));
+    return door?.enabled ? { kind: "move", action: door.action, ariaLabel } : null;
+  }
+  if (row.id === "sell") return doors.sell.enabled ? { kind: "sell", ariaLabel } : null;
+  if (row.id === "swap") return doors.swap.enabled ? { kind: "swap", ariaLabel } : null;
+  return null;
 }
