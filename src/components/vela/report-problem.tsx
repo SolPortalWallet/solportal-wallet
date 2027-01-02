@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Bug, Check, Copy } from "lucide-react";
 import { formatProblemReport } from "@/lib/vela/report-problem";
 import { SettingsRow } from "@/components/vela/more-ui";
@@ -10,7 +10,16 @@ import { Overlay } from "@/components/vela/ui";
  * the clipboard, and always shows the exact text so the user reviews it before sharing.
  * Nothing is sent or stored; if the clipboard is refused the text stays selectable.
  */
-export function ReportProblemRow({ version, telegram }: { version: string; telegram: boolean }) {
+export function ReportProblemRow({
+  version,
+  telegram,
+  renderTrigger,
+}: {
+  version: string;
+  telegram: boolean;
+  /** Web More drawer tile instead of the list row; same open/report flow. */
+  renderTrigger?: (open: () => void) => ReactNode;
+}) {
   const [report, setReport] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -35,7 +44,11 @@ export function ReportProblemRow({ version, telegram }: { version: string; teleg
 
   return (
     <>
-      <SettingsRow icon={Bug} tone="gold" title="Report a problem" subtitle="Copy a safe report to share. Nothing is sent" onClick={() => void open()} />
+      {renderTrigger ? (
+        renderTrigger(() => void open())
+      ) : (
+        <SettingsRow icon={Bug} tone="gold" title="Report a problem" subtitle="Copy a safe report to share. Nothing is sent" onClick={() => void open()} />
+      )}
       {report ? (
         <Overlay label="Report a problem" onClose={() => setReport(null)}>
           <h2 className="text-xl font-semibold tracking-tight">Report a problem</h2>

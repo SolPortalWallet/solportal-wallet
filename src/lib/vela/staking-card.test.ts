@@ -6,7 +6,8 @@
  * the mainnet Giveaway Links card, vault-gated, honest mainnet copy.
  * Layers icon and "stake" destination; emblem swapped to the engraved
  * coin-stack Option 1 art 2026-12-26 (more-emblems.test.ts).
- * the Earn & Buy Stake row stays. Practice staking is simulated, so the
+ * the duplicate Earn & Buy Stake row was removed 2027-01-02 (Joe-approved
+ * More bottom still): the Staking card is the one door. Practice staking is simulated, so the
  * copy must say so and promise no yield. Gated on a Practice wallet too:
  * sandbox + mainnet vault + no playground wallet would route the dual
  * "stake" destination to MainnetStakePage behind Practice copy
@@ -32,8 +33,9 @@ describe("staking card in the empty Practice More spot", () => {
     assert.ok(incineratorAt > stakingAt, "wide Incinerator card stays below the filled row");
   });
 
-  it("keeps the Earn & Buy Stake row and the existing stake destination", () => {
-    assert.match(moreView, /title="Stake"\n\s+subtitle=\{onMainnet \? "Liquid staking: JitoSOL, mSOL, JupSOL and more" : "Liquid or native SOL staking"\}/);
+  it("has no duplicate Stake row; the existing stake destination stays", () => {
+    assert.doesNotMatch(moreView.slice(moreView.indexOf("function MoreRoot()"), moreView.indexOf("function SolanaToolCard")), /title="Stake"/);
+    assert.equal(moreView.split('title="Staking"').length - 1, 2, "Practice + mainnet Staking cards only");
     assert.match(moreView, /if \(more === "stake"\) return <StakePage \/>;/);
     assert.match(moreView, /more === "stake" \? MainnetStakePage/);
   });

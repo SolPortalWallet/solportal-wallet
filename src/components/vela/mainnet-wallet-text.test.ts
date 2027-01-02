@@ -38,7 +38,7 @@ describe("Solana wallet Receive and notes, by mode", () => {
     assert.equal(n.backup, "Your recovery phrase is your backup. Deleting the Home Screen app or clearing Safari data removes this wallet from this device.");
     assert.equal(
       n.beta,
-      "Beta: up to 1 SOL per send, 2 SOL per swap and 0.5 SOL per site approval. Swap, Incinerator and the in-app browser use this wallet. Buy SOL with Coinbase from More › Earn & Buy. To practice with practice funds, turn on Practice mode in More › Settings & security.",
+      "Beta: up to 1 SOL per send, 2 SOL per swap and 0.5 SOL per site approval. Swap, Incinerator and the in-app browser use this wallet. Buy SOL with Coinbase from More › Wallet & More. To practice with practice funds, turn on Practice mode at the bottom of More.",
     );
   });
 

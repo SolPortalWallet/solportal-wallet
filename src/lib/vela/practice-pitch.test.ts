@@ -141,7 +141,8 @@ describe("Practice Buy (Option A)", () => {
     );
     const practiceBuy = more.slice(more.indexOf("function PracticeBuyPage"), more.indexOf("function BuyComingSoon"));
     assert.match(practiceBuy, /Coinbase card buy is live only on mainnet/);
-    assert.match(more, /Practice — Coinbase card buy live only on mainnet/);
+    // Drawer tile (2027-01-02): Coinbase named only on mainnet, Practice buy in Practice.
+    assert.match(more, /title="Buy SOL" subtitle=\{onMainnet \? "with Coinbase" : "Practice buy"\}/);
     for (const src of [PRACTICE_BUY_COPY.body, PRACTICE_BUY_COPY.detail, practiceBuy]) {
       assert.doesNotMatch(src, /not live|staging is in review|filled in|prefill/i);
     }

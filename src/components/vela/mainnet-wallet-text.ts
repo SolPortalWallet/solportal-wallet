@@ -60,6 +60,6 @@ export function mainnetWalletNotes({
     : `This wallet was imported from a private key, so it has no recovery phrase. Keep that private key backed up somewhere safe. ${cleared}`;
   const beta = telegram
     ? `Beta: up to ${sendCapSol} SOL per send and ${swapCapSol} SOL per swap. Swap, SOL → GRAM and Incinerator use this wallet.${phraseWallet ? " Your TON address is on TON Home." : ""}`
-    : `Beta: up to ${sendCapSol} SOL per send, ${swapCapSol} SOL per swap and ${dappCapSol} SOL per site approval. Swap, Incinerator and the in-app browser use this wallet. Buy SOL with Coinbase from More › Earn & Buy. To practice with practice funds, turn on Practice mode in More › Settings & security.`;
+    : `Beta: up to ${sendCapSol} SOL per send, ${swapCapSol} SOL per swap and ${dappCapSol} SOL per site approval. Swap, Incinerator and the in-app browser use this wallet. Buy SOL with Coinbase from More › Wallet & More. To practice with practice funds, turn on Practice mode at the bottom of More.`;
   return { backup, beta };
 }
