@@ -23,7 +23,7 @@ test("mint-on-share: first tap mints+saves+shows, second shares the frozen link"
   assert.match(page, /data-testid="request-outgoing"/);
   assert.match(page, /Saved on this device only — never sent to SolPortal/);
   assert.match(page, /Check a payer receipt/);
-  assert.match(page, /matchReceiptText\(pasteReceipt, outgoing\)/);
+  assert.match(page, /matchReceiptText\(pasteReceipt, solanaOutgoing\)/);
   assert.doesNotMatch(page, /verified paid/i);
 });
 
@@ -67,8 +67,9 @@ test("reference stays fragment-only: codec, card, OG and server routes never car
     const src = readFileSync(file, "utf8");
     assert.doesNotMatch(src, /request-reference|solportal\.request-(outgoing|receipts)/, file);
   }
-  // Address-bar scrub after Solana request decode.
+  // Address-bar scrub after Solana/ETH request decode.
   assert.match(page, /window\.location\.hash\.startsWith\("#request&"\)/);
+  assert.match(page, /window\.location\.hash\.startsWith\("#request-eth&"\)/);
   assert.match(page, /history\.replaceState\(window\.history\.state, "", window\.location\.pathname \+ window\.location\.search\)/);
 });
 
@@ -110,6 +111,6 @@ test("FIX FIRST wiring: guard re-arms, acks consumed once, stage classification,
   assert.match(page, /mintedRequestUsable\(minted,/);
   assert.match(page, /ensureMintedRequest\(mintedForReq \? minted : null,/);
   assert.doesNotMatch(page, /outgoing\.slice\(0, 10\)/);
-  assert.match(page, /removeRequestReceipt\(localStorage, payerReceipts\[0\]\.id\)/);
+  assert.match(page, /removeActiveReceiptsForReference\(localStorage, requestFrom\.reference\)/);
   assert.match(page, /already-paid warning for this request will go away/);
 });
