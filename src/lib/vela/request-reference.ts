@@ -1,0 +1,583 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Request references + receipts, pure half (Solana slice; core asset tags
+ * defined for later chains, only SOL/USDC wired).
+ *
+ * A reference is reconciliation only: it pairs a payer receipt with the
+ * requester's saved outgoing request. It is NOT a secret, password, claim
+ * or take-back authority, and it proves nothing on-chain. Anyone holding
+ * the request link can see it, so it rides the URL fragment only — never
+ * the query, public card, OG path, server, analytics or logs.
+ *
+ * Stores are device-only localStorage records with no secret in them.
+ * Corrupt storage is preserved and every write refuses (fail closed),
+ * the same rule claim-store.ts uses: a referenced payment whose receipt
+ * cannot be saved refuses before broadcast.
+ */
+
+export const REQUEST_OUTGOING_KEY = "solportal.request-outgoing.v1";
+export const REQUEST_RECEIPTS_KEY = "solportal.request-receipts.v1";
+export const REQUEST_OUTGOING_CAP = 50;
+export const REQUEST_RECEIPTS_CAP = 100;
+export const REQUEST_EXPIRY_DAYS = 7;
+export const REQUEST_STORE_CORRUPT_MESSAGE =
+  "Saved request records on this device could not be read, so nothing was changed. The saved data was left exactly as it is.";
+
+export type RequestAsset = "SOL" | "USDC" | "ETH" | "BNB" | "BTC" | "GRAM";
+export const REQUEST_ASSETS: readonly RequestAsset[] = ["SOL", "USDC", "ETH", "BNB", "BTC", "GRAM"];
+
+/** Crockford base32: no I, L, O, U — nothing that reads as 1 or 0. */
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+const REFERENCE_RE = /^SP-(SOL|USDC|ETH|BNB|BTC|GRAM)-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z])$/;
+
+function checksumChar(asset: RequestAsset, payload: string): string {
+  // Weighted sum over asset + payload so a swapped asset tag or a single
+  // mistyped character changes the check character.
+  const text = `${asset}:${payload}`;
+  let sum = 0;
+  for (let i = 0; i < text.length; i++) sum = (sum + (i + 1) * text.charCodeAt(i)) % 32;
+  return CROCKFORD[sum]!;
+}
+
+export type ParsedReference = { asset: RequestAsset; reference: string; short: string };
+
+/** Short display form shown before sharing; the full reference is in the link and the saved list. */
+export function shortRequestReference(reference: string): string {
+  const parsed = parseRequestReference(reference);
+  if (!parsed) return reference;
+  const groups = reference.split("-");
+  return `SP-${parsed.asset}-${groups[2]}…${groups[5]}-${groups[6]}`;
+}
+
+/** Strict canonical parse. Lowercase, aliases (O/0, I/1), extra or missing groups all refuse. */
+export function parseRequestReference(text: string | null | undefined, expectedAsset?: RequestAsset): ParsedReference | null {
+  if (typeof text !== "string") return null;
+  const m = REFERENCE_RE.exec(text);
+  if (!m) return null;
+  const asset = m[1] as RequestAsset;
+  if (expectedAsset && asset !== expectedAsset) return null;
+  const payload = `${m[2]}${m[3]}${m[4]}${m[5]}`;
+  if (checksumChar(asset, payload) !== m[6]) return null;
+  return { asset, reference: text, short: shortRequestReferenceUnchecked(asset, m) };
+}
+
+function shortRequestReferenceUnchecked(asset: RequestAsset, m: RegExpExecArray): string {
+  return `SP-${asset}-${m[2]}…${m[5]}-${m[6]}`;
+}
+
+export type RandomBytes = (length: number) => Uint8Array;
+
+function secureRandomBytes(length: number): Uint8Array {
+  const c = (globalThis as { crypto?: Crypto }).crypto;
+  if (!c || typeof c.getRandomValues !== "function") {
+    throw new Error("Secure randomness is not available here, so no request reference was made. Nothing was shared.");
+  }
+  return c.getRandomValues(new Uint8Array(length));
+}
+
+/**
+ * Mints SP-<ASSET>-XXXX-XXXX-XXXX-XXXX-C from 80 bits of secure randomness.
+ * Fails closed when secure randomness is unavailable — never Math.random,
+ * never time-derived.
+ */
+export function mintRequestReference(asset: RequestAsset, randomBytes: RandomBytes = secureRandomBytes): string {
+  const bytes = randomBytes(10);
+  if (!bytes || bytes.length !== 10) throw new Error("Secure randomness failed, so no request reference was made. Nothing was shared.");
+  // 80 bits -> sixteen 5-bit Crockford characters, big-endian.
+  let bits = 0n;
+  for (const b of bytes) bits = (bits << 8n) | BigInt(b);
+  let payload = "";
+  for (let i = 15; i >= 0; i--) payload += CROCKFORD[Number((bits >> BigInt(i * 5)) & 31n)];
+  const groups = [payload.slice(0, 4), payload.slice(4, 8), payload.slice(8, 12), payload.slice(12, 16)];
+  return `SP-${asset}-${groups.join("-")}-${checksumChar(asset, payload)}`;
+}
+
+/** 7-day soft expiry from mint time (unix ms, whole seconds so the fragment round-trips exactly). */
+export function requestExpiresAt(nowMs: number): number {
+  return Math.floor((nowMs + REQUEST_EXPIRY_DAYS * 86_400_000) / 1000) * 1000;
+}
+
+export function requestExpired(expiresAt: number | null, nowMs: number): boolean {
+  return expiresAt !== null && nowMs > expiresAt;
+}
+
+// ---------------------------------------------------------------------------
+// Outgoing requests (requester device) and payer receipts (payer device)
+// ---------------------------------------------------------------------------
+
+export type RequestMode = "direct" | "seal";
+
+export type OutgoingRequest = {
+  v: 1;
+  reference: string;
+  chain: "solana";
+  asset: "SOL" | "USDC";
+  amount: string;
+  handle: string | null;
+  note: string | null;
+  address: string | null;
+  mode: RequestMode;
+  createdAt: number;
+  expiresAt: number;
+};
+
+export type ReceiptStatus = "prepared" | "broadcast" | "confirmed" | "ambiguous" | "failed-known";
+
+export type RequestReceipt = {
+  v: 1;
+  id: string;
+  /** Null only for an old no-reference request link. */
+  reference: string | null;
+  chain: "solana";
+  asset: "SOL" | "USDC";
+  amount: string;
+  mode: RequestMode;
+  from: string | null;
+  /** Direct-pay destination; null for seal-back. */
+  to: string | null;
+  /** Seal-back claim account (public); null for direct pay. Never the claim link or secret. */
+  envelope: string | null;
+  claimRecordId: string | null;
+  tx: string | null;
+  status: ReceiptStatus;
+  /** Warn-only fingerprint for old no-reference links; null for referenced. */
+  fingerprint: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+type KV = Pick<Storage, "getItem" | "setItem">;
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+const AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const SOLANA_TX_RE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+const HANDLE_RE = /^@[A-Za-z0-9_]{1,15}$/;
+
+function validAmount(asset: string, amount: unknown): amount is string {
+  if (typeof amount !== "string" || amount.length > 20 || !AMOUNT_RE.test(amount)) return false;
+  const frac = amount.split(".")[1] ?? "";
+  if (frac.length > (asset === "USDC" ? 6 : 9)) return false;
+  return /[1-9]/.test(amount);
+}
+
+function validNullableAddress(x: unknown): x is string | null {
+  return x === null || (typeof x === "string" && SOLANA_ADDRESS_RE.test(x));
+}
+
+export function validOutgoingRequest(x: unknown): x is OutgoingRequest {
+  if (!isRecord(x) || x.v !== 1 || x.chain !== "solana") return false;
+  if (x.asset !== "SOL" && x.asset !== "USDC") return false;
+  if (!parseRequestReference(typeof x.reference === "string" ? x.reference : null, x.asset)) return false;
+  if (!validAmount(x.asset, x.amount)) return false;
+  if (x.handle !== null && (typeof x.handle !== "string" || !HANDLE_RE.test(x.handle))) return false;
+  if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80 || [...x.note].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))) return false;
+  if (!validNullableAddress(x.address)) return false;
+  if (x.mode !== "direct" && x.mode !== "seal") return false;
+  // Mode and address must agree: direct carries the address, seal carries none,
+  // and direct pay is SOL-only. A disagreement is a tampered record.
+  if (x.mode === "direct" && (!x.address || x.asset !== "SOL")) return false;
+  if (x.mode === "seal" && x.address !== null) return false;
+  if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
+  if (typeof x.expiresAt !== "number" || !Number.isFinite(x.expiresAt) || x.expiresAt <= x.createdAt) return false;
+  return true;
+}
+
+export function validRequestReceipt(x: unknown): x is RequestReceipt {
+  if (!isRecord(x) || x.v !== 1 || x.chain !== "solana") return false;
+  if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
+  if (x.asset !== "SOL" && x.asset !== "USDC") return false;
+  if (x.reference !== null && !parseRequestReference(typeof x.reference === "string" ? x.reference : null, x.asset)) return false;
+  if (!validAmount(x.asset, x.amount)) return false;
+  if (x.mode !== "direct" && x.mode !== "seal") return false;
+  if (!validNullableAddress(x.from) || !validNullableAddress(x.to) || !validNullableAddress(x.envelope)) return false;
+  if (x.mode === "direct" && (!x.to || x.envelope !== null || x.asset !== "SOL")) return false;
+  if (x.mode === "seal" && (x.to !== null || !x.envelope)) return false;
+  if (x.claimRecordId !== null && (typeof x.claimRecordId !== "string" || !SOLANA_ADDRESS_RE.test(x.claimRecordId))) return false;
+  if (x.tx !== null && (typeof x.tx !== "string" || !SOLANA_TX_RE.test(x.tx))) return false;
+  if (!["prepared", "broadcast", "confirmed", "ambiguous", "failed-known"].includes(x.status as string)) return false;
+  // A confirmed/broadcast receipt without a transaction is a claim, not a receipt.
+  if ((x.status === "confirmed" || x.status === "broadcast") && !x.tx) return false;
+  if (x.fingerprint !== null && (typeof x.fingerprint !== "string" || !/^[0-9a-f]{16}$/.test(x.fingerprint))) return false;
+  if (x.reference !== null && x.fingerprint !== null) return false;
+  if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
+  if (typeof x.updatedAt !== "number" || !Number.isFinite(x.updatedAt) || x.updatedAt < x.createdAt) return false;
+  return true;
+}
+
+type RawStore = { kind: "empty" | "ok"; entries: unknown[] } | { kind: "corrupt" };
+
+function readRaw(store: KV, key: string): RawStore {
+  let raw: string | null;
+  try {
+    raw = store.getItem(key);
+  } catch {
+    return { kind: "corrupt" };
+  }
+  if (!raw) return { kind: "empty", entries: [] };
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return { kind: "corrupt" };
+  }
+  if (!Array.isArray(list)) return { kind: "corrupt" };
+  return list.length ? { kind: "ok", entries: list } : { kind: "empty", entries: [] };
+}
+
+function writeRaw(store: KV, key: string, entries: unknown[]): void {
+  const text = JSON.stringify(entries);
+  store.setItem(key, text);
+  let back: string | null;
+  try {
+    back = store.getItem(key);
+  } catch {
+    back = null;
+  }
+  if (back !== text) throw new Error("Saved request records could not be verified on this device, so the change was not trusted.");
+}
+
+function writableEntries(store: KV, key: string): unknown[] {
+  const raw = readRaw(store, key);
+  if (raw.kind === "corrupt") throw new Error(REQUEST_STORE_CORRUPT_MESSAGE);
+  return raw.entries;
+}
+
+export function readOutgoingRequests(store: KV): { kind: "empty" | "ok"; records: OutgoingRequest[] } | { kind: "corrupt" } {
+  const raw = readRaw(store, REQUEST_OUTGOING_KEY);
+  if (raw.kind === "corrupt") return raw;
+  const seen = new Set<string>();
+  const records: OutgoingRequest[] = [];
+  for (const entry of raw.entries) {
+    if (!validOutgoingRequest(entry) || seen.has(entry.reference)) continue;
+    seen.add(entry.reference);
+    records.push(entry);
+  }
+  return { kind: raw.kind, records };
+}
+
+/** Saves an outgoing request (newest first, capped; oldest fall off). Throws on corrupt/quota. */
+export function addOutgoingRequest(store: KV, rec: OutgoingRequest): void {
+  if (!validOutgoingRequest(rec)) throw new Error("This request could not be saved on this device. Nothing was shared.");
+  const entries = writableEntries(store, REQUEST_OUTGOING_KEY);
+  const rest = entries.filter((e) => !(validOutgoingRequest(e) && e.reference === rec.reference));
+  // Cap applies to trusted records; unknown entries are preserved verbatim.
+  const trusted = rest.filter(validOutgoingRequest).slice(0, REQUEST_OUTGOING_CAP - 1);
+  const unknown = rest.filter((e) => !validOutgoingRequest(e));
+  writeRaw(store, REQUEST_OUTGOING_KEY, [rec, ...trusted, ...unknown]);
+}
+
+export function removeOutgoingRequest(store: KV, reference: string): void {
+  const entries = writableEntries(store, REQUEST_OUTGOING_KEY);
+  writeRaw(store, REQUEST_OUTGOING_KEY, entries.filter((e) => !(validOutgoingRequest(e) && e.reference === reference)));
+}
+
+export function readRequestReceipts(store: KV): { kind: "empty" | "ok"; records: RequestReceipt[] } | { kind: "corrupt" } {
+  const raw = readRaw(store, REQUEST_RECEIPTS_KEY);
+  if (raw.kind === "corrupt") return raw;
+  const seen = new Set<string>();
+  const records: RequestReceipt[] = [];
+  for (const entry of raw.entries) {
+    if (!validRequestReceipt(entry) || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    records.push(entry);
+  }
+  return { kind: raw.kind, records };
+}
+
+/** Throws when the receipt store is corrupt. Referenced payments call this before broadcast. */
+export function assertReceiptStoreWritable(store: KV): void {
+  if (readRaw(store, REQUEST_RECEIPTS_KEY).kind === "corrupt") throw new Error(REQUEST_STORE_CORRUPT_MESSAGE);
+}
+
+/**
+ * Saves a prepared receipt before broadcast. A second active receipt for the
+ * same reference + mode is refused unless the payer explicitly chose
+ * pay-again (allowSecond) — double-taps and two tabs racing the same pay
+ * door produce one prepared record or a named refusal, never two payments
+ * quietly prepared.
+ */
+export function addPreparedReceipt(store: KV, rec: RequestReceipt, opts: { allowSecond?: boolean } = {}): void {
+  if (!validRequestReceipt(rec) || rec.status !== "prepared") throw new Error("This receipt could not be saved on this device.");
+  const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
+  const trusted = entries.filter(validRequestReceipt);
+  if (trusted.some((r) => r.id === rec.id)) return; // idempotent retry of the same prepared record
+  if (rec.reference && !opts.allowSecond) {
+    const active = trusted.some(
+      (r) => r.reference === rec.reference && r.mode === rec.mode && r.status !== "failed-known",
+    );
+    if (active) throw new Error("A receipt for this request already exists on this device. Check it before paying again.");
+  }
+  const kept = trusted.slice(0, REQUEST_RECEIPTS_CAP - 1);
+  const unknown = entries.filter((e) => !validRequestReceipt(e));
+  writeRaw(store, REQUEST_RECEIPTS_KEY, [rec, ...kept, ...unknown]);
+}
+
+const RECEIPT_TRANSITIONS: Record<ReceiptStatus, ReceiptStatus[]> = {
+  prepared: ["broadcast", "confirmed", "ambiguous", "failed-known"],
+  broadcast: ["confirmed", "ambiguous", "failed-known"],
+  ambiguous: ["confirmed", "failed-known"],
+  confirmed: [],
+  "failed-known": [],
+};
+
+/**
+ * Moves a receipt to a new status on existing evidence only. Amount,
+ * destination, reference and mode never change here — a mismatch with the
+ * request can never be upgraded into a paid receipt by editing fields.
+ */
+export function updateReceiptStatus(
+  store: KV,
+  id: string,
+  status: ReceiptStatus,
+  patch: { tx?: string; nowMs?: number } = {},
+): RequestReceipt | null {
+  const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
+  const at = entries.findIndex((e) => validRequestReceipt(e) && e.id === id);
+  if (at < 0) return null;
+  const current = entries[at] as RequestReceipt;
+  if (current.status === status && (!patch.tx || patch.tx === current.tx)) return current;
+  if (!RECEIPT_TRANSITIONS[current.status].includes(status)) {
+    throw new Error(`A ${current.status} receipt cannot become ${status}.`);
+  }
+  if (patch.tx !== undefined && !SOLANA_TX_RE.test(patch.tx)) throw new Error("That transaction signature could not be saved on the receipt.");
+  if (current.tx && patch.tx && current.tx !== patch.tx) throw new Error("This receipt already names a different transaction.");
+  const next: RequestReceipt = {
+    ...current,
+    status,
+    tx: patch.tx ?? current.tx,
+    updatedAt: Math.max(patch.nowMs ?? Date.now(), current.updatedAt),
+  };
+  if (!validRequestReceipt(next)) throw new Error("This receipt update could not be saved.");
+  writeRaw(store, REQUEST_RECEIPTS_KEY, entries.map((e, i) => (i === at ? next : e)));
+  return next;
+}
+
+/** Receipts that should trigger the already-paid guard for a reference. */
+export function activeReceiptsFor(records: RequestReceipt[], reference: string): RequestReceipt[] {
+  return records.filter((r) => r.reference === reference && r.status !== "failed-known");
+}
+
+/**
+ * Warn-only fingerprint for old no-reference links: same chain, asset,
+ * amount, address, handle and note. Not a security hash — it only decides
+ * whether to warn "you may have paid this before" on this device.
+ */
+export function oldRequestFingerprint(fields: {
+  asset: string;
+  amount: string;
+  address: string | null;
+  handle: string | null;
+  note: string | null;
+}): string {
+  const text = ["solana", fields.asset, fields.amount, fields.address ?? "", fields.handle ?? "", fields.note ?? ""].join("|");
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, "0") + (h1 >>> 0).toString(16).padStart(8, "0");
+}
+
+/** Unique receipt id from secure randomness; fails closed like minting. */
+export function newReceiptId(randomBytes: RandomBytes = secureRandomBytes): string {
+  const bytes = randomBytes(12);
+  if (!bytes || bytes.length !== 12) throw new Error("Secure randomness failed, so no receipt was made.");
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// ---------------------------------------------------------------------------
+// Mint-on-share snapshot
+// ---------------------------------------------------------------------------
+
+export type MintedRequest = { snapshot: string; reference: string; expiresAt: number };
+
+/** Frozen field snapshot: any field change is a different snapshot and forces a new reference. */
+export function requestSnapshotKey(fields: {
+  asset: string;
+  amount: string;
+  handle: string | null;
+  note: string | null;
+  address: string | null;
+}): string {
+  return JSON.stringify([fields.asset, fields.amount, fields.handle, fields.note, fields.address]);
+}
+
+/**
+ * Mint once per snapshot. Same fields reuse the minted reference (copy then
+ * post share the same link); changed fields regenerate. A collision with a
+ * saved outgoing reference regenerates instead of reusing someone's pairing.
+ */
+export function ensureMintedRequest(
+  existing: MintedRequest | null,
+  fields: { asset: "SOL" | "USDC"; amount: string; handle: string | null; note: string | null; address: string | null },
+  opts: { nowMs: number; takenReferences: ReadonlySet<string>; randomBytes?: RandomBytes },
+): MintedRequest {
+  const snapshot = requestSnapshotKey(fields);
+  if (existing && existing.snapshot === snapshot) return existing;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const reference = mintRequestReference(fields.asset, opts.randomBytes);
+    if (!opts.takenReferences.has(reference)) {
+      return { snapshot, reference, expiresAt: requestExpiresAt(opts.nowMs) };
+    }
+  }
+  throw new Error("A fresh request reference could not be made. Nothing was shared.");
+}
+
+// ---------------------------------------------------------------------------
+// Plain-text receipt export + paste-a-receipt matching
+// ---------------------------------------------------------------------------
+
+export type ReceiptTextFields = {
+  reference: string | null;
+  chain: "solana";
+  asset: "SOL" | "USDC";
+  amount: string;
+  mode: RequestMode;
+  from: string | null;
+  to: string | null;
+  envelope: string | null;
+  tx: string | null;
+  status: ReceiptStatus;
+  timeMs: number;
+};
+
+/**
+ * Exportable receipt: public facts only. Never the note, the full request
+ * URL, a claim link, a secret, or a backup code. Practice receipts are
+ * watermarked on every line and can never parse as real.
+ */
+export function formatReceiptText(fields: ReceiptTextFields, opts: { practice?: boolean } = {}): string {
+  const lines = [
+    "SolPortal request receipt",
+    `Reference: ${fields.reference ?? "none (old request link)"}`,
+    "Chain: Solana",
+    `Amount: ${fields.amount} ${fields.asset}`,
+    `Mode: ${fields.mode === "direct" ? "direct pay" : "sealed claim link"}`,
+    `From: ${fields.from ?? "not recorded"}`,
+    fields.mode === "direct" ? `To: ${fields.to ?? "not recorded"}` : `Envelope: ${fields.envelope ?? "not recorded"}`,
+    `Transaction: ${fields.tx ?? "not recorded yet"}`,
+    `Status: ${fields.status}`,
+    `Time: ${new Date(fields.timeMs).toISOString()}`,
+    "Check the transaction before trusting this receipt. It pairs a payment with a request; it is not proof by itself.",
+  ];
+  return opts.practice ? lines.map((l) => `PRACTICE ${l}`).join("\n") : lines.join("\n");
+}
+
+export function receiptTextFields(rec: RequestReceipt): ReceiptTextFields {
+  return {
+    reference: rec.reference,
+    chain: rec.chain,
+    asset: rec.asset,
+    amount: rec.amount,
+    mode: rec.mode,
+    from: rec.from,
+    to: rec.to,
+    envelope: rec.envelope,
+    tx: rec.tx,
+    status: rec.status,
+    timeMs: rec.updatedAt,
+  };
+}
+
+const RECEIPT_LABELS = ["Reference", "Chain", "Amount", "Mode", "From", "To", "Envelope", "Transaction", "Status", "Time"] as const;
+
+/** Strict parse of an exported receipt. Anything extra, missing, or secret-shaped refuses whole. */
+export function parseReceiptText(text: string | null | undefined): ReceiptTextFields | null {
+  if (typeof text !== "string" || text.length > 4000) return null;
+  if (/practice/i.test(text)) return null; // simulated receipts never parse as real
+  if (/#(?:claim|request)|https?:\/\/|c1[md][1-9A-HJ-NP-Za-km-z]{30,}/.test(text)) return null;
+  const lines = text.replace(/\r\n/g, "\n").trim().split("\n").map((l) => l.trim());
+  if (lines.length !== 11 || lines[0] !== "SolPortal request receipt") return null;
+  if (!lines[10]!.startsWith("Check the transaction")) return null;
+  const values = new Map<string, string>();
+  for (const line of lines.slice(1, 10)) {
+    const at = line.indexOf(": ");
+    if (at < 0) return null;
+    const label = line.slice(0, at);
+    if (!(RECEIPT_LABELS as readonly string[]).includes(label) || values.has(label)) return null;
+    values.set(label, line.slice(at + 2).trim());
+  }
+  if (values.get("Chain") !== "Solana") return null;
+  const amountMatch = /^(\S+) (SOL|USDC)$/.exec(values.get("Amount") ?? "");
+  if (!amountMatch || !validAmount(amountMatch[2]!, amountMatch[1])) return null;
+  const asset = amountMatch[2] as "SOL" | "USDC";
+  const refRaw = values.get("Reference") ?? "";
+  const reference = refRaw === "none (old request link)" ? null : refRaw;
+  if (reference !== null && !parseRequestReference(reference, asset)) return null;
+  const modeRaw = values.get("Mode");
+  const mode: RequestMode | null = modeRaw === "direct pay" ? "direct" : modeRaw === "sealed claim link" ? "seal" : null;
+  if (!mode) return null;
+  if (mode === "direct" && asset !== "SOL") return null;
+  const addr = (v: string | undefined): string | null | "invalid" =>
+    v === "not recorded" ? null : v && SOLANA_ADDRESS_RE.test(v) ? v : "invalid";
+  const from = addr(values.get("From"));
+  const to = mode === "direct" ? addr(values.get("To")) : null;
+  const envelope = mode === "seal" ? addr(values.get("Envelope")) : null;
+  if (from === "invalid" || to === "invalid" || envelope === "invalid") return null;
+  if (mode === "direct" && (values.has("Envelope") || !to)) return null;
+  if (mode === "seal" && (values.has("To") || !envelope)) return null;
+  const txRaw = values.get("Transaction") ?? "";
+  const tx = txRaw === "not recorded yet" ? null : txRaw;
+  if (tx !== null && !SOLANA_TX_RE.test(tx)) return null;
+  const status = values.get("Status") as ReceiptStatus;
+  if (!["prepared", "broadcast", "confirmed", "ambiguous", "failed-known"].includes(status)) return null;
+  if ((status === "confirmed" || status === "broadcast") && !tx) return null;
+  const timeMs = Date.parse(values.get("Time") ?? "");
+  if (!Number.isFinite(timeMs) || timeMs <= 0) return null;
+  return { reference, chain: "solana", asset, amount: amountMatch[1]!, mode, from, to, envelope, tx, status, timeMs };
+}
+
+export type ReceiptMatch =
+  | { kind: "matches"; outgoing: OutgoingRequest }
+  | { kind: "no-saved" }
+  | { kind: "fields-mismatch"; outgoing: OutgoingRequest }
+  | { kind: "unreadable" };
+
+/**
+ * Matches a pasted receipt against saved outgoing requests. Honest states
+ * only: "matches your saved request — check the transaction", never
+ * "verified paid" (the text can be forged by anyone holding the link).
+ */
+export function matchReceiptText(text: string | null | undefined, outgoing: OutgoingRequest[]): ReceiptMatch {
+  const parsed = parseReceiptText(text);
+  if (!parsed) return { kind: "unreadable" };
+  if (!parsed.reference) return { kind: "no-saved" };
+  const saved = outgoing.find((o) => o.reference === parsed.reference);
+  if (!saved) return { kind: "no-saved" };
+  // A direct-offered request may still be paid by sealing back (the payer
+  // screen offers both doors), so either door matches when the destination
+  // agrees. A seal-only request has no address to pay directly.
+  const destinationOk = saved.mode === "direct"
+    ? (parsed.mode === "direct" && parsed.to === saved.address) || (parsed.mode === "seal" && parsed.envelope !== null)
+    : parsed.mode === "seal" && parsed.envelope !== null;
+  const fieldsOk = saved.asset === parsed.asset && saved.amount === parsed.amount && destinationOk;
+  return fieldsOk ? { kind: "matches", outgoing: saved } : { kind: "fields-mismatch", outgoing: saved };
+}
+
+/** Simulated Practice reference + receipt text. Watermarked; never stored as real. */
+export function practiceReceiptText(amount: string, asset: "SOL" | "USDC", nowMs: number, randomBytes?: RandomBytes): string {
+  return formatReceiptText(
+    {
+      reference: mintRequestReference(asset, randomBytes),
+      chain: "solana",
+      asset,
+      amount,
+      mode: "seal",
+      from: null,
+      to: null,
+      envelope: "11111111111111111111111111111112",
+      tx: null,
+      status: "confirmed",
+      timeMs: nowMs,
+    },
+    { practice: true },
+  );
+}

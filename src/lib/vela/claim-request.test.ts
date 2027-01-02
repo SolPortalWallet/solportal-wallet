@@ -96,3 +96,58 @@ test("post on X intent: fixed host, whole message encoded, no secret", () => {
   assert.ok(!intent.searchParams.get("text")!.includes("#claim"));
   assert.throws(() => claimRequestPostOnXUrl(req, "https://app.solportalwallet.com/claim#claim&seed=secret"), /Not a request link/);
 });
+
+import { mintRequestReference, requestExpiresAt } from "@/lib/vela/request-reference";
+
+const fixedRefBytes = (seed: number) => (n: number) => new Uint8Array(Array.from({ length: n }, (_, i) => (seed + i * 37) & 0xff));
+
+test("referenced request: ref+exp fragment-only, query/card byte-identical, round-trips", () => {
+  const now = Date.UTC(2027, 0, 2) + 123; // non-whole-second mint time must still round-trip
+  const reference = mintRequestReference("SOL", fixedRefBytes(3));
+  const plain = validateClaimRequest({ token: "SOL", amount: "0.25", handle: "@friend", note: "bar tab", address: ADDR });
+  const req = validateClaimRequest({ token: "SOL", amount: "0.25", handle: "@friend", note: "bar tab", address: ADDR, reference, expiresAt: requestExpiresAt(now), nowMs: now });
+  assert.ok(plain && req);
+  const plainUrl = buildClaimRequestUrl(plain);
+  const url = buildClaimRequestUrl(req);
+  // Public query + card identical with and without the reference.
+  assert.equal(url.slice(url.indexOf("?"), url.indexOf("#")), plainUrl.slice(plainUrl.indexOf("?"), plainUrl.indexOf("#")));
+  assert.ok(!url.slice(0, url.indexOf("#")).includes(reference));
+  assert.ok(url.slice(url.indexOf("#")).includes(`ref=${reference}`));
+  assert.deepEqual(decodeClaimRequestHash(new URL(url).hash), { kind: "ok", request: req });
+  // Message text carries the reference only inside the link itself.
+  const message = claimRequestMessage(req, url);
+  assert.equal(message.split(reference).length - 1, 1);
+  const intent = new URL(claimRequestPostOnXUrl(req, url));
+  assert.equal(intent.searchParams.get("text"), message);
+});
+
+test("referenced request adversarial: cross-asset, malformed, duplicate, unknown key, stripped exp reject whole", () => {
+  const now = Date.UTC(2027, 0, 2);
+  const solRef = mintRequestReference("SOL", fixedRefBytes(3));
+  const usdcRef = mintRequestReference("USDC", fixedRefBytes(3));
+  const exp = Math.floor(requestExpiresAt(now) / 1000);
+  const base = `#request&token=SOL&amount=0.25&to=${ADDR}`;
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${usdcRef}&exp=${exp}`).kind, "invalid", "cross-asset");
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${solRef.toLowerCase()}&exp=${exp}`).kind, "invalid", "lowercase");
+  const badCheck = solRef.slice(0, -1) + (solRef.endsWith("0") ? "1" : "0");
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${badCheck}&exp=${exp}`).kind, "invalid", "bad checksum");
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${solRef}&ref=${solRef}&exp=${exp}`).kind, "invalid", "duplicate ref");
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${solRef}`).kind, "invalid", "ref without exp");
+  assert.equal(decodeClaimRequestHash(`${base}&exp=${exp}`).kind, "invalid", "exp without ref");
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${solRef}&exp=soon`).kind, "invalid", "bad exp");
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${solRef}&exp=${exp}&evil=1`).kind, "invalid", "unknown key");
+  assert.equal(decodeClaimRequestHash(`${base}&evil=1`).kind, "invalid", "unknown key on old link");
+  assert.equal(decodeClaimRequestHash(`${base}&note=${"x".repeat(2100)}`).kind, "invalid", "oversize fragment");
+  // Expired still decodes (payer screen asks an extra confirm); absurd future refuses.
+  const expired = decodeClaimRequestHash(`${base}&ref=${solRef}&exp=${Math.floor(now / 1000) - 60}`);
+  assert.equal(expired.kind, "ok");
+  assert.equal(decodeClaimRequestHash(`${base}&ref=${solRef}&exp=${Math.floor(now / 1000) + 400 * 86400}`).kind, "invalid");
+  // Old no-reference link still decodes with honest nulls.
+  const old = decodeClaimRequestHash(base);
+  assert.equal(old.kind, "ok");
+  if (old.kind === "ok") { assert.equal(old.request.reference, null); assert.equal(old.request.expiresAt, null); }
+  // USDC seal-back reference round-trips.
+  const usdc = validateClaimRequest({ token: "USDC", amount: "25", reference: usdcRef, expiresAt: requestExpiresAt(now), nowMs: now });
+  assert.ok(usdc);
+  assert.deepEqual(decodeClaimRequestHash(new URL(buildClaimRequestUrl(usdc)).hash), { kind: "ok", request: usdc });
+});
