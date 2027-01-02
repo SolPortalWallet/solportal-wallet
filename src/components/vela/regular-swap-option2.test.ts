@@ -53,6 +53,13 @@ describe("regular Solana Swap Option 2 Solomon Portal (Joe-approved 2026-12-26)"
     }
   });
 
+  it("banner top edge is clean: no yellow trapezoid notch (Joe, 2027-01-02)", () => {
+    assert.doesNotMatch(swap, /clip-path:polygon\(18%_0,82%_0,100%_100%,0_100%\)/, "yellow notch tab removed from banner top edge");
+    // Banner itself stays: art, brand line, title, subtitle, border.
+    assert.match(swap, /rounded-\[20px\] border-\[1\.5px\] border-\[#ffd21f\] bg-\[#0a0903\]/, "banner frame kept");
+    assert.match(swap, />Swap<\/h1>/, "Swap title kept");
+  });
+
   it("Platform fee row clears the bottom nav: scroll clearance on web twin", () => {
     assert.match(swap, /pb-32/, "bottom padding so the last detail row is fully visible above the nav");
   });
