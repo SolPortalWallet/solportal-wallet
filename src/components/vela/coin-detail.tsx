@@ -55,6 +55,7 @@ import {
 import { BIG_FOUR_CHART_SOURCE, bigFourChartId, parseBigFourChart } from "@/lib/vela/big-four-chart";
 import { formatAmt, formatCompactUsd, formatUsd, shortAddr } from "@/lib/vela/format";
 import { MAINNET_BETA_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, TON_SEND_CAP_TON } from "@/lib/vela/mainnet-core";
+import { XCHAIN_MAX_SOL } from "@/lib/vela/xchain";
 import { privateImageSrc } from "@/lib/vela/private-image";
 import {
   coinSheetChangeText,
@@ -398,7 +399,7 @@ export function CoinDetailView({
     coin,
     practice,
     swapCapSol: MAINNET_SWAP_CAP_SOL,
-    xchainCapSol: MAINNET_SEND_CAP_SOL,
+    xchainCapSol: XCHAIN_MAX_SOL,
     claimCapSol: MAINNET_BETA_CAP_SOL,
   });
   const safety = coinDetailSafetyLine(coin);
@@ -406,7 +407,7 @@ export function CoinDetailView({
     coin,
     practice,
     swapCapSol: MAINNET_SWAP_CAP_SOL,
-    xchainCapSol: MAINNET_SEND_CAP_SOL,
+    xchainCapSol: XCHAIN_MAX_SOL,
     claimCapSol: MAINNET_BETA_CAP_SOL,
     sendCapSol: MAINNET_SEND_CAP_SOL,
     gramSendCap: TON_SEND_CAP_TON,
@@ -680,6 +681,8 @@ export function CoinDetailView({
             </p>
           </div>
 
+          {capsLedger.length > 0 ? (
+          <>
           <div className="mt-5 flex items-center justify-between gap-2">
             <StampLabel>WHAT YOU CAN DO</StampLabel>
             <span className="shrink-0 rounded-full border border-[#e0b86a]/50 px-2.5 py-1 text-[10px] font-bold tracking-[0.18em] text-[#e0b86a]">
@@ -699,7 +702,7 @@ export function CoinDetailView({
                   <span className="block text-xs leading-tight text-pretty text-muted">{row.sub}</span>
                 </span>
                 <span className="min-w-0 flex-1 text-right">
-                  <span className="block truncate text-[15px] font-bold whitespace-nowrap tabular-nums text-[#f6ecd4]">{row.value}</span>
+                  <span className="block text-[15px] leading-tight font-bold text-pretty tabular-nums text-[#f6ecd4]">{row.value}</span>
                   <span className="block text-xs leading-tight text-pretty text-muted">{row.subValue}</span>
                 </span>
                 <span aria-hidden className="h-11 shrink-0 border-l border-dashed border-[#e0b86a]/40" />
@@ -715,6 +718,8 @@ export function CoinDetailView({
               </div>
             ))}
           </div>
+          </>
+          ) : null}
 
           <div
             className="relative mt-4 flex items-center gap-3 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.14),rgba(0,0,0,0.35)_60%)] px-3.5 py-3"
@@ -735,7 +740,7 @@ export function CoinDetailView({
                 <span className="rounded-full border border-[#e0b86a]/50 px-2 py-0.5 text-[9px] font-bold tracking-[0.16em] text-[#e0b86a]">FREE · NO NFT</span>
               </span>
               <span className="mt-1 block text-[13px] leading-snug text-pretty text-muted">
-                A fee-paying swap or reclaim activates it: <strong className="text-[#f6ecd4]">1 free burn/reclaim a month</strong> (≤10 accounts, fee waived ≤0.0005 SOL).
+                {practice ? "Practice doesn't earn it — mainnet only. " : ""}A fee-paying Solana mainnet swap or reclaim activates it: <strong className="text-[#f6ecd4]">1 free burn/reclaim a month</strong> (≤10 accounts, fee waived ≤0.0005 SOL). Earn and free-burn phone proof still being checked.
               </span>
             </span>
           </div>

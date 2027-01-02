@@ -27,7 +27,7 @@
  * - Practice never opens a mainnet door: every door is practice-only
  *   or gated, and the page is PRACTICE-labelled.
  */
-import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
+import { USDC_MINT, USDT_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { formatUnits, splSendAsset, splSendEligible, splSendGatedReason } from "@/lib/vela/spl-send";
 import { CLAIM_FEE_BPS } from "@/lib/vela/claim-link";
 import { PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
@@ -905,6 +905,8 @@ export const LOWER_NATIVE_VALUE_CAP_SOL = 1; // ETH/BNB/BTC_VALUE_CAP_SOL
 export const LOWER_CLAIM_VALUE_CAP_SOL = 0.5; // ETH/BNB/BTC_CLAIM_VALUE_CAP_SOL
 export const LOWER_CLAIM_FEE_BPS = 50; // ETH/BNB_CLAIM_FEE_BPS
 export const LOWER_SWAP_FEE_BPS = 85; // ETH_SWAP_FEE_BPS / BNB_SWAP_FEE_BPS
+export const LOWER_GRAM_CLAIM_CAP_GRAM = 10; // TON_CLAIM_CAP_GRAM, placed per link incl. fee reserve
+export const LOWER_GRAM_CLAIM_FEE_BPS = 50; // TON_CLAIM_FEE_BPS
 
 export type CoinDetailCapsRow = {
   id: string;
@@ -936,20 +938,25 @@ export function coinDetailCapsLedger(input: {
     }];
   }
   if (coin.kind === "solana") {
+    // Ledger rows are door claims (Security Reviewer, PR #603):
+    // Send/Swap rows only when decimals are proven, exactly like
+    // coinDetailDoors gates the lever. Claim-link door stays open
+    // for SOL/USDC regardless, so its row stays.
+    const decimalsProven = coin.decimals !== null;
     const rows: CoinDetailCapsRow[] = [];
-    if (isSolCoin(coin)) {
+    if (isSolCoin(coin) && decimalsProven) {
       rows.push({
         id: "send", label: "Send", sub: "Solana address",
         value: `up to ${num(input.sendCapSol)} SOL`, subValue: "beta cap per send",
         sealTop: "CAP", sealBottom: `${num(input.sendCapSol)} SOL`,
       });
-    } else {
+    } else if (decimalsProven) {
       const asset = splSendAsset(coin.mint);
       if (asset) {
         const ceiling = num(Number(formatUnits(asset.unitCeiling, asset.decimals)));
         rows.push({
           id: "send", label: "Send", sub: "Solana address",
-          value: `up to ${ceiling} ${coin.symbol}`, subValue: "≤ 1 SOL value · lower wins",
+          value: `up to ${ceiling} ${coin.symbol}`, subValue: `≤ ${num(input.sendCapSol)} SOL value · lower wins`,
           sealTop: "CAP", sealBottom: `${ceiling} ${coin.symbol}`,
         });
       }
@@ -957,15 +964,21 @@ export function coinDetailCapsLedger(input: {
     if (claimLinkAllowed(coin)) {
       rows.push({
         id: "claim", label: "Claim link", sub: "private DM only",
-        value: `≤ ${num(input.claimCapSol)} SOL value`, subValue: "receiver gets full",
+        value: `≤ ${num(input.claimCapSol)} SOL value`, subValue: `${pct(CLAIM_FEE_BPS)} fee on top · receiver gets full`,
         sealTop: "FEE", sealBottom: pct(CLAIM_FEE_BPS),
       });
     }
-    rows.push({
-      id: "swap", label: "Swap", sub: "in-wallet on Solana",
-      value: `≤ ${num(input.swapCapSol)} SOL value`, subValue: "regular SOL/USDC/USDT swaps",
-      sealTop: "FEE", sealBottom: pct(PLATFORM_FEE_BPS),
-    });
+    if (decimalsProven) {
+      // The typically-0.85% wording belongs to regular SOL/USDC/USDT
+      // swaps only; every other mint hears the fee is shown first.
+      const regular = coin.mint === WSOL_MINT || coin.mint === USDC_MINT || coin.mint === USDT_MINT;
+      rows.push({
+        id: "swap", label: "Swap", sub: "in-wallet on Solana",
+        value: `≤ ${num(input.swapCapSol)} SOL value`,
+        subValue: regular ? `typically ${pct(PLATFORM_FEE_BPS)} fee` : "fee shown before you sign",
+        sealTop: "FEE", sealBottom: regular ? pct(PLATFORM_FEE_BPS) : "SHOWN",
+      });
+    }
     return rows;
   }
   if (isEthCoin(coin) || isBnbCoin(coin)) {
@@ -982,12 +995,18 @@ export function coinDetailCapsLedger(input: {
       },
       {
         id: "claim", label: "Claim link", sub: "private DM only",
-        value: `≤ ${num(claimValueCap)} SOL value`, subValue: "receiver gets full",
+        value: `≤ ${unit} ${coin.symbol} · ≤ ${num(claimValueCap)} SOL value`,
+        subValue: `${pct(claimFee)} fee on top · receiver gets full`,
         sealTop: "FEE", sealBottom: pct(claimFee),
       },
       {
         id: "sell", label: "Sell", sub: `${coin.symbol} → SOL · external`,
         value: "quote + cap first", subValue: "shown before send",
+        sealTop: "QUOTE", sealBottom: "FIRST",
+      },
+      {
+        id: "swap", label: "Buy / Swap", sub: `SOL → ${coin.symbol} · cross-chain`,
+        value: `≤ ${num(input.xchainCapSol)} SOL`, subValue: "live quote · start small",
         sealTop: "QUOTE", sealBottom: "FIRST",
       },
     ];
@@ -1002,12 +1021,18 @@ export function coinDetailCapsLedger(input: {
       },
       {
         id: "claim", label: "Claim link", sub: "private DM only",
-        value: `≤ ${num(LOWER_CLAIM_VALUE_CAP_SOL)} SOL value`, subValue: "receiver gets full",
+        value: `≤ ${unit} BTC · ≤ ${num(LOWER_CLAIM_VALUE_CAP_SOL)} SOL value`,
+        subValue: "no SolPortal fee · receiver gets full",
         sealTop: "NO", sealBottom: "FEE",
       },
       {
         id: "sell", label: "Sell", sub: "BTC → SOL · external",
         value: "quote + cap first", subValue: "shown before send",
+        sealTop: "QUOTE", sealBottom: "FIRST",
+      },
+      {
+        id: "swap", label: "Buy / Swap", sub: "SOL → BTC · cross-chain",
+        value: `≤ ${num(input.xchainCapSol)} SOL`, subValue: "live quote · start small",
         sealTop: "QUOTE", sealBottom: "FIRST",
       },
     ];
@@ -1021,12 +1046,18 @@ export function coinDetailCapsLedger(input: {
       },
       {
         id: "claim", label: "Claim link", sub: "in Telegram · private DM",
-        value: "take back until claimed", subValue: "receiver gets full",
-        sealTop: "IN", sealBottom: "TELEGRAM",
+        value: `≤ ${num(LOWER_GRAM_CLAIM_CAP_GRAM)} GRAM per link`,
+        subValue: `${pct(LOWER_GRAM_CLAIM_FEE_BPS)} fee on top · take back until claimed`,
+        sealTop: "FEE", sealBottom: pct(LOWER_GRAM_CLAIM_FEE_BPS),
       },
       {
         id: "sell", label: "Sell", sub: "GRAM → SOL · quote first",
         value: `≤ ${num(input.gramSendCap)} GRAM`, subValue: "delivery not guaranteed",
+        sealTop: "QUOTE", sealBottom: "FIRST",
+      },
+      {
+        id: "swap", label: "Buy / Swap", sub: "SOL → GRAM · cross-chain",
+        value: `≤ ${num(input.xchainCapSol)} SOL`, subValue: "live quote · start small",
         sealTop: "QUOTE", sealBottom: "FIRST",
       },
     ];
@@ -1035,23 +1066,29 @@ export function coinDetailCapsLedger(input: {
   const bep20 = bep20SendAssetId(coin);
   if (erc20 || bep20) {
     const reg = otherEcosystemCoin(coin.targetId);
-    const unitCap = reg?.unitCap ?? 50;
+    // No invented fallback cap: an unpinned registry row gets no
+    // ledger rows at all (erc20/bep20 ids are pinned, so reg exists).
+    if (!reg) return [];
+    const unitCap = reg.unitCap;
     const gasCoin = erc20 ? "ETH" : "BNB";
     const rows: CoinDetailCapsRow[] = [{
       id: "send", label: "Send", sub: `${coin.networkName} · ${gasCoin} for gas`,
-      value: `up to ${num(unitCap)} ${coin.symbol}`, subValue: "≤1 SOL incl. gas · lower wins",
+      value: `up to ${num(unitCap)} ${coin.symbol}`,
+      subValue: `≤ ${num(LOWER_NATIVE_VALUE_CAP_SOL)} SOL incl. gas · lower wins`,
       sealTop: "CAP", sealBottom: `${num(unitCap)} ${coin.symbol}`,
     }];
     if (isEthMarketCoinId(coin.targetId)) {
       rows.push({
         id: "swap", label: "Buy / Sell", sub: `${coin.symbol} ↔ ETH · Uniswap`,
-        value: "≤1 SOL · lower wins", subValue: "fee only if it fills",
+        value: `≤ ${num(unitCap)} ${coin.symbol} · ≤ ${LOWER_ETH_SEND_CAP} ETH`,
+        subValue: `≤ ${num(LOWER_NATIVE_VALUE_CAP_SOL)} SOL value · ${pct(LOWER_SWAP_FEE_BPS)} fee only if it fills`,
         sealTop: "FEE", sealBottom: pct(LOWER_SWAP_FEE_BPS),
       });
     } else if (isBnbMarketGatedCoinId(coin.targetId)) {
       rows.push({
         id: "swap", label: "Buy / Sell", sub: `${coin.symbol} ↔ BNB · PancakeSwap`,
-        value: "≤1 SOL · lower wins", subValue: "shown before you sign",
+        value: `≤ ${num(unitCap)} ${coin.symbol} · ≤ ${LOWER_BNB_SEND_CAP} BNB`,
+        subValue: `≤ ${num(LOWER_NATIVE_VALUE_CAP_SOL)} SOL incl. ${pct(LOWER_SWAP_FEE_BPS)} fee · lower wins`,
         sealTop: "FEE", sealBottom: pct(LOWER_SWAP_FEE_BPS),
       });
     } else {
@@ -1063,6 +1100,10 @@ export function coinDetailCapsLedger(input: {
     }
     return rows;
   }
+  // Fallback other coin: the Swap door opens only when Swap offers
+  // this exact target (coinDetailDoors). A targetId-null copycat or
+  // unoffered coin gets no ledger rows — never a promised swap.
+  if (!coin.targetId) return [];
   return [{
     id: "swap", label: "Swap", sub: `SOL → ${coin.symbol} · cross-chain`,
     value: `≤ ${num(input.xchainCapSol)} SOL`, subValue: "live quote · start small",
