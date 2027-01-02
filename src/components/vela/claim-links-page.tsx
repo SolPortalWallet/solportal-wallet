@@ -1919,8 +1919,13 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                   type="button"
                   className="flex h-14 w-full items-center gap-3 border-t border-[#e0b86a]/25 px-3 text-left text-base font-medium text-[#f3ead8] active:bg-[#e0b86a]/10"
                   onClick={() => {
-                    if (navigator.share) void navigator.share({ title: "SolPortal claim link", text: madeClaimText }).catch(() => undefined);
-                    else void copy(madeClaimText, "Your claim message", "Message copied", { sensitive: true });
+                    // Never silent (Joe iPhone 2027-01-02): a share refusal falls back to
+                    // sensitive copy with feedback, like the request-share twins. Only a
+                    // user cancel (AbortError) stays quiet — they chose to stop.
+                    if (navigator.share) void navigator.share({ title: "SolPortal claim link", text: madeClaimText }).catch((e: unknown) => {
+                      if (!(e instanceof DOMException && e.name === "AbortError")) void copy(madeClaimText, "Your claim message", "Message copied — paste it in a private DM", { sensitive: true });
+                    });
+                    else void copy(madeClaimText, "Your claim message", "Message copied — paste it in a private DM", { sensitive: true });
                   }}
                 >
                   <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#c9ccd4]/40 bg-black/40 text-[#d7dae1]"><Share2 className="size-4" aria-hidden /></span>

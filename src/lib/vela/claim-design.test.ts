@@ -85,6 +85,8 @@ test("Copy DM message is clipboard-only, never rendered or shared", () => {
   assert.match(page, /navigator\.share\(\{ files: \[file\] \}\)/, "share picture shares a file only");
   assert.ok(!/navigator\.share\(\{[^}]*url/.test(page), "share never carries a raw url field");
   assert.match(page, /navigator\.share\(\{ title: "SolPortal claim link", text: madeClaimText \}\)/, "Share another way is the one deliberate claim-text share, user-tapped");
+  assert.ok(!/navigator\.share\(\{ title: "SolPortal claim link", text: madeClaimText \}\)\.catch\(\(\) => undefined\)/.test(page), "Share another way never fails silently (Joe iPhone 2027-01-02)");
+  assert.match(page, /title: "SolPortal claim link"[\s\S]*?AbortError[\s\S]*?copy\(madeClaimText, "Your claim message", "Message copied — paste it in a private DM", \{ sensitive: true \}\)/, "share refusal falls back to sensitive copy with feedback; user cancel stays quiet");
   assert.match(page, /claimSmsHref\(madeClaimText\)/, "Text it opens the sender's own Messages app");
   assert.ok(!/I sent you/.test(page), "template text is never rendered on the ready card");
 });
