@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Palette } from "lucide-react";
 import { CARD_SKINS, cardSkinAfterArtError, resolveCardSkin, type CardSkin } from "@/lib/vela/card-skins";
 import { shortAddr } from "@/lib/vela/format";
@@ -22,13 +22,13 @@ type SkinColors = {
 
 const LIGHT: SkinColors = {
   fg: "#121212",
-  muted: "rgb(18 18 18 / 0.62)",
+  muted: "rgb(18 18 18 / 0.8)",
   up: "#0b7a3b",
   down: "#b42318",
   chip: "rgb(255 255 255 / 0.55)",
   chipBorder: "rgb(18 18 18 / 0.14)",
   scrim:
-    "linear-gradient(0deg, rgb(236 236 232 / 0.78) 0%, rgb(236 236 232 / 0.5) 38%, rgb(236 236 232 / 0) 60%), linear-gradient(90deg, rgb(236 236 232 / 0.98) 0%, rgb(236 236 232 / 0.92) 48%, rgb(236 236 232 / 0.42) 72%, rgb(236 236 232 / 0) 90%)",
+    "linear-gradient(0deg, rgb(236 236 232 / 0.88) 0%, rgb(236 236 232 / 0.62) 38%, rgb(236 236 232 / 0.12) 62%), linear-gradient(90deg, rgb(236 236 232 / 0.97) 0%, rgb(236 236 232 / 0.94) 46%, rgb(236 236 232 / 0.55) 72%, rgb(236 236 232 / 0.08) 92%)",
   halo: "0 0 14px rgb(236 236 232 / 0.9), 0 0 4px rgb(236 236 232 / 0.9)",
   chart: {
     line: "#6b4a0c",
@@ -44,7 +44,7 @@ const LIGHT: SkinColors = {
 
 const DARK: SkinColors = {
   fg: "#f4efe6",
-  muted: "rgb(244 239 230 / 0.68)",
+  muted: "rgb(244 239 230 / 0.84)",
   up: "#4ade80",
   down: "#ff7a5c",
   chip: "rgb(9 9 11 / 0.45)",
@@ -61,7 +61,7 @@ const DARK: SkinColors = {
     tabFg: "rgb(244 239 230 / 0.75)",
   },
   scrim:
-    "linear-gradient(90deg, rgb(9 9 11 / 0.88) 0%, rgb(9 9 11 / 0.7) 42%, rgb(9 9 11 / 0.12) 70%, rgb(9 9 11 / 0) 88%), linear-gradient(0deg, rgb(9 9 11 / 0.72) 0%, rgb(9 9 11 / 0.45) 38%, rgb(9 9 11 / 0) 60%)",
+    "linear-gradient(90deg, rgb(9 9 11 / 0.94) 0%, rgb(9 9 11 / 0.84) 42%, rgb(9 9 11 / 0.38) 70%, rgb(9 9 11 / 0.08) 90%), linear-gradient(0deg, rgb(9 9 11 / 0.86) 0%, rgb(9 9 11 / 0.58) 38%, rgb(9 9 11 / 0.1) 62%)",
 };
 
 const CLASSIC: SkinColors = {
@@ -107,6 +107,7 @@ export function BalanceCard({
   identity,
   badge,
   copyLabel = "Copy address",
+  copyDisabled = false,
 }: {
   label: string;
   address: string | null;
@@ -125,12 +126,25 @@ export function BalanceCard({
   badge?: ReactNode;
   /** What the address chip copies, for screen readers ("Copy TON address"). */
   copyLabel?: string;
+  /**
+   * Practice/simulated address: the chip names it but can never copy it.
+   * Sending real funds to a simulated address burns them (demo audit
+   * 2027-01-01), so the copy door is closed, not just warned about.
+   */
+  copyDisabled?: boolean;
 }) {
   const picked = useActiveSkin();
+  const cardSkinPickSeq = useVela((state) => state.cardSkinPickSeq);
   // Decoration fails soft, as the art tiles in more-ui.tsx do: artwork that cannot load (seen on
   // device in Telegram's WebView) drops this card to the plain Classic one instead of leaving a
   // broken picture behind the balance. Remembered by picture, so a new pick starts fresh.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  // Every pick retries its artwork, re-picking the same style included: a
+  // failure remembered from an earlier mount must not leave Home on Classic
+  // while the picker shows the chosen style selected (demo audit 2027-01-01).
+  useEffect(() => {
+    setFailedSrc(null);
+  }, [picked.id, cardSkinPickSeq]);
   const skin = cardSkinAfterArtError(picked, failedSrc);
   const colors = paletteFor(skin);
   const setSheet = useVela((state) => state.setSheet);
@@ -164,12 +178,12 @@ export function BalanceCard({
       aria-label="Balance"
       data-skin={skin.id}
       className={`relative isolate overflow-hidden rounded-[28px] border [contain:paint] ${
-        skin.src ? "border-white/10" : "border-line bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.22),transparent_60%),linear-gradient(160deg,#1a1814,#0f0f11)]"
+        skin.src ? "border-white/10" : "border-line bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.34),transparent_60%),linear-gradient(160deg,#241c10,#14110c_55%,#0f0f11)]"
       }`}
       style={{ color: colors.fg }}
     >
       {skin.src ? (
-        <div data-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint]">
+        <div data-card-art aria-hidden className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit] [contain:paint] bg-[linear-gradient(160deg,#241c10,#14110c_55%,#0f0f11)]">
           <img
             key={skin.id}
             src={skin.src}
@@ -219,14 +233,20 @@ export function BalanceCard({
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={onCopy}
-            disabled={!address}
-            aria-label={copyLabel}
-            className="inline-flex h-7 w-fit items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] backdrop-blur-sm"
+            onClick={copyDisabled ? undefined : onCopy}
+            disabled={!address || copyDisabled}
+            aria-disabled={copyDisabled || undefined}
+            aria-label={copyDisabled ? "Simulated address — do not send real funds" : copyLabel}
+            title={copyDisabled ? "Simulated address — do not send real funds" : undefined}
+            className="inline-flex h-7 w-fit items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] backdrop-blur-sm disabled:opacity-90"
             style={chip}
           >
             {address ? shortAddr(address) : "—"}
-            <Copy className="size-3" style={{ color: colors.muted }} />
+            {copyDisabled ? (
+              <span className="font-sans text-[10px] font-bold tracking-wide uppercase">Do not send</span>
+            ) : (
+              <Copy className="size-3" style={{ color: colors.muted }} />
+            )}
           </button>
           {badge}
         </div>
@@ -278,7 +298,11 @@ function initials(name: string): string {
 export function CardSkinSheet() {
   const cancelToHome = useVela((state) => state.cancelToHome);
   const setCardSkin = useVela((state) => state.setCardSkin);
+  const setToast = useVela((state) => state.setToast);
   const active = useActiveSkin();
+  const [failedPreviews, setFailedPreviews] = useState<ReadonlySet<string>>(new Set());
+  const markPreviewFailed = (src: string) =>
+    setFailedPreviews((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
   return (
     <Overlay label="Card style" onClose={cancelToHome}>
       <h2 className="text-xl font-semibold">Card style</h2>
@@ -292,7 +316,17 @@ export function CardSkinSheet() {
                 type="button"
                 aria-pressed={selected}
                 aria-label={skin.name}
-                onClick={() => setCardSkin(skin.id)}
+                onClick={() => {
+                  setCardSkin(skin.id);
+                  // Never toast artwork as applied when its picture failed
+                  // to load: the pick is saved and retried, Home draws
+                  // Classic until the art loads.
+                  setToast(
+                    skin.src && failedPreviews.has(skin.src)
+                      ? `Card style saved: ${skin.name} — artwork couldn't load, Home shows Classic until it does`
+                      : `Card style: ${skin.name} — on your Home balance now`,
+                  );
+                }}
                 className="block w-full text-left"
               >
                 <span
@@ -300,14 +334,30 @@ export function CardSkinSheet() {
                     selected ? "border-accent" : "border-line"
                   }`}
                 >
-                  {skin.src ? (
-                    <img src={skin.src} alt="" loading="lazy" decoding="async" className="block size-full max-w-full object-cover object-right" />
+                  {skin.src && !failedPreviews.has(skin.src) ? (
+                    <img
+                      src={skin.src}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => markPreviewFailed(skin.src!)}
+                      ref={(node) => {
+                        if (node?.complete && node.currentSrc && node.naturalWidth === 0) markPreviewFailed(skin.src!);
+                      }}
+                      className="block size-full max-w-full object-cover object-right"
+                    />
                   ) : (
                     <span className="block size-full bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#1a1814,#0f0f11)]" />
                   )}
+                  {/* Same scrim Home draws, so the preview is the card you get —
+                      not bare artwork the balance never sits on. */}
+                  <span data-skin-preview aria-hidden className="absolute inset-0" style={{ background: paletteFor(skin).scrim }} />
                   <span
-                    className="absolute top-2 left-2.5 font-mono text-[11px] font-medium tabular-nums"
-                    style={{ color: skin.tone === "light" && skin.src ? "#121212" : "#f4efe6" }}
+                    className="absolute bottom-2 left-2.5 text-[15px] font-semibold tabular-nums"
+                    style={{
+                      color: skin.tone === "light" && skin.src ? "#121212" : "#f4efe6",
+                      textShadow: paletteFor(skin).halo,
+                    }}
                   >
                     $1,234
                   </span>

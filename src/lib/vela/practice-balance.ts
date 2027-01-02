@@ -9,6 +9,38 @@ export type PracticeBalanceDisplay = {
   missing: string[];
 };
 
+/**
+ * The one price a Practice asset row may show: the live quote, or nothing.
+ * Rows used to fall back to the built-in table price while the card total
+ * summed live prices only, so the rows visibly did not add up to the total
+ * (demo audit 2027-01-01: SOL $73 in one place, $57 in another). A row with
+ * no live price shows a dash and is named in the partial-total line instead.
+ */
+export function liveRowPriceUsd(quote: MarketTokenQuote | undefined): number | null {
+  return quote?.source === "live" && Number.isFinite(quote.priceUsd) && quote.priceUsd > 0 ? quote.priceUsd : null;
+}
+
+/**
+ * Honest price stamp for Practice Home: where the prices came from and when.
+ * "Live" only inside the same freshness window the total uses
+ * (capPriceFresh); anything older, future-dated or not yet loaded is named
+ * stale/loading, never dressed as live.
+ */
+export function practicePriceStamp(input: { live: boolean; updatedAt: number; now?: number }): {
+  stale: boolean;
+  label: string;
+} {
+  const now = input.now ?? Date.now();
+  if (!input.live || !(input.updatedAt > 0)) return { stale: true, label: "Prices loading…" };
+  const at = new Date(input.updatedAt).toLocaleTimeString("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  if (!capPriceFresh(input.updatedAt, now)) return { stale: true, label: `Prices stale · last update ${at}` };
+  return { stale: false, label: `Live prices · updated ${at}` };
+}
+
 function chainLabel(id: string): string {
   const symbol = id.split(".").at(-1)?.toUpperCase() ?? id.toUpperCase();
   return symbol === "TON" ? "GRAM" : symbol;

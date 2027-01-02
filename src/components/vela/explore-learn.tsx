@@ -48,6 +48,7 @@ const BANNER = "/banners/learn.webp";
 
 export function LearnCard() {
   const [open, setOpen] = useState(false);
+  const [artFailed, setArtFailed] = useState(false);
   return (
     <section className="mt-7 px-5">
       <SectionHeader title="Learn" />
@@ -55,19 +56,25 @@ export function LearnCard() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label={`SolPortal guide: Protect and grow your crypto. ${TIPS.length} quick tips, 2 minute read.`}
-        className="group relative mt-2 block aspect-[1000/558] min-h-[11.75rem] w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none"
+        className="group relative mt-2 block aspect-[1000/558] min-h-[11.75rem] w-full overflow-hidden rounded-[1.5rem] bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#241c10,#14110c_55%,#0f0f11)] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none"
       >
-        <img
-          src={BANNER}
-          alt=""
-          aria-hidden
-          draggable={false}
-          width={1000}
-          height={558}
-          loading="lazy"
-          decoding="async"
-          className="pointer-events-none absolute inset-0 size-full object-cover object-right transition-transform duration-500 group-active:scale-[1.015]"
-        />
+        {artFailed ? null : (
+          <img
+            src={BANNER}
+            alt=""
+            aria-hidden
+            draggable={false}
+            width={1000}
+            height={558}
+            loading="lazy"
+            decoding="async"
+            onError={() => setArtFailed(true)}
+            ref={(node) => {
+              if (node?.complete && node.currentSrc && node.naturalWidth === 0) setArtFailed(true);
+            }}
+            className="pointer-events-none absolute inset-0 size-full object-cover object-right transition-transform duration-500 group-active:scale-[1.015]"
+          />
+        )}
         <span
           aria-hidden
           className="pointer-events-none absolute inset-0"
