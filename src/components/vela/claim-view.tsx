@@ -380,6 +380,7 @@ export function ClaimView() {
               </p>
               <p className="mt-1 text-xs text-pretty text-muted">{summary.detail}</p>
               <p className="mt-2 text-sm text-pretty">You need a Solana wallet to claim into — make one free here, connect one, or paste an address.</p>
+              <p className="mt-2 text-xs text-pretty text-muted">The sender will see the address that claimed and may save it under a name on their device. Claim to a fresh address if you do not want this one tied to your name.</p>
             </div>
             <ClaimArt />
           </div>
@@ -535,7 +536,7 @@ export function ClaimView() {
             <a href={CHROME_STORE_URL} target="_blank" rel="noreferrer" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Get SolPortal in Chrome</a>
             <a href={TELEGRAM_BOT_URL} target="_blank" rel="noreferrer" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Open in Telegram</a>
           </div>
-          <a href="/claim-links" className="mt-2 flex h-11 w-full items-center justify-center rounded-control border border-[#e0b86a]/70 px-3 text-sm font-semibold text-[#e0b86a]">Send one back</a>
+          <a href="/claim-links" className={`${stampedPrimary} mt-3`} data-testid="claim-seal-one-back">Seal one back</a>
           <button type="button" className="mt-2 flex h-11 w-full items-center justify-center rounded-control border border-line text-sm font-semibold" onClick={() => window.location.assign("/")}>
             Open SolPortal
           </button>

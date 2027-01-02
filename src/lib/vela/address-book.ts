@@ -77,6 +77,21 @@ export function saveToAddressBook(
   return next;
 }
 
+/** Removes one entry by exact address (Claim Link Contacts delete / replace). */
+export function removeFromAddressBook(
+  address: string,
+  isAddress: (v: string) => boolean,
+): SavedAddress[] {
+  const next = readAddressBook(isAddress).filter((e) => e.address !== address);
+  try {
+    localStorage.setItem(ADDRESS_BOOK_KEY, JSON.stringify(next));
+  } catch {
+    /* private mode: nothing saved */
+  }
+  window.dispatchEvent(new Event(BOOK_EVENT));
+  return next;
+}
+
 export function onAddressBookChange(fn: () => void): () => void {
   window.addEventListener(BOOK_EVENT, fn);
   window.addEventListener("storage", fn);
