@@ -9,8 +9,8 @@
  * - Doors are gated by exact identity, never by symbol. The Vault
  *   Lever (Joe Design 1, 2026-12-30) flips MOVE / TRADE below the
  *   balance: Send only for exact SOL (mainnet regular Send is
- *   SOL-only), Send by link only for the exact SOL/USDC mints claim
- *   links support, GRAM Send by link opens the existing Telegram
+ *   SOL-only), Send by link only for the exact SOL/USDC/BONK mints
+ *   claim links support (#609), GRAM Send by link opens the existing Telegram
  *   Claim GRAM flow, companion coins get network-named Receive only
  *   (EVM/BTC signers PR3-PR6),
  *   exact BTC/ETH/BNB Sell opens the existing external-deposit
@@ -29,7 +29,7 @@
  */
 import { USDC_MINT, USDT_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { formatUnits, splSendAsset, splSendEligible, splSendGatedReason } from "@/lib/vela/spl-send";
-import { CLAIM_FEE_BPS } from "@/lib/vela/claim-link";
+import { BONK_CLAIM_UNIT_CEILING_RAW, BONK_DECIMALS, BONK_MINT, CLAIM_FEE_BPS } from "@/lib/vela/claim-link";
 import { PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
 import { isBnbMarketGatedCoinId, isEthMarketCoinId, otherEcosystemCoin } from "@/lib/vela/other-ecosystem-registry";
 
@@ -121,9 +121,9 @@ export function coinDetailTradeRoute(coin: CoinDetailCoin): CoinDetailTradeRoute
   return null;
 }
 
-/** Claim links place SOL or USDC only (claim-link.ts ClaimToken). Exact mint, never symbol. */
+/** Claim links place SOL, USDC or BONK only (claim-link.ts ClaimToken, #609). Exact mint, never symbol. */
 export function claimLinkAllowed(coin: CoinDetailCoin): boolean {
-  return coin.kind === "solana" && (coin.mint === WSOL_MINT || coin.mint === USDC_MINT);
+  return coin.kind === "solana" && (coin.mint === WSOL_MINT || coin.mint === USDC_MINT || coin.mint === BONK_MINT);
 }
 
 export type CoinDetailDoor = { enabled: boolean; /** Why gated, shown in small print; null when enabled. */ reason: string | null };
@@ -150,7 +150,7 @@ export type CoinDetailMoveAction =
   | { kind: "send-gated" }
   /** Receive preselects the exact coin, never symbol alone (USDC-on-Ethereum door must not land on "Receive SOL"). */
   | { kind: "receive"; chain: CoinDetailReceiveChain; coinId: string; symbol: string; icon: string | null }
-  | { kind: "send-by-link"; token: "SOL" | "USDC" }
+  | { kind: "send-by-link"; token: "SOL" | "USDC" | "BONK" }
   /** ETH claim link, exact eth.eth identity; Practice twin simulated. */
   | { kind: "send-by-link-eth" }
   /** BNB claim link, exact bsc.bnb identity; Practice twin simulated. BEP-20 gets no claim door in v1. */
@@ -261,6 +261,27 @@ function moveDoors(coin: CoinDetailCoin, practice: boolean): CoinDetailMoveDoor[
           ...(practice
             ? off("Practice claim demo seals practice SOL only — mainnet Send by link supports USDC.")
             : on()),
+        },
+      ];
+    }
+    if (coin.mint === BONK_MINT) {
+      // BONK claim links shipped in #609; the MOVE door was the
+      // missing piece (Joe, 2027-01-02). Practice seals practice
+      // BONK simulated; the claim sender pins mint/decimals itself,
+      // so the door needs no feed decimals — plain Send still does.
+      const send: CoinDetailMoveDoor = coin.decimals !== null
+        ? { id: "send", label: "Send", sublabel: "to Solana address", ariaLabel: "Send BONK on Solana to a Solana address", action: { kind: "send-spl", mint: coin.mint }, ...on() }
+        : gatedSendDoor(coin, "Sending BONK isn't offered yet — its decimals couldn't be proven here, so the cap can't be checked. Receive and Send by link work today.");
+      return [
+        send,
+        receive,
+        {
+          id: "send-by-link",
+          label: "Send by link",
+          sublabel: practice ? "Practice · simulated" : "private DM",
+          ariaLabel: practice ? "Send practice BONK by link, private DM" : "Send BONK by link, private DM",
+          action: { kind: "send-by-link", token: "BONK" },
+          ...on(),
         },
       ];
     }
@@ -644,7 +665,11 @@ export function coinDetailSmallPrint(input: {
   if (isSolCoin(coin)) {
     return `Send by link: send SOL by DM claim link, ${input.claimCapSol} SOL beta cap, 0.5% fee on top, private DM only. Swap beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Buy opens Coinbase checkout.`;
   }
-  return `Swap in-wallet on Solana, beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Send by link claim links send SOL or USDC only.`;
+  if (coin.mint === BONK_MINT) {
+    const unit = Number(formatUnits(BONK_CLAIM_UNIT_CEILING_RAW, BONK_DECIMALS)).toLocaleString("en-US");
+    return `Send by link: seal BONK in a DM claim link, beta cap ${unit} BONK and ${input.claimCapSol} SOL of total debit including the 0.5% fee on top, receiver gets the full amount and needs no SOL, private DM only. Swap in-wallet on Solana, beta cap ${input.swapCapSol} SOL of value; fee shown before you sign.`;
+  }
+  return `Swap in-wallet on Solana, beta cap ${input.swapCapSol} SOL of value; regular SOL/USDC/USDT swaps typically 0.85% fee. Send by link claim links send SOL, USDC or BONK only.`;
 }
 
 export type CoinDetailStatId = "market-cap" | "pool-liquidity" | "volume-24h" | "holders" | "transactions-24h";
@@ -943,7 +968,7 @@ export function coinDetailCapsLedger(input: {
     // Ledger rows are door claims (Security Reviewer, PR #603):
     // Send/Swap rows only when decimals are proven, exactly like
     // coinDetailDoors gates the lever. Claim-link door stays open
-    // for SOL/USDC regardless, so its row stays.
+    // for SOL/USDC/BONK regardless, so its row stays.
     const decimalsProven = coin.decimals !== null;
     const rows: CoinDetailCapsRow[] = [];
     if (isSolCoin(coin) && decimalsProven) {
@@ -964,9 +989,14 @@ export function coinDetailCapsLedger(input: {
       }
     }
     if (claimLinkAllowed(coin)) {
+      // BONK carries its unit ceiling beside the value cap, like the
+      // native claim rows; SOL/USDC bind on value alone.
+      const value = coin.mint === BONK_MINT
+        ? `≤ ${num(Number(formatUnits(BONK_CLAIM_UNIT_CEILING_RAW, BONK_DECIMALS)))} BONK · ≤ ${num(input.claimCapSol)} SOL value`
+        : `≤ ${num(input.claimCapSol)} SOL value`;
       rows.push({
         id: "claim", label: "Claim link", sub: "private DM only",
-        value: `≤ ${num(input.claimCapSol)} SOL value`, subValue: `${pct(CLAIM_FEE_BPS)} fee on top · receiver gets full`,
+        value, subValue: `${pct(CLAIM_FEE_BPS)} fee on top · receiver gets full`,
         sealTop: "FEE", sealBottom: pct(CLAIM_FEE_BPS),
       });
     }

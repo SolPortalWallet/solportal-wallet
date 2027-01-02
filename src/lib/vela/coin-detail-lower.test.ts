@@ -137,11 +137,11 @@ describe("lower detail caps ledger derivation per chain class", () => {
     assert.match(t, /0\.85%/);
     assert.doesNotMatch(t, /0\.2 BNB|0\.04 ETH/);
   });
-  it("Solana USDC claim + swap; BONK send ceiling from registry, no claim row", () => {
+  it("Solana USDC claim + swap; BONK send ceiling + claim row naming unit and value caps", () => {
     assert.match(text(usdc), /Claim link/);
     const t = text(bonk);
     assert.match(t, /3,000,000 BONK/);
-    assert.doesNotMatch(t, /Claim link/);
+    assert.match(t, /Claim link\|private DM only\|≤ 1,500,000 BONK · ≤ 0\.5 SOL value\|0\.5% fee on top · receiver gets full\|FEE\|0\.5%/);
   });
   it("ETH token LINK: registry unit cap 15, Uniswap ETH swap fee, no SOL claim", () => {
     const t = text(link);
@@ -187,8 +187,8 @@ describe("lower detail ledger gated like the doors (Security Reviewer Medium)", 
       assert.ok(!ids.includes("send"), `${base.symbol} send row leaked: ${ids}`);
       assert.ok(!ids.includes("swap"), `${base.symbol} swap row leaked: ${ids}`);
     }
-    // BONK has no claim door either: empty ledger, section hidden by component.
-    assert.deepEqual(coinDetailCapsLedger({ coin: { ...bonk, decimals: null } as CoinDetailCoin, practice: false, ...caps }), []);
+    // BONK claim door is exact-mint and needs no feed decimals: only its claim row stays.
+    assert.deepEqual(coinDetailCapsLedger({ coin: { ...bonk, decimals: null } as CoinDetailCoin, practice: false, ...caps }).map((r) => r.id), ["claim"]);
   });
   it("Solana swap fee wording: 0.85% only named for SOL/USDC/USDT, shown-in-quote otherwise", () => {
     assert.match(text(sol), /typically 0\.85% fee/);
@@ -348,6 +348,10 @@ describe("WHAT YOU CAN DO rows redirect to the same lever doors (Joe 2027-01-02)
     assert.equal(byId.get("sell")?.kind, "sell");
     assert.equal(byId.get("swap")?.kind, "swap");
   });
+  it("BONK claim row reuses the MOVE send-by-link BONK door exactly", () => {
+    const byId = new Map(rowsFor(bonk).map(({ row, door }) => [row.id, door]));
+    assert.deepEqual((byId.get("claim") as { action: unknown }).action, { kind: "send-by-link", token: "BONK" });
+  });
   it("SOL rows reuse send / send-by-link SOL / swap doors exactly", () => {
     const byId = new Map(rowsFor(sol).map(({ row, door }) => [row.id, door]));
     assert.deepEqual((byId.get("send") as { action: unknown }).action, { kind: "send" });
@@ -370,7 +374,9 @@ describe("WHAT YOU CAN DO rows redirect to the same lever doors (Joe 2027-01-02)
   });
   it("gated/copycat/decimals-null rows are absent, never clickable", () => {
     assert.deepEqual(rowsFor(fakeBnb), []);
-    assert.deepEqual(rowsFor({ ...bonk, decimals: null } as CoinDetailCoin), []);
+    const bonkNull = rowsFor({ ...bonk, decimals: null } as CoinDetailCoin);
+    assert.deepEqual(bonkNull.map(({ row }) => row.id), ["claim"]);
+    assert.deepEqual((bonkNull[0]!.door as { action: unknown }).action, { kind: "send-by-link", token: "BONK" });
     // SOL decimals-null keeps only the claim row, and its door is the enabled claim door.
     const solNull = rowsFor({ ...sol, decimals: null } as CoinDetailCoin);
     assert.deepEqual(solNull.map(({ row }) => row.id), ["claim"]);

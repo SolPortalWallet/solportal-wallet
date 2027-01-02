@@ -552,13 +552,15 @@ export function CoinDetailView({
         ) : null}
 
         {/* Lower detail (Joe 2027-01-02): Designer 4 glass plates +
-            Designer 5 stamps below the doors. Postmark sits at the
-            top of this section, never over door logic. */}
+            Designer 5 stamps below the doors. The postmark circle
+            sits in its own header band above the stats plate: the
+            old overlap let the plate edge cut through its translucent
+            fill, reading clipped/incomplete (Joe, 2027-01-02). */}
         <div className="relative mt-6">
           <div
             aria-hidden
             data-testid="coin-detail-postmark"
-            className="pointer-events-none absolute -top-3 right-1 z-10 grid size-[72px] rotate-[8deg] place-items-center rounded-full border border-dashed border-[#e0b86a]/70 bg-black/55 text-center shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+            className="pointer-events-none absolute top-0 right-1 z-10 grid size-[72px] rotate-[8deg] place-items-center rounded-full border border-dashed border-[#e0b86a]/70 bg-[#0d0a06] text-center shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
           >
             <span className="px-1 leading-tight">
               <span className="block text-[7px] font-bold tracking-[0.22em] text-[#e0b86a]">SOLPORTAL</span>
@@ -567,7 +569,7 @@ export function CoinDetailView({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 pr-20">
+          <div className="flex min-h-[72px] items-center gap-2 pr-20">
             <StampLabel>STATS</StampLabel>
             <span className="flex items-center gap-1 text-[11px] text-muted">
               <Info className="size-3.5 shrink-0" aria-hidden /> Tap a stat — where it came from

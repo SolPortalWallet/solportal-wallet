@@ -11,6 +11,7 @@ const marketView = read("./market-view.tsx");
 const marketBoard = read("./market-board.tsx");
 const store = read("../../lib/vela/store.ts");
 const claimPage = read("./claim-links-page.tsx");
+const practiceClaim = read("./practice-claim.tsx");
 const mainnetPage = read("./mainnet-page.tsx");
 
 describe("Option 2 coin detail page (source guards)", () => {
@@ -64,16 +65,33 @@ describe("Option 2 coin detail page (source guards)", () => {
   });
   it("preselects are session-only and consumed, never persisted", () => {
     assert.match(store, /mainnetReceiveChain: "sol" \| "eth" \| "bsc" \| "btc" \| "ton" \| null/);
-    assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| "ETH" \| "BNB" \| "BTC" \| null/);
+    assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| "BONK" \| "ETH" \| "BNB" \| "BTC" \| null/);
+    assert.match(store, /openClaimLinks: \(token: "SOL" \| "USDC" \| "BONK" \| "ETH" \| "BNB" \| "BTC"\)/);
     const partialize = store.slice(store.indexOf("partialize:"));
     assert.doesNotMatch(partialize, /mainnetReceiveChain|mainnetReceiveCoin|claimLinkToken/);
-    assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken === "USDC" \? "USDC" : "SOL"\)/);
+    assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken === "USDC" \? "USDC" : claimLinkToken === "BONK" \? "BONK" : "SOL"\)/);
+    // Practice twin preselects the same exact token, simulated only.
+    assert.match(practiceClaim, /useState<"SOL" \| "BONK">\(\(\) => claimLinkToken === "BONK" \? "BONK" : "SOL"\)/);
+    // Practice callers keep the preselect instead of dropping it at setMore.
+    for (const src of [home, marketView]) {
+      assert.doesNotMatch(src, /action\.kind === "send-by-link"\) setMore\("claim-links"\)/);
+    }
     assert.match(claimPage, /claimLinksInitialChain\(initialChain === "ethereum" \? "eth" : initialChain === "bnb" \? "bnb" : initialChain === "btc" \? "btc" : undefined, claimLinkToken\)/);
     assert.match(claimPage, /clearClaimLinkToken\(\)/);
     assert.match(mainnetPage, /initial=\{homeReceiveChain\}/);
     assert.match(mainnetPage, /setHomeReceiveChain\(mainnetReceiveChain \?\? undefined\)/);
     // Telegram Solana-only list must not swallow a GRAM/companion door.
     assert.match(mainnetPage, /homeReceiveChain && homeReceiveChain !== "sol" \? undefined : solanaReceiveChains\(telegram\)/);
+  });
+  it("postmark circle sits in its own header band, never clipped by the stats plate", () => {
+    const postmarkAt = detail.indexOf('data-testid="coin-detail-postmark"');
+    const statsAt = detail.indexOf('data-testid="coin-detail-stats"');
+    assert.ok(postmarkAt >= 0 && statsAt > postmarkAt);
+    const band = detail.slice(Math.max(0, postmarkAt - 600), statsAt);
+    assert.match(band, /min-h-\[72px\]/, "header band reserves the full circle height");
+    assert.match(band, /absolute top-0 right-1/, "circle fully inside the band");
+    assert.doesNotMatch(band, /-top-3/, "no overlap into the plate");
+    assert.doesNotMatch(band, /bg-black\/55/, "no translucent fill for the plate edge to cut through");
   });
   it("PnL is unavailable, never a sample number from the still", () => {
     assert.match(detail, /Not tracked yet/);
