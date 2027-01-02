@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatUsd } from "@/lib/vela/format";
 import { PORTFOLIO_RANGES, type PortfolioRange } from "@/lib/vela/portfolio-history";
 import type { ChartTheme, PortfolioHistory } from "@/lib/vela/use-portfolio-history";
@@ -32,13 +32,14 @@ export function PortfolioChart({
   const pad = (hi - lo) * 0.12 || hi * 0.01 || 1;
   const color = theme?.line ?? (up ? "var(--color-accent)" : "var(--color-danger)");
   const fillOpacity = theme?.fillOpacity ?? 0.3;
+  const last = series.length > 1 ? series[series.length - 1]! : null;
 
   return (
     <div className={theme ? "" : "mt-4"}>
       <div className={theme ? "-mx-1 h-[60px]" : "h-32"}>
         {series.length > 1 ? (
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={series} margin={{ top: 6, right: 0, bottom: 0, left: 0 }}>
+            <AreaChart data={series} margin={{ top: 6, right: theme ? 6 : 0, bottom: 0, left: 0 }}>
               <defs>
                 <linearGradient id="portfolioFill" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor={color} stopOpacity={fillOpacity} />
@@ -66,11 +67,22 @@ export function PortfolioChart({
                 dataKey="p"
                 stroke={color}
                 strokeWidth={theme ? 2.25 : 2}
-                fill="url(#portfolioFill)"
+                strokeLinecap="round"
+                fill={theme ? "none" : "url(#portfolioFill)"}
                 style={theme ? { filter: theme.lineShadow } : undefined}
                 activeDot={{ r: 4, fill: color, stroke: theme?.tabActiveBg ?? "var(--color-bg)", strokeWidth: 2 }}
                 isAnimationActive={false}
               />
+              {theme && last ? (
+                <ReferenceDot
+                  x={last.t}
+                  y={last.p}
+                  r={3.5}
+                  fill={up ? theme.endDotUp : theme.endDotDown}
+                  stroke="rgb(9 9 11 / 0.6)"
+                  strokeWidth={1.5}
+                />
+              ) : null}
             </AreaChart>
           </ResponsiveContainer>
         ) : (

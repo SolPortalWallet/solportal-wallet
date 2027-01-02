@@ -31,9 +31,13 @@ const LIGHT: SkinColors = {
     "linear-gradient(0deg, rgb(236 236 232 / 0.78) 0%, rgb(236 236 232 / 0.5) 38%, rgb(236 236 232 / 0) 60%), linear-gradient(90deg, rgb(236 236 232 / 0.98) 0%, rgb(236 236 232 / 0.92) 48%, rgb(236 236 232 / 0.42) 72%, rgb(236 236 232 / 0) 90%)",
   halo: "0 0 14px rgb(236 236 232 / 0.9), 0 0 4px rgb(236 236 232 / 0.9)",
   chart: {
-    line: "#6b4a0c",
-    fillOpacity: 0.16,
-    lineShadow: "drop-shadow(0 0 3px rgb(236 236 232 / 0.95))",
+    // Designer 1 gold thread: solid engraved-gold core, tight bronze halo so it
+    // separates from the light art, no fill, no white hot core.
+    line: "#e0b86a",
+    fillOpacity: 0,
+    lineShadow: "drop-shadow(0 0 3px rgb(107 74 12 / 0.45))",
+    endDotUp: "#0b7a3b",
+    endDotDown: "#ff7a5c",
     tabActiveBg: "#1a1408",
     tabActiveFg: "#e0b86a",
     tabBg: "rgb(255 255 255 / 0.55)",
@@ -51,9 +55,12 @@ const DARK: SkinColors = {
   chipBorder: "rgb(244 239 230 / 0.16)",
   halo: "0 1px 12px rgb(9 9 11 / 0.85)",
   chart: {
-    line: "#f0cd85",
-    fillOpacity: 0.14,
-    lineShadow: "drop-shadow(0 0 4px rgb(9 9 11 / 0.9))",
+    // Designer 1 gold thread: solid engraved-gold core, tight gold halo, no fill.
+    line: "#e0b86a",
+    fillOpacity: 0,
+    lineShadow: "drop-shadow(0 0 3px rgb(224 184 106 / 0.55))",
+    endDotUp: "#4ade80",
+    endDotDown: "#ff7a5c",
     tabActiveBg: "var(--color-accent)",
     tabActiveFg: "var(--color-on-accent)",
     tabBg: "rgb(9 9 11 / 0.45)",
@@ -73,9 +80,13 @@ const CLASSIC: SkinColors = {
   scrim: "",
   halo: "none",
   chart: {
-    line: null,
-    fillOpacity: 0.22,
-    lineShadow: "none",
+    // Designer 1 gold thread on Classic too; direction reads from the end dot
+    // and the change line, not from recoloring the thread.
+    line: "#e0b86a",
+    fillOpacity: 0,
+    lineShadow: "drop-shadow(0 0 3px rgb(224 184 106 / 0.55))",
+    endDotUp: "var(--color-accent)",
+    endDotDown: "#ff7a5c",
     tabActiveBg: "var(--color-accent)",
     tabActiveFg: "var(--color-on-accent)",
     tabBg: "transparent",
