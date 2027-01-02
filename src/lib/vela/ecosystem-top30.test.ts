@@ -31,19 +31,22 @@ function row(partial: Record<string, unknown>): Record<string, unknown> {
 }
 
 describe("ECOSYSTEM top 30 verified Solana board (Joe, 2026-12-26)", () => {
-  it("caps at 30, ranks by market cap, one row per mint", () => {
+  it("caps at 30 plus Joe-pinned coins, ranks by market cap, one row per mint", () => {
     const body = Array.from({ length: 45 }, (_, i) =>
       row({ id: A(i + 1), symbol: `C${i}`, name: `Coin ${i}`, mcap: (i + 1) * 1_000_000 }),
     );
     // Same mint twice: the higher-mcap copy wins, still one row.
     body.push(row({ id: A(45), symbol: "C44", name: "Coin 44", mcap: 46_000_000 }));
     const coins = parseJupiterVerifiedTop30(body);
-    assert.equal(coins.length, ECOSYSTEM_TOP30_LIMIT);
-    assert.equal(new Set(coins.map((c) => c.address)).size, 30);
+    // Top 30 plus the three Joe-pinned coins (2027-01-02), which dash
+    // here because the fixture feed does not carry them.
+    assert.equal(coins.length, ECOSYSTEM_TOP30_LIMIT + 3);
+    assert.equal(new Set(coins.map((c) => c.address)).size, 33);
     assert.equal(coins[0]?.symbol, "C44");
     assert.equal(coins[0]?.marketCapUsd, 46_000_000);
-    assert.deepEqual(coins.map((c) => c.rank), Array.from({ length: 30 }, (_, i) => i));
-    for (let i = 1; i < coins.length; i++) assert.ok((coins[i - 1]!.marketCapUsd ?? 0) > (coins[i]!.marketCapUsd ?? 0));
+    assert.deepEqual(coins.slice(30).map((c) => c.symbol), ["FARTCOIN", "TROLL", "ANSEM"]);
+    assert.deepEqual(coins.map((c) => c.rank), Array.from({ length: 33 }, (_, i) => i));
+    for (let i = 1; i < 30; i++) assert.ok((coins[i - 1]!.marketCapUsd ?? 0) > (coins[i]!.marketCapUsd ?? 0));
     assert.ok(coins.every((c) => c.network === "sol" && c.verified && c.address));
   });
 
@@ -66,7 +69,7 @@ describe("ECOSYSTEM top 30 verified Solana board (Joe, 2026-12-26)", () => {
       row({ id: A(18), symbol: "NOMCAP", mcap: null }),
       row({ id: A(19), symbol: "ZEROMCAP", mcap: 0 }),
     ]);
-    assert.deepEqual(coins.map((c) => c.symbol), ["SOL", "FCR", "JELLYT"]);
+    assert.deepEqual(coins.map((c) => c.symbol), ["SOL", "FCR", "JELLYT", "FARTCOIN", "TROLL", "ANSEM"]);
     assert.equal(coins[1]?.address, A(10), "canonical (highest-mcap) FCR mint wins");
     assert.equal(new Set(coins.map((c) => c.symbol.toLowerCase())).size, coins.length);
   });
@@ -103,9 +106,9 @@ describe("ECOSYSTEM top 30 verified Solana board (Joe, 2026-12-26)", () => {
       row({ id: "Xsc9qvGR1efVDFGLrVsmkzv3qi45LTBjeUKSPmx9qEh", symbol: "NVDAx", name: "NVIDIA xStock", decimals: 8, usdPrice: 140.89, mcap: 110_435_008, liquidity: 2_740_662 }),
       row({ id: SOL, symbol: "SOL", name: "Solana", decimals: 9, mcap: 35_943_260_387, liquidity: 674_754_318 }),
     ]);
-    assert.deepEqual(coins.map((c) => c.symbol), ["SOL", "NVDAx"], "bad rows out, next verified backfills");
+    assert.deepEqual(coins.map((c) => c.symbol), ["SOL", "NVDAx", "FARTCOIN", "TROLL", "ANSEM"], "bad rows out, next verified backfills; pinned dash");
     assert.equal(coins[1]?.priceUsd, 140.89, "no price rescaling");
-    assert.ok(coins.every((c) => c.volume24hUsd !== null), "no volume-dash board rows");
+    assert.ok(coins.slice(0, 2).every((c) => c.volume24hUsd !== null), "no volume-dash feed rows");
   });
 
   it("board search only filters loaded top-30 rows; a pasted impostor mint matches nothing", () => {
@@ -165,10 +168,10 @@ describe("ECOSYSTEM top 30 feed (server, mocked upstream)", () => {
     clearMarketCoinCache();
   });
 
-  it("sol + board=top30 serves 30 verified rows on every tab, one Jupiter call, no pool feed", async () => {
+  it("sol + board=top30 serves top 30 plus pinned rows on every tab, one Jupiter call, no pool feed", async () => {
     for (const tab of ["trending", "top", "surge"]) {
       const feed = await loadMarketCoins("sol", tab, "top30");
-      assert.equal(feed.coins.length, 30, tab);
+      assert.equal(feed.coins.length, 33, tab);
       assert.ok(feed.coins.every((c) => c.verified && c.network === "sol"), tab);
       assert.deepEqual(feed.sources, ["jupiter"], tab);
       assert.equal(feed.unavailable, false, tab);

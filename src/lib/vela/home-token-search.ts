@@ -27,6 +27,7 @@
 import { isSolanaAddress } from "@/lib/vela/address";
 import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { ECOSYSTEM_TOP30_LIMIT } from "@/lib/vela/ecosystem-top30";
+import { PINNED_SOLANA_MARKET_COINS, pinnedSolanaMarketCoin } from "@/lib/vela/pinned-solana-market";
 import { matchScore, type PickerToken } from "@/lib/vela/token-picker";
 
 export const HOME_SEARCH_LIMIT = 8;
@@ -81,7 +82,8 @@ export function parseHomeTop30Coins(body: unknown): HomeSearchCoin[] {
   const seenSymbols = new Set<string>();
   const coins: HomeSearchCoin[] = [];
   for (const raw of feed.coins) {
-    if (coins.length >= ECOSYSTEM_TOP30_LIMIT) break;
+    // Board size is top 30 plus the Joe-pinned coins that always list.
+    if (coins.length >= ECOSYSTEM_TOP30_LIMIT + PINNED_SOLANA_MARKET_COINS.length) break;
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const row = raw as Record<string, unknown>;
     if (row.network !== "sol" || row.verified !== true) continue;
@@ -98,7 +100,9 @@ export function parseHomeTop30Coins(body: unknown): HomeSearchCoin[] {
       symbol: symbol.slice(0, 16),
       name: typeof row.name === "string" && row.name.trim() ? row.name.trim().slice(0, 48) : symbol,
       decimals,
-      icon: httpsIcon(row.image),
+      // Pinned coins wear their hash-pinned local logo; the https-only
+      // rule for feed art would otherwise drop it to a letter.
+      icon: pinnedSolanaMarketCoin(mint)?.icon ?? httpsIcon(row.image),
       verified: true,
       priceUsd: positiveOrNull(row.priceUsd),
       ecosystemTop30: true,

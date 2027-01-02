@@ -233,8 +233,11 @@ describe("market send groups: all actual Market Solana coins", () => {
     for (const mint of ["KMNo3nJsBXfcpJTVhZcXLW7RmTwTt4GVFE7suUBo9sS", "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE"])
       assert.equal(splSendEligible(mint), false, mint);
     const marketMints = new Set(marketTop30.map(([, mint]) => mint));
+    // Batch 5 is Joe-pinned Market coins beyond the top 30 (2027-01-02).
+    for (const mint of ["9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump", "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2", "9cRCn9rGT8V2imeM2BaKs13yhMEais3ruM3rPvTGpump"])
+      marketMints.add(mint);
     for (const row of SPL_SEND_REGISTRY) assert.ok(marketMints.has(row.mint), `${row.symbol} in Market`);
-    assert.deepEqual([...new Set(SPL_SEND_REGISTRY.map((r) => r.batch))], [1, 2, 3, 4]);
+    assert.deepEqual([...new Set(SPL_SEND_REGISTRY.map((r) => r.batch))], [1, 2, 3, 4, 5]);
     assert.equal(splSendAsset("pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn")?.programId, "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
     assert.equal(splSendAsset("cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij")?.unitCeiling, 120_000n);
   });

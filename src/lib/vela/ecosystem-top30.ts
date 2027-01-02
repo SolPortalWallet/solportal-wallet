@@ -23,9 +23,18 @@
  *
  * This is display only. It changes no signer, cap, fee, swap or claim
  * path, and the coin-detail door still opens by exact mint.
+ *
+ * Joe-pinned coins (pinned-solana-market.ts, 2027-01-02) always list
+ * after the top 30: with their real feed stats when the verified row
+ * proves them, as an honest dash row when the feed misses or the row
+ * fails the guards above. The pinned mint also wins its symbol, so a
+ * verified copycat wearing FARTCOIN/TROLL/ANSEM can never take the row.
+ * Pinned rows wear the hash-pinned local logo and pinned name/symbol,
+ * never feed art.
  */
 import { jupiterAuditIsSus, validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import type { MarketCoin } from "@/lib/vela/market-coins";
+import { PINNED_SOLANA_MARKET_COINS, pinnedSolanaMarketCoin } from "@/lib/vela/pinned-solana-market";
 
 /** Board size Joe asked for: top 30 Solana coins, no more. */
 export const ECOSYSTEM_TOP30_LIMIT = 30;
@@ -121,10 +130,56 @@ export function parseJupiterVerifiedTop30(body: unknown, limit = ECOSYSTEM_TOP30
   for (const coin of byMint.values()) {
     const key = coin.symbol.toLowerCase();
     const prev = bySymbol.get(key);
-    if (!prev || (coin.marketCapUsd ?? 0) > (prev.marketCapUsd ?? 0)) bySymbol.set(key, coin);
+    // A Joe-pinned mint wins its symbol outright: a same-symbol row on
+    // any other mint is a copycat here, whatever its claimed cap.
+    const pinnedWins = pinnedSolanaMarketCoin(coin.address ?? "") !== null;
+    const prevPinned = prev ? pinnedSolanaMarketCoin(prev.address ?? "") !== null : false;
+    if (!prev || (pinnedWins && !prevPinned) || (pinnedWins === prevPinned && (coin.marketCapUsd ?? 0) > (prev.marketCapUsd ?? 0))) bySymbol.set(key, coin);
   }
-  return [...bySymbol.values()]
-    .sort((a, b) => (b.marketCapUsd ?? 0) - (a.marketCapUsd ?? 0) || (a.address ?? "").localeCompare(b.address ?? ""))
-    .slice(0, Math.max(0, limit))
-    .map((coin, rank) => ({ ...coin, rank }));
+  // No copycat row survives under a pinned symbol even when the pinned
+  // mint itself is missing from the feed (it dashes below instead).
+  const pinnedSymbols = new Set(PINNED_SOLANA_MARKET_COINS.map((coin) => coin.symbol.toLowerCase()));
+  for (const [key, coin] of bySymbol) {
+    if (pinnedSymbols.has(key) && !pinnedSolanaMarketCoin(coin.address ?? "")) bySymbol.delete(key);
+  }
+  // An empty verified set is a failed feed, not a board of three dashes:
+  // the caller serves last-good or the honest couldn't-load state.
+  if (!byMint.size) return [];
+  const ranked = [...bySymbol.values()]
+    .sort((a, b) => (b.marketCapUsd ?? 0) - (a.marketCapUsd ?? 0) || (a.address ?? "").localeCompare(b.address ?? ""));
+  const board = ranked.slice(0, Math.max(0, limit));
+  const onBoard = new Set(board.map((coin) => coin.address));
+  for (const pin of PINNED_SOLANA_MARKET_COINS) {
+    if (onBoard.has(pin.mint)) {
+      // Already in the top 30: keep the feed stats, wear pinned identity.
+      const at = board.findIndex((coin) => coin.address === pin.mint);
+      board[at] = { ...board[at]!, symbol: pin.symbol, name: pin.name, image: pin.icon, decimals: pin.decimals };
+      continue;
+    }
+    const feedRow = byMint.get(pin.mint);
+    board.push(feedRow
+      ? { ...feedRow, symbol: pin.symbol, name: pin.name, image: pin.icon, decimals: pin.decimals }
+      : {
+          id: `sol:${pin.mint.toLowerCase()}`,
+          network: "sol",
+          address: pin.mint,
+          symbol: pin.symbol,
+          name: pin.name,
+          image: pin.icon,
+          decimals: pin.decimals,
+          verified: true,
+          priceUsd: null,
+          change1hPct: null,
+          change24hPct: null,
+          volume1hUsd: null,
+          volume24hUsd: null,
+          marketCapUsd: null,
+          txns1h: null,
+          txns24h: null,
+          xchainTarget: null,
+          native: false,
+          rank: 0,
+        });
+  }
+  return board.map((coin, rank) => ({ ...coin, rank }));
 }

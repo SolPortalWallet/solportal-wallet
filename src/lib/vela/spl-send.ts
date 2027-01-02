@@ -41,7 +41,16 @@ const UNIT_CEILINGS: Record<string, bigint> = {
   "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU": 250_000_000_000n, // SAMO 250,000 (9dp)
 };
 
-export type SplSendAsset = { mint: string; symbol: string; name: string; decimals: number; programId: string; unitCeiling: bigint };
+export type SplSendAsset = {
+  mint: string; symbol: string; name: string; decimals: number; programId: string; unitCeiling: bigint;
+  /**
+   * Strict mint admission (batch 5): the signer additionally refuses a
+   * live mint/freeze authority, any nonzero transfer fee, a pausable
+   * extension and default-frozen accounts — the PUMP claim-link gate
+   * (#614) — on top of the extensions every pinned coin refuses.
+   */
+  strictMint?: boolean;
+};
 
 /**
  * Market send groups (Joe, 2026-12-31): ALL actual Market Solana
@@ -81,6 +90,15 @@ export const SPL_SEND_REGISTRY: readonly (SplSendAsset & { batch: number })[] = 
   { batch: 4, mint: "5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5", symbol: "ONyc", name: "OnRe Tokenized Reinsurance", decimals: 9, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000_000n },
   { batch: 4, mint: "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij", symbol: "cbBTC", name: "Coinbase Wrapped BTC", decimals: 8, programId: SPL_TOKEN_PROGRAM, unitCeiling: 120_000n },
   { batch: 4, mint: "6FrrzDk5mQARGc1TDYoyVnSyRdds1t4PbtohCD6p3tgG", symbol: "USX", name: "USX", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 50_000_000n },
+  // Batch 5: Joe-pinned memes (2027-01-02), exact mints verified live
+  // that day — Jupiter verified, no mint/freeze authority, FARTCOIN/
+  // TROLL classic SPL, ANSEM Token-2022 metadata extensions only.
+  // Ceilings near 1 SOL of value at 2027-01-02 prices (SOL $57.41):
+  // FARTCOIN 900 x $0.0635, TROLL 2,000 x $0.0266, ANSEM 3,500 x
+  // $0.0155. Strict mint gate re-proves the admission at sign time.
+  { batch: 5, mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump", symbol: "FARTCOIN", name: "Fartcoin", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 900_000_000n, strictMint: true },
+  { batch: 5, mint: "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2", symbol: "TROLL", name: "TROLL", decimals: 6, programId: SPL_TOKEN_PROGRAM, unitCeiling: 2_000_000_000n, strictMint: true },
+  { batch: 5, mint: "9cRCn9rGT8V2imeM2BaKs13yhMEais3ruM3rPvTGpump", symbol: "ANSEM", name: "The Black Bull", decimals: 6, programId: SPL_TOKEN_2022_PROGRAM, unitCeiling: 3_500_000_000n, strictMint: true },
 ]);
 
 /**
@@ -171,6 +189,14 @@ export function parseSplMint(ownerProgram: string, data: Uint8Array, asset: SplS
   if (decimals !== asset.decimals)
     return sendRefuse("bad-identity", "This coin's decimals don't match the pinned registry, so sending is paused for it.");
   if (buf[45] !== 1) return sendRefuse("bad-identity", "This coin's mint isn't initialized, so sending is paused for it.");
+  if (asset.strictMint) {
+    // COption tags in the base mint layout (both programs): a live mint
+    // authority can inflate supply and a live freeze authority can
+    // strand the recipient, so strict coins refuse either at sign time
+    // even though admission found none.
+    if (buf.readUInt32LE(0) !== 0) return sendRefuse("unsupported", "This coin's issuer can still mint more of it, so SolPortal sending is paused for it.");
+    if (buf.readUInt32LE(46) !== 0) return sendRefuse("unsupported", "This coin can be frozen by its issuer, so SolPortal sending is paused for it.");
+  }
   if (asset.programId === SPL_TOKEN_PROGRAM) {
     if (buf.length !== 82) return sendRefuse("bad-identity", "Coin mint data is malformed, so sending is paused for it.");
     return { ok: true, value: { decimals, transferFee: null, defaultFrozen: false } };
@@ -188,6 +214,8 @@ export function parseSplMint(ownerProgram: string, data: Uint8Array, asset: SplS
         const fee = (at: number) => ({ epoch: ext.value.readBigUInt64LE(at), maximumFee: ext.value.readBigUInt64LE(at + 8), basisPoints: ext.value.readUInt16LE(at + 16) });
         const older = fee(72); const newer = fee(90);
         if (older.basisPoints > 10_000 || newer.basisPoints > 10_000) return sendRefuse("bad-identity", "Coin transfer fee is malformed, so sending is paused for it.");
+        if (asset.strictMint && (older.basisPoints !== 0 || newer.basisPoints !== 0 || older.maximumFee !== 0n || newer.maximumFee !== 0n))
+          return sendRefuse("unsupported", "This coin takes a fee out of every transfer, so the recipient wouldn't get the full amount. SolPortal sending is paused for it.");
         transferFee = { ...older, newerEpoch: newer.epoch, newerMaximumFee: newer.maximumFee, newerBasisPoints: newer.basisPoints };
         break;
       }
@@ -196,6 +224,8 @@ export function parseSplMint(ownerProgram: string, data: Uint8Array, asset: SplS
       case 6: // DefaultAccountState
         if (ext.value.length < 1 || ext.value[0]! > 2) return sendRefuse("bad-identity", "Coin account-state data is malformed, so sending is paused for it.");
         defaultFrozen = ext.value[0] === 2;
+        if (asset.strictMint && defaultFrozen)
+          return sendRefuse("unsupported", "New recipient accounts for this coin start frozen, so SolPortal sending is paused for it.");
         break;
       case 14: // TransferHook: refuse only when a hook program is set
         if (ext.value.length !== 64) return sendRefuse("bad-identity", "Coin transfer-hook data is malformed, so sending is paused for it.");
@@ -203,6 +233,7 @@ export function parseSplMint(ownerProgram: string, data: Uint8Array, asset: SplS
         break;
       case 26: // PausableConfig
         if (ext.value.length < 33) return sendRefuse("bad-identity", "Coin pause data is malformed, so sending is paused for it.");
+        if (asset.strictMint) return sendRefuse("unsupported", "This coin can be paused by its issuer, so SolPortal sending is paused for it.");
         if (ext.value[32] !== 0) return sendRefuse("unsupported", "This coin is paused by its issuer, so it can't be sent right now.");
         break;
       case 12:
