@@ -26,16 +26,18 @@ function useHomeBanners(practice = false): Banner[] {
   const setMore = useVela((state) => state.setMore);
   return [
     {
-      id: "incinerate",
-      kicker: "1 tap",
-      title: "Turn dead coins into SOL",
-      body: "Burn dust, close accounts. No dApp.",
-      cta: "Clean up",
-      image: "/banners/incinerate.webp",
-      go: () =>
-        document
-          .getElementById("incinerator")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      // Joe 2027-01-02: Designer 3 Solomon staking banner replaces the
+      // Incinerator slide on Home, same first slot (Explore keeps its
+      // Incinerator slide; the Incinerator page and More doors stay).
+      // Same door as the More Staking card: MoreView resolves the mainnet
+      // page vs the simulated Practice page by network.
+      id: "staking",
+      kicker: "STAKING",
+      title: "Stake your SOL.",
+      body: "JitoSOL · mSOL · JupSOL — right in your wallet.",
+      cta: "Open Staking",
+      image: "/banners/staking-solomon.svg",
+      go: () => setMore("stake"),
     },
     {
       id: "xray",
@@ -78,7 +80,7 @@ function useBanners(practice = false): Banner[] {
 export function HomeBanners(props: { mainnet?: boolean; practice?: boolean; leadingSlide?: ReactNode } = {}) {
   const banners = useHomeBanners(props.practice === true);
   const visibility = useVisibility();
-  // Promo banners point at Solana cleanup, X-ray and Claim Links: never inside Telegram, wherever
+  // Promo banners point at Solana staking, X-ray and Claim Links: never inside Telegram, wherever
   // a caller mounts them.
   if (!visibility.homeBanners) return null;
   return (
