@@ -533,12 +533,12 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   const [matchResult, setMatchResult] = useState<ReceiptMatch | null>(null);
   const [matchTx, setMatchTx] = useState<string | null>(null);
   const [copyChecked, setCopyChecked] = useState<null | boolean>(null);
-  // Coin-detail Send by link preselects its exact token (USDC door
-  // must not default to SOL); consumed once so a later plain visit
-  // starts at SOL again.
+  // Coin-detail Send by link preselects its exact token (USDC/BONK
+  // door must not default to SOL); consumed once so a later plain
+  // visit starts at SOL again.
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
-  const [token, setToken] = useState<ClaimToken>(() => claimLinkToken === "USDC" ? "USDC" : "SOL");
+  const [token, setToken] = useState<ClaimToken>(() => claimLinkToken === "USDC" ? "USDC" : claimLinkToken === "BONK" ? "BONK" : "SOL");
   // chain=eth/bnb/btc deep link opens that tab; otherwise the coin-detail door token decides.
   const [claimChain, setClaimChain] = useState<ClaimLinksChain>(() => claimLinksInitialChain(initialChain === "ethereum" ? "eth" : initialChain === "bnb" ? "bnb" : initialChain === "btc" ? "btc" : undefined, claimLinkToken));
   useEffect(() => {

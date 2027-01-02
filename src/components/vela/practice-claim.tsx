@@ -86,11 +86,13 @@ export function PracticeClaimPage() {
   const applyPracticeClaim = useVela((state) => state.applyPracticeClaim);
   const sol = useVela((state) => state.holdings.SOL ?? 0);
   const bonk = useVela((state) => state.holdings.BONK ?? 0);
-  const [solToken, setSolToken] = useState<"SOL" | "BONK">("SOL");
-  const [sealedToken, setSealedToken] = useState<"SOL" | "BONK">("SOL");
   const watching = useVela((state) => Boolean(state.watchAddress));
   const claimLinkToken = useVela((state) => state.claimLinkToken);
   const clearClaimLinkToken = useVela((state) => state.clearClaimLinkToken);
+  // Coin-detail Send by link preselects its exact token (BONK door
+  // must not default to SOL); consumed once below.
+  const [solToken, setSolToken] = useState<"SOL" | "BONK">(() => claimLinkToken === "BONK" ? "BONK" : "SOL");
+  const [sealedToken, setSealedToken] = useState<"SOL" | "BONK">("SOL");
   useEffect(() => { if (claimLinkToken) clearClaimLinkToken(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [network, setNetwork] = useState<"solana" | "ethereum" | "bnb" | "btc">(() => claimLinkToken === "ETH" ? "ethereum" : claimLinkToken === "BNB" ? "bnb" : claimLinkToken === "BTC" ? "btc" : "solana");
   const [ethPhase, setEthPhase] = useState<PracticeClaimPhase>("ready");
