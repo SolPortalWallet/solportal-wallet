@@ -39,12 +39,41 @@ import { useStakeMarket } from "@/lib/vela/use-stake";
 
 
 /**
- * Home while the Mainnet Wallet is active, laid out like the Playground Home: balance card in USD
- * (real SOL + priced tokens), the chart replaying real price history for what the wallet holds now,
- * the same quick actions and the asset list with logos. Read-only from the address; signing happens
- * only inside the Mainnet Wallet, Swap and Incinerator screens. The Playground is behind Practice mode (More > Help).
+ * Home while the Mainnet Wallet is active. Locked (Joe 2027-01-02): a dedicated
+ * full unlock screen and nothing else — no balance card or rows under it to
+ * scroll to, and the unlocked body (with every balance hook) never mounts, so
+ * no amounts are fetched or sitting in the DOM while locked. Unlocked: laid
+ * out like the Playground Home. Session stays memory-only; reload still locks.
  */
 export function MainnetHome({ net }: { net: WalletNetworkState }) {
+  const homeLocked = !net.unlocked && Boolean(net.vault);
+  if (homeLocked) return <LockedHomeScreen />;
+  return <UnlockedMainnetHome net={net} />;
+}
+
+/** The whole locked Home: brand line, the shared unlock, honest lock copy. */
+function LockedHomeScreen() {
+  const screenRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Focus the screen itself, never the first button found (that can be the
+    // show-password eye or Terms "Not now"), and never the password field
+    // (that would pop the iOS keyboard before Face ID gets its chance).
+    screenRef.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div ref={screenRef} tabIndex={-1} role="region" aria-label="Wallet locked" data-testid="home-unlock-screen" className="flex min-h-full flex-col px-5 pt-5 pb-6 outline-none">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <span className={engravedSerifTitle}>SolPortal</span>
+      </div>
+      <div className="my-auto">
+        <MainnetUnlock purpose="see your balances" />
+        <p className="mt-2 text-xs text-muted">Locks on reload and after 30 minutes without use.</p>
+      </div>
+    </div>
+  );
+}
+
+function UnlockedMainnetHome({ net }: { net: WalletNetworkState }) {
   const address = net.mainnetAddress!;
   // Bronze Status badge read (gated server-side): default SOLOMON PASS,
   // BRONZE STATUS only when the badge record read says earned for THIS
@@ -146,17 +175,6 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const [detail, setDetail] = useState<{ coin: CoinDetailCoin; amount: number | null; usd: number | null; amountText?: string | null } | null>(null);
   const backupPending = useBackupPending(address);
   const [backingUp, setBackingUp] = useState(false);
-  // Locked Home unlocks in place (Joe 2027-01-01): no tab detour to Swap/More
-  // to reach Face ID. Session stays memory-only; reload still locks.
-  const homeLocked = !net.unlocked && Boolean(net.vault);
-  const unlockRef = useRef<HTMLDivElement>(null);
-  function scrollToUnlock() {
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    unlockRef.current?.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
-    // Focus the card itself, never the first button found (that can be the
-    // show-password eye or Terms "Not now").
-    unlockRef.current?.focus({ preventScroll: true });
-  }
   // Once per app launch: a full-screen reminder while this wallet still isn't backed up.
   const [reminder, setReminder] = useState(() => isBackupPending(address) && takeLaunchReminder());
   const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.chain ? "" : row.mint }));
@@ -198,12 +216,6 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         <SolomonPassBadge bronzeStatus={bronzeStatus} />
       </div>
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
-      {homeLocked ? (
-        <div ref={unlockRef} tabIndex={-1} data-testid="home-unlock-card" className="scroll-mt-4 outline-none">
-          <MainnetUnlock purpose="see your balances" />
-          <p className="mt-2 text-xs text-muted">Locks on reload and after 30 minutes without use.</p>
-        </div>
-      ) : null}
       {backupPending ? (
         <button
           type="button"
@@ -318,7 +330,6 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                 priceDelayed={row.priceDelayed}
                 change24hPct={row.change24hPct}
                 onClick={() => {
-                  if (display.amountText === "Locked" && homeLocked) { scrollToUnlock(); return; }
                   // Option 2: each coin opens its own detail page; Swap inside is the door.
                   if (row.xchain) {
                     setDetail({

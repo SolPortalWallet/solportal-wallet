@@ -1,8 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-// Locked-Home unlock (Joe 2027-01-01): locked web Home unlocks in place with
-// the shared MainnetUnlock (Face ID first, password fallback); a Locked
-// balance row scrolls to that card instead of opening coin detail. Idle
-// stays 30 minutes and keys stay memory-only — no session persistence.
+// Full lock screen (Joe 2027-01-02): locked web Home is a dedicated unlock
+// screen — no balance card, asset rows, banners or backup prompt rendered
+// under/behind it, nothing to scroll to. The shared MainnetUnlock (Face ID
+// first, password fallback, Terms gate, recovery) is the only content, and
+// the balance hooks never mount while locked, so no amounts are fetched or
+// sitting in the DOM. Idle stays 30 minutes and keys stay memory-only.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,19 +15,28 @@ const home = read("./mainnet-home.tsx");
 const practice = read("./home.tsx");
 const core = read("../../lib/vela/mainnet-core.ts");
 
-describe("locked Home unlocks in place", () => {
-  it("shows the shared unlock card only while locked with a vault, above the balance card", () => {
+describe("locked Home is a full unlock screen", () => {
+  it("locked branch returns the unlock screen before any Home content or balance hook mounts", () => {
     assert.match(home, /const homeLocked = !net\.unlocked && Boolean\(net\.vault\)/);
-    assert.match(home, /data-testid="home-unlock-card"/);
+    assert.match(home, /if \(homeLocked\) return <LockedHomeScreen \/>/);
+    assert.match(home, /data-testid="home-unlock-screen"/);
     assert.match(home, /<MainnetUnlock purpose="see your balances" \/>/);
-    assert.ok(home.indexOf('data-testid="home-unlock-card"') < home.indexOf("<BalanceCard"), "unlock card sits above the balance card");
-    assert.equal(home.match(/<MainnetUnlock/g)?.length, 1, "exactly one unlock card on Home");
+    assert.equal(home.match(/<MainnetUnlock/g)?.length, 1, "exactly one unlock on Home");
+    const lockedAt = home.indexOf("function LockedHomeScreen");
+    const bodyAt = home.indexOf("function UnlockedMainnetHome");
+    assert.ok(lockedAt > -1 && bodyAt > lockedAt, "locked screen precedes unlocked body");
+    const lockedScreen = home.slice(lockedAt, bodyAt);
+    assert.doesNotMatch(lockedScreen, /BalanceCard|AssetRow|HomeBanners|BackupReminder|useMainnetHoldings|useOtherChainBalances|fetchBronzeStatus/);
+    assert.ok(home.indexOf("useMainnetHoldings(address)") > bodyAt, "holdings hook only in unlocked body");
   });
 
-  it("Locked row tap scrolls to the unlock card, never coin detail", () => {
-    assert.match(home, /if \(display\.amountText === "Locked" && homeLocked\) \{ scrollToUnlock\(\); return; \}/);
-    assert.match(home, /prefers-reduced-motion/);
-    assert.match(home, /tabIndex=\{-1\} data-testid="home-unlock-card"/);
+  it("unlock screen fills the shell height so there is nothing to scroll to", () => {
+    assert.match(home, /flex min-h-full flex-col/);
+    assert.doesNotMatch(home, /scrollToUnlock|home-unlock-card/);
+  });
+
+  it("focus lands on the screen itself, never the show-password eye", () => {
+    assert.match(home, /tabIndex=\{-1\} role="region" aria-label="Wallet locked" data-testid="home-unlock-screen"/);
     assert.doesNotMatch(home, /querySelector.*button/);
   });
 
@@ -36,6 +47,6 @@ describe("locked Home unlocks in place", () => {
   });
 
   it("Practice Home twin carries no mainnet unlock", () => {
-    assert.doesNotMatch(practice, /MainnetUnlock|home-unlock-card/);
+    assert.doesNotMatch(practice, /MainnetUnlock|home-unlock-screen/);
   });
 });
