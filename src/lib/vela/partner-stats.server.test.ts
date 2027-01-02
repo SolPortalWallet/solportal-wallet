@@ -91,8 +91,8 @@ describe("partner stats", () => {
   it("counts only the partner's own ref: started, completed, completed volume USD, sub-fee earnings, this and last month", async () => {
     const s = await statsForRef("gamea", NOW);
     assert.equal(s.thisMonth.month, "2026-12");
-    assert.deepEqual(s.thisMonth, { month: "2026-12", swapsStarted: 2, swapsCompleted: 1, volumeUsd: 31, earningsUsd: 0.09, claimFees: { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0" } });
-    assert.deepEqual(s.lastMonth, { month: "2026-11", swapsStarted: 1, swapsCompleted: 1, volumeUsd: 60, earningsUsd: 0.2, claimFees: { month: "2026-11", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0" } });
+    assert.deepEqual(s.thisMonth, { month: "2026-12", swapsStarted: 2, swapsCompleted: 1, volumeUsd: 31, earningsUsd: 0.09, claimFees: { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0", pumpRaw: "0" } });
+    assert.deepEqual(s.lastMonth, { month: "2026-11", swapsStarted: 1, swapsCompleted: 1, volumeUsd: 60, earningsUsd: 0.2, claimFees: { month: "2026-11", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0", pumpRaw: "0" } });
     assert.deepEqual(s.links, partnerLinks("gamea"));
     assert.equal(s.links.telegram, "https://t.me/SolPortalWalletbot?start=gamea");
     const text = JSON.stringify(s);
@@ -103,7 +103,7 @@ describe("partner stats", () => {
     assert.equal(previousMonth("2027-01"), "2026-12");
     assert.equal(previousMonth("2026-12"), "2026-11");
     const m = monthStatsFor("gamea", "2026-12", [rec("X", "gameb", "complete", DEC)]);
-    assert.deepEqual(m, { month: "2026-12", swapsStarted: 0, swapsCompleted: 0, volumeUsd: 0, earningsUsd: 0, claimFees: { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0" } });
+    assert.deepEqual(m, { month: "2026-12", swapsStarted: 0, swapsCompleted: 0, volumeUsd: 0, earningsUsd: 0, claimFees: { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0", pumpRaw: "0" } });
   });
 
   it("sub-fee lines are read from the quote and totalled in the admin summary", () => {
@@ -177,8 +177,8 @@ describe("partner stats", () => {
     const text = partnerMessage({
       ref: "x1",
       links: partnerLinks("x1"),
-      thisMonth: { month: "2026-12", swapsStarted: 3, swapsCompleted: 2, volumeUsd: 1234.5, earningsUsd: 1.2, claimFees: { month: "2026-12", claims: 2, solRaw: "1250000", usdcRaw: "500000", bonkRaw: "0" } },
-      lastMonth: { month: "2026-11", swapsStarted: 0, swapsCompleted: 0, volumeUsd: 0, earningsUsd: 0, claimFees: { month: "2026-11", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0" } },
+      thisMonth: { month: "2026-12", swapsStarted: 3, swapsCompleted: 2, volumeUsd: 1234.5, earningsUsd: 1.2, claimFees: { month: "2026-12", claims: 2, solRaw: "1250000", usdcRaw: "500000", bonkRaw: "0", pumpRaw: "0" } },
+      lastMonth: { month: "2026-11", swapsStarted: 0, swapsCompleted: 0, volumeUsd: 0, earningsUsd: 0, claimFees: { month: "2026-11", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0", pumpRaw: "0" } },
     });
     assert.match(text, /This month \(Dec 2026\)/);
     assert.match(text, /Last month \(Nov 2026\)/);

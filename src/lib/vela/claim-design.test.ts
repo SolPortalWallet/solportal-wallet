@@ -21,7 +21,7 @@ test("presets are plain field values inside the existing checks", () => {
   assert.match(page, /onClick=\{\(\) => \{ setAmount\(preset\.value\); setCustom\(false\); \}\}/);
   assert.equal(page.match(/preset\.value/g)?.length, 4, "send + request presets: selected state and the field fill only, each (Design 5 tickets)");
   assert.match(page, /validateClaimRequest\(\{ token: reqToken/);
-  assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, coinQuotes: bonkQuotes \}\)/);
+  assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, coinQuotes: coinQuotesFor\(token\) \}\)/);
 });
 
 test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => {
