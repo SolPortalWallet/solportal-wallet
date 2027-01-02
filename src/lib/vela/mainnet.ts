@@ -2966,6 +2966,18 @@ export async function prepareBep20Send(intent: Bep20SendIntent): Promise<Prepare
  * unknown-outcome lock BEFORE signing, clear only on two-endpoint
  * chain proof. Pre-broadcast refusals clear the armed lock (zero
  * signatures, bytes never left the device).
+ *
+ * onSigned fires synchronously after signing + signed-bytes
+ * verification and BEFORE broadcast, mirroring signAndSendEth, so a
+ * payer receipt can capture the hash while it still exists only on
+ * this device. It receives the hash string only — never the signed
+ * bytes — so it cannot alter the destination, amount, caps or fees
+ * the signer already bound. If onSigned throws, nothing is
+ * broadcast: the armed lock clears and the intent stays reusable,
+ * exactly like any pre-broadcast refusal. onSent still fires only
+ * on broadcast acceptance / already-known. Only the native BNB
+ * direct-pay door passes onSigned; BEP-20 sends pass none and are
+ * unchanged.
  */
 async function signAndSendBnbLane<T extends { rawTx: string; hash: string }>(args: {
   intentId: string;
@@ -2978,6 +2990,7 @@ async function signAndSendBnbLane<T extends { rawTx: string; hash: string }>(arg
   sign: () => Promise<T>;
   verifySigned: (signed: T) => void;
   onSent?: (hash: string) => void;
+  onSigned?: (hash: string) => void;
 }): Promise<string> {
   if (usedBnbIntents.has(args.intentId)) throw new Error("This send was already submitted. Nothing was sent again.");
   if (sendLockBlocks(readBnbLock()) || readBnbSwapRecord() !== null) throw new Error("A previous BNB Chain send or swap is still unconfirmed. Nothing was sent.");
@@ -2999,6 +3012,10 @@ async function signAndSendBnbLane<T extends { rawTx: string; hash: string }>(arg
       throw new Error("Send lock couldn't be stored, so nothing was signed or sent.");
     const signed = await args.sign();
     args.verifySigned(signed);
+    // Capture point: signed + verified, not yet broadcast. A throw here
+    // aborts with broadcast still false, so the catch below clears the
+    // armed lock and frees the intent.
+    args.onSigned?.(signed.hash);
     touch();
     broadcast = true;
     const hash = signed.hash;
@@ -3036,7 +3053,11 @@ async function signAndSendBnbLane<T extends { rawTx: string; hash: string }>(arg
   }
 }
 
-export async function signAndSendBnb(p: PreparedBnbSend, onSent?: (hash: string) => void): Promise<string> {
+export async function signAndSendBnb(
+  p: PreparedBnbSend,
+  onSent?: (hash: string) => void,
+  onSigned?: (hash: string) => void,
+): Promise<string> {
   return signAndSendBnbLane({
     intentId: p.intentId, from: p.from, nonce: p.nonce,
     maxFeePerGas: p.maxFeePerGas, maxPriorityFeePerGas: p.maxPriorityFeePerGas,
@@ -3052,6 +3073,7 @@ export async function signAndSendBnb(p: PreparedBnbSend, onSent?: (hash: string)
         throw new Error("Signed send didn't match the review. Nothing was sent.");
     },
     onSent,
+    onSigned,
   });
 }
 

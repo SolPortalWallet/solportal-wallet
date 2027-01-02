@@ -67,9 +67,10 @@ test("reference stays fragment-only: codec, card, OG and server routes never car
     const src = readFileSync(file, "utf8");
     assert.doesNotMatch(src, /request-reference|solportal\.request-(outgoing|receipts)/, file);
   }
-  // Address-bar scrub after Solana/ETH request decode.
+  // Address-bar scrub after Solana/ETH/BNB request decode.
   assert.match(page, /window\.location\.hash\.startsWith\("#request&"\)/);
   assert.match(page, /window\.location\.hash\.startsWith\("#request-eth&"\)/);
+  assert.match(page, /window\.location\.hash\.startsWith\("#request-bnb&"\)/);
   assert.match(page, /history\.replaceState\(window\.history\.state, "", window\.location\.pathname \+ window\.location\.search\)/);
 });
 

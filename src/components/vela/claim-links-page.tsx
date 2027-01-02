@@ -443,7 +443,7 @@ function ReceiptCard({ receipt, copy, sealNote = false }: {
           : <>No reference — old request link · {receipt.amount} {receipt.asset} · {receipt.status}</>}
       </p>
       {receipt.tx ? (
-        <a href={receipt.chain === "ethereum" ? `https://etherscan.io/tx/${receipt.tx}` : explorer("mainnet", receipt.tx)} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-accent underline">View the transaction</a>
+        <a href={receipt.chain === "ethereum" ? `https://etherscan.io/tx/${receipt.tx}` : receipt.chain === "bnb-chain" ? `https://bscscan.com/tx/${receipt.tx}` : explorer("mainnet", receipt.tx)} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-accent underline">View the transaction</a>
       ) : null}
       <p className="mt-2 text-xs text-pretty text-muted">
         Saved on this device only. {sealNote ? "DM this receipt with the sealed claim link, never instead of it. " : ""}
@@ -703,9 +703,10 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       setClaimChain("solana");
       setError("That request link isn't valid. Nothing was filled in — check it with the person who sent it.");
     }
-    // Address-bar hygiene: the Solana/ETH request fragment (note, address,
-    // reference) leaves the bar once decoded, same as claim receivers.
-    if (window.location.hash.startsWith("#request&") || window.location.hash.startsWith("#request-eth&")) {
+    // Address-bar hygiene: the Solana/ETH/BNB request fragment (note,
+    // address, reference) leaves the bar once decoded, same as claim
+    // receivers.
+    if (window.location.hash.startsWith("#request&") || window.location.hash.startsWith("#request-eth&") || window.location.hash.startsWith("#request-bnb&")) {
       try {
         window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
       } catch {
