@@ -300,9 +300,8 @@ function ReceiveSheet({ coinId }: { coinId?: string }) {
   const holdings = useVela((state) => state.holdings);
   const receiveNft = useVela((state) => state.receiveNft);
   const cancelToHome = useVela((state) => state.cancelToHome);
-  const setToast = useVela((state) => state.setToast);
   const address = wallet?.address ?? "";
-  // Design 2 twin: picker first, then simulated QR detail. Practice only
+  // Design 2 twin: picker first, then the simulated-address detail. Practice only
   // ever shows the simulated Solana address — other networks explain.
   const [picked, setPicked] = useState<SendPickerItem | null>(null);
   useEffect(() => {
@@ -358,6 +357,18 @@ function ReceiveSheet({ coinId }: { coinId?: string }) {
   }
 
   const solana = picked.network === "Solana";
+  // Simulated addresses are burn addresses: nobody has the key. There is no
+  // QR to scan, nothing to copy and nothing to share — the doors are closed,
+  // not warned about (demo audit 2027-01-01: the old fake 8x8 grid was
+  // unscannable and Copy handed out a burn address). Only a short
+  // masked form is shown, so the full address cannot be copied by hand.
+  const simulated = solana
+    ? address
+    : picked.network === "Bitcoin"
+      ? "bc1qpractice000000000000000000000000000000"
+      : picked.network === "TON"
+        ? "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
+        : "0x0000000000000000000000000000000000000000";
   return (
     <Overlay label="Receive" onClose={cancelToHome}>
       <h2 className="text-center font-serif text-[34px] leading-none font-semibold text-[#f7f1e3]">Receive {picked.symbol}</h2>
@@ -365,76 +376,55 @@ function ReceiveSheet({ coinId }: { coinId?: string }) {
       <button type="button" onClick={() => setPicked(null)} className="mx-auto mt-3 block rounded-full border border-[#e0b86a]/35 px-4 py-1.5 text-xs font-bold text-[#f3e3bd]">
         ← Pick another coin
       </button>
+      <div className="mt-4 rounded-control border border-danger px-3 py-3 text-sm text-danger">
+        Simulated {picked.network} address. Sending real {picked.symbol} here burns it. Nobody has the key.
+      </div>
+      <div
+        role="img"
+        aria-label="Practice only. Do not send real funds. No QR code for a simulated address."
+        className="relative mx-auto mt-5 grid aspect-square w-full max-w-[320px] place-items-center overflow-hidden rounded-[24px] border border-[#e0b86a]/40 bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.22),transparent_60%),linear-gradient(180deg,#1d1710,#0e0c09)] p-6 text-center"
+      >
+        <span aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center font-serif text-[34px] font-bold tracking-[0.14em] text-[#e0b86a]/10 uppercase select-none">
+          Practice
+        </span>
+        <span className="relative">
+          <span className="block font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Simulated address</span>
+          <span className="mt-2 block text-[26px] leading-tight font-extrabold tracking-wide text-[#f7f1e3] uppercase">DO NOT SEND</span>
+          <span className="mt-2 block text-sm text-muted">No QR, copy or share in Practice — real {picked.symbol} sent here is burned.</span>
+        </span>
+      </div>
+      <p className="mt-5 text-center font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Your simulated {picked.network} address</p>
+      <p className="mt-2 text-center font-mono text-sm text-muted">{simulated ? shortAddr(simulated) : "—"}</p>
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          title="Copy stays off for a simulated address"
+          className="flex h-12 cursor-not-allowed items-center justify-center rounded-full border border-[#e0b86a]/25 px-4 text-[15px] font-bold text-[#f3e3bd]/45"
+        >
+          Copy off in Practice
+        </button>
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          title="Share stays off for a simulated address"
+          className="flex h-12 cursor-not-allowed items-center justify-center rounded-full border border-[#e0b86a]/25 px-4 text-[15px] font-bold text-[#f3e3bd]/45"
+        >
+          Share off in Practice
+        </button>
+      </div>
+      <p className="mt-4 text-center text-xs text-muted">
+        {solana
+          ? "Works for SOL, tokens and NFTs in Practice. USDC on Solana uses this address · USDC on Ethereum does not."
+          : `${picked.symbol} on ${picked.network} only in Practice. Real ${picked.symbol} needs your mainnet ${picked.network} address${picked.network === "TON" ? " or Telegram" : ""} — never send it here.`}
+      </p>
       {solana ? (
-        <>
-          <div className="mt-4 rounded-control border border-danger px-3 py-3 text-sm text-danger">
-            Simulated address. Sending real SOL here burns it. Nobody has the key.
-          </div>
-          <div className="mx-auto mt-5 w-full max-w-[320px] rounded-[24px] border border-[#e0b86a]/40 bg-[linear-gradient(180deg,#1d1710,#0e0c09)] p-4">
-            <div className="grid grid-cols-8 gap-1 rounded-[18px] bg-[#f6f0e3] p-3">
-              {Array.from({ length: 64 }, (_, index) => {
-                const code = address.charCodeAt(index % Math.max(address.length, 1)) || 0;
-                const on = (code + index) % 3 !== 0;
-                return <span key={index} className={`h-4 ${on ? "bg-[#15130f]" : "bg-transparent"}`} />;
-              })}
-            </div>
-          </div>
-          <p className="mt-5 text-center font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Your simulated Solana address</p>
-          <p className="mt-2 font-mono text-xs break-all text-center text-muted">{address}</p>
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              className={`flex h-12 items-center justify-center rounded-full px-4 text-[15px] ${engravedGoldButton}`}
-              onClick={() => {
-                void navigator.clipboard?.writeText(address);
-                setToast("Copied a simulated address. Do not fund it.");
-              }}
-            >
-              Copy address
-            </button>
-            <button
-              type="button"
-              className="flex h-12 items-center justify-center rounded-full border border-[#e0b86a]/45 px-4 text-[15px] font-bold text-[#f3e3bd]"
-              onClick={() => setToast("Practice address — sharing stays off so nobody funds it.")}
-            >
-              Share
-            </button>
-          </div>
-          <p className="mt-4 text-center text-xs text-muted">Works for SOL, tokens and NFTs in Practice. USDC on Solana uses this address · USDC on Ethereum does not.</p>
-          <div className="mt-2">
-            <GhostButton onClick={receiveNft}>Simulate a friend sending you an NFT</GhostButton>
-          </div>
-        </>
-      ) : (() => {
-        const simulated = picked.network === "Bitcoin" ? "bc1qpractice000000000000000000000000000000"
-          : picked.network === "TON" ? "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
-          : "0x0000000000000000000000000000000000000000";
-        return (
-        <>
-          <div className="mt-4 rounded-control border border-danger px-3 py-3 text-sm text-danger">
-            Simulated {picked.network} address. Sending real {picked.symbol} here burns it. Nobody has the key.
-          </div>
-          <div className="mx-auto mt-5 w-full max-w-[320px] rounded-[24px] border border-[#e0b86a]/40 bg-[linear-gradient(180deg,#1d1710,#0e0c09)] p-4">
-            <div className="grid grid-cols-8 gap-1 rounded-[18px] bg-[#f6f0e3] p-3" aria-label={`Simulated ${picked.symbol} on ${picked.network} QR`}>
-              {Array.from({ length: 64 }, (_, index) => {
-                const code = simulated.charCodeAt(index % simulated.length) || 0;
-                const on = (code + index) % 3 !== 0;
-                return <span key={index} className={`h-4 ${on ? "bg-[#15130f]" : "bg-transparent"}`} />;
-              })}
-            </div>
-          </div>
-          <p className="mt-5 text-center font-mono text-[11px] font-bold tracking-[0.24em] text-[#e0b86a] uppercase">Your simulated {picked.network} address</p>
-          <p className="mt-2 font-mono text-xs break-all text-center text-muted">{simulated}</p>
-          <div className="mt-4 grid grid-cols-2 gap-3">
-            <button type="button" className={`flex h-12 items-center justify-center rounded-full px-4 text-[15px] ${engravedGoldButton}`}
-              onClick={() => { void navigator.clipboard?.writeText(simulated); setToast("Copied a simulated address. Do not fund it."); }}>Copy address</button>
-            <button type="button" className="flex h-12 items-center justify-center rounded-full border border-[#e0b86a]/45 px-4 text-[15px] font-bold text-[#f3e3bd]"
-              onClick={() => setToast("Practice address — sharing stays off so nobody funds it.")}>Share</button>
-          </div>
-          <p className="mt-4 text-center text-xs text-muted">{picked.symbol} on {picked.network} only in Practice. Real {picked.symbol} needs your mainnet {picked.network} address{picked.network === "TON" ? " or Telegram" : ""} — never send it here.</p>
-        </>
-        );
-      })()}
+        <div className="mt-2">
+          <GhostButton onClick={receiveNft}>Simulate a friend sending you an NFT</GhostButton>
+        </div>
+      ) : null}
     </Overlay>
   );
 }

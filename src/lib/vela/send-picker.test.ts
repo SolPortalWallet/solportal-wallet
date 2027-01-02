@@ -77,8 +77,11 @@ test("receive twin: picker+detail, exact-network QR/copy/share, no sample addres
   assert.ok(receive.includes("navigator.share"), "share door");
   assert.ok(receive.includes("network only"), "exact network warning");
   assert.ok(!receive.includes("SAMPLE ONLY"), "still sample address never hardcoded");
-  assert.ok(sheets.includes("Simulated address. Sending real SOL here burns it."), "Practice truthful");
-  assert.ok(sheets.includes("Simulated {picked.network} address"));
+  // Practice twin (demo P0 2027-01-01): simulated burn address has no QR,
+  // copy or share door at all — only a masked form and DO NOT SEND.
+  assert.ok(sheets.includes("Simulated {picked.network} address. Sending real {picked.symbol} here burns it."), "Practice truthful");
+  assert.ok(sheets.includes("DO NOT SEND"), "Practice do-not-send panel");
+  assert.ok(sheets.includes("Copy off in Practice") && sheets.includes("Share off in Practice"), "copy/share doors closed");
 });
 
 test("other-network native logos: exact id only, copycats get nothing", () => {

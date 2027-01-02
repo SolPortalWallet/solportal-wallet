@@ -41,6 +41,7 @@ export function SolomonPassView() {
   // Address-bound state: a wallet/network switch can never paint the
   // previous wallet's Activated state for one frame.
   const [bronzeState, setBronzeState] = useState<{ address: string; activated: boolean } | null>(null);
+  const [failedArt, setFailedArt] = useState<string | null>(null);
   const bronzeActivated = Boolean(address && bronzeState?.address === address && bronzeState.activated);
 
   useEffect(() => {
@@ -94,12 +95,26 @@ export function SolomonPassView() {
                 }`}
                 style={{ animationDelay: `${index * 1.4}s` }}
               >
-                <img
-                  src={tier.art}
-                  alt={tier.id === "earned" ? `${tier.name} Bronze Status art — ${tier.price}` : `${tier.name} Solomon Pass NFT art — ${tier.price}`}
-                  className="block w-full object-cover"
-                  loading={index === 0 ? "eager" : "lazy"}
-                />
+                {/* Fixed aspect + engraved fill: slow or failed art is a filled
+                    gold panel with the tier name, never a blank black box. */}
+                <div className="relative aspect-[720/550] w-full bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#241c10,#14110c_55%,#0f0f11)]">
+                  {failedArt === tier.art ? (
+                    <span className="absolute inset-0 grid place-items-center px-6 text-center font-serif text-2xl tracking-wide text-[#f3e3bd]">
+                      {tier.name}
+                    </span>
+                  ) : (
+                    <img
+                      src={tier.art}
+                      alt={tier.id === "earned" ? `${tier.name} Bronze Status art — ${tier.price}` : `${tier.name} Solomon Pass NFT art — ${tier.price}`}
+                      className="absolute inset-0 block size-full object-cover"
+                      loading={index === 0 ? "eager" : "lazy"}
+                      onError={() => setFailedArt(tier.art)}
+                      ref={(node) => {
+                        if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedArt(tier.art);
+                      }}
+                    />
+                  )}
+                </div>
                 {activated && (
                   <span className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-full border border-[#ffcd70] bg-[#2d1807]/95 px-3 py-1.5 font-mono text-[11px] font-bold tracking-wide text-[#ffdc96] shadow-[0_0_18px_rgb(255_166_64/0.45)]">
                     <span aria-hidden>◆</span>

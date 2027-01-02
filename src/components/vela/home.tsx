@@ -10,7 +10,7 @@ import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
 import { customTokenLookup, holdingsUsd, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
-import { practiceBalanceDisplay } from "@/lib/vela/practice-balance";
+import { liveRowPriceUsd, practiceBalanceDisplay, practicePriceStamp } from "@/lib/vela/practice-balance";
 import { engravedGhostButton, engravedSerifTitle, HairlineLabel, medallionRing, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { BalanceCard } from "@/components/vela/balance-card";
@@ -244,11 +244,8 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
       <BalanceCard
         label="Demo · practice funds · nothing broadcasts"
         address={wallet?.address ?? null}
-        onCopy={() => {
-          if (!wallet) return;
-          void navigator.clipboard?.writeText(wallet.address);
-          setToast("Demo address copied. Do not send real funds to it.");
-        }}
+        copyDisabled
+        onCopy={() => {}}
         badge={<CardNetworkBadge network="demo" />}
         amount={balanceDisplay.totalUsd === null ? "—" : formatUsd(balanceDisplay.totalUsd)}
         change={
@@ -272,6 +269,8 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             <span>
               {formatAmt(sol, 4)} SOL · practice
               {nativeStakedSol > 0 ? ` · ${formatAmt(nativeStakedSol, 4)} SOL staked, counted above` : ""}
+              {" · "}
+              {practicePriceStamp({ live: market.live, updatedAt: market.updatedAt }).label}
             </span>
           </div>
         }
@@ -295,7 +294,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
       <HomeBanners
         practice
         leadingSlide={
-          <Suspense fallback={<div className="aspect-[1000/558] min-h-[11.75rem] rounded-[1.5rem] border border-[#e0b86a]/35 bg-[#09090c]" aria-hidden />}>
+          <Suspense fallback={<div className="aspect-[1000/558] min-h-[11.75rem] rounded-[1.5rem] border border-[#e0b86a]/35 bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#241c10,#14110c_55%,#0f0f11)]" aria-hidden />}>
             <PracticeClaimBanner />
           </Suspense>
         }
@@ -322,7 +321,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           rows.map((token) => {
             const amount = holdings[token.symbol] ?? 0;
             const quote = market.tokens[token.symbol];
-            const price = quote?.priceUsd ?? token.priceUsd;
+            // One live price source: the row shows the same live quote the
+            // card total sums, or a dash — never the fallback table price.
+            const price = liveRowPriceUsd(quote);
             const image = quote?.image ?? customTokenLookup(token.symbol)?.image ?? null;
             return (
               <AssetRow
@@ -331,7 +332,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
                 name={token.name}
                 image={image}
                 amount={amount}
-                usd={amount * price}
+                usd={price === null ? null : amount * price}
                 priceUsd={price}
                 change24hPct={quote?.change24hPct ?? null}
                 token2022={token.standard === "token-2022"}
@@ -339,7 +340,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
                   // Option 2 Practice: each coin opens its own PRACTICE page. Practice funds only.
                   setDetail({
                     amount,
-                    usd: amount * price,
+                    usd: price === null ? null : amount * price,
                     coin: {
                       kind: "solana",
                       mint: token.mint,
@@ -369,7 +370,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
               name={`${row.name} · practice`}
               image={row.icon}
               amount={row.amount}
-              usd={row.amount === 0 ? 0 : chainPrice !== null ? row.amount * chainPrice : row.usd}
+              usd={row.amount === 0 ? 0 : chainPrice !== null && !(chainQuote && "delayed" in chainQuote && chainQuote.delayed) ? row.amount * chainPrice : null}
               priceUsd={chainPrice}
               priceDelayed={Boolean(chainPrice !== null && chainQuote && "delayed" in chainQuote && chainQuote.delayed)}
               change24hPct={chainPrice === null ? null : (chainQuote?.change24hPct ?? null)}
@@ -377,7 +378,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
                 setDetail({
                   xchain: { id: row.targetId, chain: row.chain, symbol: row.symbol, name: row.name, native: row.native },
                   amount: row.amount,
-                  usd: row.amount === 0 ? 0 : chainPrice !== null ? row.amount * chainPrice : row.usd,
+                  usd: row.amount === 0 ? 0 : chainPrice !== null && !(chainQuote && "delayed" in chainQuote && chainQuote.delayed) ? row.amount * chainPrice : null,
                   coin: {
                     kind: "other",
                     targetId: row.targetId,

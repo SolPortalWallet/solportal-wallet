@@ -40,6 +40,7 @@ export function StakeMinerHero({
   counterReady?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
+  const [artFailed, setArtFailed] = useState(false);
   const ledgerRef = useRef<StakeCounterLedger | null>(null);
   const scopeRef = useRef(counterScope);
   if (ledgerRef.current === null || scopeRef.current !== counterScope) {
@@ -89,13 +90,23 @@ export function StakeMinerHero({
 
   return (
     <section aria-label="Solomon mining staking rewards" className="mt-4">
-      <div className="relative overflow-hidden rounded-card border border-[#e0b86a]/40 bg-black">
-        <img
-          src="/more-art/solomon-miner-v2.svg"
-          alt="Solomon, the golden dragon, in a crown and mining helmet with a lit headlamp, pickaxe striking glowing gold ore beside a cart of gold"
-          className="block aspect-[688/476] w-full origin-[62%_42%] scale-[1.04] object-cover"
-          draggable={false}
-        />
+      <div className="relative overflow-hidden rounded-card border border-[#e0b86a]/40 bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#241c10,#14110c_55%,#0f0f11)]">
+        {artFailed ? (
+          <div className="grid aspect-[688/476] w-full place-items-center px-6 text-center">
+            <span className="font-serif text-2xl tracking-wide text-[#f3e3bd]">Solomon is mining</span>
+          </div>
+        ) : (
+          <img
+            src="/more-art/solomon-miner-v2.svg"
+            alt="Solomon, the golden dragon, in a crown and mining helmet with a lit headlamp, pickaxe striking glowing gold ore beside a cart of gold"
+            className="block aspect-[688/476] w-full origin-[62%_42%] scale-[1.04] object-cover"
+            draggable={false}
+            onError={() => setArtFailed(true)}
+            ref={(node) => {
+              if (node?.complete && node.currentSrc && node.naturalWidth === 0) setArtFailed(true);
+            }}
+          />
+        )}
         <span aria-hidden="true" className="pointer-events-none absolute top-[38%] right-[16%] size-16 rounded-full bg-[radial-gradient(circle,rgb(255_214_130/0.55),transparent_65%)] opacity-25" />
       </div>
 

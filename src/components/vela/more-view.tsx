@@ -319,6 +319,7 @@ function MoreRoot() {
           name={activeAccount?.name ?? (watching ? "Watched wallet" : "Main Wallet")}
           address={activeAccount?.address ?? watchAddress ?? wallet?.address ?? ""}
           kindLabel={watching ? null : "Demo wallet · practice funds"}
+          copyDisabled={!watching}
           watching={watching}
           onSwitch={() => setSheet({ kind: "wallets" })}
           skinned
@@ -679,6 +680,7 @@ function ProfileCard({
   onSwitch,
   switchLabel = "Switch",
   skinned = false,
+  copyDisabled = false,
 }: {
   name: string;
   address: string;
@@ -689,6 +691,8 @@ function ProfileCard({
   switchLabel?: string;
   /** Wear the main wallet card's chosen paint, smaller (Telegram first, web since 2026-12-14). */
   skinned?: boolean;
+  /** Simulated/demo address: named, never copyable — real funds sent there burn. */
+  copyDisabled?: boolean;
 }) {
   const setToast = useVela((state) => state.setToast);
   const [copied, setCopied] = useState(false);
@@ -697,6 +701,9 @@ function ProfileCard({
   const picked = useVela((state) => resolveCardSkin(state.cardSkins, state.activeAccountId));
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const skin = skinned ? cardSkinAfterArtError(picked, failedSrc) : null;
+  useEffect(() => {
+    setFailedSrc(null);
+  }, [picked.id]);
 
   useEffect(() => {
     if (!copied) return;
@@ -705,7 +712,7 @@ function ProfileCard({
   }, [copied]);
 
   async function copy() {
-    if (!address) return;
+    if (!address || copyDisabled) return;
     try {
       await navigator.clipboard.writeText(address);
       setCopied(true);
@@ -766,13 +773,21 @@ function ProfileCard({
           <button
             type="button"
             onClick={() => void copy()}
-            aria-label={addressLabel ? `Copy ${addressLabel} address` : "Copy address"}
-            className="mt-0.5 inline-flex items-center gap-1.5 rounded-md font-mono text-xs text-muted active:text-fg"
+            disabled={copyDisabled}
+            aria-disabled={copyDisabled || undefined}
+            aria-label={copyDisabled ? "Simulated address — do not send real funds" : addressLabel ? `Copy ${addressLabel} address` : "Copy address"}
+            className="mt-0.5 inline-flex items-center gap-1.5 rounded-md font-mono text-xs text-muted active:text-fg disabled:cursor-not-allowed"
           >
             {addressLabel ? <span className="font-sans">{addressLabel}</span> : null}
             {address ? shortAddr(address) : "No address"}
-            {copied ? <Check className="size-3.5 text-emerald-300" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-            {copied ? <span className="font-sans text-emerald-300">Copied</span> : null}
+            {copyDisabled ? (
+              <span className="font-sans text-[10px] font-bold tracking-wide uppercase">Do not send</span>
+            ) : copied ? (
+              <Check className="size-3.5 text-emerald-300" aria-hidden />
+            ) : (
+              <Copy className="size-3.5" aria-hidden />
+            )}
+            {copied && !copyDisabled ? <span className="font-sans text-emerald-300">Copied</span> : null}
           </button>
         </div>
         <button
