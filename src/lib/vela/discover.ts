@@ -66,10 +66,6 @@ export function appsForTab(tab: DiscoverTab): DiscoverApp[] {
   return DISCOVER_APPS.filter((app) => app.tabs.includes(tab));
 }
 
-export function discoverAppForDapp(dappId: string): DiscoverApp | undefined {
-  return DISCOVER_APPS.find((app) => app.dappId === dappId || app.id === dappId);
-}
-
 /** Up to two letters for a logo fallback ("Magic Eden" → "ME", "pump.fun" → "PU"). */
 export function initialsOf(name: string): string {
   const words = name.replace(/[^\p{L}\p{N}\s]/gu, " ").trim().split(/\s+/).filter(Boolean);

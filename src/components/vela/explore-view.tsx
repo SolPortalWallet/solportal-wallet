@@ -13,7 +13,7 @@ import { Mark, TokenMark } from "@/components/vela/ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
 import { ExploreAstrolabe } from "@/components/vela/explore-astrolabe";
 import { ExploreMarkets } from "@/components/vela/explore-markets";
-import { AppRow, Discover, Recents } from "@/components/vela/explore-discover";
+import { AppRow, Discover } from "@/components/vela/explore-discover";
 import { NewsSection } from "@/components/vela/news-section";
 import { LearnCard } from "@/components/vela/explore-learn";
 import { CoinImage, SectionHeader } from "@/components/vela/explore-ui";
@@ -58,9 +58,8 @@ export function ExploreView() {
         <>
           <ExploreMarkets feed={feed} news={news} balanceFor={balanceFor} practice={practice} />
           <Discover />
-          <Recents />
-          <LearnCard />
           <NewsSection news={news} failed={failed} />
+          <LearnCard />
         </>
       )}
     </div>
