@@ -38,14 +38,12 @@ describe("mainnet More cards", () => {
     assert.equal(moreView.split('setMore("giveaway-links")').length - 1, 2);
   });
 
-  it("mainnet Staking card: vault-gated, honest mainnet copy, existing destination, Practice exact", () => {
+  it("Staking card: always on web More, subtitle follows destination, honest copy", () => {
+    // Ungated 2027-01-02 (Joe Demo More empty slot); subtitle is route-derived
+    // so Practice copy never fronts the real page (staking-card.test.ts).
     assert.match(
       moreView,
-      /ready && onMainnet && show\.solanaStake && mainnetVault \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
-    );
-    assert.match(
-      moreView,
-      /ready && !onMainnet && show\.solanaStake && wallet \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle="Practice: simulated SOL staking" onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
+      /show\.solanaStake \? <SolanaToolCard art="stake-emblem\.svg" icon=\{Layers\} title="Staking" subtitle=\{stakeIsMainnet \? "Stake SOL: JitoSOL, mSOL, JupSOL" : "Practice: simulated SOL staking"\} onClick=\{\(\) => setMore\("stake"\)\} \/> : null\}/,
     );
     assert.doesNotMatch(moreView, /title="Staking" subtitle="[^"]*(yield|APY|earn \d)/i, "no yield promise");
   });

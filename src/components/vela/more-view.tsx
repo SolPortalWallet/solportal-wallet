@@ -263,6 +263,13 @@ function MoreRoot() {
   const telegram = useTelegramMode();
   const { network: buyNetwork, ready, vault: mainnetVault, mainnetName, walletCount, practice, setNetwork } = useWalletNetwork();
   const onMainnet = buyNetwork === "mainnet";
+  // The Staking card is always on web More (Joe 2027-01-02: with the duplicate
+  // bottom Stake row gone, demo-without-Playground and not-yet-ready states
+  // lost the door and left an empty grid slot). Its subtitle follows the
+  // actual tap destination, never just the network pick: sandbox + Mainnet
+  // Wallet + no Playground wallet routes to the real MainnetStakePage, so it
+  // must not wear Practice copy.
+  const stakeIsMainnet = moreRouteView("stake", { network: buyNetwork, hasPlayground: Boolean(wallet || watchAddress), vaultExists: Boolean(mainnetVault) }) === "mainnet";
   // Mainnet-only device: the profile is the Mainnet Wallet and sandbox numbers stay hidden. In
   // Telegram the profile is the Mainnet Wallet whenever there is one, even if the web also left a
   // Playground wallet or a watched address on this device.
@@ -341,7 +348,7 @@ function MoreRoot() {
             tools as engraved cards first, wallet rows below, the other chain secondary.
             Solana emblems are the existing 128/192px art, so they sit as emblems on an
             engraved card instead of being stretched into a blurry scene. */}
-        {!telegram && (show.xray || show.tokenCheck || show.solomonPass || show.solanaExtras || show.externalIncinerator) ? (
+        {!telegram && (show.xray || show.tokenCheck || show.solomonPass || show.solanaExtras || show.solanaStake || show.externalIncinerator) ? (
           <section className="mt-6" aria-label="Solana tools">
             <h2 className="mb-2 px-1 font-mono text-[11px] font-semibold tracking-[0.14em] text-[#e0b86a] uppercase">Solana tools</h2>
             <div className="grid grid-cols-2 gap-3">
@@ -351,8 +358,7 @@ function MoreRoot() {
               {show.solanaExtras ? <SolanaToolCard art="claim-links-emblem.svg" icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {ready && !onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Practice: seal a practice prize, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
               {ready && onMainnet ? <SolanaToolCard art="giveaway.svg" icon={Gift} title="Giveaway Links" subtitle="Seal a SOL prize when live, fee 0" onClick={() => setMore("giveaway-links")} /> : null}
-              {ready && !onMainnet && show.solanaStake && wallet ? <SolanaToolCard art="stake-emblem.svg" icon={Layers} title="Staking" subtitle="Practice: simulated SOL staking" onClick={() => setMore("stake")} /> : null}
-              {ready && onMainnet && show.solanaStake && mainnetVault ? <SolanaToolCard art="stake-emblem.svg" icon={Layers} title="Staking" subtitle="Stake SOL: JitoSOL, mSOL, JupSOL" onClick={() => setMore("stake")} /> : null}
+              {show.solanaStake ? <SolanaToolCard art="stake-emblem.svg" icon={Layers} title="Staking" subtitle={stakeIsMainnet ? "Stake SOL: JitoSOL, mSOL, JupSOL" : "Practice: simulated SOL staking"} onClick={() => setMore("stake")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for outside wallets" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>

@@ -46,8 +46,10 @@ describe("Solana web More: top tool cards, then one drawer (Joe-approved still 2
       assert.equal(count(root, `setMore("${route}")`), 1, route);
     assert.equal(count(root, 'setMore("support")'), 2, "web tile + Telegram row");
     assert.equal(count(root, 'setMore("security")'), 2, "web SECURITY row + Telegram row");
-    // Staking card is the one stake door per network; no duplicate row.
-    assert.equal(count(root, 'setMore("stake")'), 2, "Practice + mainnet staking cards");
+    // Staking card is the one stake door in every web state (Joe 2027-01-02:
+    // ungated after the duplicate row's removal exposed an empty slot);
+    // no duplicate row.
+    assert.equal(count(root, 'setMore("stake")'), 1, "one always-present staking card");
     assert.equal(count(root, 'setMore("giveaway-links")'), 2, "Practice + mainnet giveaway cards");
     for (const path of ["/solomon-pass", "/burn"])
       assert.equal(count(root, `window.location.assign("${path}")`), 1, path);
