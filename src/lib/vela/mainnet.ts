@@ -1910,8 +1910,21 @@ async function pollBnbOutcome(p: { intentId: string; from: string }, hash: strin
  * arms the unknown-outcome lock BEFORE signing, clears it only on
  * two-endpoint chain proof. Pre-broadcast refusals clear the armed
  * lock (zero signatures, bytes never left the device).
+ *
+ * onSigned fires synchronously after signing and BEFORE broadcast,
+ * mirroring the claim-funding onHashes callback, so a payer receipt can
+ * capture the hash while it still exists only on this device. It
+ * receives the hash string only — never the signed bytes — so it cannot
+ * alter the destination, amount, caps or fees the signer already bound.
+ * If onSigned throws, nothing is broadcast: the armed lock clears and
+ * the intent stays reusable, exactly like any pre-broadcast refusal.
+ * onSent still fires only on broadcast acceptance / already-known.
  */
-export async function signAndSendEth(p: PreparedEthSend, onSent?: (hash: string) => void): Promise<string> {
+export async function signAndSendEth(
+  p: PreparedEthSend,
+  onSent?: (hash: string) => void,
+  onSigned?: (hash: string) => void,
+): Promise<string> {
   if (usedEthIntents.has(p.intentId)) throw new Error("This send was already submitted. Nothing was sent again.");
   if (sendLockBlocks(readEthLock())) throw new Error("A previous ETH send is still unconfirmed. Nothing was sent.");
   if (ethNonceInFlight !== null) throw new Error("Another ETH send is in flight. Nothing was sent.");
@@ -1939,6 +1952,9 @@ export async function signAndSendEth(p: PreparedEthSend, onSent?: (hash: string)
       expectedFrom: p.from,
       expiresAtMs: p.intent.expiresAtMs,
     });
+    // Capture point: signed, not yet broadcast. A throw here aborts with
+    // broadcast still false, so the catch below clears the armed lock.
+    onSigned?.(signed.hash);
     touch();
     broadcast = true;
     const hash = signed.hash;

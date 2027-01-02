@@ -184,11 +184,32 @@ export function requestAddressEqual(chain: RequestChain, a: string | null, b: st
 }
 const HANDLE_RE = /^@[A-Za-z0-9_]{1,15}$/;
 
+/**
+ * Amount bounds mirror the request codecs that mint these records: ETH
+ * 0.001-0.04, SOL at most the 0.5 claim cap, USDC at most the codec's
+ * 10,000 hard ceiling. A tampered store record outside them is untrusted,
+ * never a guard/match input. Compared in raw units, never floats.
+ */
+const AMOUNT_BOUNDS: Record<string, { decimals: number; minRaw: bigint; maxRaw: bigint }> = {
+  SOL: { decimals: 9, minRaw: 1n, maxRaw: 500_000_000n },
+  USDC: { decimals: 6, minRaw: 1n, maxRaw: 10_000_000_000n },
+  ETH: { decimals: 18, minRaw: 1_000_000_000_000_000n, maxRaw: 40_000_000_000_000_000n },
+};
+
 function validAmount(asset: string, amount: unknown): amount is string {
+  const bounds = AMOUNT_BOUNDS[asset];
+  if (!bounds) return false;
   if (typeof amount !== "string" || amount.length > 20 || !AMOUNT_RE.test(amount)) return false;
-  const frac = amount.split(".")[1] ?? "";
-  if (frac.length > (asset === "USDC" ? 6 : asset === "ETH" ? 18 : 9)) return false;
-  return /[1-9]/.test(amount);
+  const [whole, frac = ""] = amount.split(".");
+  if (frac.length > bounds.decimals) return false;
+  const raw = BigInt(whole!) * 10n ** BigInt(bounds.decimals) + BigInt(frac.padEnd(bounds.decimals, "0") || "0");
+  return raw >= bounds.minRaw && raw <= bounds.maxRaw;
+}
+
+/** Transaction equality: exact on Solana (base58), case-folded for 0x hashes. */
+export function requestTxEqual(chain: RequestChain, a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  return chain === "ethereum" ? a.toLowerCase() === b.toLowerCase() : a === b;
 }
 
 function validNullableAddress(chain: RequestChain, x: unknown): x is string | null {
@@ -288,13 +309,21 @@ export function readOutgoingRequests(store: KV): { kind: "empty" | "ok"; records
   return { kind: raw.kind, records };
 }
 
-/** Saves an outgoing request (newest first, capped; oldest fall off). Throws on corrupt/quota. */
+/** Saves an outgoing request (newest first, capped per chain; oldest fall off). Throws on corrupt/quota. */
 export function addOutgoingRequest(store: KV, rec: OutgoingRequest): void {
   if (!validOutgoingRequest(rec)) throw new Error("This request could not be saved on this device. Nothing was shared.");
   const entries = writableEntries(store, REQUEST_OUTGOING_KEY);
   const rest = entries.filter((e) => !(validOutgoingRequest(e) && e.reference === rec.reference));
-  // Cap applies to trusted records; unknown entries are preserved verbatim.
-  const trusted = rest.filter(validOutgoingRequest).slice(0, REQUEST_OUTGOING_CAP - 1);
+  // Cap is per chain, so one chain's requests can never evict the other's
+  // matching records; unknown entries are preserved verbatim (bounded).
+  const seenPerChain = new Map<RequestChain, number>();
+  const trusted = rest.filter(validOutgoingRequest).filter((e) => {
+    const cap = e.chain === rec.chain ? REQUEST_OUTGOING_CAP - 1 : REQUEST_OUTGOING_CAP;
+    const seen = seenPerChain.get(e.chain) ?? 0;
+    if (seen >= cap) return false;
+    seenPerChain.set(e.chain, seen + 1);
+    return true;
+  });
   // Unknown entries ride along verbatim but bounded, so a bloated store
   // cannot grow without limit on every write.
   const unknown = rest.filter((e) => !validOutgoingRequest(e)).slice(0, REQUEST_OUTGOING_CAP);
@@ -328,14 +357,17 @@ export function assertReceiptStoreWritable(store: KV): void {
  * Cap eviction keeps the records the guards and matching still need:
  * in-flight/ambiguous receipts first, then confirmed, and failed-known
  * (proved non-payments) fall off first. Within a class, newest wins;
- * the kept records stay newest-first.
+ * the kept records stay newest-first. The cap is per chain, so one
+ * chain's receipts can never evict the other's guard records.
  */
-function capReceipts(records: RequestReceipt[], cap: number): RequestReceipt[] {
-  if (records.length <= cap) return records;
+function capReceipts(records: RequestReceipt[], capForChain: (chain: RequestChain) => number): RequestReceipt[] {
   const rank = (r: RequestReceipt) => (r.status === "failed-known" ? 2 : r.status === "confirmed" ? 1 : 0);
-  const keep = new Set(
-    records.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).slice(0, cap).map((x) => x.i),
-  );
+  const keep = new Set<number>();
+  for (const chain of ["solana", "ethereum"] as const) {
+    const inChain = records.map((r, i) => ({ r, i })).filter((x) => x.r.chain === chain);
+    inChain.sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i);
+    for (const x of inChain.slice(0, capForChain(chain))) keep.add(x.i);
+  }
   return records.filter((_, i) => keep.has(i));
 }
 
@@ -343,6 +375,21 @@ function capReceipts(records: RequestReceipt[], cap: number): RequestReceipt[] {
 export function removeRequestReceipt(store: KV, id: string): void {
   const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
   writeRaw(store, REQUEST_RECEIPTS_KEY, entries.filter((e) => !(validRequestReceipt(e) && e.id === id)));
+}
+
+/**
+ * Deletes every active (guard-triggering) receipt for one reference, so
+ * the delete copy can honestly say the already-paid warning goes away —
+ * deleting only the newest of two active receipts would keep the guard.
+ * Failed-known history and other references stay. Returns how many went.
+ */
+export function removeActiveReceiptsForReference(store: KV, reference: string): number {
+  const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
+  const kept = entries.filter(
+    (e) => !(validRequestReceipt(e) && e.reference === reference && e.status !== "failed-known"),
+  );
+  writeRaw(store, REQUEST_RECEIPTS_KEY, kept);
+  return entries.length - kept.length;
 }
 
 /**
@@ -366,7 +413,7 @@ export function addPreparedReceipt(store: KV, rec: RequestReceipt, opts: { allow
     );
     if (active) throw new Error("A receipt for this request already exists on this device. Check it before paying again.");
   }
-  const kept = capReceipts(trusted, REQUEST_RECEIPTS_CAP - 1);
+  const kept = capReceipts(trusted, (chain) => (chain === rec.chain ? REQUEST_RECEIPTS_CAP - 1 : REQUEST_RECEIPTS_CAP));
   const unknown = entries.filter((e) => !validRequestReceipt(e)).slice(0, REQUEST_RECEIPTS_CAP);
   writeRaw(store, REQUEST_RECEIPTS_KEY, [rec, ...kept, ...unknown]);
 }
@@ -394,13 +441,15 @@ export function updateReceiptStatus(
   const at = entries.findIndex((e) => validRequestReceipt(e) && e.id === id);
   if (at < 0) return null;
   const current = entries[at] as RequestReceipt;
-  if (current.status === status && (!patch.tx || patch.tx === current.tx)) return current;
+  if (current.status === status && (!patch.tx || requestTxEqual(current.chain, patch.tx, current.tx))) return current;
   // Same-status signature capture: a signature known before the status can
   // honestly move (signed bytes in hand, broadcast not yet accepted) is
   // recorded on the prepared/ambiguous receipt instead of being lost if the
   // tab closes. Status itself never moves without evidence.
   if (patch.tx !== undefined && !validChainTx(current.chain, patch.tx)) throw new Error("That transaction could not be saved on the receipt.");
-  if (current.tx && patch.tx && current.tx !== patch.tx) throw new Error("This receipt already names a different transaction.");
+  if (current.tx && patch.tx && !requestTxEqual(current.chain, current.tx, patch.tx)) {
+    throw new Error("This receipt already names a different transaction.");
+  }
   const captureOnly = current.status === status && Boolean(patch.tx) && !current.tx;
   if (!captureOnly && !RECEIPT_TRANSITIONS[current.status].includes(status)) {
     throw new Error(`A ${current.status} receipt cannot become ${status}.`);
@@ -414,6 +463,59 @@ export function updateReceiptStatus(
   if (!validRequestReceipt(next)) throw new Error("This receipt update could not be saved.");
   writeRaw(store, REQUEST_RECEIPTS_KEY, entries.map((e, i) => (i === at ? next : e)));
   return next;
+}
+
+/**
+ * Captures the signed transaction hash on the prepared receipt BEFORE
+ * broadcast (the signer's onSigned callback). A referenced payment whose
+ * hash cannot be saved throws here, so the signer aborts before anything
+ * is broadcast instead of landing a payment its receipt cannot pair. An
+ * old no-reference link returns null and may proceed with a warning
+ * (compatibility). Status stays prepared: signed is not broadcast.
+ */
+export function captureSignedReceiptTx(
+  store: KV,
+  rec: RequestReceipt,
+  tx: string,
+  opts: { referenced: boolean },
+): RequestReceipt | null {
+  try {
+    const updated = updateReceiptStatus(store, rec.id, rec.status, { tx });
+    if (!updated) throw new Error("That receipt is no longer saved on this device.");
+    return updated;
+  } catch (e) {
+    if (opts.referenced) {
+      throw new Error(
+        "Your receipt could not save this payment's transaction on this device, so nothing was sent. " +
+          (e instanceof Error ? e.message : ""),
+      );
+    }
+    return null;
+  }
+}
+
+/**
+ * The receipt that may render under a made seal: same mode, same envelope,
+ * same reference. A stale receipt from an earlier attempt (or a seal that
+ * prepared no receipt) never renders under a later link.
+ */
+export function receiptForSeal(
+  receipt: RequestReceipt | null,
+  envelope: string,
+  reference: string | null,
+): RequestReceipt | null {
+  if (!receipt || receipt.mode !== "seal" || receipt.reference !== reference) return null;
+  return requestAddressEqual(receipt.chain, receipt.envelope, envelope) ? receipt : null;
+}
+
+/** The receipt that may render under a direct payment: same mode, same tx, same reference. */
+export function receiptForDirect(
+  receipt: RequestReceipt | null,
+  tx: string,
+  reference: string | null,
+): RequestReceipt | null {
+  if (!receipt || receipt.mode !== "direct" || receipt.reference !== reference) return null;
+  return requestTxEqual(receipt.chain, receipt.tx, tx) ? receipt : null;
 }
 
 /** Receipts that should trigger the already-paid guard for a reference. */
@@ -744,6 +846,30 @@ export function mintedRequestUsable(
 ): boolean {
   return Boolean(minted) && minted!.snapshot === requestSnapshotKey(fields) &&
     nowMs <= minted!.expiresAt && outgoing.some((o) => o.reference === minted!.reference);
+}
+
+/**
+ * Adopts a saved outgoing request as the minted snapshot when the form
+ * fields match it exactly and it is unexpired — after a reload, retyping
+ * the same request shares the same reference instead of minting a second
+ * outgoing record for one ask. A changed field, a deleted record, or an
+ * expired record adopts nothing and the next tap mints fresh.
+ */
+export function mintedFromOutgoing(
+  outgoing: OutgoingRequest[],
+  fields: { asset: WiredRequestAsset; amount: string; handle: string | null; note: string | null; address: string | null },
+  nowMs: number,
+): MintedRequest | null {
+  const chain: RequestChain = fields.asset === "ETH" ? "ethereum" : "solana";
+  const found = outgoing.find((o) =>
+    o.chain === chain && o.asset === fields.asset && o.amount === fields.amount &&
+    o.handle === fields.handle && o.note === fields.note &&
+    (o.address === null && fields.address === null
+      ? true
+      : requestAddressEqual(chain, o.address, fields.address)) &&
+    nowMs <= o.expiresAt);
+  if (!found) return null;
+  return { snapshot: requestSnapshotKey(fields), reference: found.reference, expiresAt: found.expiresAt };
 }
 
 export type EthClaimFundingEvidence = {

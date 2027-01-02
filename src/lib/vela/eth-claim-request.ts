@@ -33,6 +33,21 @@ function formatEthWei(wei: bigint): string {
 export const ETH_REQUEST_MIN_WEI = 1_000_000_000_000_000n; // 0.001 ETH
 export const ETH_REQUEST_MAX_WEI = 40_000_000_000_000_000n; // 0.04 ETH
 
+/**
+ * A direct-pay review confirms exactly once. Once its signer attempt has
+ * started (reviewSpent) the same review can never confirm again — the
+ * signer intent is used, so a pay-again must go through a fresh review
+ * with a fresh intent instead of writing a second receipt that the
+ * signer then refuses.
+ */
+export function directReviewConfirmable(input: {
+  busy: string | null;
+  ambiguousHash: string | null;
+  reviewSpent: boolean;
+}): boolean {
+  return input.busy !== "direct-send" && input.ambiguousHash === null && !input.reviewSpent;
+}
+
 export type EthClaimRequest = {
   amount: string;
   handle: string | null;

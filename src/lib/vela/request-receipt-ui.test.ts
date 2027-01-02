@@ -111,6 +111,6 @@ test("FIX FIRST wiring: guard re-arms, acks consumed once, stage classification,
   assert.match(page, /mintedRequestUsable\(minted,/);
   assert.match(page, /ensureMintedRequest\(mintedForReq \? minted : null,/);
   assert.doesNotMatch(page, /outgoing\.slice\(0, 10\)/);
-  assert.match(page, /removeRequestReceipt\(localStorage, payerReceipts\[0\]\.id\)/);
+  assert.match(page, /removeActiveReceiptsForReference\(localStorage, requestFrom\.reference\)/);
   assert.match(page, /already-paid warning for this request will go away/);
 });

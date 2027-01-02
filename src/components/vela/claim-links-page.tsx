@@ -93,8 +93,8 @@ import {
   receiptFailureStatus,
   receiptTextFields,
   reconcileSealReceipts,
+  removeActiveReceiptsForReference,
   removeOutgoingRequest,
-  removeRequestReceipt,
   requestDoorGuard,
   requestExpired,
   shortRequestReference,
@@ -1623,16 +1623,19 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 <p className="mt-1 text-xs text-muted">Paying again writes a second receipt under the same reference.</p>
                 {confirmDeleteReceipt ? (
                   <div className="mt-3">
-                    <p className="text-sm text-pretty text-muted">Delete this receipt? The already-paid warning for this request will go away on this device.</p>
+                    <p className="text-sm text-pretty text-muted">
+                      Delete {payerReceipts.length === 1 ? "this receipt" : `all ${payerReceipts.length} receipts for this request`}?
+                      The already-paid warning for this request will go away on this device.
+                    </p>
                     <button type="button" className="mt-2 text-sm text-danger underline" onClick={() => {
                       try {
-                        if (payerReceipts[0]) removeRequestReceipt(localStorage, payerReceipts[0].id);
+                        if (requestFrom.reference) removeActiveReceiptsForReference(localStorage, requestFrom.reference);
                         setConfirmDeleteReceipt(false);
                         loadRequestRecords();
                       } catch (e) {
                         setReceiptWarn(e instanceof Error ? e.message : "That receipt could not be deleted.");
                       }
-                    }}>Yes, delete receipt</button>
+                    }}>Yes, delete {payerReceipts.length === 1 ? "receipt" : "receipts"}</button>
                     <button type="button" className="mt-2 ml-4 text-sm text-accent underline" onClick={() => setConfirmDeleteReceipt(false)}>Keep it</button>
                   </div>
                 ) : (
