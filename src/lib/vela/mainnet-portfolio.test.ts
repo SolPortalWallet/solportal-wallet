@@ -421,6 +421,6 @@ test("Practice and watch-only Home never read real other-chain balances; Practic
   // unlocking/switching back must re-earn evidence from a fresh known >0 read.
   assert.match(hook, /if \(state && \(!addrKey \|\| !state\.key\.startsWith\(`\$\{addrKey\}\|`\)\)\) setState\(null\)/, "lock/switch clears stored evidence");
   // L2: known rows publish before the bounded retry; the retry only republishes merged unknowns.
-  assert.ok(hook.indexOf("publish(fresh, freshTokens, unknown.length === 0)") < hook.indexOf("setTimeout(resolve, RETRY_DELAY_MS)"), "known rows are not delayed by the retry");
-  assert.match(hook, /publish\(merged, freshTokens, true\)/, "retry result republishes merged amounts");
+  assert.ok(hook.indexOf("publish(fresh, freshTokens, unknown.length === 0 && unknownTokens.length === 0)") < hook.indexOf("setTimeout(resolve, RETRY_DELAY_MS)"), "known rows are not delayed by the retry");
+  assert.match(hook, /publish\(merged, \{ \.\.\.freshTokens, \.\.\.retryTokens \}, true\)/, "retry result republishes merged native + token amounts");
 });

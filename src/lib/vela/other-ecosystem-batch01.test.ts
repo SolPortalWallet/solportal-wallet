@@ -275,6 +275,8 @@ describe("BNB Market 5 registry/Home/Market/Practice", () => {
     assert.match(home, /tokenAmounts: otherChains\.tokenAmounts/, "Home wires failed-read note names");
     const hook = readFileSync(new URL("./use-other-chain-balances.ts", import.meta.url), "utf8");
     assert.match(hook, /mergeEvidencedTokenHolds\(sameAddresses \? prev!\.tokenEvidenced : null, sameAddresses, tokenAmounts\)/);
+    assert.match(hook, /unknownTokens/, "registry tokens get the same one bounded retry as native chains (2027-01-02 couldn't-read)");
+    assert.match(hook, /readTokens\(unknownTokens\)/);
     assert.match(hook, /tokenEvidenced: current \? current\.tokenEvidenced : NO_EVIDENCED_TOKEN_HOLDS/);
   });
 });
