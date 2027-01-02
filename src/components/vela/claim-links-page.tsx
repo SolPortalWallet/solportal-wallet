@@ -59,7 +59,7 @@ import {
 } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { FUNDING_RECHECK_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, type ClaimRowStatus } from "@/lib/vela/claim-status";
-import { addClaimLink, addClaimLinksBatch, assertClaimStoreWritable, validClaimLink, markFundingConfirmed, markTakenBack, readClaimLinksState, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
+import { CLAIM_LINKS_KEY, addClaimLink, addClaimLinksBatch, assertClaimStoreWritable, validClaimLink, markFundingConfirmed, markTakenBack, readClaimLinksState, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
 import { postClaimFeeStats } from "@/lib/vela/claim-fee-stats-client";
@@ -76,6 +76,36 @@ import {
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
 import { buildClaimRequestUrl, claimRequestMessage, claimRequestPostOnXUrl, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
+import {
+  REQUEST_OUTGOING_KEY,
+  REQUEST_RECEIPTS_KEY,
+  addOutgoingRequest,
+  addPreparedReceipt,
+  ensureMintedRequest,
+  formatReceiptText,
+  matchReceiptText,
+  mintedRequestUsable,
+  newReceiptId,
+  oldRequestFingerprint,
+  parseReceiptText,
+  readOutgoingRequests,
+  readRequestReceipts,
+  receiptFailureStatus,
+  receiptTextFields,
+  reconcileSealReceipts,
+  removeOutgoingRequest,
+  removeRequestReceipt,
+  requestDoorGuard,
+  requestExpired,
+  shortRequestReference,
+  updateReceiptStatus,
+  type MintedRequest,
+  type OutgoingRequest,
+  type ReceiptAttemptStage,
+  type ReceiptMatch,
+  type ReceiptStatus,
+  type RequestReceipt,
+} from "@/lib/vela/request-reference";
 import { bnbClaimRequestCardFromRequest, btcClaimRequestCardFromRequest, claimRequestCardFromRequest, encodeClaimRequestCard, ethClaimRequestCardFromRequest, parseClaimRequestCard } from "@/lib/vela/claim-request-og";
 import { decodeEthClaimRequestHash, type EthClaimRequest } from "@/lib/vela/eth-claim-request";
 import { decodeBnbClaimRequestHash, type BnbClaimRequest } from "@/lib/vela/bnb-claim-request";
@@ -397,6 +427,47 @@ function XHandleSearchField({ id, label, value, onChange, placeholder, invalid }
   );
 }
 
+/** Payer receipt card: public facts only, copy/download as plain text. Separate tap from any claim link. */
+function ReceiptCard({ receipt, copy, sealNote = false }: {
+  receipt: RequestReceipt;
+  copy: (text: string, label: string, done?: string) => Promise<boolean>;
+  sealNote?: boolean;
+}) {
+  const text = formatReceiptText(receiptTextFields(receipt));
+  return (
+    <div className="mt-4 rounded-control border border-[#e0b86a]/50 p-4 text-left" data-testid="request-receipt">
+      <p className="font-mono text-[11px] tracking-[0.22em] text-[#e0b86a] uppercase">Request receipt</p>
+      <p className="mt-2 text-sm text-pretty text-muted">
+        {receipt.reference
+          ? <>Reference <span className="font-mono text-[#f3e3bd]">{shortRequestReference(receipt.reference)}</span> · {receipt.amount} {receipt.asset} · {receipt.status}</>
+          : <>No reference — old request link · {receipt.amount} {receipt.asset} · {receipt.status}</>}
+      </p>
+      {receipt.tx ? (
+        <a href={explorer("mainnet", receipt.tx)} target="_blank" rel="noreferrer" className="mt-1 block text-sm text-accent underline">View the transaction</a>
+      ) : null}
+      <p className="mt-2 text-xs text-pretty text-muted">
+        Saved on this device only. {sealNote ? "DM this receipt with the sealed claim link, never instead of it. " : ""}
+        It pairs this payment with the request — check the transaction before trusting it.
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button type="button" className={`${stampedPrimary} !w-auto px-2 !text-sm whitespace-nowrap`} onClick={() => void copy(text, "Your request receipt", "Receipt copied")}>
+          <Copy className="mr-2 size-4" aria-hidden /> Copy receipt
+        </button>
+        <button type="button" className={`${stampedPrimary} !w-auto px-2 !text-sm whitespace-nowrap !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+          onClick={() => {
+            const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+            const a = document.createElement("a");
+            a.href = url; a.download = "solportal-request-receipt.txt";
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+          }}>
+          Download .txt
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) {
   const mainnetOn = claimLinksMainnetEnabled();
   const referralsOn = referralLinksEnabled();
@@ -427,6 +498,21 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   const [directReview, setDirectReview] = useState<Awaited<ReturnType<Mainnet["prepareTransfer"]>> | null>(null);
   const [directPaid, setDirectPaid] = useState<string | null>(null);
   const [directAmbiguous, setDirectAmbiguous] = useState<string | null>(null);
+  // Request references/receipts (device-only): minted outgoing requests and payer receipts.
+  const [minted, setMinted] = useState<MintedRequest | null>(null);
+  const [mintMsg, setMintMsg] = useState<string | null>(null);
+  const [outgoing, setOutgoing] = useState<OutgoingRequest[]>([]);
+  const [outgoingCorrupt, setOutgoingCorrupt] = useState(false);
+  const [receipts, setReceipts] = useState<RequestReceipt[]>([]);
+  const [receiptCorrupt, setReceiptCorrupt] = useState(false);
+  const [activeReceipt, setActiveReceipt] = useState<RequestReceipt | null>(null);
+  const [payAgainAck, setPayAgainAck] = useState(false);
+  const [expiredAck, setExpiredAck] = useState(false);
+  const [confirmDeleteReceipt, setConfirmDeleteReceipt] = useState(false);
+  const [receiptWarn, setReceiptWarn] = useState<string | null>(null);
+  const [pasteReceipt, setPasteReceipt] = useState("");
+  const [matchResult, setMatchResult] = useState<ReceiptMatch | null>(null);
+  const [matchTx, setMatchTx] = useState<string | null>(null);
   const [copyChecked, setCopyChecked] = useState<null | boolean>(null);
   // Coin-detail Send by link preselects its exact token (USDC door
   // must not default to SOL); consumed once so a later plain visit
@@ -492,6 +578,42 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     setLinks(records);
     return records;
   }, []);
+  /** Reads device-only outgoing requests + payer receipts; corrupt reads as corrupt, never empty. */
+  const loadRequestRecords = useCallback((): { outgoing: OutgoingRequest[]; receipts: RequestReceipt[] } => {
+    // A seal receipt left prepared/ambiguous by a closed tab reconciles
+    // from its claim record's confirmed funding signature, on every load.
+    const claimState = readClaimLinksState(localStorage);
+    if (claimState.kind !== "corrupt") {
+      try { reconcileSealReceipts(localStorage, claimState.records); } catch { /* corrupt receipt store reads as corrupt below */ }
+    }
+    const out = readOutgoingRequests(localStorage);
+    setOutgoingCorrupt(out.kind === "corrupt");
+    const outRecords = out.kind === "corrupt" ? [] : out.records;
+    setOutgoing(outRecords);
+    const rec = readRequestReceipts(localStorage);
+    setReceiptCorrupt(rec.kind === "corrupt");
+    const recRecords = rec.kind === "corrupt" ? [] : rec.records;
+    setReceipts(recRecords);
+    setActiveReceipt((prev) => (prev ? recRecords.find((r) => r.id === prev.id) ?? prev : prev));
+    return { outgoing: outRecords, receipts: recRecords };
+  }, []);
+  // Another tab paying (or deleting) must re-arm this tab's guard: refresh
+  // receipts/outgoing on storage events, focus, and becoming visible again.
+  useEffect(() => {
+    const refresh = () => { loadLinks(); loadRequestRecords(); };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === REQUEST_RECEIPTS_KEY || e.key === REQUEST_OUTGOING_KEY || e.key === CLAIM_LINKS_KEY) refresh();
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") refresh(); };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [loadLinks, loadRequestRecords]);
   async function exportRecallBackup() {
     setBackupMsg(null);
     if (backupPass !== backupPass2) return setBackupMsg("Passphrases do not match. Nothing was exported.");
@@ -533,6 +655,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       if (live) setDevnetKp(d.loadKeypair());
     });
     loadLinks();
+    loadRequestRecords();
     if (window.location.hash === "#request") setTab("request");
     // Request hash beats the chain= deep link: a BTC request opens BTC
     // even on a chain=eth URL, and vice versa.
@@ -580,6 +703,15 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       setClaimChain("solana");
       setError("That request link isn't valid. Nothing was filled in — check it with the person who sent it.");
     }
+    // Address-bar hygiene: the Solana request fragment (note, address,
+    // reference) leaves the bar once decoded, same as claim receivers.
+    if (window.location.hash.startsWith("#request&")) {
+      try {
+        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+      } catch {
+        /* the page still works; the fragment stays in the address bar */
+      }
+    }
     try {
       setRecentHandles(parseRecentHandles(localStorage.getItem(CLAIM_RECENT_HANDLES_KEY)));
     } catch {
@@ -588,7 +720,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     return () => {
       live = false;
     };
-  }, [loadLinks]);
+  }, [loadLinks, loadRequestRecords]);
 
   const checkLink = useCallback(
     async (r: ClaimLinkRecord) => {
@@ -638,10 +770,84 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   function reset() {
     setReview(null);
     setError(null);
+    setActiveReceipt(null);
+  }
+
+  // Payer guards for the opened Solana request. The already-paid guard is
+  // this-device only: another device or payer can still pay, and the copy
+  // must never claim the request is single-use.
+  const requestIsExpired = requestFrom ? requestExpired(requestFrom.expiresAt, Date.now()) : false;
+  // Own receipt exempts the guard only while its attempt is in flight; when
+  // the attempt ends the guard re-arms (Back / Make another / reload).
+  const attemptInFlight = busy === "send" || busy === "direct-send";
+  const { payerReceipts, alreadyPaidGuard, expiredGuard, doorsBlocked } = requestDoorGuard({
+    receipts, reference: requestFrom?.reference ?? null, expired: requestIsExpired,
+    payAgainAck, expiredAck, attemptInFlight, attemptReceiptId: activeReceipt?.id ?? null,
+  });
+  const oldWarnReceipt = requestFrom && !requestFrom.reference
+    ? receipts.find((r) => r.status !== "failed-known" && r.fingerprint === oldRequestFingerprint({
+        asset: requestFrom.token, amount: requestFrom.amount, address: requestFrom.address,
+        handle: requestFrom.handle, note: requestFrom.note,
+      })) ?? null
+    : null;
+
+  /**
+   * Saves the prepared receipt BEFORE broadcast. A referenced payment whose
+   * receipt cannot be saved refuses here, before any signing; an old
+   * no-reference link warns and may proceed (compatibility).
+   */
+  function prepareReceipt(fields: {
+    mode: "direct" | "seal"; from: string | null; to: string | null;
+    envelope: string | null; claimRecordId: string | null;
+  }): RequestReceipt | null {
+    if (!requestFrom) return null;
+    try {
+      const now = Date.now();
+      const rec: RequestReceipt = {
+        v: 1, id: newReceiptId(), reference: requestFrom.reference, chain: "solana",
+        asset: requestFrom.token, amount: requestFrom.amount, mode: fields.mode,
+        from: fields.from, to: fields.to, envelope: fields.envelope,
+        claimRecordId: fields.claimRecordId, tx: null, status: "prepared",
+        fingerprint: requestFrom.reference ? null : oldRequestFingerprint({
+          asset: requestFrom.token, amount: requestFrom.amount, address: requestFrom.address,
+          handle: requestFrom.handle, note: requestFrom.note,
+        }),
+        createdAt: now, updatedAt: now,
+      };
+      addPreparedReceipt(localStorage, rec, { allowSecond: payAgainAck });
+      // Acknowledgements authorize exactly one payment: consumed here, so
+      // the guard re-arms when this attempt ends.
+      setPayAgainAck(false);
+      setExpiredAck(false);
+      setConfirmDeleteReceipt(false);
+      setActiveReceipt(rec);
+      loadRequestRecords();
+      return rec;
+    } catch (e) {
+      if (requestFrom.reference) {
+        throw new Error("Your receipt for this request could not be saved on this device, so nothing was sent. " +
+          (e instanceof Error ? e.message : ""));
+      }
+      setReceiptWarn("This old request link has no reference and its receipt could not be saved on this device. The payment can still go ahead — keep the transaction link yourself.");
+      return null;
+    }
+  }
+
+  /** Receipt status moves only on existing evidence; a failed update is named, never hidden. */
+  function moveReceipt(rec: RequestReceipt | null, status: ReceiptStatus, tx?: string): void {
+    if (!rec) return;
+    try {
+      const updated = updateReceiptStatus(localStorage, rec.id, status, { tx });
+      if (updated) setActiveReceipt(updated);
+      loadRequestRecords();
+    } catch {
+      setReceiptWarn("The payment evidence stands, but its receipt on this device could not be updated. Keep the transaction link yourself.");
+    }
   }
 
   async function startReview() {
     if (!limit.ok || !amountRaw || !sender || handleInvalid) return;
+    if (requestFrom && doorsBlocked) return setError("Check the request warning above first. Nothing was sent.");
     setBusy("review");
     setError(null);
     try {
@@ -699,7 +905,24 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     setBusy("send");
     setError(null);
     const { plan, seed, priority } = review;
+    let receiptRec: RequestReceipt | null = null;
+    // Structural stage, never error text: failed-known requires proof the
+    // payment was never broadcast (see receiptFailureStatus).
+    let stage: ReceiptAttemptStage = "pre-broadcast";
+    let signedSig: string | null = null;
+    let sentSig: string | null = null;
+    const onSent = (sig: string) => { sentSig = sig; stage = "sent"; moveReceipt(receiptRec, "broadcast", sig); };
     try {
+      if (requestFrom && doorsBlocked) throw new Error("Check the request warning first — go Back to see it and confirm there. Nothing was sent.");
+      // A seal that does not match the request can never become its receipt:
+      // referenced requests refuse before broadcast; old links warn and seal
+      // without a receipt rather than pairing the wrong amount.
+      const requestMismatch = requestFrom !== null &&
+        (plan.token !== requestFrom.token || plan.amountRaw !== parseAmountRaw(requestFrom.amount, tokenDecimals(requestFrom.token)));
+      if (requestMismatch && requestFrom?.reference)
+        throw new Error(`This seal does not match the request (${requestFrom.amount} ${requestFrom.token}), so nothing was sent. Seal the requested amount, or make your own link from Send.`);
+      if (requestMismatch)
+        setReceiptWarn("This seal does not match the old request link, so no receipt will pair them. The sealed link still works on its own.");
       assertClaimStoreWritable(localStorage);
       assertClaimNetworkAllowed(plan.network, mainnetOn);
       // A review priced on an old snapshot never signs: fresh review, or nothing.
@@ -725,6 +948,13 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         funding: "pending",
         secret: await sealSecret(plan.network, fragment, plan.claimAddress),
       };
+      // Prepared receipt BEFORE the claim record: a referenced refusal here
+      // leaves no orphan claim record, and the receipt is saved before any
+      // funding broadcast. Public envelope + claim record id only, never
+      // the claim link or secret.
+      if (requestFrom && !requestMismatch) {
+        receiptRec = prepareReceipt({ mode: "seal", from: plan.from, to: null, envelope: plan.claimAddress, claimRecordId: rec.id });
+      }
       addClaimLink(localStorage, rec);
       loadLinks();
 
@@ -739,12 +969,21 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         const signer = walletSigner(external);
         const wire = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
         if (signer.signTransaction) {
+          stage = "signing-only";
           const signed = await signer.signTransaction(wire);
           const verified = verifyExternalFundSigned(signed, plan, review.solPriceUsd, blockhash);
-          signature = await m.landSigned(verified.serialize(), lastValidBlockHeight);
+          // Capture the signature as soon as it exists, before broadcast.
+          signedSig = base58Encode(verified.signatures[0]!);
+          moveReceipt(receiptRec, "prepared", signedSig);
+          stage = "broadcast-unknown";
+          signature = await m.landSigned(verified.serialize(), lastValidBlockHeight, onSent);
         } else if (signer.signAndSend) {
+          stage = "broadcast-unknown";
           const raw = await signer.signAndSend(wire);
-          signature = await m.awaitWalletSent(base58Encode(raw), lastValidBlockHeight);
+          sentSig = base58Encode(raw);
+          stage = "sent";
+          moveReceipt(receiptRec, "broadcast", sentSig);
+          signature = await m.awaitWalletSent(sentSig, lastValidBlockHeight, onSent);
           // Acceptance gate: the confirmed tx itself must match review exactly, fee leg included.
           let landed = null;
           for (let i = 0; i < 8 && !landed; i++) {
@@ -756,10 +995,11 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
           const holdings = await readClaimHoldings(conn, plan.network, plan.claimAddress, mainnetOn);
           if (!externalFunded(holdings, plan)) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
         } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
-      } else {
+      } else if (keypair) {
         const vtx = new VersionedTransaction(tx.compileMessage());
-        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
-      }
+        stage = "broadcast-unknown";
+        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd), onSent);
+      } else throw new Error("Unlock or connect a wallet first. Nothing was sent.");
       // Only a confirmed funding marks the record confirmed; a send error above stays pending,
       // because landing can be ambiguous. A failed mark never hides the link just made.
       try {
@@ -767,6 +1007,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       } catch {
         /* the record stays pending; its row re-reads the chain */
       }
+      moveReceipt(receiptRec, "confirmed", signature);
       // Partner stats only: the server verifies the split on-chain. Never blocks the link.
       void postClaimFeeStats(plan, signature);
       if (rec.handle) {
@@ -786,6 +1027,12 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       setNote("");
       void refreshStatus(loadLinks());
     } catch (e) {
+      // Failed-known only on structural proof of non-broadcast; a send that
+      // may have landed stays ambiguous with its signature captured.
+      if (receiptRec) {
+        const failure = receiptFailureStatus(stage, sentSig ?? signedSig);
+        moveReceipt(receiptRec, failure.status, failure.tx);
+      }
       setError(await mainnetErrText(e));
     } finally {
       setBusy(null);
@@ -1041,6 +1288,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   const browserRoom = typeof navigator !== "undefined" ? claimBrowserRoom(navigator.userAgent, Boolean((window as { Telegram?: unknown }).Telegram)) : "this browser";
   async function startDirectPay() {
     if (!requestFrom?.address || !sender || !mainnetOn) return;
+    if (doorsBlocked) return setError("Check the request warning above first. Nothing was sent.");
     if (sender === requestFrom.address) return setError("That's your own wallet — nothing to pay.");
     setBusy("direct-review"); setError(null);
     try {
@@ -1054,8 +1302,17 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     if (!directReview || !directReview.sim.ok || !requestFrom?.address) return;
     setBusy("direct-send"); setError(null);
     let sentSig: string | null = null;
-    const onSent = (sig: string) => { sentSig = sig; };
+    let signedSig: string | null = null;
+    let receiptRec: RequestReceipt | null = null;
+    let stage: ReceiptAttemptStage = "pre-broadcast";
+    const onSent = (sig: string) => { sentSig = sig; stage = "sent"; moveReceipt(receiptRec, "broadcast", sig); };
     try {
+      if (doorsBlocked) throw new Error("Check the request warning above first. Nothing was sent.");
+      // Reviewed intent must still be the request: amount + destination bound.
+      if (directReview.to !== requestFrom.address || BigInt(directReview.lamports) !== parseAmountRaw(requestFrom.amount, 9))
+        throw new Error("This payment does not match the request, so nothing was sent. Open the request link again.");
+      // Prepared receipt saved before broadcast; referenced refusal happens here.
+      receiptRec = prepareReceipt({ mode: "direct", from: directReview.from, to: directReview.to, envelope: null, claimRecordId: null });
       const m = await loadMainnet();
       let signature: string;
       if (!keypair && external) {
@@ -1064,24 +1321,40 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         const wire = directReview.tx.serialize({ requireAllSignatures: false, verifySignatures: false });
         const want = { from: directReview.from, to: directReview.to, lamports: directReview.lamports };
         if (signer.signTransaction) {
+          stage = "signing-only";
           const signed = await signer.signTransaction(wire);
           const verified = verifyExternalTransferSigned(signed, want, directReview.tx.recentBlockhash!);
+          signedSig = base58Encode(verified.signatures[0]!);
+          moveReceipt(receiptRec, "prepared", signedSig);
+          stage = "broadcast-unknown";
           signature = await m.landSigned(verified.serialize(), directReview.lastValidBlockHeight, onSent);
         } else if (signer.signAndSend) {
+          stage = "broadcast-unknown";
           const raw = await signer.signAndSend(wire);
-          signature = await m.awaitWalletSent(base58Encode(raw), directReview.lastValidBlockHeight, onSent); sentSig = signature;
+          sentSig = base58Encode(raw);
+          stage = "sent";
+          moveReceipt(receiptRec, "broadcast", sentSig);
+          signature = await m.awaitWalletSent(sentSig, directReview.lastValidBlockHeight, onSent);
           const conn = await connFor("mainnet");
           let landed = null;
           for (let i = 0; i < 8 && !landed; i++) { landed = await conn.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null); if (!landed) await new Promise((r) => setTimeout(r, 1500)); }
           if (!landed || landed.meta?.err) throw new Error("Payment sent but couldn't be verified yet — check the transaction before paying again.");
           verifyTransferMessage(landed.transaction.message, want, directReview.tx.recentBlockhash!);
         } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
-      } else {
+      } else if (keypair) {
+        stage = "broadcast-unknown";
         signature = await m.signAndSend(directReview, onSent);
-      }
+      } else throw new Error("Unlock or connect a wallet first. Nothing was sent.");
+      moveReceipt(receiptRec, "confirmed", signature);
       setDirectPaid(signature); setDirectReview(null);
     } catch (e) {
+      // Only a signature that may have been broadcast is ambiguous; a
+      // signing-only failure provably did not pay.
       if (sentSig) setDirectAmbiguous(sentSig);
+      if (receiptRec) {
+        const failure = receiptFailureStatus(stage, sentSig ?? signedSig);
+        moveReceipt(receiptRec, failure.status, failure.tx);
+      }
       setError(await mainnetErrText(e));
     } finally { setBusy(null); }
   }
@@ -1144,7 +1417,38 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         ) : null}
         {tab === "request" && !review && !made ? (() => {
           const req = validateClaimRequest({ token: reqToken, amount: reqAmount, handle: reqHandle, note: reqNote, address: reqDirect && reqToken === "SOL" ? reqAddress : null });
-          const reqUrl = req ? buildClaimRequestUrl(req) : null;
+          // Mint-on-share: no reference exists until the first share/copy/post
+          // tap. That tap mints + saves + shows the short reference; the next
+          // tap shares that exact frozen link. Any field change is a new
+          // snapshot and mints a fresh reference on the next tap.
+          // Shareable only while the outgoing record is still saved and
+          // unexpired; after a delete or past expiry the next tap mints fresh.
+          const mintedForReq = Boolean(req && mintedRequestUsable(minted, {
+            asset: req.token, amount: req.amount, handle: req.handle, note: req.note, address: req.address,
+          }, outgoing, Date.now()));
+          const reqWithRef = req && mintedForReq && minted
+            ? validateClaimRequest({ token: req.token, amount: req.amount, handle: req.handle, note: req.note, address: req.address, reference: minted.reference, expiresAt: minted.expiresAt })
+            : null;
+          const mintThen = (share: (r: ClaimRequest, url: string) => void) => {
+            if (!req) return setReqNudge(true);
+            setReqNudge(false);
+            if (reqWithRef && minted) return share(reqWithRef, buildClaimRequestUrl(reqWithRef));
+            try {
+              const fresh = ensureMintedRequest(mintedForReq ? minted : null, {
+                asset: req.token, amount: req.amount, handle: req.handle, note: req.note, address: req.address,
+              }, { nowMs: Date.now(), takenReferences: new Set(outgoing.map((o) => o.reference)) });
+              addOutgoingRequest(localStorage, {
+                v: 1, reference: fresh.reference, chain: "solana", asset: req.token, amount: req.amount,
+                handle: req.handle, note: req.note, address: req.address,
+                mode: req.address ? "direct" : "seal", createdAt: Date.now(), expiresAt: fresh.expiresAt,
+              });
+              setMinted(fresh);
+              loadRequestRecords();
+              setMintMsg(`Reference ${shortRequestReference(fresh.reference)} added and saved on this device only. Tap again to share this exact link.`);
+            } catch (e) {
+              setMintMsg(e instanceof Error ? e.message : "A request reference could not be made. Nothing was shared.");
+            }
+          };
           return (
             <section className="pt-2" data-testid="claim-request">
               <div className="flex items-center gap-3">
@@ -1196,31 +1500,93 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 placeholder="Note (optional) — e.g. Bar tab" className={`${engravedInsetTray} mt-2 h-11 w-full px-3`} />
               {(reqAmount && !req) || reqNudge ? <p className="mt-2 text-xs text-danger">{reqAmount ? reqDirect ? "Check the amount (0.5 SOL beta cap), address, handle and note." : "Check the amount (0.5 SOL beta cap), handle and note." : "Pick an amount first."}</p> : null}
               <div className="mt-4 grid grid-cols-2 gap-2">
-                <a href={req && reqUrl ? claimRequestPostOnXUrl(req, reqUrl) : undefined} target="_blank" rel="noreferrer" aria-disabled={!req || !reqUrl}
-                  tabIndex={req && reqUrl ? undefined : 0} role={req && reqUrl ? undefined : "button"}
-                  onKeyDown={(e) => { if ((!req || !reqUrl) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setReqNudge(true); } }}
-                  onClick={(e) => { if (!req || !reqUrl) { e.preventDefault(); setReqNudge(true); } else setReqNudge(false); }}
-                  className={`${stampedPrimary} !w-auto`}>
+                <button type="button" aria-disabled={!req} className={`${stampedPrimary} !w-auto`}
+                  onClick={() => mintThen((r, url) => window.open(claimRequestPostOnXUrl(r, url), "_blank", "noopener,noreferrer"))}>
                   Post on X
-                </a>
-                <button type="button" aria-disabled={!req || !reqUrl} className={`${stampedPrimary} !w-auto !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
-                  onClick={() => {
-                    if (!req || !reqUrl) return setReqNudge(true);
-                    setReqNudge(false);
-                    const message = claimRequestMessage(req, reqUrl);
+                </button>
+                <button type="button" aria-disabled={!req} className={`${stampedPrimary} !w-auto !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+                  onClick={() => mintThen((r, url) => {
+                    const message = claimRequestMessage(r, url);
                     if (navigator.share) void navigator.share({ title: "SolPortal request", text: message }).catch((e: unknown) => {
                       if (!(e instanceof DOMException && e.name === "AbortError")) void copy(message, "Your request message", "Message copied — paste it in a private DM");
                     });
                     else void copy(message, "Your request message", "Message copied — paste it in a private DM");
-                  }}>
+                  })}>
                   <Send className="mr-2 size-4" aria-hidden /> Send privately
                 </button>
               </div>
-              <button type="button" aria-disabled={!reqUrl} className="mx-auto mt-2 flex items-center gap-1.5 px-3 py-2 text-sm text-muted underline underline-offset-4"
-                onClick={() => { if (!reqUrl) return setReqNudge(true); setReqNudge(false); void copy(reqUrl, "Your request link", "Request link copied"); }}>
+              <button type="button" aria-disabled={!req} className="mx-auto mt-2 flex items-center gap-1.5 px-3 py-2 text-sm text-muted underline underline-offset-4"
+                onClick={() => mintThen((_r, url) => void copy(url, "Your request link", "Request link copied"))}>
                 <Copy className="size-3.5" aria-hidden /> Copy link
               </button>
+              <p className="mt-2 text-center text-xs text-pretty text-muted" aria-live="polite">
+                {mintedForReq && minted
+                  ? `Reference ${shortRequestReference(minted.reference)} · expires ${new Date(minted.expiresAt).toLocaleDateString()} · saved on this device only, so a payer receipt can match this request. Changing any field makes a new reference.`
+                  : "First tap adds a reference inside the link only (never the preview), so a payer receipt can match this exact request. It expires in 7 days."}
+              </p>
+              {mintMsg ? <p className="mt-2 text-center text-xs text-pretty text-[#f3e3bd]" aria-live="polite">{mintMsg}</p> : null}
               <p className="mt-3 text-center text-xs text-pretty text-muted">{reqDirect ? "Safe to post — no secret in it, but your address is in it. No SolPortal fee on direct pay." : "Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it."}</p>
+              <div className="mt-6 border-t border-[#e0b86a]/25 pt-4" data-testid="request-outgoing">
+                <h3 className="text-base font-semibold text-[#f3ead8]">Your requests on this device</h3>
+                <p className="mt-1 text-xs text-pretty text-muted">
+                  Saved on this device only — never sent to SolPortal. Clearing browser data loses this list and receipt matching with it.
+                </p>
+                {outgoingCorrupt ? (
+                  <p className="mt-2 text-sm text-danger" role="alert">Your saved requests could not be read, so nothing was changed. The saved data was left exactly as it is.</p>
+                ) : outgoing.length === 0 ? (
+                  <p className="mt-2 text-sm text-muted">No saved requests yet. Sharing a request above saves it here.</p>
+                ) : (
+                  <ul className="mt-3 space-y-2">
+                    {outgoing.map((o) => (
+                      <li key={o.reference} className="flex items-center gap-3 rounded-control border border-line/70 px-3 py-2">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm tabular-nums">{o.amount} {o.asset} · {o.mode === "direct" ? "direct pay" : "seal back"}{o.handle ? ` · ${o.handle}` : ""}</span>
+                          <span className="block truncate font-mono text-[11px] text-muted">{shortRequestReference(o.reference)} · expires {new Date(o.expiresAt).toLocaleDateString()}</span>
+                        </span>
+                        <button type="button" className="shrink-0 px-2 py-2 text-sm text-muted underline"
+                          aria-label={`Delete saved request ${shortRequestReference(o.reference)}`}
+                          onClick={() => { try { removeOutgoingRequest(localStorage, o.reference); loadRequestRecords(); } catch (e) { setMintMsg(e instanceof Error ? e.message : "That request could not be deleted."); } }}>
+                          Delete
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {outgoing.length > 10 ? <p className="mt-2 text-xs text-muted">{outgoing.length} saved requests on this device. Delete any of them here.</p> : null}
+                <label className="mt-5 block text-sm font-semibold text-[#f3ead8]" htmlFor="paste-receipt">Check a payer receipt</label>
+                <p className="mt-1 text-xs text-pretty text-muted">Paste the receipt text they sent you. This checks it against your saved requests on this device — then check the transaction itself.</p>
+                <textarea id="paste-receipt" value={pasteReceipt} onChange={(e) => { setPasteReceipt(e.target.value); setMatchResult(null); setMatchTx(null); }}
+                  rows={5} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+                  placeholder="Paste receipt text here"
+                  className={`${engravedInsetTray} mt-2 w-full px-3 py-2 font-mono text-xs`} />
+                <button type="button" className={`${stampedPrimary} mt-2`}
+                  onClick={() => {
+                    setMatchResult(matchReceiptText(pasteReceipt, outgoing));
+                    setMatchTx(parseReceiptText(pasteReceipt)?.tx ?? null);
+                  }}>
+                  Check receipt
+                </button>
+                {matchResult ? (
+                  <div className="mt-3 rounded-control border border-[#e0b86a]/50 p-3" aria-live="polite" data-testid="receipt-match">
+                    <p className="text-sm text-pretty">
+                      {matchResult.kind === "matches"
+                        ? `This receipt matches your saved request (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}, ${shortRequestReference(matchResult.outgoing.reference)}). Check the transaction before trusting it — receipt text alone is not proof.`
+                        : matchResult.kind === "prepared"
+                          ? `The reference is one of yours (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}), but this receipt only shows a payment was prepared — not that it was sent. Ask them for the confirmed receipt.`
+                          : matchResult.kind === "ambiguous"
+                            ? `The reference is one of yours (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}), but the payment outcome is unconfirmed. Check the transaction before treating this as paid.`
+                            : matchResult.kind === "failed-known"
+                              ? `The reference is one of yours (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}), but this receipt shows that payment did not go through. Do not treat this as payment.`
+                              : matchResult.kind === "fields-mismatch"
+                          ? `The reference is one of yours, but the fields do not match your saved request (${matchResult.outgoing.amount} ${matchResult.outgoing.asset}). Do not treat this as payment for that request.`
+                          : matchResult.kind === "no-saved"
+                            ? "No saved request on this device matches this receipt. It may belong to another device, or be an old link with no reference."
+                            : "That receipt text could not be read. Ask them to copy the whole receipt again."}
+                    </p>
+                    {matchTx ? <a href={explorer("mainnet", matchTx)} target="_blank" rel="noreferrer" className="mt-2 block text-sm text-accent underline">View the transaction</a> : null}
+                  </div>
+                ) : null}
+              </div>
             </section>
           );
         })() : null}
@@ -1230,15 +1596,76 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
             <h2 style={SERIF} className="mt-3 text-[36px] leading-[1.1] font-normal text-balance text-[#f3ead8]">{claimAskHeadline(requestFrom.handle, requestFrom.amount, requestFrom.token)}</h2>
             {requestPreviewMismatch ? <p className="mx-auto mt-3 max-w-80 rounded-control border border-danger/60 p-3 text-sm text-pretty" role="alert">The link preview didn't match this request. Trust this screen, not the preview.</p> : null}
             {requestFrom.note ? <p className="mt-2 text-sm text-pretty text-muted">“{requestFrom.note}”</p> : null}
+            <p className="mt-2 text-xs text-pretty text-muted">
+              {requestFrom.reference && requestFrom.expiresAt
+                ? <>Reference <span className="font-mono text-[#f3e3bd]">{shortRequestReference(requestFrom.reference)}</span> · {requestIsExpired ? "expired" : `expires ${new Date(requestFrom.expiresAt).toLocaleDateString()}`} · your receipt will carry it so they can match your payment.</>
+                : "Old request link — it has no reference, so a receipt cannot pair this payment with one exact request."}
+            </p>
+            {receiptCorrupt ? (
+              <p className="mx-auto mt-3 max-w-80 rounded-control border border-danger/60 p-3 text-sm text-pretty" role="alert">
+                Saved receipts on this device could not be read, so a referenced payment will refuse rather than pay without a receipt. The saved data was left exactly as it is.
+              </p>
+            ) : null}
+            {alreadyPaidGuard && !made && !directPaid ? (
+              <div className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/60 p-4" role="alert" data-testid="request-already-paid">
+                <p className="text-base font-semibold text-[#f3ead8]">{payerReceipts[0]?.status === "prepared" ? "A payment for this request was prepared on this device." : "You already paid this request on this device."}</p>
+                {payerReceipts[0]?.status === "prepared" ? <p className="mt-1 text-sm text-pretty text-muted">It may not have gone through — check your wallet activity before paying again.</p> : null}
+                <p className="mt-1 text-sm text-pretty text-muted">
+                  Both pay doors are hidden so you do not pay twice by accident. This check is this device only —
+                  another device or person can still pay it. Requests are not single-use.
+                </p>
+                {payerReceipts[0] ? <ReceiptCard receipt={payerReceipts[0]} copy={copy} sealNote={payerReceipts[0].mode === "seal"} /> : null}
+                <button type="button" className="mt-3 text-sm text-accent underline" onClick={() => setPayAgainAck(true)}>
+                  I understand — pay again anyway
+                </button>
+                <p className="mt-1 text-xs text-muted">Paying again writes a second receipt under the same reference.</p>
+                {confirmDeleteReceipt ? (
+                  <div className="mt-3">
+                    <p className="text-sm text-pretty text-muted">Delete this receipt? The already-paid warning for this request will go away on this device.</p>
+                    <button type="button" className="mt-2 text-sm text-danger underline" onClick={() => {
+                      try {
+                        if (payerReceipts[0]) removeRequestReceipt(localStorage, payerReceipts[0].id);
+                        setConfirmDeleteReceipt(false);
+                        loadRequestRecords();
+                      } catch (e) {
+                        setReceiptWarn(e instanceof Error ? e.message : "That receipt could not be deleted.");
+                      }
+                    }}>Yes, delete receipt</button>
+                    <button type="button" className="mt-2 ml-4 text-sm text-accent underline" onClick={() => setConfirmDeleteReceipt(false)}>Keep it</button>
+                  </div>
+                ) : (
+                  <button type="button" className="mt-2 text-xs text-muted underline" onClick={() => setConfirmDeleteReceipt(true)}>
+                    Delete this receipt
+                  </button>
+                )}
+              </div>
+            ) : null}
+            {expiredGuard && !made && !directPaid ? (
+              <div className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/60 p-4" role="alert" data-testid="request-expired">
+                <p className="text-base font-semibold text-[#f3ead8]">This request expired.</p>
+                <p className="mt-1 text-sm text-pretty text-muted">Check with the person who sent it that they still want this payment, then confirm to proceed. Your device clock decides this date.</p>
+                <button type="button" className="mt-3 text-sm text-accent underline" onClick={() => setExpiredAck(true)}>
+                  I checked — proceed anyway
+                </button>
+              </div>
+            ) : null}
+            {oldWarnReceipt && !directPaid && !made ? (
+              <p className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/50 p-3 text-sm text-pretty" role="alert">
+                You may have paid a request like this before on this device ({oldWarnReceipt.amount} {oldWarnReceipt.asset}, {oldWarnReceipt.status}).
+                Old links carry no reference, so this cannot be told apart from a new identical ask. Check before paying again.
+              </p>
+            ) : null}
+            {receiptWarn ? <p className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/50 p-3 text-sm text-pretty" role="alert">{receiptWarn}</p> : null}
             <EnvelopePhoto request amountLabel={`${requestFrom.amount} ${requestFrom.token}`} className="mx-auto mt-1 w-full max-w-[248px]" />
             {requestFrom.address ? (<>
               <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn&apos;t verified — anyone can type it. Check the address is who you mean to pay. Payment is final. No SolPortal fee on direct pay. Network fee applies.</p>
               <p className="mx-auto mt-2 max-w-80 font-mono text-xs break-all text-[#f3e3bd]">{requestFrom.address}</p>
-              {mainnetOn && sender && sender !== requestFrom.address && !directReview && !directPaid ? (
+              {mainnetOn && sender && sender !== requestFrom.address && !directReview && !directPaid && !doorsBlocked ? (
                 <button type="button" disabled={busy !== null} onClick={() => void startDirectPay()} className={`${stampedPrimary} mt-4 disabled:opacity-40`}>
                   {busy === "direct-review" ? "Checking…" : `Pay ${requestFrom.amount} SOL directly`}
                 </button>
               ) : sender === requestFrom.address ? <p className="mt-3 text-sm text-muted">This is your own request.</p>
+              : doorsBlocked ? <p className="mt-3 text-sm text-muted">Pay doors are hidden until you confirm above.</p>
               : !directReview && !directPaid ? <p className="mt-3 text-sm text-muted">Unlock or connect a wallet below to pay.</p> : null}
               <p className="mt-3 text-xs text-muted">Or seal a claim link below and DM it back instead.</p>
             </>) : <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn't verified — match it to who messaged you. Seal it below, DM the claim link back yourself. Nothing sends on its own.</p>}
@@ -1332,7 +1759,8 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">
               View the funding transaction
             </a>
-            <GhostButton type="button" plain className="mt-3" onClick={() => setMade(null)}>
+            {activeReceipt && activeReceipt.mode === "seal" ? <ReceiptCard receipt={activeReceipt} copy={copy} sealNote /> : null}
+            <GhostButton type="button" plain className="mt-3" onClick={() => { setMade(null); setActiveReceipt(null); }}>
               Make another
             </GhostButton>
           </section>
@@ -1342,6 +1770,10 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
             <h2 style={SERIF} className="mt-2 text-[32px] font-normal text-[#f3ead8]">Paid.</h2>
             <p className="mt-2 text-sm text-muted">{requestFrom?.amount} SOL sent directly. No SolPortal fee.</p>
             <a href={explorer("mainnet", directPaid)} target="_blank" rel="noreferrer" className="mt-3 block text-sm text-accent underline">View the transaction</a>
+            {activeReceipt && activeReceipt.mode === "direct" ? <ReceiptCard receipt={activeReceipt} copy={copy} /> : null}
+            <GhostButton type="button" plain className="mt-3" onClick={() => { setDirectPaid(null); setActiveReceipt(null); }}>
+              Back to the request
+            </GhostButton>
           </section>
         ) : directReview ? (
           <section className="pt-2" data-testid="claim-direct-review">
@@ -1360,11 +1792,16 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
             {directAmbiguous ? (<div className="mt-3 rounded-control border border-[#e0b86a]/50 p-3">
               <p className="text-sm text-pretty">This payment may already be on its way — check it before paying again.</p>
               <a href={explorer("mainnet", directAmbiguous)} target="_blank" rel="noreferrer" className="mt-2 block text-sm text-accent underline">View the transaction</a>
+              {activeReceipt ? <ReceiptCard receipt={activeReceipt} copy={copy} /> : null}
             </div>) : null}
             <button type="button" disabled={!directReview.sim.ok || busy !== null || directAmbiguous !== null} onClick={() => void confirmDirectPay()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>
               {busy === "direct-send" ? "Paying…" : `Pay ${solFromLamports(directReview.lamports)} SOL`}
             </button>
-            <GhostButton type="button" plain className="mt-2" onClick={() => { setDirectReview(null); setDirectAmbiguous(null); }} disabled={busy !== null}>Back</GhostButton>
+            <GhostButton type="button" plain className="mt-2" onClick={() => { setDirectReview(null); setDirectAmbiguous(null); setActiveReceipt(null); }} disabled={busy !== null}>Back</GhostButton>
+          </section>
+        ) : requestFrom && doorsBlocked && tab === "send" ? (
+          <section className="pt-2 text-center" data-testid="request-doors-blocked">
+            <p className="text-sm text-pretty text-muted">Sealing is hidden too — confirm in the request warning above if you still mean to pay.</p>
           </section>
         ) : !mainnetOn ? null : needsUnlock ? (
           <div>

@@ -17,6 +17,7 @@
  */
 import { CLAIM_CAP_LAMPORTS, SWEEP_FEE_RESERVE_LAMPORTS, parseAmountRaw, tokenDecimals, type ClaimToken } from "@/lib/vela/claim-link";
 import { parseXHandle } from "@/lib/vela/claim-x-handle";
+import { parseRequestReference } from "@/lib/vela/request-reference";
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 
 export const CLAIM_REQUEST_NOTE_MAX = 80;
@@ -29,6 +30,14 @@ export type ClaimRequest = {
   note: string | null;
   /** Opt-in direct-pay recipient (fragment-only, public to link holders), or null = seal-and-DM. */
   address: string | null;
+  /**
+   * Reconciliation reference (fragment-only), minted on first share/copy/post.
+   * Null on old links. Never a secret or payment authority — anyone holding
+   * the link can see it. Paired with expiresAt; one without the other refuses.
+   */
+  reference: string | null;
+  /** Soft expiry (unix ms): after it the payer screen asks for an extra confirm. Null on old links. */
+  expiresAt: number | null;
 };
 
 /** Canonical Solana address: base58 decoding to exactly 32 bytes, re-encodes identically. */
@@ -61,6 +70,9 @@ export function validateClaimRequest(input: {
   handle?: string | null;
   note?: string | null;
   address?: string | null;
+  reference?: string | null;
+  expiresAt?: number | null;
+  nowMs?: number;
 }): ClaimRequest | null {
   const token = input.token === "SOL" || input.token === "USDC" ? input.token : null;
   if (!token) return null;
@@ -79,17 +91,41 @@ export function validateClaimRequest(input: {
   if (address === "invalid") return null;
   // Direct pay is SOL-only (no guarded USDC send path yet); a USDC address would mislead.
   if (address && token !== "SOL") return null;
-  return { token, amount, handle: handleParsed.kind === "ok" ? handleParsed.handle : null, note, address };
+  // Reference + expiry ride together or not at all: a reference stripped of
+  // its expiry (or an expiry with no reference) is a tampered link, never a
+  // silent downgrade to an old no-reference request.
+  const reference = input.reference ?? null;
+  const expiresAt = input.expiresAt ?? null;
+  if ((reference === null) !== (expiresAt === null)) return null;
+  if (reference !== null) {
+    // Asset tag must match the token: a USDC reference on a SOL request refuses whole.
+    if (!parseRequestReference(reference, token)) return null;
+    const now = input.nowMs ?? Date.now();
+    if (!Number.isInteger(expiresAt) || expiresAt! < Date.UTC(2020, 0, 1) || expiresAt! > now + 366 * 86_400_000) return null;
+  }
+  return { token, amount, handle: handleParsed.kind === "ok" ? handleParsed.handle : null, note, address, reference, expiresAt };
 }
 
 /** Shareable request link. Public amount/token/handle/direct mode ride the
  * query only so unfurlers can render the request card. Note and recipient
  * address stay fragment-only, and the fragment remains authoritative. */
 export function buildClaimRequestUrl(req: ClaimRequest, origin = "https://app.solportalwallet.com"): string {
+  // Fail closed: a reference without its expiry (or the reverse, or a
+  // reference for another asset) must never silently drop to an old
+  // no-reference link the payer believes is reconciled.
+  if ((req.reference === null) !== (req.expiresAt === null) ||
+      (req.reference !== null && (!parseRequestReference(req.reference, req.token) || !Number.isInteger(req.expiresAt)))) {
+    throw new Error("This request reference could not be shared. Nothing was shared — make the request again.");
+  }
   const params = new URLSearchParams({ token: req.token, amount: req.amount });
   if (req.handle) params.set("handle", req.handle.slice(1));
   if (req.note) params.set("note", req.note);
   if (req.address) params.set("to", req.address);
+  // Reference + expiry are fragment-only: never the query, card, or OG path.
+  if (req.reference && req.expiresAt) {
+    params.set("ref", req.reference);
+    params.set("exp", String(Math.floor(req.expiresAt / 1000)));
+  }
   const encoded = [req.token.toLowerCase(), req.amount.replace(".", "_"), req.handle ? req.handle.slice(1) : "-", req.address ? "direct" : "seal"].join(".");
   const card = new URLSearchParams({ v: "5", request: "1", card: encoded });
   return `${origin}/claim-links?${card.toString()}#request&${params.toString()}`;
@@ -102,17 +138,24 @@ export function decodeClaimRequestHash(hash: string | null | undefined): ClaimRe
   const raw = (hash ?? "").replace(/^#/, "");
   if (!raw.startsWith("request")) return { kind: "none" };
   if (raw !== "request" && !raw.startsWith("request&")) return { kind: "none" };
+  if (raw.length > 2000) return { kind: "invalid" };
   const params = new URLSearchParams(raw.slice("request".length).replace(/^&/, ""));
-  // Duplicate keys are a smuggling smell: reject rather than pick one.
-  for (const key of ["token", "amount", "handle", "note", "to"]) {
-    if (params.getAll(key).length > 1) return { kind: "invalid" };
+  // Unknown or duplicate keys are a smuggling smell: reject whole rather
+  // than pick one (same allowlist the ETH/BNB/BTC decoders already use).
+  for (const key of params.keys()) {
+    if (!["token", "amount", "handle", "note", "to", "ref", "exp"].includes(key) || params.getAll(key).length > 1)
+      return { kind: "invalid" };
   }
+  const expRaw = params.get("exp");
+  const expSeconds = expRaw === null ? null : /^\d{1,12}$/.test(expRaw) ? Number(expRaw) : Number.NaN;
   const request = validateClaimRequest({
     token: params.get("token"),
     amount: params.get("amount"),
     handle: params.get("handle"),
     note: params.get("note"),
     address: params.get("to"),
+    reference: params.get("ref"),
+    expiresAt: expSeconds === null ? null : expSeconds * 1000,
   });
   return request ? { kind: "ok", request } : { kind: "invalid" };
 }
@@ -134,5 +177,9 @@ export function claimRequestPostOnXUrl(req: ClaimRequest, url: string): string {
   let parsed: URL;
   try { parsed = new URL(url); } catch { throw new Error("Not a request link."); }
   if (parsed.origin !== "https://app.solportalwallet.com" || parsed.pathname !== "/claim-links" || parsed.searchParams.get("v") !== "5" || parsed.searchParams.get("request") !== "1" || !parsed.searchParams.get("card") || !parsed.hash.startsWith("#request&")) throw new Error("Not a request link.");
+  // The link being posted must decode to exactly this request — reference
+  // included — so a swapped fragment can never ride a public post.
+  const decoded = decodeClaimRequestHash(parsed.hash);
+  if (decoded.kind !== "ok" || JSON.stringify(decoded.request) !== JSON.stringify(req)) throw new Error("Not a request link.");
   return `https://x.com/intent/post?text=${encodeURIComponent(claimRequestMessage(req, url))}`;
 }

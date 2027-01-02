@@ -28,6 +28,7 @@ import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { PageBar } from "@/components/vela/more-ui";
 import { copyTextNow } from "@/lib/vela/copy-text";
+import { practiceReceiptText } from "@/lib/vela/request-reference";
 
 const FEE_SOL = (PRACTICE_CLAIM_SOL * PRACTICE_CLAIM_FEE_PCT) / 100;
 
@@ -100,6 +101,9 @@ export function PracticeClaimPage() {
   const evmTicker = isBtc ? "BTC" : isBnb ? "BNB" : "ETH";
   const evmAmount = isBtc ? PRACTICE_CLAIM_BTC : isBnb ? PRACTICE_CLAIM_BNB : PRACTICE_CLAIM_ETH;
   const [copied, setCopied] = useState(false);
+  const [solReqPhase, setSolReqPhase] = useState<"none" | "asked" | "paid">("none");
+  const [solPracticeReceipt, setSolPracticeReceipt] = useState<string | null>(null);
+  const [receiptCopied, setReceiptCopied] = useState(false);
   const link = practiceClaimLink(typeof window === "undefined" ? "" : window.location.origin);
 
   function act(action: "seal" | "claim" | "take-back" | "again") {
@@ -245,6 +249,31 @@ export function PracticeClaimPage() {
           ) : (
             <PrimaryButton onClick={() => act("again")}>Seal another practice link</PrimaryButton>
           )}
+        </div>
+        <div className="mt-5 rounded-card border border-[#e0b86a]/35 bg-[#09090c] p-4" data-testid="practice-request-receipt">
+          <p className="text-sm font-semibold">Request practice SOL</p>
+          <p className="mt-1 text-sm text-pretty text-muted">
+            {solReqPhase === "none"
+              ? "Ask for SOL by link. On mainnet the first share tap adds a reference inside the link, and the payer gets a receipt that matches it."
+              : solReqPhase === "asked"
+                ? "PRACTICE request made with a simulated reference — no secret in it, safe to post. Simulated payer next."
+                : "PRACTICE request paid, simulated. Nothing broadcast. The receipt below is watermarked and can never pass as a real one."}
+          </p>
+          {solReqPhase === "paid" && solPracticeReceipt ? (
+            <>
+              <pre className="mt-3 overflow-x-auto rounded-control border border-line bg-surface p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-all">{solPracticeReceipt}</pre>
+              <div className="mt-3">
+                <PrimaryButton onClick={() => void copyTextNow(solPracticeReceipt).then(setReceiptCopied)}>
+                  {receiptCopied ? "PRACTICE receipt copied" : "Copy PRACTICE receipt"}
+                </PrimaryButton>
+              </div>
+            </>
+          ) : null}
+          <div className="mt-3 flex flex-col gap-2">
+            {solReqPhase === "none" ? <PrimaryButton onClick={() => setSolReqPhase("asked")}>Request {PRACTICE_CLAIM_SOL} practice SOL</PrimaryButton>
+            : solReqPhase === "asked" ? <PrimaryButton onClick={() => { setSolPracticeReceipt(practiceReceiptText(String(PRACTICE_CLAIM_SOL), "SOL", Date.now())); setReceiptCopied(false); setSolReqPhase("paid"); }}>Simulate payer sealing it back</PrimaryButton>
+            : <GhostButton onClick={() => { setSolReqPhase("none"); setSolPracticeReceipt(null); }}>Request again</GhostButton>}
+          </div>
         </div>
         {watching ? <p className="mt-3 text-sm text-muted">View only — switch to your practice wallet to seal a demo link.</p> : null}
         {!watching && phase === "ready" && sol < PRACTICE_CLAIM_SOL + FEE_SOL ? (

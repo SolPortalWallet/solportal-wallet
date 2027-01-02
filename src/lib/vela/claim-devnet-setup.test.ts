@@ -160,5 +160,8 @@ test("faucet poll: gives up after 60 s (12 reads at 5 s) and stop() cancels", as
 
 test("Claim links sender has no faucet refresh/poll UI", () => {
   assert.equal(PUBLIC_FAUCET, "https://faucet.solana.com");
-  assert.ok(!/animate-spin|balanceRefreshNote|startBalancePoll|visibilitychange/.test(claimPage));
+  assert.ok(!/animate-spin|balanceRefreshNote|startBalancePoll/.test(claimPage));
+  // visibilitychange exists only to refresh device request records across
+  // tabs (PR #595 double-pay guard), never to poll a faucet/balance.
+  assert.match(claimPage, /onVisible = \(\) => \{ if \(document\.visibilityState === "visible"\) refresh\(\); \}/);
 });
