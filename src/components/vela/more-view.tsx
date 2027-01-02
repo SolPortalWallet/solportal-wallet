@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 
 // After a deploy, an open tab can ask for a chunk that no longer exists; lazyWithReload reloads once (see chunk-reload.ts).
@@ -25,11 +25,14 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   BookUser,
+  Bug,
   Check,
+  ChevronRight,
   Copy,
   CreditCard,
   Eye,
   FlaskConical,
+  Gem,
   Gift,
   GraduationCap,
   History,
@@ -49,13 +52,11 @@ import {
   Send,
   UserPlus,
 } from "lucide-react";
-import { formatUsd, shortAddr } from "@/lib/vela/format";
+import { shortAddr } from "@/lib/vela/format";
 import { referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 import { useVela } from "@/lib/vela/store";
 import { cardSkinAfterArtError, resolveCardSkin } from "@/lib/vela/card-skins";
-import { tokenLookup } from "@/lib/vela/tokens";
-import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
 import { LearnGuide } from "@/components/vela/explore-learn";
 import { IconTile, PageBar, SettingsGroup, SettingsRow, useRetryingImage } from "@/components/vela/more-ui";
@@ -97,6 +98,9 @@ type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
 const APP_VERSION = "Open beta";
 
+/** The existing Telegram bot door: GRAM tools live in the Mini App, not on web More. */
+const TELEGRAM_BOT_URL = "https://t.me/SolPortalWalletbot";
+
 /** Footer of More: SolPortal's public pages, as logos. */
 const SOCIAL_LINKS: Array<{ label: string; url: string; path: string }> = [
   {
@@ -111,11 +115,10 @@ const SOCIAL_LINKS: Array<{ label: string; url: string; path: string }> = [
   },
   {
     label: "Open SolPortal in Telegram",
-    url: "https://t.me/SolPortalWalletbot",
+    url: TELEGRAM_BOT_URL,
     path: "M12 2a10 10 0 100 20 10 10 0 000-20zm4.64 6.8l-1.7 8c-.12.56-.46.7-.93.44l-2.56-1.89-1.24 1.19c-.14.14-.25.25-.51.25l.18-2.6 4.74-4.28c.2-.18-.05-.28-.32-.1l-5.86 3.69-2.52-.79c-.55-.17-.56-.55.12-.81l9.85-3.8c.46-.17.86.11.75.7z",
   },
 ];
-const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF", "JupSOL"] as const;
 
 export function MoreView() {
   const more = useVela((state) => state.more);
@@ -234,13 +237,8 @@ function MoreRoot() {
   const cardSkinName = useVela((state) => resolveCardSkin(state.cardSkins, state.activeAccountId).name);
   const watchAddress = useVela((state) => state.watchAddress);
   const accounts = useVela((state) => state.accounts);
-  const activity = useVela((state) => state.activity);
   const connected = useVela((state) => state.connected);
-  const nfts = useVela((state) => state.nfts);
-  const holdings = useVela((state) => state.holdings);
-  const nativeStakes = useVela((state) => state.nativeStakes);
   const activeAccount = useVela((state) => state.accounts.find((account) => account.id === state.activeAccountId) ?? null);
-  const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
   // Two-tap guard: Reset/Erase clear the ETH/BNB/BTC/GRAM practice coins too,
@@ -271,14 +269,6 @@ function MoreRoot() {
   const mainnetOnly = Boolean(mainnetVault) && (telegram || (!wallet && !watchAddress));
 
   const watching = activeAccount?.kind === "watch" || (!activeAccount && Boolean(watchAddress));
-  const stakedUsd = useMemo(() => {
-    if (watching) return 0;
-    const price = (symbol: string) => market.tokens[symbol]?.priceUsd ?? tokenLookup(symbol)?.priceUsd ?? 0;
-    const native = nativeStakes.reduce((sum, item) => sum + item.amountSol, 0) * price("SOL");
-    const lst = LST_SYMBOLS.reduce((sum, symbol) => sum + (holdings[symbol] ?? 0) * price(symbol), 0);
-    return native + lst;
-  }, [holdings, market.tokens, nativeStakes, watching]);
-
   // Dynamic, on tap only: key-handling code stays out of the startup graph and
   // More itself makes no network read. Locked/private-key wallets open the
   // read-only page without an address, exactly as the old rows did.
@@ -382,116 +372,141 @@ function MoreRoot() {
           </div>
         ) : null}
 
-        {!telegram && (show.solanaExtras || show.dappConnections || (show.invite && referralLinksEnabled())) ? (
-        <SettingsGroup title="Wallet" emphasis>
-          {show.solanaExtras ? (
+        {/* Web bottom, Joe-approved still 2027-01-02: one WALLET & MORE drawer of
+            nine tiles, SECURITY separate and heavier, Card style / Practice mode
+            half-tiles. The duplicate Stake row is gone (Staking card above is the
+            one door) and the three highlighted TON rows are replaced by one quiet
+            GRAM tools tile to Telegram, where GRAM lives; their routes stay.
+            Every tile keeps its existing handler; Practice subtitles stay honest
+            where the still's mainnet words would overclaim. Telegram below keeps
+            its exact Help / Settings groups. */}
+        {!telegram ? (
           <>
-          <SettingsRow
-            art="activity" icon={History}
-            tone="gold"
-            title="Activity"
-            subtitle={onMainnet ? "Your Mainnet transactions, on Solscan" : "Swaps, dApps, fiat, stake, and burns"}
-            value={onMainnet ? undefined : activity.length || undefined}
-            onClick={() => setMore("activity")}
-          />
-          <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
+            <section className="mt-7" aria-label="Wallet and more">
+              <div className="mb-2.5 flex items-baseline justify-between gap-3 px-1">
+                <h2 className="font-mono text-[11px] font-semibold tracking-[0.18em] text-[#e0b86a] uppercase">Wallet &amp; more</h2>
+                <span className="text-[11px] text-muted">one drawer · no hunting</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2.5">
+                <MoreTile art="activity" icon={History} title="Activity" subtitle={onMainnet ? "Solscan" : "Practice"} onClick={() => setMore("activity")} />
+                <MoreTile art="collectibles" icon={Images} title="Collectibles" subtitle="NFTs" onClick={() => setMore("collectibles")} />
+                <MoreTile art="watch" icon={Eye} title="Watch a wallet" subtitle="Any address" onClick={() => setMore("watch")} />
+                <MoreTile icon={Gem} title="GRAM tools" subtitle="in Telegram" href={TELEGRAM_BOT_URL} />
+                <MoreTile art="buy" icon={CreditCard} title="Buy SOL" subtitle={onMainnet ? "with Coinbase" : "Practice buy"} onClick={() => setMore("buy")} />
+                <MoreTile art="support" icon={MessageCircle} title="Support chat" subtitle="Chat the team" onClick={() => setMore("support")} />
+                <MoreTile art="learn" icon={GraduationCap} title="SolPortal guide" subtitle="Learn safely" onClick={() => setLearn(true)} />
+                <ReportProblemRow
+                  version={APP_VERSION}
+                  telegram={telegram}
+                  renderTrigger={(open) => <MoreTile icon={Bug} title="Report a problem" subtitle="Nothing is sent" onClick={open} />}
+                />
+                <MoreTile art="about" icon={Info} title="About SolPortal" subtitle={APP_VERSION} subtitleGold onClick={() => setAbout(true)} />
+              </div>
+              {show.invite && referralLinksEnabled() ? (
+                <ul className="mt-2.5 overflow-hidden rounded-card border border-line/70 bg-surface/90">
+                  <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
+                </ul>
+              ) : null}
+            </section>
+
+            <section className="mt-7" aria-label="Security">
+              <div className="mb-2.5 flex items-baseline justify-between gap-3 px-1">
+                <h2 className="font-mono text-[11px] font-semibold tracking-[0.18em] text-[#e0b86a] uppercase">Security</h2>
+                <span className="text-[11px] text-muted">separate, on purpose</span>
+              </div>
+              <div
+                className="relative overflow-hidden rounded-card border border-[#e0b86a]/55 shadow-[inset_0_1px_0_rgb(224_184_106/0.2),0_10px_28px_rgb(0_0_0/0.45)]"
+                style={{ background: "linear-gradient(160deg, #241c10 0%, #171410 55%, #1d1811 100%)" }}
+              >
+                <span aria-hidden className="absolute inset-y-4 left-0 w-[3px] rounded-full bg-[#e0b86a]" />
+                <SecurityRow
+                  art="security" icon={KeyRound}
+                  title="Recovery & security"
+                  subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
+                  onClick={() => setMore("security")}
+                />
+                <SecurityRow
+                  art="sites" icon={Link2}
+                  title="Connected sites"
+                  subtitle={onMainnet ? "Ends when you close a site" : "Permissions granted in Explore"}
+                  value={onMainnet ? "None" : connected.length || "None"}
+                  onClick={() => setMore("sites")}
+                />
+                <SecurityRow
+                  art="wallets" icon={WalletCards}
+                  title="Manage wallets"
+                  subtitle="Switch, add, rename, or remove"
+                  value={accounts.length || undefined}
+                  onClick={() => setSheet({ kind: "wallets" })}
+                  last
+                />
+              </div>
+            </section>
+
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <HalfTile
+                art="cardstyle" icon={Palette}
+                title="Card style"
+                value={cardSkinName}
+                wide={!(mainnetVault && show.practiceMode)}
+                onClick={() => setSheet({ kind: "card-skin" })}
+              />
+              {mainnetVault && show.practiceMode ? (
+                <HalfTile
+                  art="practice" icon={FlaskConical}
+                  title="Practice mode"
+                  value={practice ? "On · simulated funds" : "Off"}
+                  onClick={() => {
+                    setNetwork(practice ? "mainnet" : "sandbox");
+                    setToast(practice ? "Back on Mainnet" : "Practice mode on · practice funds only");
+                  }}
+                />
+              ) : null}
+            </div>
           </>
-          ) : null}
-          {show.invite && referralLinksEnabled() ? (
-            <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
-          ) : null}
-          {show.solanaExtras ? (
-          <SettingsRow art="watch" icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
-          ) : null}
-          {show.dappConnections ? (
-          <SettingsRow
-            art="sites" icon={Link2}
-            tone="blue"
-            title="Connected sites"
-            subtitle={onMainnet ? "Mainnet connections end when you close a site" : "Permissions granted in Explore"}
-            value={onMainnet ? "None" : connected.length || "None"}
-            onClick={() => setMore("sites")}
-          />
-          ) : null}
-        </SettingsGroup>
-        ) : null}
+        ) : (
+          <>
+            <SettingsGroup title="Help" emphasis={!telegram}>
+              <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
+              <ReportProblemRow version={APP_VERSION} telegram={telegram} />
+              <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
+            </SettingsGroup>
 
-        {!telegram && (show.solanaStake || show.buy) ? (
-        <SettingsGroup title="Earn & Buy" emphasis>
-          {show.solanaStake ? (
-          <SettingsRow
-            art="stake-emblem.svg" icon={Layers}
-            tone="sky"
-            title="Stake"
-            subtitle={onMainnet ? "Liquid staking: JitoSOL, mSOL, JupSOL and more" : "Liquid or native SOL staking"}
-            value={!onMainnet && wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined}
-            onClick={() => setMore("stake")}
-          />
-          ) : null}
-          {show.buy ? (
-          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title={buyNetwork === "mainnet" ? "Buy SOL with Coinbase" : "Buy crypto"} subtitle={buyNetwork === "mainnet" ? "Pick an amount, continue to Coinbase checkout" : "Practice — Coinbase card buy live only on mainnet"} onClick={() => setMore("buy")} />
-          ) : null}
-        </SettingsGroup>
-        ) : null}
-
-        {/* Secondary on web, like Tools for Solana in Telegram: only the existing
-            read-only TON routes. TON contacts stay Telegram-only (route refused on
-            web), and no TON Connect, signing, custody or marketplace comes with this.
-            Bare routes on web: Practice or watch mode must never hand over an unlocked
-            session's real TON address, so the user pastes what they want checked. */}
-        {!telegram && (show.tonXray || show.jettonCheck || show.tonNfts) ? (
-        <SettingsGroup title="Tools for TON" emphasis>
-          {show.tonXray ? <SettingsRow art="ton-xray-card.svg" icon={ScanLine} tone="gold" title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => window.location.assign("/ton-xray")} /> : null}
-          {show.jettonCheck ? <SettingsRow art="jetton-check-card.svg" icon={ShieldCheck} tone="gold" title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
-          {show.tonNfts ? <SettingsRow art="ton-collectibles-card.svg" icon={Images} tone="gold" title="TON Collectibles" subtitle="NFTs and Gift Check, read-only" onClick={() => window.location.assign("/ton-nfts")} /> : null}
-        </SettingsGroup>
-        ) : null}
-
-        <SettingsGroup title="Help" emphasis={!telegram}>
-          <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
-          {/* The Solana guide is web only. */}
-          {telegram ? null : (
-            <>
-              <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
-            </>
-          )}
-          <ReportProblemRow version={APP_VERSION} telegram={telegram} />
-          <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
-        </SettingsGroup>
-
-        <SettingsGroup title="Settings & security" emphasis={!telegram}>
-          <SettingsRow
-            art="security" icon={KeyRound}
-            tone="amber"
-            title="Recovery & security"
-            subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
-            onClick={() => setMore("security")}
-          />
-          {/* Telegram: the demo wallets sheet never opens there, so this goes to the Mainnet Wallet
-              page, where the real wallets switch and are added. */}
-          <SettingsRow
-            art="wallets" icon={WalletCards}
-            tone="slate"
-            title="Manage wallets"
-            subtitle={telegram ? "Switch or add a wallet" : "Switch, add, rename, or remove"}
-            value={(telegram ? walletCount : accounts.length) || undefined}
-            onClick={() => (telegram ? setMore("mainnet") : setSheet({ kind: "wallets" }))}
-          />
-          <SettingsRow art="cardstyle" icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
-          {mainnetVault && show.practiceMode ? (
-            <SettingsRow
-              art="practice" icon={FlaskConical}
-              tone="lime"
-              title="Practice mode"
-              subtitle={practice ? "On · simulated funds, nothing broadcasts" : "Playground with simulated funds"}
-              value={practice ? "On" : "Off"}
-              onClick={() => {
-                setNetwork(practice ? "mainnet" : "sandbox");
-                setToast(practice ? "Back on Mainnet" : "Practice mode on · practice funds only");
-              }}
-            />
-          ) : null}
-        </SettingsGroup>
+            <SettingsGroup title="Settings & security" emphasis={!telegram}>
+              <SettingsRow
+                art="security" icon={KeyRound}
+                tone="amber"
+                title="Recovery & security"
+                subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
+                onClick={() => setMore("security")}
+              />
+              {/* Telegram: the demo wallets sheet never opens there, so this goes to the Mainnet Wallet
+                  page, where the real wallets switch and are added. */}
+              <SettingsRow
+                art="wallets" icon={WalletCards}
+                tone="slate"
+                title="Manage wallets"
+                subtitle={telegram ? "Switch or add a wallet" : "Switch, add, rename, or remove"}
+                value={(telegram ? walletCount : accounts.length) || undefined}
+                onClick={() => (telegram ? setMore("mainnet") : setSheet({ kind: "wallets" }))}
+              />
+              <SettingsRow art="cardstyle" icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
+              {mainnetVault && show.practiceMode ? (
+                <SettingsRow
+                  art="practice" icon={FlaskConical}
+                  tone="lime"
+                  title="Practice mode"
+                  subtitle={practice ? "On · simulated funds, nothing broadcasts" : "Playground with simulated funds"}
+                  value={practice ? "On" : "Off"}
+                  onClick={() => {
+                    setNetwork(practice ? "mainnet" : "sandbox");
+                    setToast(practice ? "Back on Mainnet" : "Practice mode on · practice funds only");
+                  }}
+                />
+              ) : null}
+            </SettingsGroup>
+          </>
+        )}
 
         {wallet && !onMainnet && !telegram ? (
           <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
@@ -817,6 +832,148 @@ const MAINNET_TITLES: Record<string, string> = {
   sites: "Connected sites",
   security: "Security",
 };
+
+/** One WALLET & MORE drawer tile (Joe-approved still, 2027-01-02): existing emblem
+ * art at emblem size on an engraved tile, title, one short sublabel pinned to the
+ * bottom so all nine tiles line up. Decoration only — the same title and tap with
+ * the plain gold icon if art cannot load. A tile with href is a real link (GRAM
+ * tools leaves for Telegram); the rest are buttons. */
+function MoreTile({
+  art,
+  icon: Icon,
+  title,
+  subtitle,
+  subtitleGold = false,
+  onClick,
+  href,
+}: {
+  art?: string;
+  icon: IconType;
+  title: string;
+  subtitle: string;
+  subtitleGold?: boolean;
+  onClick?: () => void;
+  href?: string;
+}) {
+  const src = art ? `/more-art/${art.includes(".") ? art : `${art}.webp`}` : null;
+  const image = useRetryingImage(src);
+  const emblem =
+    src && !image.failed ? (
+      <img
+        key={image.attempt}
+        src={image.src ?? src}
+        alt=""
+        aria-hidden
+        width={96}
+        height={96}
+        loading="eager"
+        decoding="async"
+        draggable={false}
+        onError={image.onError}
+        ref={(node) => {
+          if (node?.complete && node.currentSrc && node.naturalWidth === 0) image.onError();
+        }}
+        className="size-12 shrink-0 rounded-xl border border-[#e0b86a]/40 object-cover shadow-[0_4px_14px_rgb(0_0_0/0.5)]"
+      />
+    ) : (
+      <span aria-hidden className="grid size-12 shrink-0 place-items-center rounded-xl border border-[#e0b86a]/40 bg-[#101623] text-[#e0b86a]">
+        <Icon className="size-6" aria-hidden />
+      </span>
+    );
+  const className =
+    "relative flex h-full min-h-[8.25rem] w-full flex-col items-center rounded-[1.125rem] border border-[#e0b86a]/35 px-1.5 pt-3 pb-2.5 text-center shadow-[inset_0_1px_0_rgb(224_184_106/0.16)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98]";
+  const style = { background: "linear-gradient(165deg, #211a10 0%, #171410 58%, #1c1811 100%)" };
+  const body = (
+    <>
+      <span aria-hidden className="pointer-events-none absolute inset-1 rounded-[0.9rem] border border-[#e0b86a]/12" />
+      {emblem}
+      <span className="relative mt-2 block text-[14px] leading-tight font-bold tracking-tight text-white">{title}</span>
+      <span className={`relative mt-auto block pt-1.5 text-[11px] leading-tight font-medium ${subtitleGold ? "text-[#e0b86a]" : "text-white/60"}`}>{subtitle}</span>
+    </>
+  );
+  return href ? (
+    <a href={href} target="_blank" rel="noreferrer" className={className} style={style}>
+      {body}
+    </a>
+  ) : (
+    <button type="button" onClick={onClick} className={className} style={style}>
+      {body}
+    </button>
+  );
+}
+
+/** One row inside the heavier SECURITY block: bigger emblem, value and chevron on
+ * the right, hairline between rows. Same handlers as the old Settings rows. */
+function SecurityRow({
+  art,
+  icon,
+  title,
+  subtitle,
+  value,
+  onClick,
+  last = false,
+}: {
+  art: string;
+  icon: IconType;
+  title: string;
+  subtitle: string;
+  value?: ReactNode;
+  onClick: () => void;
+  last?: boolean;
+}) {
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex min-h-[4.75rem] w-full items-center gap-3.5 py-3 pr-3.5 pl-4 text-left transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#e0b86a] active:bg-white/[0.04]"
+      >
+        <IconTile icon={icon} tone="gold" size="lg" art={art} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[16px] leading-tight font-bold tracking-tight text-white">{title}</span>
+          <span className="mt-1 block text-xs leading-snug font-medium text-white/65">{subtitle}</span>
+        </span>
+        {value !== undefined && value !== null ? <span className="shrink-0 text-sm font-semibold text-white/85 tabular-nums">{value}</span> : null}
+        <ChevronRight className="size-4 shrink-0 text-white/50" aria-hidden />
+      </button>
+      {last ? null : <span aria-hidden className="absolute right-4 bottom-0 left-[5.25rem] h-px bg-[#e0b86a]/18" />}
+    </div>
+  );
+}
+
+/** Card style / Practice mode half-tile under SECURITY: emblem left, title, gold
+ * value under it, chevron right. Wide when Practice mode has no vault to toggle. */
+function HalfTile({
+  art,
+  icon,
+  title,
+  value,
+  wide = false,
+  onClick,
+}: {
+  art: string;
+  icon: IconType;
+  title: string;
+  value: string;
+  wide?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex min-h-[4.75rem] w-full items-center gap-3 rounded-[1.125rem] border border-[#e0b86a]/35 px-3.5 py-3 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.16)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98] ${wide ? "col-span-2" : ""}`}
+      style={{ background: "linear-gradient(165deg, #211a10 0%, #171410 58%, #1c1811 100%)" }}
+    >
+      <IconTile icon={icon} tone="gold" size="lg" art={art} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[15px] leading-tight font-bold tracking-tight text-white">{title}</span>
+        <span className="mt-1 block truncate text-[13px] leading-tight font-semibold text-[#e0b86a]">{value}</span>
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-white/50" aria-hidden />
+    </button>
+  );
+}
 
 const PRACTICE_DETAIL: Record<string, string> = {};
 

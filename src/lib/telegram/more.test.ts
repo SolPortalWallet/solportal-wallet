@@ -27,7 +27,9 @@ describe("Telegram More is TON-first, with each destination once", () => {
   it("keeps Solana stake, X-ray, Token Check and Radar inside Tools for Solana, not the TON root", () => {
     assert.match(root, /show\.xray && !telegram/);
     assert.match(root, /show\.tokenCheck && !telegram/);
-    assert.match(root, /!telegram && \(show\.solanaStake \|\| show\.buy\)/);
+    // Web bottom is the WALLET & MORE drawer (2027-01-02): no Stake row, one GRAM tile.
+    assert.match(root, /aria-label="Wallet and more"/);
+    assert.doesNotMatch(root, /title="Stake"/);
     for (const title of ["Stake SOL", "Wallet X-ray", "Token Check", "Solomon Pass", "Mainnet Wallet", "SOL → GRAM"])
       assert.match(assets, new RegExp(`title="${title}"`), title);
   });

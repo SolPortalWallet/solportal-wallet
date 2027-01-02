@@ -7,8 +7,8 @@
  * /solomon-pass OG image, CLAIM_ENVELOPE_DATA_URL still serves the claim
  * pages and the Telegram Claim GRAM card, and claimlinks.webp still serves
  * the Giveaway entry emblem. The twins that move with their card are the
- * surfaces wearing the exact same stake emblem: the Earn & Buy "Stake" row
- * on the same More page, the Telegram Tools-for-Solana "Stake SOL" row and
+ * surfaces wearing the exact same stake emblem: the Telegram
+ * Tools-for-Solana "Stake SOL" row and
  * the Telegram Stake page header tile. Copy, layout, order and
  * destinations are pinned unchanged,
  * including the stale Solomon Pass "coming soon" subtitle (flagged to Joe,
@@ -60,9 +60,9 @@ describe("More emblems Option 1 (Joe-approved still 2026-12-26)", () => {
     );
     assert.doesNotMatch(moreView, /art="stake\.webp"/, "blue crown clip-art off the More cards");
     assert.match(telegramAssets, /<SettingsRow art="stake-emblem\.svg" icon=\{Layers\} tone="sky" title="Stake SOL" subtitle="Liquid staking in the app"/);
-    // Same emblem, same page: the Earn & Buy Stake row and the Telegram
-    // Stake page header tile (its comment calls it the Assets row's tile).
-    assert.match(moreView, /art="stake-emblem\.svg" icon=\{Layers\}\n\s+tone="sky"\n\s+title="Stake"/);
+    // The duplicate Earn & Buy Stake row was removed 2027-01-02; the Telegram
+    // Stake page header tile keeps the emblem (Assets row's tile).
+    assert.doesNotMatch(moreView.slice(moreView.indexOf("function MoreRoot()"), moreView.indexOf("function SolanaToolCard")), /title="Stake"/);
     assert.match(
       read("../../components/vela/mainnet-more.tsx"),
       /<IconTile icon=\{Layers\} tone="sky" size="lg" art="stake-emblem\.svg" \/>/,
