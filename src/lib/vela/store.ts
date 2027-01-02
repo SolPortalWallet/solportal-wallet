@@ -278,6 +278,8 @@ type Ephemeral = {
   toast: string | null;
   /** Instance counter for the toast above; a re-shown message restarts its expiry (toast.ts). Never persisted. */
   toastSeq: number;
+  /** Bumped on every card-style pick, same skin included, so cards retry artwork that failed to load. Never persisted. */
+  cardSkinPickSeq: number;
   lastSignature: string | null;
   watchAddress: string | null;
   swapPrefill: SwapPrefill | null;
@@ -547,6 +549,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       browser: null,
       toast: null,
       toastSeq: 0,
+      cardSkinPickSeq: 0,
       lastSignature: null,
       watchAddress: null,
       swapPrefill: null,
@@ -582,6 +585,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         set((state) => ({
           // Remember per wallet, and as the global fallback for wallets that never picked one.
           cardSkins: { ...state.cardSkins, [GLOBAL_SKIN_KEY]: skin, ...(state.activeAccountId ? { [state.activeAccountId]: skin } : {}) },
+          cardSkinPickSeq: state.cardSkinPickSeq + 1,
         })),
       // Bottom-nav taps always land on that tab's root. Preserving a More
       // subroute here made More-from-Staking highlight More while leaving

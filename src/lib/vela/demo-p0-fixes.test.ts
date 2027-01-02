@@ -102,6 +102,28 @@ describe("demo P0: simulated Receive can never be copied, shared or scanned", ()
     const more = read("../../components/vela/more-view.tsx");
     assert.match(more, /copyDisabled/);
   });
+
+  it("wallets sheet copy is disabled for simulated accounts, kept for watched public ones", () => {
+    // Reachable from the Practice Home identity chip, Explore avatar and
+    // More Switch — a warning toast after copying a burn address is not a
+    // closed door (Security Reviewer Medium, 2027-01-02).
+    const sheet = read("../../components/vela/wallets-sheet.tsx");
+    const row = sheet.slice(sheet.indexOf("function AccountRow"), sheet.indexOf("type AddStep"));
+    assert.match(row, /const copyDisabled = account\.kind !== "watch";/);
+    // The guard runs before any clipboard write, so a simulated address can
+    // never reach the clipboard even if the disabled attribute is bypassed.
+    const guard = row.indexOf("if (copyDisabled) return;");
+    const clipboard = row.indexOf("clipboard");
+    assert.ok(guard > -1 && clipboard > guard, "copy guard must precede the clipboard write");
+    assert.match(row, /disabled=\{copyDisabled\}/);
+    assert.match(row, /aria-disabled=\{copyDisabled \|\| undefined\}/);
+    assert.match(row, /aria-label=\{copyDisabled \? "Simulated address — do not send real funds" : "Copy address"\}/);
+    assert.match(row, /Do not send/);
+    // Watched public addresses keep their copy door; the simulated-copied
+    // toast is gone entirely.
+    assert.match(row, /Public address copied\./);
+    assert.doesNotMatch(row, /Simulated address copied/);
+  });
 });
 
 describe("demo P0: artwork layering, contrast and black panels", () => {
@@ -139,5 +161,30 @@ describe("demo P0: artwork layering, contrast and black panels", () => {
     const hero = read("../../components/vela/stake-miner-hero.tsx");
     assert.match(hero, /onError/);
     assert.doesNotMatch(hero, /bg-black"/);
+  });
+
+  it("practice-claim artwork hides on error instead of a broken-image icon", () => {
+    const claim = read("../../components/vela/practice-claim.tsx");
+    // Both Solomon pictures (Home banner + claim page hero) drop out on
+    // error; the engraved gradient behind them is the filled fallback.
+    assert.equal(claim.split("onError=").length - 1, 2);
+    assert.equal(claim.split('currentTarget.style.display = "none"').length - 1, 2);
+  });
+
+  it("re-picking the same card style retries failed art, and the toast stays honest", () => {
+    const store = read("./store.ts");
+    // Every pick bumps an ephemeral sequence, same skin included, so the
+    // cards clear a remembered art failure and retry the picture.
+    assert.match(store, /cardSkinPickSeq: state\.cardSkinPickSeq \+ 1/);
+    const partialize = store.slice(store.indexOf("partialize:"), store.indexOf("merge:"));
+    assert.doesNotMatch(partialize, /cardSkinPickSeq/);
+    const card = read("../../components/vela/balance-card.tsx");
+    assert.match(card, /\[picked\.id, cardSkinPickSeq\]/);
+    const more = read("../../components/vela/more-view.tsx");
+    assert.match(more, /\[picked\.id, cardSkinPickSeq\]/);
+    // A preview picture that failed to load must not toast as applied.
+    const sheet = card.slice(card.indexOf("export function CardSkinSheet"));
+    assert.match(sheet, /onError=/);
+    assert.match(sheet, /couldn't load/);
   });
 });

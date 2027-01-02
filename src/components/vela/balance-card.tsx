@@ -134,16 +134,17 @@ export function BalanceCard({
   copyDisabled?: boolean;
 }) {
   const picked = useActiveSkin();
+  const cardSkinPickSeq = useVela((state) => state.cardSkinPickSeq);
   // Decoration fails soft, as the art tiles in more-ui.tsx do: artwork that cannot load (seen on
   // device in Telegram's WebView) drops this card to the plain Classic one instead of leaving a
   // broken picture behind the balance. Remembered by picture, so a new pick starts fresh.
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  // A new pick retries its artwork: a failure remembered from an earlier
-  // mount must not leave Home on Classic while the picker shows the chosen
-  // style selected (demo audit 2027-01-01).
+  // Every pick retries its artwork, re-picking the same style included: a
+  // failure remembered from an earlier mount must not leave Home on Classic
+  // while the picker shows the chosen style selected (demo audit 2027-01-01).
   useEffect(() => {
     setFailedSrc(null);
-  }, [picked.id]);
+  }, [picked.id, cardSkinPickSeq]);
   const skin = cardSkinAfterArtError(picked, failedSrc);
   const colors = paletteFor(skin);
   const setSheet = useVela((state) => state.setSheet);
@@ -299,6 +300,9 @@ export function CardSkinSheet() {
   const setCardSkin = useVela((state) => state.setCardSkin);
   const setToast = useVela((state) => state.setToast);
   const active = useActiveSkin();
+  const [failedPreviews, setFailedPreviews] = useState<ReadonlySet<string>>(new Set());
+  const markPreviewFailed = (src: string) =>
+    setFailedPreviews((prev) => (prev.has(src) ? prev : new Set(prev).add(src)));
   return (
     <Overlay label="Card style" onClose={cancelToHome}>
       <h2 className="text-xl font-semibold">Card style</h2>
@@ -314,7 +318,14 @@ export function CardSkinSheet() {
                 aria-label={skin.name}
                 onClick={() => {
                   setCardSkin(skin.id);
-                  setToast(`Card style: ${skin.name} — on your Home balance now`);
+                  // Never toast artwork as applied when its picture failed
+                  // to load: the pick is saved and retried, Home draws
+                  // Classic until the art loads.
+                  setToast(
+                    skin.src && failedPreviews.has(skin.src)
+                      ? `Card style saved: ${skin.name} — artwork couldn't load, Home shows Classic until it does`
+                      : `Card style: ${skin.name} — on your Home balance now`,
+                  );
                 }}
                 className="block w-full text-left"
               >
@@ -323,8 +334,18 @@ export function CardSkinSheet() {
                     selected ? "border-accent" : "border-line"
                   }`}
                 >
-                  {skin.src ? (
-                    <img src={skin.src} alt="" loading="lazy" decoding="async" className="block size-full max-w-full object-cover object-right" />
+                  {skin.src && !failedPreviews.has(skin.src) ? (
+                    <img
+                      src={skin.src}
+                      alt=""
+                      loading="lazy"
+                      decoding="async"
+                      onError={() => markPreviewFailed(skin.src!)}
+                      ref={(node) => {
+                        if (node?.complete && node.currentSrc && node.naturalWidth === 0) markPreviewFailed(skin.src!);
+                      }}
+                      className="block size-full max-w-full object-cover object-right"
+                    />
                   ) : (
                     <span className="block size-full bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#1a1814,#0f0f11)]" />
                   )}

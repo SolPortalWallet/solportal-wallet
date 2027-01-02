@@ -51,6 +51,7 @@ export function PracticeClaimBanner() {
         height={630}
         loading="lazy"
         draggable={false}
+        onError={(event) => { event.currentTarget.style.display = "none"; }}
         className="pointer-events-none absolute inset-0 size-full object-cover object-right"
       />
       <span
@@ -199,7 +200,7 @@ export function PracticeClaimPage() {
                 : "Taken back to your practice wallet"}
         </h2>
 
-        <div className="relative mt-4 overflow-hidden rounded-card border border-[#e0b86a]/35 bg-[#09090c]">
+        <div className="relative mt-4 overflow-hidden rounded-card border border-[#e0b86a]/35 bg-[radial-gradient(120%_90%_at_100%_0%,rgb(224_184_106/0.28),transparent_60%),linear-gradient(160deg,#241c10,#14110c_55%,#0f0f11)]">
           <img
             src={CLAIM_LINKS_SOLOMON_DATA_URL}
             alt=""
@@ -207,6 +208,7 @@ export function PracticeClaimPage() {
             width={630}
             height={630}
             draggable={false}
+            onError={(event) => { event.currentTarget.style.display = "none"; }}
             className="pointer-events-none absolute inset-y-0 right-0 h-full w-1/2 object-cover object-right opacity-90"
           />
           <span

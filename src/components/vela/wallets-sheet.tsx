@@ -170,6 +170,10 @@ function AccountRow({
   }, [account.kind, watchValue, onWatchValue]);
 
   const value = account.kind === "watch" ? watchValue : sandboxValue;
+  // Simulated/demo accounts are never copyable: real funds sent to one burn,
+  // so the copy door is closed, not warned about after the fact. Watched
+  // accounts are public addresses and keep their copy door.
+  const copyDisabled = account.kind !== "watch";
 
   return (
     <li className={`rounded-card ${active ? "bg-surface-2" : ""}`}>
@@ -181,24 +185,33 @@ function AccountRow({
               <span className="truncate font-medium">{account.name}</span>
               {account.kind === "watch" ? <Eye className="size-3.5 shrink-0 text-muted" aria-label="Watch only" /> : null}
             </span>
-            <span className="flex items-center gap-1 font-mono text-xs text-muted">{shortAddr(account.address)}</span>
+            <span className="flex items-center gap-1.5 font-mono text-xs whitespace-nowrap text-muted">
+              {shortAddr(account.address)}
+              {copyDisabled ? (
+                <span className="font-sans text-[10px] font-bold tracking-wide text-danger uppercase">Do not send</span>
+              ) : null}
+            </span>
           </span>
         </button>
         <button
           type="button"
-          aria-label="Copy address"
-          className="grid size-8 place-items-center text-muted"
+          disabled={copyDisabled}
+          aria-disabled={copyDisabled || undefined}
+          aria-label={copyDisabled ? "Simulated address — do not send real funds" : "Copy address"}
+          title={copyDisabled ? "Simulated address — do not send real funds" : undefined}
+          className="grid size-8 shrink-0 place-items-center text-muted disabled:cursor-not-allowed disabled:opacity-40"
           onClick={() => {
+            if (copyDisabled) return;
             void navigator.clipboard?.writeText(account.address);
-            setToast(account.kind === "watch" ? "Public address copied." : "Simulated address copied. Do not send real funds.");
+            setToast("Public address copied.");
           }}
         >
           <Copy className="size-3.5" />
         </button>
-        <span className="min-w-[4.5rem] text-right text-sm tabular-nums">
+        <span className="shrink-0 text-right text-sm tabular-nums">
           {value === undefined ? "…" : value === null ? "—" : formatUsd(value)}
         </span>
-        <button type="button" aria-label="Wallet options" className="grid size-8 place-items-center text-muted" onClick={() => setMenu(!menu)}>
+        <button type="button" aria-label="Wallet options" className="grid size-8 shrink-0 place-items-center text-muted" onClick={() => setMenu(!menu)}>
           <MoreVertical className="size-4" />
         </button>
       </div>

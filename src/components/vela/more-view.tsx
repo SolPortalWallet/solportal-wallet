@@ -699,11 +699,12 @@ function ProfileCard({
   // The same global/per-wallet pick the main balance card draws, with the same soft
   // fallback: artwork that cannot load drops to Classic, never a broken picture.
   const picked = useVela((state) => resolveCardSkin(state.cardSkins, state.activeAccountId));
+  const cardSkinPickSeq = useVela((state) => state.cardSkinPickSeq);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const skin = skinned ? cardSkinAfterArtError(picked, failedSrc) : null;
   useEffect(() => {
     setFailedSrc(null);
-  }, [picked.id]);
+  }, [picked.id, cardSkinPickSeq]);
 
   useEffect(() => {
     if (!copied) return;
