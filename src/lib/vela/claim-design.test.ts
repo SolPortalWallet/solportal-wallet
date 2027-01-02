@@ -227,6 +227,10 @@ test("top upgrades: no dead ends, payer headline, request never sealed, lifeboat
   assert.match(view, /data-testid="claim-lifeboat"/);
   assert.match(linksRoute, /data-testid="claim-links-lifeboat"/);
   assert.match(page, /claimBrowserRoom\(navigator\.userAgent/);
+  // SSR guard: Node defines navigator but not window, so a navigator-only
+  // check still throws `window is not defined` during server render and
+  // burns Vercel CPU on every failed /claim-links render.
+  assert.match(page, /typeof window !== "undefined" && typeof navigator !== "undefined"/);
   assert.match(page, /data-testid="claim-copy-check"/);
   assert.match(page, /SolPortal copy check/);
 });
