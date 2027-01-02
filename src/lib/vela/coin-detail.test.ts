@@ -39,15 +39,17 @@ describe("coin detail identity", () => {
     assert.equal(isSolCoin(fakeSol), false);
     assert.equal(claimLinkAllowed(fakeSol), false);
   });
-  it("Send by link only for exact SOL/USDC/BONK mints, never symbol", () => {
+  it("Send by link only for exact SOL/USDC/BONK/PUMP mints, never symbol", () => {
     assert.equal(claimLinkAllowed(sol), true);
     assert.equal(claimLinkAllowed(usdc), true);
     // meme is the exact pinned BONK mint (claim #609), decimals unproven.
     assert.equal(claimLinkAllowed(meme), true);
     const fakeBonk: CoinDetailCoin = { ...meme, decimals: 5, mint: fakeSol.mint };
     assert.equal(claimLinkAllowed(fakeBonk), false, "copycat BONK symbol at another mint");
-    const pumpSymbol: CoinDetailCoin = { ...meme, decimals: 6, symbol: "PUMP", name: "PUMP", mint: fakeSol.mint };
-    assert.equal(claimLinkAllowed(pumpSymbol), false, "no PUMP claim support on this base");
+    const pump: CoinDetailCoin = { ...meme, decimals: 6, symbol: "PUMP", name: "Pump", mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn" };
+    assert.equal(claimLinkAllowed(pump), true, "exact pinned PUMP mint (claim #614)");
+    const pumpSymbol: CoinDetailCoin = { ...pump, mint: fakeSol.mint };
+    assert.equal(claimLinkAllowed(pumpSymbol), false, "copycat PUMP symbol at another mint");
     assert.equal(claimLinkAllowed(btc), false);
     assert.equal(claimLinkAllowed(gram), false);
   });
@@ -101,6 +103,19 @@ describe("coin detail Vault Lever doors", () => {
       assert.match(d.move[2]!.ariaLabel, practice ? /practice BONK by link/ : /BONK by link, private DM/);
       if (practice) assert.match(d.move[2]!.sublabel, /Practice/);
     }
+  });
+  it("PUMP exact mint: Send + Receive + Send by link preselecting PUMP, both twins", () => {
+    const pump: CoinDetailCoin = { ...meme, decimals: 6, symbol: "PUMP", name: "Pump", mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn" };
+    for (const practice of [false, true]) {
+      const d = coinDetailDoors(pump, practice);
+      assert.deepEqual(moveIds(pump, practice), [["send", true], ["receive", true], ["send-by-link", true]], `practice=${practice}`);
+      assert.deepEqual(d.move[0]!.action, { kind: "send-spl", mint: pump.mint });
+      assert.deepEqual(d.move[2]!.action, { kind: "send-by-link", token: "PUMP" });
+      assert.match(d.move[2]!.ariaLabel, practice ? /practice PUMP by link/ : /PUMP by link, private DM/);
+      if (practice) assert.match(d.move[2]!.sublabel, /Practice/);
+    }
+    const unproven: CoinDetailCoin = { ...pump, decimals: null };
+    assert.deepEqual(moveIds(unproven, false), [["send", false], ["receive", true], ["send-by-link", true]]);
   });
   it("BONK decimals unproven: Send gated, claim door still exact-mint open; copycat/gated coins get no claim door", () => {
     const d = coinDetailDoors(meme, false);
@@ -311,7 +326,7 @@ describe("coin detail small print", () => {
     assert.match(text, /0\.85% fee/);
     assert.match(text, /Coinbase/);
   });
-  it("BONK small print names its claim caps/fee; other Solana coins name SOL/USDC/BONK only", () => {
+  it("BONK/PUMP small print names claim caps/fee; other Solana coins name SOL/USDC/BONK/PUMP only", () => {
     const bonk: CoinDetailCoin = { ...meme, decimals: 5 };
     const text = coinDetailSmallPrint({ coin: bonk, practice: false, ...caps });
     assert.match(text, /Send by link: seal BONK in a DM claim link/);
@@ -319,8 +334,13 @@ describe("coin detail small print", () => {
     assert.match(text, /0\.5 SOL/);
     assert.match(text, /0\.5% fee on top/);
     assert.match(text, /private DM only/);
+    const pump: CoinDetailCoin = { ...meme, decimals: 6, symbol: "PUMP", name: "Pump", mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn" };
+    const pumpText = coinDetailSmallPrint({ coin: pump, practice: false, ...caps });
+    assert.match(pumpText, /Send by link: seal PUMP in a DM claim link/);
+    assert.match(pumpText, /7,500 PUMP/);
+    assert.match(pumpText, /0\.5% fee on top/);
     const other = coinDetailSmallPrint({ coin: fakeSol, practice: false, ...caps });
-    assert.match(other, /claim links send SOL, USDC or BONK only/);
+    assert.match(other, /claim links send SOL, USDC, BONK or PUMP only/);
     assert.doesNotMatch(other, /SOL or USDC only/);
   });
   it("Practice names no mainnet doors", () => {

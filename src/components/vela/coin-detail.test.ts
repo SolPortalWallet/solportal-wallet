@@ -65,13 +65,13 @@ describe("Option 2 coin detail page (source guards)", () => {
   });
   it("preselects are session-only and consumed, never persisted", () => {
     assert.match(store, /mainnetReceiveChain: "sol" \| "eth" \| "bsc" \| "btc" \| "ton" \| null/);
-    assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| "BONK" \| "ETH" \| "BNB" \| "BTC" \| null/);
-    assert.match(store, /openClaimLinks: \(token: "SOL" \| "USDC" \| "BONK" \| "ETH" \| "BNB" \| "BTC"\)/);
+    assert.match(store, /claimLinkToken: "SOL" \| "USDC" \| "BONK" \| "PUMP" \| "ETH" \| "BNB" \| "BTC" \| null/);
+    assert.match(store, /openClaimLinks: \(token: "SOL" \| "USDC" \| "BONK" \| "PUMP" \| "ETH" \| "BNB" \| "BTC"\)/);
     const partialize = store.slice(store.indexOf("partialize:"));
     assert.doesNotMatch(partialize, /mainnetReceiveChain|mainnetReceiveCoin|claimLinkToken/);
-    assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken === "USDC" \? "USDC" : claimLinkToken === "BONK" \? "BONK" : "SOL"\)/);
+    assert.match(claimPage, /useState<ClaimToken>\(\(\) => claimLinkToken === "USDC" \? "USDC" : claimLinkToken === "BONK" \? "BONK" : claimLinkToken === "PUMP" \? "PUMP" : "SOL"\)/);
     // Practice twin preselects the same exact token, simulated only.
-    assert.match(practiceClaim, /useState<"SOL" \| "BONK">\(\(\) => claimLinkToken === "BONK" \? "BONK" : "SOL"\)/);
+    assert.match(practiceClaim, /useState<"SOL" \| "BONK" \| "PUMP">\(\(\) => claimLinkToken === "BONK" \? "BONK" : claimLinkToken === "PUMP" \? "PUMP" : "SOL"\)/);
     // Practice callers keep the preselect instead of dropping it at setMore.
     for (const src of [home, marketView]) {
       assert.doesNotMatch(src, /action\.kind === "send-by-link"\) setMore\("claim-links"\)/);

@@ -79,7 +79,7 @@ test("receipt export is a separate tap and practice receipt is watermarked", () 
   assert.match(page, /Copy receipt/);
   assert.match(page, /Download \.txt/);
   assert.match(page, /DM this receipt with the sealed claim link, never instead of it/);
-  assert.match(practice, /practiceReceiptText\(solToken === "BONK" \? String\(PRACTICE_CLAIM_BONK\) : String\(PRACTICE_CLAIM_SOL\), solToken/);
+  assert.match(practice, /practiceReceiptText\(String\(PRACTICE_AMOUNTS\[solToken\]\), solToken/);
   assert.match(practice, /Copy PRACTICE receipt/);
   assert.match(practice, /can never pass as a real one/);
 });
