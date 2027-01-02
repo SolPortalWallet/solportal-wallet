@@ -1,8 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Request references + receipts, pure half (Solana + Ethereum + BNB
- * Chain slices; core asset tags defined for later chains, only
- * SOL/USDC/ETH/BNB wired).
+ * Chain + Bitcoin slices; core asset tags defined for later chains,
+ * only SOL/USDC/ETH/BNB/BTC wired).
  *
  * A reference is reconciliation only: it pairs a payer receipt with the
  * requester's saved outgoing request. It is NOT a secret, password, claim
@@ -15,6 +15,8 @@
  * the same rule claim-store.ts uses: a referenced payment whose receipt
  * cannot be saved refuses before broadcast.
  */
+
+import { sha256 } from "@/lib/vela/sha256";
 
 export const REQUEST_OUTGOING_KEY = "solportal.request-outgoing.v1";
 export const REQUEST_RECEIPTS_KEY = "solportal.request-receipts.v1";
@@ -110,8 +112,8 @@ export function requestExpired(expiresAt: number | null, nowMs: number): boolean
 
 export type RequestMode = "direct" | "seal";
 
-export type RequestChain = "solana" | "ethereum" | "bnb-chain";
-export type WiredRequestAsset = "SOL" | "USDC" | "ETH" | "BNB";
+export type RequestChain = "solana" | "ethereum" | "bnb-chain" | "bitcoin";
+export type WiredRequestAsset = "SOL" | "USDC" | "ETH" | "BNB" | "BTC";
 
 export type OutgoingRequest = {
   v: 1;
@@ -163,12 +165,72 @@ const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const SOLANA_TX_RE = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const ETH_TX_RE = /^0x[0-9a-fA-F]{64}$/;
+const BTC_TX_RE = /^[0-9a-f]{64}$/;
+
+// Bitcoin address checksum, local pure code (importing btc-claim-request
+// here would cycle: that codec imports parseRequestReference from this
+// module). Mirrors cleanBtcRequestAddress: bc1q/bc1p segwit/taproot
+// (bech32/bech32m polymod) or legacy 1…/3… base58check, mainnet only.
+const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+function bech32Polymod(values: number[]): number {
+  const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) if ((top >> i) & 1) chk ^= gen[i]!;
+  }
+  return chk >>> 0;
+}
+function validBtcSegwitAddress(raw: string): boolean {
+  const lower = raw.toLowerCase();
+  if (raw !== lower && raw !== raw.toUpperCase()) return false;
+  const pos = lower.lastIndexOf("1");
+  if (pos !== 2 || lower.slice(0, pos) !== "bc" || lower.length > 90) return false;
+  const data: number[] = [];
+  for (const ch of lower.slice(pos + 1)) {
+    const idx = BECH32_CHARSET.indexOf(ch);
+    if (idx < 0) return false;
+    data.push(idx);
+  }
+  const hrp: number[] = [];
+  for (const ch of "bc") hrp.push(ch.charCodeAt(0) >> 5);
+  hrp.push(0);
+  for (const ch of "bc") hrp.push(ch.charCodeAt(0) & 31);
+  const polymod = bech32Polymod([...hrp, ...data]);
+  const version = data[0]!;
+  if (version === 0) return polymod === 1 && (lower.length === 42 || lower.length === 62);
+  if (version === 1) return polymod === 0x2bc830a3 && lower.length === 62;
+  return false;
+}
+const BTC_BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function validBtcBase58Address(raw: string): boolean {
+  if (!/^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/.test(raw)) return false;
+  let n = 0n;
+  for (const ch of raw) n = n * 58n + BigInt(BTC_BASE58.indexOf(ch));
+  let hex = n.toString(16);
+  if (hex.length % 2) hex = `0${hex}`;
+  const body: number[] = [];
+  for (const ch of raw) { if (ch === "1") body.push(0); else break; }
+  for (let i = 0; i < hex.length; i += 2) body.push(parseInt(hex.slice(i, i + 2), 16));
+  if (body.length !== 25) return false;
+  const payload = new Uint8Array(body.slice(0, 21));
+  if (payload[0] !== 0x00 && payload[0] !== 0x05) return false;
+  const check = sha256(sha256(payload)).subarray(0, 4);
+  return check.every((b, i) => b === body[21 + i]);
+}
+function validBtcAddress(raw: string): boolean {
+  if (/^(tb1|bcrt1)/i.test(raw)) return false;
+  if (/^bc1/i.test(raw)) return validBtcSegwitAddress(raw);
+  return validBtcBase58Address(raw);
+}
 
 /** Chain and asset must agree: a tampered record pairing ETH with Solana (or the reverse) is untrusted. */
 function chainAssetOk(chain: unknown, asset: unknown): chain is RequestChain {
   return (chain === "solana" && (asset === "SOL" || asset === "USDC")) ||
     (chain === "ethereum" && asset === "ETH") ||
-    (chain === "bnb-chain" && asset === "BNB");
+    (chain === "bnb-chain" && asset === "BNB") ||
+    (chain === "bitcoin" && asset === "BTC");
 }
 
 /** 0x chains (Ethereum + BNB Chain) share address/tx shapes and case-folding. */
@@ -178,22 +240,31 @@ function isEvmChain(chain: RequestChain): boolean {
 function validChainAddress(chain: RequestChain, x: unknown): x is string {
   if (typeof x !== "string") return false;
   if (chain === "solana") return SOLANA_ADDRESS_RE.test(x);
+  if (chain === "bitcoin") return validBtcAddress(x);
   // Zero + precompiles refuse, same rule the ETH/BNB request codecs apply.
   return ETH_ADDRESS_RE.test(x) && BigInt(x) >= 256n;
 }
 function validChainTx(chain: RequestChain, x: unknown): x is string {
-  return typeof x === "string" && (chain === "solana" ? SOLANA_TX_RE.test(x) : ETH_TX_RE.test(x));
+  return typeof x === "string" &&
+    (chain === "solana" ? SOLANA_TX_RE.test(x) : chain === "bitcoin" ? BTC_TX_RE.test(x) : ETH_TX_RE.test(x));
 }
-/** Address equality: exact on Solana (base58 is case-sensitive), case-folded for 0x addresses. */
+/**
+ * Address equality: exact on Solana (base58 is case-sensitive) and for
+ * legacy Bitcoin base58check, case-folded for 0x addresses and for
+ * bech32 Bitcoin addresses (bc1… is case-insensitive by spec; the
+ * codec stores the lowercase form).
+ */
 export function requestAddressEqual(chain: RequestChain, a: string | null, b: string | null): boolean {
   if (!a || !b) return false;
-  return isEvmChain(chain) ? a.toLowerCase() === b.toLowerCase() : a === b;
+  if (isEvmChain(chain)) return a.toLowerCase() === b.toLowerCase();
+  if (chain === "bitcoin" && /^bc1/i.test(a) && /^bc1/i.test(b)) return a.toLowerCase() === b.toLowerCase();
+  return a === b;
 }
 const HANDLE_RE = /^@[A-Za-z0-9_]{1,15}$/;
 
 /**
  * Amount bounds mirror the request codecs that mint these records: ETH
- * 0.001-0.04, BNB 0.001-0.2, SOL at most the 0.5 claim cap, USDC at most the codec's
+ * 0.001-0.04, BNB 0.001-0.2, BTC 0.00005-0.002, SOL at most the 0.5 claim cap, USDC at most the codec's
  * 10,000 hard ceiling. A tampered store record outside them is untrusted,
  * never a guard/match input. Compared in raw units, never floats.
  */
@@ -202,6 +273,7 @@ const AMOUNT_BOUNDS: Record<string, { decimals: number; minRaw: bigint; maxRaw: 
   USDC: { decimals: 6, minRaw: 1n, maxRaw: 10_000_000_000n },
   ETH: { decimals: 18, minRaw: 1_000_000_000_000_000n, maxRaw: 40_000_000_000_000_000n },
   BNB: { decimals: 18, minRaw: 1_000_000_000_000_000n, maxRaw: 200_000_000_000_000_000n },
+  BTC: { decimals: 8, minRaw: 5_000n, maxRaw: 200_000n },
 };
 
 function validAmount(asset: string, amount: unknown): amount is string {
@@ -214,7 +286,7 @@ function validAmount(asset: string, amount: unknown): amount is string {
   return raw >= bounds.minRaw && raw <= bounds.maxRaw;
 }
 
-/** Transaction equality: exact on Solana (base58), case-folded for 0x hashes. */
+/** Transaction equality: exact on Solana (base58) and Bitcoin (canonical lowercase txid), case-folded for 0x hashes. */
 export function requestTxEqual(chain: RequestChain, a: string | null, b: string | null): boolean {
   if (!a || !b) return false;
   return isEvmChain(chain) ? a.toLowerCase() === b.toLowerCase() : a === b;
@@ -251,9 +323,9 @@ export function validRequestReceipt(x: unknown): x is RequestReceipt {
   if (x.mode === "direct" && (!x.to || x.envelope !== null || x.asset === "USDC")) return false;
   if (x.mode === "seal" && (x.to !== null || !x.envelope)) return false;
   if (x.claimRecordId !== null && !validChainAddress(x.chain, x.claimRecordId)) return false;
-  // An ETH/BNB seal receipt's claim record id IS its envelope address; a
+  // An ETH/BNB/BTC seal receipt's claim record id IS its envelope address; a
   // disagreement would reconcile against the wrong dispatch.
-  if (isEvmChain(x.chain) && x.mode === "seal" &&
+  if ((isEvmChain(x.chain) || x.chain === "bitcoin") && x.mode === "seal" &&
       !requestAddressEqual(x.chain, x.claimRecordId as string | null, x.envelope as string | null)) return false;
   if (x.tx !== null && !validChainTx(x.chain, x.tx)) return false;
   if (!["prepared", "broadcast", "confirmed", "ambiguous", "failed-known"].includes(x.status as string)) return false;
@@ -371,7 +443,7 @@ export function assertReceiptStoreWritable(store: KV): void {
 function capReceipts(records: RequestReceipt[], capForChain: (chain: RequestChain) => number): RequestReceipt[] {
   const rank = (r: RequestReceipt) => (r.status === "failed-known" ? 2 : r.status === "confirmed" ? 1 : 0);
   const keep = new Set<number>();
-  for (const chain of ["solana", "ethereum", "bnb-chain"] as const) {
+  for (const chain of ["solana", "ethereum", "bnb-chain", "bitcoin"] as const) {
     const inChain = records.map((r, i) => ({ r, i })).filter((x) => x.r.chain === chain);
     inChain.sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i);
     for (const x of inChain.slice(0, capForChain(chain))) keep.add(x.i);
@@ -545,7 +617,9 @@ export function oldRequestFingerprint(fields: {
   note: string | null;
 }): string {
   const chain = fields.chain ?? "solana";
-  const address = isEvmChain(chain) ? (fields.address ?? "").toLowerCase() : fields.address ?? "";
+  const rawAddress = fields.address ?? "";
+  const address = isEvmChain(chain) || (chain === "bitcoin" && /^bc1/i.test(rawAddress))
+    ? rawAddress.toLowerCase() : rawAddress;
   const text = [chain, fields.asset, fields.amount, address, fields.handle ?? "", fields.note ?? ""].join("|");
   let h1 = 0xdeadbeef;
   let h2 = 0x41c6ce57;
@@ -631,7 +705,7 @@ export function formatReceiptText(fields: ReceiptTextFields, opts: { practice?: 
   const lines = [
     "SolPortal request receipt",
     `Reference: ${fields.reference ?? "none (old request link)"}`,
-    `Chain: ${fields.chain === "ethereum" ? "Ethereum" : fields.chain === "bnb-chain" ? "BNB Chain" : "Solana"}`,
+    `Chain: ${fields.chain === "ethereum" ? "Ethereum" : fields.chain === "bnb-chain" ? "BNB Chain" : fields.chain === "bitcoin" ? "Bitcoin" : "Solana"}`,
     `Amount: ${fields.amount} ${fields.asset}`,
     `Mode: ${fields.mode === "direct" ? "direct pay" : "sealed claim link"}`,
     `From: ${fields.from ?? "not recorded"}`,
@@ -666,7 +740,7 @@ const RECEIPT_LABELS = ["Reference", "Chain", "Amount", "Mode", "From", "To", "E
 export function parseReceiptText(text: string | null | undefined): ReceiptTextFields | null {
   if (typeof text !== "string" || text.length > 4000) return null;
   if (/practice/i.test(text)) return null; // simulated receipts never parse as real
-  if (/#(?:claim|request)|https?:\/\/|c1[md][1-9A-HJ-NP-Za-km-z]{30,}|[eb]1m[A-Za-z0-9_-]{43}|SP[EN]1-[0-9A-HJKMNP-TV-Z-]{20,}/.test(text)) return null;
+  if (/#(?:claim|request)|https?:\/\/|c1[md][1-9A-HJ-NP-Za-km-z]{30,}|[ebx]1m[A-Za-z0-9_-]{43}|SP[ENT]1-[0-9A-HJKMNP-TV-Z-]{20,}/.test(text)) return null;
   const lines = text.replace(/\r\n/g, "\n").trim().split("\n").map((l) => l.trim());
   if (lines.length !== 11 || lines[0] !== "SolPortal request receipt") return null;
   if (!lines[10]!.startsWith("Check the transaction")) return null;
@@ -679,9 +753,9 @@ export function parseReceiptText(text: string | null | undefined): ReceiptTextFi
     values.set(label, line.slice(at + 2).trim());
   }
   const chainRaw = values.get("Chain");
-  const chain: RequestChain | null = chainRaw === "Solana" ? "solana" : chainRaw === "Ethereum" ? "ethereum" : chainRaw === "BNB Chain" ? "bnb-chain" : null;
+  const chain: RequestChain | null = chainRaw === "Solana" ? "solana" : chainRaw === "Ethereum" ? "ethereum" : chainRaw === "BNB Chain" ? "bnb-chain" : chainRaw === "Bitcoin" ? "bitcoin" : null;
   if (!chain) return null;
-  const amountMatch = /^(\S+) (SOL|USDC|ETH|BNB)$/.exec(values.get("Amount") ?? "");
+  const amountMatch = /^(\S+) (SOL|USDC|ETH|BNB|BTC)$/.exec(values.get("Amount") ?? "");
   if (!amountMatch || !validAmount(amountMatch[2]!, amountMatch[1])) return null;
   const asset = amountMatch[2] as WiredRequestAsset;
   if (!chainAssetOk(chain, asset)) return null;
@@ -712,7 +786,7 @@ export function parseReceiptText(text: string | null | undefined): ReceiptTextFi
 }
 
 export type ReceiptMatch =
-  | { kind: "matches"; outgoing: OutgoingRequest }
+  | { kind: "matches"; outgoing: OutgoingRequest; status: "broadcast" | "confirmed" }
   | { kind: "prepared"; outgoing: OutgoingRequest }
   | { kind: "ambiguous"; outgoing: OutgoingRequest }
   | { kind: "failed-known"; outgoing: OutgoingRequest }
@@ -743,7 +817,9 @@ export function matchReceiptText(text: string | null | undefined, outgoing: Outg
   // receipt is not a payment. Only broadcast/confirmed with a transaction
   // matches; every other status is its own named non-match state.
   if ((parsed.status === "broadcast" || parsed.status === "confirmed") && parsed.tx) {
-    return { kind: "matches", outgoing: saved };
+    // Broadcast-accepted is not confirmed (Bitcoin especially): the
+    // status rides along so match wording can never blur the two.
+    return { kind: "matches", outgoing: saved, status: parsed.status };
   }
   return { kind: parsed.status as "prepared" | "ambiguous" | "failed-known", outgoing: saved };
 }
@@ -868,7 +944,7 @@ export function mintedFromOutgoing(
   fields: { asset: WiredRequestAsset; amount: string; handle: string | null; note: string | null; address: string | null },
   nowMs: number,
 ): MintedRequest | null {
-  const chain: RequestChain = fields.asset === "ETH" ? "ethereum" : fields.asset === "BNB" ? "bnb-chain" : "solana";
+  const chain: RequestChain = fields.asset === "ETH" ? "ethereum" : fields.asset === "BNB" ? "bnb-chain" : fields.asset === "BTC" ? "bitcoin" : "solana";
   const found = outgoing.find((o) =>
     o.chain === chain && o.asset === fields.asset && o.amount === fields.amount &&
     o.handle === fields.handle && o.note === fields.note &&
@@ -924,18 +1000,53 @@ export function reconcileBnbSealReceipts(store: KV, claims: EthClaimFundingEvide
   return reconcileEvmSealReceipts(store, "bnb-chain", claims, nowMs);
 }
 
+export type BtcClaimFundingEvidence = {
+  id: string;
+  funding?: string;
+  fundingTxid?: string;
+};
+
+/**
+ * BTC twin of reconcileSealReceipts. Broadcast-accepted is NOT
+ * confirmed on Bitcoin, so a receipt upgrades only when its own claim
+ * record says funding "confirmed" (two-source confirmed read) with
+ * that funding txid. A funding "broadcast" record, a pending record,
+ * or another chain's record never moves a BTC receipt. Returns how
+ * many receipts changed.
+ */
+export function reconcileBtcSealReceipts(store: KV, claims: BtcClaimFundingEvidence[], nowMs: number = Date.now()): number {
+  const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
+  const byId = new Map(claims.map((c) => [c.id.toLowerCase(), c]));
+  let changed = 0;
+  const next = entries.map((entry) => {
+    if (!validRequestReceipt(entry) || entry.chain !== "bitcoin" || entry.mode !== "seal" || entry.status === "confirmed" || !entry.claimRecordId) return entry;
+    const claim = byId.get(entry.claimRecordId.toLowerCase());
+    if (!claim || claim.funding !== "confirmed") return entry;
+    if (!requestAddressEqual("bitcoin", claim.id, entry.envelope)) return entry;
+    const txid = claim.fundingTxid ?? null;
+    if (!txid || !BTC_TX_RE.test(txid)) return entry;
+    if (entry.tx && entry.tx !== txid) return entry;
+    changed++;
+    return { ...entry, status: "confirmed" as const, tx: txid, updatedAt: Math.max(nowMs, entry.updatedAt) };
+  });
+  if (changed) writeRaw(store, REQUEST_RECEIPTS_KEY, next);
+  return changed;
+}
+
 /** Simulated Practice reference + receipt text. Watermarked; never stored as real. */
 export function practiceReceiptText(amount: string, asset: WiredRequestAsset, nowMs: number, randomBytes?: RandomBytes): string {
   return formatReceiptText(
     {
       reference: mintRequestReference(asset, randomBytes),
-      chain: asset === "ETH" ? "ethereum" : asset === "BNB" ? "bnb-chain" : "solana",
+      chain: asset === "ETH" ? "ethereum" : asset === "BNB" ? "bnb-chain" : asset === "BTC" ? "bitcoin" : "solana",
       asset,
       amount,
       mode: "seal",
       from: null,
       to: null,
-      envelope: asset === "ETH" || asset === "BNB" ? "0x1111111111111111111111111111111111111111" : "11111111111111111111111111111112",
+      // bc1q… shape only; Practice text is watermarked and parse-refused.
+      envelope: asset === "ETH" || asset === "BNB" ? "0x1111111111111111111111111111111111111111"
+        : asset === "BTC" ? "bc1q11111111111111111111111111111111111111" : "11111111111111111111111111111112",
       tx: null,
       status: "confirmed",
       timeMs: nowMs,

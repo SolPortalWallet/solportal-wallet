@@ -1,11 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * BNB request references/receipts (mirror of the reviewed BNB #596 slice):
+ * BNB request references/receipts (mirror of the reviewed ETH #596 slice):
  * fragment-only ref/exp codec, shared device stores generalized to
  * bnb-chain/BNB, receipt text/match honest states, seal reconcile from
  * the confirmed claim record, and sender wiring guards. The only signer
  * change is the hash-only onSigned callback on the native BNB lane
- * (caps/fees/destinations untouched); BTC/GRAM stay unwired.
+ * (caps/fees/destinations untouched); GRAM stays unwired.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -386,7 +386,7 @@ test("review Lows: amount bounds, delete-all-active, per-chain caps, binding, mi
   assert.equal(directReviewConfirmable({ busy: null, ambiguousHash: TX, reviewSpent: false }), false);
 });
 
-test("BNB sender wiring: mint-on-share, prepared pre-broadcast both doors, guards, no BTC wiring", () => {
+test("BNB sender wiring: mint-on-share, prepared pre-broadcast both doors, guards", () => {
   const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
   const sender = read("../../components/vela/bnb-claim-sender.tsx");
   const page = read("../../components/vela/claim-links-page.tsx");
@@ -470,9 +470,7 @@ test("BNB sender wiring: mint-on-share, prepared pre-broadcast both doors, guard
   // Practice BNB simulated receipt, watermarked.
   assert.match(practice, /practiceReceiptText\(String\(PRACTICE_CLAIM_BNB\), "BNB"/);
   assert.match(practice, /network === "bnb" \? "practice-bnb-request-receipt"/);
-  // Scope: BTC sender stays unwired in this sequential slice; explorer is
-  // BscScan, never the invented lookalike.
-  assert.doesNotMatch(read("../../components/vela/btc-claim-sender.tsx"), /request-reference/);
+  // Explorer is BscScan, never the invented lookalike.
   assert.match(sender, /https:\/\/bscscan\.com\/tx\//);
   assert.doesNotMatch(sender, /bnberscan/);
 });

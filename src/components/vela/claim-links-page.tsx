@@ -703,10 +703,11 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       setClaimChain("solana");
       setError("That request link isn't valid. Nothing was filled in — check it with the person who sent it.");
     }
-    // Address-bar hygiene: the Solana/ETH/BNB request fragment (note,
+    // Address-bar hygiene: the Solana/ETH/BNB/BTC request fragment (note,
     // address, reference) leaves the bar once decoded, same as claim
-    // receivers.
-    if (window.location.hash.startsWith("#request&") || window.location.hash.startsWith("#request-eth&") || window.location.hash.startsWith("#request-bnb&")) {
+    // receivers. Invalid fragments scrub too: the prefix check runs
+    // whether or not the request decoded.
+    if (window.location.hash.startsWith("#request&") || window.location.hash.startsWith("#request-eth&") || window.location.hash.startsWith("#request-bnb&") || window.location.hash.startsWith("#request-btc&")) {
       try {
         window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
       } catch {

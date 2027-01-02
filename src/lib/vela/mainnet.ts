@@ -4215,8 +4215,23 @@ async function pollBtcOutcome(p: PreparedBtcSend, txid: string): Promise<{ txid:
  * Signs and broadcasts one reviewed BTC send. Re-reads chain state
  * (selection must match review exactly), arms the unknown-outcome
  * lock BEFORE signing, clears only on two-source confirmation.
+ *
+ * onSigned fires synchronously after signing and BEFORE broadcast,
+ * mirroring signAndSendEth, so a payer receipt can capture the txid
+ * while it still exists only on this device. It receives the txid
+ * string only — never the signed bytes — so it cannot alter the
+ * destination, amount, caps or fees the signer already bound. If
+ * onSigned throws, nothing is broadcast: the armed lock clears and
+ * the intent stays reusable, exactly like any pre-broadcast refusal.
+ * onSent still fires only on broadcast acceptance / already-known,
+ * and broadcast-accepted is never confirmed: the result's confirmed
+ * flag is the two-source confirmation read, nothing less.
  */
-export async function signAndSendBtc(p: PreparedBtcSend, onSent?: (txid: string) => void): Promise<{ txid: string; confirmed: boolean }> {
+export async function signAndSendBtc(
+  p: PreparedBtcSend,
+  onSent?: (txid: string) => void,
+  onSigned?: (txid: string) => void,
+): Promise<{ txid: string; confirmed: boolean }> {
   if (usedBtcIntents.has(p.intentId)) throw new Error("This send was already submitted. Nothing was sent again.");
   if (sendLockBlocks(readBtcLock())) throw new Error("A previous BTC send is still unconfirmed. Nothing was sent.");
   if (btcInFlight !== null) throw new Error("Another BTC send is in flight. Nothing was sent.");
@@ -4246,6 +4261,9 @@ export async function signAndSendBtc(p: PreparedBtcSend, onSent?: (txid: string)
       expectedChange: p.change,
       expiresAtMs: p.intent.expiresAtMs,
     });
+    // Capture point: signed, not yet broadcast. A throw here aborts with
+    // broadcast still false, so the catch below clears the armed lock.
+    onSigned?.(signed.txid);
     touch();
     broadcast = true;
     try {

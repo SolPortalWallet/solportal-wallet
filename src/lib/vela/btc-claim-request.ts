@@ -17,6 +17,7 @@
 import { sha256 } from "@/lib/vela/sha256";
 import { cleanRequestNote } from "@/lib/vela/claim-request";
 import { parseXHandle } from "@/lib/vela/claim-x-handle";
+import { parseRequestReference } from "@/lib/vela/request-reference";
 // Local decimal parse/format: importing btc-send would pull keystore
 // signer rules into the shell chunk (key-bundle guard).
 function parseBtcSats(value: string): bigint | null {
@@ -35,11 +36,35 @@ function formatBtcSats(sats: bigint): string {
 export const BTC_REQUEST_MIN_SATS = 5_000n; // 0.00005 BTC
 export const BTC_REQUEST_MAX_SATS = 200_000n; // 0.002 BTC
 
+/**
+ * A direct-pay review confirms exactly once. Once its signer attempt has
+ * started (reviewSpent) the same review can never confirm again — the
+ * signer intent is used, so a pay-again must go through a fresh review
+ * with a fresh intent instead of writing a second receipt that the
+ * signer then refuses.
+ */
+export function directReviewConfirmable(input: {
+  busy: string | null;
+  ambiguousTxid: string | null;
+  reviewSpent: boolean;
+}): boolean {
+  return input.busy !== "direct-send" && input.ambiguousTxid === null && !input.reviewSpent;
+}
+
 export type BtcClaimRequest = {
   amount: string;
   handle: string | null;
   note: string | null;
   address: string | null;
+  /**
+   * Reconciliation reference (fragment-only, SP-BTC-…), minted on first
+   * share/copy/post. Null on old links. Never a secret or payment
+   * authority — anyone holding the link can see it. Paired with
+   * expiresAt; one without the other refuses whole.
+   */
+  reference: string | null;
+  /** Soft expiry (unix ms): after it the payer screen asks for an extra confirm. Null on old links. */
+  expiresAt: number | null;
 };
 
 const BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -109,6 +134,9 @@ export function validateBtcClaimRequest(input: {
   handle?: string | null;
   note?: string | null;
   address?: string | null;
+  reference?: string | null;
+  expiresAt?: number | null;
+  nowMs?: number;
 }): BtcClaimRequest | null {
   const sats = parseBtcSats((input.amount ?? "").trim());
   if (sats === null || sats < BTC_REQUEST_MIN_SATS || sats > BTC_REQUEST_MAX_SATS) return null;
@@ -118,19 +146,43 @@ export function validateBtcClaimRequest(input: {
   if (note === "invalid") return null;
   const address = cleanBtcRequestAddress(input.address);
   if (address === "invalid") return null;
+  // Reference + expiry ride together or not at all: a stripped reference
+  // is a tampered link, never a silent downgrade to an old request. The
+  // asset tag must be BTC — a SOL/USDC/ETH/BNB reference here refuses whole.
+  const reference = input.reference ?? null;
+  const expiresAt = input.expiresAt ?? null;
+  if ((reference === null) !== (expiresAt === null)) return null;
+  if (reference !== null) {
+    if (!parseRequestReference(reference, "BTC")) return null;
+    const now = input.nowMs ?? Date.now();
+    if (!Number.isInteger(expiresAt) || expiresAt! < Date.UTC(2020, 0, 1) || expiresAt! > now + 366 * 86_400_000) return null;
+  }
   return {
     amount: formatBtcSats(sats),
     handle: handleParsed.kind === "ok" ? handleParsed.handle : null,
     note,
     address,
+    reference,
+    expiresAt,
   };
 }
 
 export function buildBtcClaimRequestUrl(req: BtcClaimRequest, origin = "https://app.solportalwallet.com"): string {
+  // Fail closed: an unpaired or wrong-asset reference must never silently
+  // drop to an old no-reference link the payer believes is reconciled.
+  if ((req.reference === null) !== (req.expiresAt === null) ||
+      (req.reference !== null && (!parseRequestReference(req.reference, "BTC") || !Number.isInteger(req.expiresAt)))) {
+    throw new Error("This request reference could not be shared. Nothing was shared — make the request again.");
+  }
   const params = new URLSearchParams({ amount: req.amount });
   if (req.handle) params.set("handle", req.handle.slice(1));
   if (req.note) params.set("note", req.note);
   if (req.address) params.set("to", req.address);
+  // Reference + expiry are fragment-only: never the query, card, or OG path.
+  if (req.reference && req.expiresAt) {
+    params.set("ref", req.reference);
+    params.set("exp", String(Math.floor(req.expiresAt / 1000)));
+  }
   const card = ["btc", req.amount.replace(".", "_"), req.handle ? req.handle.slice(1) : "-", req.address ? "direct" : "seal"].join(".");
   const query = new URLSearchParams({ v: "5", request: "1", card });
   return `${origin}/claim-links?${query.toString()}#request-btc&${params.toString()}`;
@@ -142,16 +194,21 @@ export function decodeBtcClaimRequestHash(hash: string | null | undefined): BtcC
   const raw = (hash ?? "").replace(/^#/, "");
   if (!raw.startsWith("request-btc")) return { kind: "none" };
   if (raw !== "request-btc" && !raw.startsWith("request-btc&")) return { kind: "none" };
+  if (raw.length > 2000) return { kind: "invalid" };
   const params = new URLSearchParams(raw.slice("request-btc".length).replace(/^&/, ""));
   for (const key of params.keys()) {
-    if (!["amount", "handle", "note", "to"].includes(key) || params.getAll(key).length > 1)
+    if (!["amount", "handle", "note", "to", "ref", "exp"].includes(key) || params.getAll(key).length > 1)
       return { kind: "invalid" };
   }
+  const expRaw = params.get("exp");
+  const expSeconds = expRaw === null ? null : /^\d{1,12}$/.test(expRaw) ? Number(expRaw) : Number.NaN;
   const request = validateBtcClaimRequest({
     amount: params.get("amount"),
     handle: params.get("handle"),
     note: params.get("note"),
     address: params.get("to"),
+    reference: params.get("ref"),
+    expiresAt: expSeconds === null ? null : expSeconds * 1000,
   });
   return request ? { kind: "ok", request } : { kind: "invalid" };
 }
@@ -174,6 +231,8 @@ export function btcClaimRequestPostOnXUrl(req: BtcClaimRequest, url: string): st
     !(parsed.searchParams.get("card") ?? "").startsWith("btc.") ||
     !parsed.hash.startsWith("#request-btc&")
   ) throw new Error("Not a request link.");
+  // The link being posted must decode to exactly this request — reference
+  // included — so a swapped fragment can never ride a public post.
   const decoded = decodeBtcClaimRequestHash(parsed.hash);
   if (decoded.kind !== "ok" || JSON.stringify(decoded.request) !== JSON.stringify(req))
     throw new Error("Not a request link.");
