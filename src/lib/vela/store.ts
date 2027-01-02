@@ -299,8 +299,8 @@ type Ephemeral = {
   mainnetReceiveChain: "sol" | "eth" | "bsc" | "btc" | "ton" | null;
   /** Exact coin preselected by the Receive door (id + symbol + icon); session only, never persisted. */
   mainnetReceiveCoin: { id: string; symbol: string; icon: string | null } | null;
-  /** Claim Links token preselected by the door that opened it (coin detail USDC); session only, consumed on open. */
-  claimLinkToken: "SOL" | "USDC" | "ETH" | "BNB" | "BTC" | null;
+  /** Claim Links token preselected by the door that opened it (coin detail USDC/BONK); session only, consumed on open. */
+  claimLinkToken: "SOL" | "USDC" | "BONK" | "PUMP" | "ETH" | "BNB" | "BTC" | null;
   /** Registry mint preselected for SPL send by coin door/picker; session only. */
   mainnetSendMint: string | null;
   /** ETH Market 5 Uniswap swap door (exact registry id + direction); session only, consumed on open. */
@@ -364,7 +364,7 @@ type Actions = {
   openMainnetEthSwap: (assetId: string, direction: "buy" | "sell") => void;
   clearMainnetEthSwap: () => void;
   /** Open Claim Links with this token preselected (exact-identity doors only). */
-  openClaimLinks: (token: "SOL" | "USDC" | "ETH" | "BNB" | "BTC") => void;
+  openClaimLinks: (token: "SOL" | "USDC" | "BONK" | "PUMP" | "ETH" | "BNB" | "BTC") => void;
   clearClaimLinkToken: () => void;
   toggleWatch: (item: Omit<WatchItem, "addedAt">) => void;
   /** Refresh USD prices of runtime tokens from /api/prices. */

@@ -448,7 +448,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             else if (action.kind === "send-bnb") setSheet({ kind: "send", mint: "bnb.native" });
             else if (action.kind === "send-btc") setSheet({ kind: "send", mint: "btc.native" });
             else if (action.kind === "receive") setSheet({ kind: "receive", coinId: action.coinId });
-            else if (action.kind === "send-by-link") setMore("claim-links");
+            else if (action.kind === "send-by-link") openClaimLinks(action.token);
             else if (action.kind === "send-by-link-eth") openClaimLinks("ETH");
             else if (action.kind === "send-by-link-bnb") openClaimLinks("BNB");
             else if (action.kind === "send-by-link-btc") openClaimLinks("BTC");
