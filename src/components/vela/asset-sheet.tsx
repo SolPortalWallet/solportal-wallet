@@ -42,7 +42,6 @@ function timeLabel(t: number, range: Range): string {
 
 export function AssetSheet({ token, amount, amountText, viewOnly }: { token: AssetSheetToken; amount: number; amountText?: string | null; viewOnly?: boolean }) {
   const setSheet = useVela((state) => state.setSheet);
-  const cancelToHome = useVela((state) => state.cancelToHome);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
   const net = useWalletNetwork();
@@ -151,7 +150,10 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
     });
 
   return (
-    <Overlay label={`${token.name} price`} onClose={cancelToHome}>
+    // Exit returns to the screen that opened the sheet — Market,
+    // Explore or Home (Joe, 2027-01-02). Closing only the sheet keeps
+    // that tab and its scroll; flow Cancels still land Home.
+    <Overlay label={`${token.name} price`} onClose={() => setSheet(null)}>
       <div className="flex items-center justify-center gap-2">
         <span className="scale-75">
           <TokenMark symbol={token.symbol} src={token.image} />

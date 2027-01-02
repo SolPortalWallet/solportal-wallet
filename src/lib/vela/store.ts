@@ -117,6 +117,8 @@ export type XchainReturn = "ton-home" | "assets" | "market";
  * shell to scroll Home to the top even when Home was already the tab.
  * Sub-step dismissals (token picker, chart details, Back inside a confirm)
  * return to their parent flow instead; they never stranded anyone blank.
+ * Coin detail/sheet exit is one of those (Joe, 2027-01-02: exit keeps the
+ * same Market screen) — it closes only its overlay, never this state.
  */
 export function cancelHomeState(homeResetSeq: number) {
   return {

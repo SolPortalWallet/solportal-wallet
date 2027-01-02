@@ -48,7 +48,6 @@ export function MarketView() {
   const openMainnetAction = useVela((state) => state.openMainnetAction);
   const openMainnetEthSwap = useVela((state) => state.openMainnetEthSwap);
   const openClaimLinks = useVela((state) => state.openClaimLinks);
-  const cancelToHome = useVela((state) => state.cancelToHome);
   const [door, setDoor] = useState<MarketDoorToken | null>(null);
   const [otherDoor, setOtherDoor] = useState<MarketCoin | null>(null);
   // One gate for both doors: ready mainnet web, not watching, locked
@@ -137,7 +136,10 @@ export function MarketView() {
           holdings={holdings}
           practice={practice}
           practiceHoldings={practiceHoldings}
-          onClose={() => { setToast(null); setDoor(null); cancelToHome(); }}
+          // Exit returns to this same Market screen (Joe, 2027-01-02):
+          // closing only the overlay keeps the tab, network, query and
+          // scroll exactly as they were — never a cancel-to-Home here.
+          onClose={() => { setToast(null); setDoor(null); }}
           onBuy={(trade) => {
             setToast(null);
             setDoor(null);
@@ -216,7 +218,7 @@ export function MarketView() {
                   })
                 : { amount: null, usd: null }
           }
-          onClose={() => { setToast(null); setOtherDoor(null); cancelToHome(); }}
+          onClose={() => { setToast(null); setOtherDoor(null); }}
           onMove={(action) => {
             if (action.kind === "send-by-link-gram") { openGramClaimEnvelope({ practice, toast: setToast }); return; }
             if (action.kind === "send-gram") {

@@ -149,12 +149,15 @@ describe("cancel wiring (source guards)", () => {
     assert.match(source("../../components/vela/ton-claim-gram-page.tsx"), /backDisabled=\{busy\}/);
   });
 
-  it("swap, stake, Market coin and Incinerator confirms close Home", () => {
+  it("swap, stake and Incinerator confirms close Home; Market coin exit stays on Market", () => {
     const swap = source("../../components/vela/swap-view.tsx");
     assert.match(swap, /onClose=\{\(\) => \{ setPrepared\(null\); cancelToHome\(\); \}\}/);
     assert.match(swap, /label="Swap to other chains \(practice\)" surface="plain" onClose=\{closePracticeXchain\}/);
     assert.match(source("../../components/vela/mainnet-more.tsx"), /onClose=\{\(\) => \{ setPrepared\(null\); cancelToHome\(\); \}\}/);
-    assert.match(source("../../components/vela/market-view.tsx"), /onClose=\{\(\) => \{ setToast\(null\); setDoor\(null\); cancelToHome\(\); \}\}/);
+    // Joe, 2027-01-02: coin exit returns to the same Market screen —
+    // a sub-step dismissal, not a flow Cancel (market-exit-return.test.ts).
+    assert.match(source("../../components/vela/market-view.tsx"), /onClose=\{\(\) => \{ setToast\(null\); setDoor\(null\); \}\}/);
+    assert.doesNotMatch(source("../../components/vela/market-view.tsx"), /cancelToHome/);
     assert.match(
       source("../../components/vela/mainnet-incinerator.tsx"),
       /onClose=\{\(\) => \{\s*if \(run\.kind === "confirm" && run\.bronzeReservation\) \{\s*void releaseBronzeFreeReclaim\(address, run\.bronzeReservation\);\s*\}\s*setRun\(\{ kind: "idle" \}\);\s*cancelToHome\(\);\s*\}\}/,
@@ -205,7 +208,10 @@ describe("cancel wiring (source guards)", () => {
     for (const label of ["Receive", "Send", "Open link", "Connect", "Collectible"]) {
       assert.match(sheets, new RegExp(`<Overlay label="${label}" onClose=\\{cancelToHome\\}>`), label);
     }
-    assert.match(source("../../components/vela/asset-sheet.tsx"), /onClose=\{cancelToHome\}/);
+    // Coin asset sheet exit likewise returns to its opening screen
+    // (Joe, 2027-01-02); the flow sheets above still close Home.
+    assert.match(source("../../components/vela/asset-sheet.tsx"), /onClose=\{\(\) => setSheet\(null\)\}/);
+    assert.doesNotMatch(source("../../components/vela/asset-sheet.tsx"), /cancelToHome/);
     assert.match(source("../../components/vela/wallets-sheet.tsx"), /label="My wallets" onClose=\{cancelToHome\}/);
     assert.match(source("../../components/vela/backup.tsx"), /const close = \(\) => cancelToHome\(\);/);
   });
