@@ -13,7 +13,7 @@ import { preferSwapOutput } from "@/lib/vela/incinerator";
 import type { XchainDestination, XchainDirection } from "@/lib/vela/xchain-targets";
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
 import { toastInstance } from "@/lib/vela/toast";
-import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_BONK, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
+import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_BONK, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_PUMP, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
 import {
   applyPracticeReverseXchainCredit,
   applyPracticeXchainCredit,
@@ -374,7 +374,7 @@ type Actions = {
   claimDaily: () => number;
   setPracticeClaimPhase: (phase: PracticeClaimPhase) => void;
   /** Mirror a simulated Practice claim in practice holdings/activity. No signer, no server. */
-  applyPracticeClaim: (kind: "seal" | "claim" | "take-back", token?: "SOL" | "BONK") => void;
+  applyPracticeClaim: (kind: "seal" | "claim" | "take-back", token?: "SOL" | "BONK" | "PUMP") => void;
   /**
    * Mirror a finished simulated cross-chain swap in Practice balances: debit
    * practice SOL once and credit the practice coin on Practice Home.
@@ -768,7 +768,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       applyPracticeClaim: (kind, token = "SOL") => {
         const state = get();
         if (!state.wallet || state.watchAddress) return;
-        const amount = token === "BONK" ? PRACTICE_CLAIM_BONK : PRACTICE_CLAIM_SOL;
+        const amount = token === "BONK" ? PRACTICE_CLAIM_BONK : token === "PUMP" ? PRACTICE_CLAIM_PUMP : PRACTICE_CLAIM_SOL;
         const fee = (amount * PRACTICE_CLAIM_FEE_PCT) / 100;
         const delta = kind === "seal" ? -(amount + fee) : amount;
         const holdings = applyDeltas(state.holdings, { [token]: delta });

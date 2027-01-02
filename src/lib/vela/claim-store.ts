@@ -100,9 +100,9 @@ export function validClaimLink(x: unknown): x is ClaimLinkRecord {
   if (!isRecord(x) || x.v !== 1) return false;
   if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
   if (x.network !== "mainnet" && x.network !== "devnet") return false;
-  if (x.token !== "SOL" && x.token !== "USDC" && x.token !== "BONK") return false;
-  // BONK is mainnet only; a devnet BONK record is not a shape this code makes.
-  if (x.token === "BONK" && x.network !== "mainnet") return false;
+  if (x.token !== "SOL" && x.token !== "USDC" && x.token !== "BONK" && x.token !== "PUMP") return false;
+  // BONK/PUMP are mainnet only; a devnet record for either is not a shape this code makes.
+  if ((x.token === "BONK" || x.token === "PUMP") && x.network !== "mainnet") return false;
   if (x.restored !== undefined && typeof x.restored !== "boolean") return false;
   if (typeof x.amount !== "string" || x.amount.length > 32 || !/^\d+(\.\d+)?$/.test(x.amount)) return false;
   // Zero amount is the restored-from-code unknown, and only that: a made link always has one.

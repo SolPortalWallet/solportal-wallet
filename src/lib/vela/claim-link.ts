@@ -17,14 +17,17 @@
  * VITE_CLAIM_LINKS_MAINNET is "true" (claim-flags.ts, off by default). With the flag on, what
  * SolPortal will PLACE in one mainnet link is capped at MAINNET_BETA_CAP_SOL (0.5 SOL) of value,
  * rent and reserve included, and simulated before signing. The cap is a creation rule, not a
- * recovery rule: SOL, USDC or BONK someone later tops a bearer account up with still sweeps in
+ * recovery rule: SOL, USDC, BONK or PUMP someone later tops a bearer account up with still sweeps in
  * full, after the exact validated holdings are shown, so outside money can never trap the original.
  *
  * SPL assets are one registry descriptor table (CLAIM_SPL_ASSETS): USDC first (grandfathered —
  * its mint carries a live freeze authority and existing frozen handling), BONK second (Phase 1,
- * mainnet only, exact pinned mint, no live freeze authority tolerated at seal time). SOL stays
- * the native special case. The bearer fragment is seed-only and unchanged, so old SOL/USDC links
- * are byte-identical; the receiver/take-back discovers each pinned asset's token account
+ * mainnet only, exact pinned mint, no live freeze authority tolerated at seal time), PUMP third
+ * (mainnet only, exact pinned Token-2022 mint; its extensions are re-read at seal time and any
+ * transfer fee, set transfer hook, permanent delegate, non-transferable, confidential, pausable
+ * or default-frozen state refuses, so the receiver still gets the full amount). SOL stays
+ * the native special case. The bearer fragment is seed-only and unchanged, so old SOL/USDC/BONK
+ * links are byte-identical; the receiver/take-back discovers each pinned asset's token account
  * on-chain and sweeps every valid holding. Copycat mints are never read.
  */
 import { Buffer } from "buffer";
@@ -38,6 +41,7 @@ import {
 } from "@solana/web3.js";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
+  TOKEN_2022_PROGRAM_ID,
   TOKEN_PROGRAM_ID,
   createAssociatedTokenAccountIdempotentInstruction,
   createCloseAccountInstruction,
@@ -47,7 +51,7 @@ import {
 import { MAINNET_BETA_CAP_SOL } from "../../../extension/src/shared/networks.ts";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { assertPriorityWithinCap, readComputeBudget, SEND_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
-import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS, SYSTEM_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
+import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS, SYSTEM_ACCOUNT_RENT_LAMPORTS, step3RentFallbackLamports } from "@/lib/vela/rent";
 import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
 import { partnerFeeShareRaw, pinnedPartnerWallet, resolveClaimPartnerSplit, type ClaimPartnerSplit } from "@/lib/vela/partner-wallets";
 import { freshSendPrice, type PriceQuote } from "@/lib/vela/send-contract";
@@ -57,9 +61,9 @@ if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).B
 }
 
 export type ClaimNetwork = "mainnet" | "devnet";
-export type ClaimToken = "SOL" | "USDC" | "BONK";
-/** Selector order on the Solana tab: SOL, then USDC, then BONK after USDC. */
-export const CLAIM_TOKENS: readonly ClaimToken[] = ["SOL", "USDC", "BONK"];
+export type ClaimToken = "SOL" | "USDC" | "BONK" | "PUMP";
+/** Selector order on the Solana tab: SOL, then USDC, then BONK, then PUMP after BONK. */
+export const CLAIM_TOKENS: readonly ClaimToken[] = ["SOL", "USDC", "BONK", "PUMP"];
 
 export const CLAIM_ORIGIN = "https://app.solportalwallet.com";
 const LAMPORTS = 1_000_000_000;
@@ -79,6 +83,23 @@ export const BONK_CLAIM_UNIT_CEILING_RAW = 150_000_000_000n;
 /** Real hash-pinned BONK logo (send-picker.ts pin; sha256 74c813c7…de68). Never redrawn. */
 export const BONK_LOGO_PATH = `/tokens/market/${BONK_MINT}.svg`;
 
+/** PUMP exact pinned mint (spl-send registry identity, never symbol). Mainnet only, Token-2022. */
+export const PUMP_MINT = "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn";
+export const PUMP_DECIMALS = 6;
+/** Half the SPL send unit ceiling (15,000 PUMP in spl-send.ts): 7,500 PUMP in raw units. */
+export const PUMP_CLAIM_UNIT_CEILING_RAW = 7_500_000_000n;
+/** Real hash-pinned PUMP logo (send-picker.ts pin; sha256 a4789c39…a16c3f4). Never redrawn. */
+export const PUMP_LOGO_PATH = `/tokens/market/${PUMP_MINT}.svg`;
+/**
+ * A PUMP associated token account is 175 bytes (165 base + account-type byte +
+ * ImmutableOwner + TransferHookAccount; simulated create verified 2027-01-02),
+ * so its rent exceeds the classic 165-byte figure. The sender escrows a larger
+ * 512-byte step-rent allowance in the link; the sweep deducts the live rent for
+ * the real 175-byte account and the leftover sweeps to the receiver as SOL.
+ */
+export const PUMP_ATA_SIZE_BYTES = 175;
+export const PUMP_RENT_ALLOWANCE_LAMPORTS = step3RentFallbackLamports(512);
+
 /**
  * One claimable SPL asset. `claimable` is per network (a null mint means the
  * asset is never sealed, read or swept on that network). `freezePolicy`:
@@ -87,7 +108,7 @@ export const BONK_LOGO_PATH = `/tokens/market/${BONK_MINT}.svg`;
  * because a frozen receiver account would strand the receiver's full amount.
  */
 export type ClaimSplAsset = {
-  token: "USDC" | "BONK";
+  token: "USDC" | "BONK" | "PUMP";
   mints: Record<ClaimNetwork, string | null>;
   decimals: number;
   programId: string;
@@ -96,6 +117,15 @@ export type ClaimSplAsset = {
   freezePolicy: "grandfathered" | "refuse-live";
   /** Envelope stamp overlay logo, or null to leave the baked art untouched. */
   logoPath: string | null;
+  /** Associated token account size in bytes (165 classic; Token-2022 can exceed it). */
+  ataSizeBytes: number;
+  /**
+   * SOL the sender escrows per token account of this asset (receiver rent in
+   * the link; claim/fee/partner rents counted at the same allowance in the cap
+   * and review, so totals never understate). Classic assets escrow the exact
+   * 165-byte rent; PUMP escrows the larger 512-byte allowance above.
+   */
+  rentAllowanceLamports: number;
 };
 
 export const CLAIM_SPL_ASSETS: readonly ClaimSplAsset[] = [
@@ -107,6 +137,8 @@ export const CLAIM_SPL_ASSETS: readonly ClaimSplAsset[] = [
     unitCeilingRaw: null,
     freezePolicy: "grandfathered",
     logoPath: null,
+    ataSizeBytes: 165,
+    rentAllowanceLamports: NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS,
   },
   {
     token: "BONK",
@@ -116,6 +148,19 @@ export const CLAIM_SPL_ASSETS: readonly ClaimSplAsset[] = [
     unitCeilingRaw: BONK_CLAIM_UNIT_CEILING_RAW,
     freezePolicy: "refuse-live",
     logoPath: BONK_LOGO_PATH,
+    ataSizeBytes: 165,
+    rentAllowanceLamports: NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS,
+  },
+  {
+    token: "PUMP",
+    mints: { mainnet: PUMP_MINT, devnet: null },
+    decimals: PUMP_DECIMALS,
+    programId: TOKEN_2022_PROGRAM_ID.toBase58(),
+    unitCeilingRaw: PUMP_CLAIM_UNIT_CEILING_RAW,
+    freezePolicy: "refuse-live",
+    logoPath: PUMP_LOGO_PATH,
+    ataSizeBytes: PUMP_ATA_SIZE_BYTES,
+    rentAllowanceLamports: PUMP_RENT_ALLOWANCE_LAMPORTS,
   },
 ];
 
@@ -250,9 +295,9 @@ export function tokenDecimals(token: ClaimToken): number {
 /** SOL that goes into the one-time account (beyond the tokens themselves). */
 export function fundingLamports(token: ClaimToken, amountRaw: bigint): number {
   if (token === "SOL") return Number(amountRaw) + SWEEP_FEE_RESERVE_LAMPORTS;
-  // SPL (USDC/BONK): rent for the receiver's token account (if they don't have one)
-  // plus the sweep-fee reserve, so the receiver needs no SOL of their own.
-  return TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS;
+  // SPL: rent allowance for the receiver's token account (if they don't have
+  // one) plus the sweep-fee reserve, so the receiver needs no SOL of their own.
+  return (claimSplAsset(token)?.rentAllowanceLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS) + SWEEP_FEE_RESERVE_LAMPORTS;
 }
 
 export type LimitCheck = { ok: true } | { ok: false; reason: string };
@@ -277,9 +322,9 @@ export function claimCoinQuotes(body: unknown): [PriceQuote | null, PriceQuote |
 /**
  * Rules before a link can be made. Every network: the one-time account must be rent-exempt.
  * Mainnet: the link's value must fit the 0.5 SOL beta cap (USDC valued at the live SOL price;
- * BONK dual-capped — the 1,500,000 BONK unit ceiling AND 0.5 SOL of total debit including the
- * 0.5% fee, every token-account rent and the sweep reserve, lower wins, valued at a fresh
- * two-source price; stale, divergent or missing price means no link).
+ * BONK/PUMP dual-capped — the unit ceiling AND 0.5 SOL of total debit including the
+ * 0.5% fee, every token-account rent allowance and the sweep reserve, lower wins, valued at a
+ * fresh two-source price; stale, divergent or missing price means no link).
  */
 export function checkClaimAmount(input: {
   network: ClaimNetwork;
@@ -288,10 +333,10 @@ export function checkClaimAmount(input: {
   solPriceUsd: number | null;
   rentMinLamports?: number;
   mainnetEnabled?: boolean;
-  /** BONK two-source quotes (SOL per whole BONK) from /api/send-price. */
+  /** BONK/PUMP two-source quotes (SOL per whole coin) from /api/send-price. */
   coinQuotes?: [PriceQuote | null, PriceQuote | null];
   nowMs?: number;
-  /** A referral split adds the partner token-account rent to the BONK total debit. */
+  /** A referral split adds the partner token-account rent to the total debit. */
   partnerSplit?: boolean;
 }): LimitCheck {
   const { network, token, amountRaw } = input;
@@ -310,11 +355,11 @@ export function checkClaimAmount(input: {
   if (token === "SOL") {
     return fundingLamports(token, amountRaw) > CLAIM_CAP_LAMPORTS ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
   }
-  if (token === "BONK") {
+  if (asset?.unitCeilingRaw !== null && asset?.unitCeilingRaw !== undefined) {
     const quotes = input.coinQuotes ?? [null, null];
     const price = freshSendPrice(quotes[0], quotes[1], input.nowMs ?? Date.now());
     if (!price.ok) {
-      return { ok: false, reason: `Can't get a fresh BONK price right now, so the ${CLAIM_CAP_SOL} SOL beta limit can't be checked. Try again shortly.` };
+      return { ok: false, reason: `Can't get a fresh ${token} price right now, so the ${CLAIM_CAP_SOL} SOL beta limit can't be checked. Try again shortly.` };
     }
     // Total debit, bigint only: amount + 0.5% fee valued at the higher of the
     // two fresh quotes (freshSendPrice already picked it), plus every SOL
@@ -326,10 +371,10 @@ export function checkClaimAmount(input: {
     const debitRaw = amountRaw + claimFeeRaw(amountRaw);
     const nanoLamportsPerCoin = BigInt(Math.ceil(price.value * 1_000_000_000_000_000));
     if (nanoLamportsPerCoin <= 0n) return { ok: false, reason: OVER_CLAIM_CAP_MESSAGE };
-    const scale = 10n ** BigInt(BONK_DECIMALS) * 1_000_000n;
+    const scale = 10n ** BigInt(asset.decimals) * 1_000_000n;
     const valueLamports = (debitRaw * nanoLamportsPerCoin + scale - 1n) / scale;
-    const rents = BigInt(fundingLamports(token, amountRaw)) + 2n * BigInt(TOKEN_ACCOUNT_RENT_LAMPORTS) +
-      (input.partnerSplit ? BigInt(TOKEN_ACCOUNT_RENT_LAMPORTS) : 0n);
+    const rents = BigInt(fundingLamports(token, amountRaw)) + 2n * BigInt(asset.rentAllowanceLamports) +
+      (input.partnerSplit ? BigInt(asset.rentAllowanceLamports) : 0n);
     return valueLamports + rents > BigInt(CLAIM_CAP_LAMPORTS) ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
   }
   const price = input.solPriceUsd;
@@ -353,11 +398,15 @@ export function checkClaimAmount(input: {
 /**
  * Seal-time mint-state recheck for an SPL claim asset, from raw account bytes.
  * The pinned mint must still be exactly what the descriptor says: owned by
- * the pinned program, classic SPL shape (82 bytes — any extension-bearing
- * account, transfer-fee/hook/default-frozen included, is a different shape
- * and refuses), pinned decimals, initialized. A live freeze authority
- * refuses for refuse-live assets (BONK); USDC is grandfathered. Wrong
- * program/decimals/shape always refuses. Never defaults.
+ * the pinned program, pinned decimals, initialized. Classic SPL assets must
+ * keep the exact 82-byte shape — any extension-bearing account is a different
+ * shape and refuses. A Token-2022 asset (PUMP) has its extensions parsed and
+ * refuses anything that could keep the receiver from getting the full amount
+ * or strand it: a nonzero transfer fee, a set transfer hook, a permanent
+ * delegate, non-transferable, confidential, pausable, default-frozen, scaled
+ * or interest-bearing state, and any unknown/malformed/duplicate extension.
+ * A live freeze authority refuses for refuse-live assets (BONK/PUMP); USDC is
+ * grandfathered. Wrong program/decimals/shape always refuses. Never defaults.
  */
 export function checkClaimMintState(
   token: ClaimToken,
@@ -369,14 +418,81 @@ export function checkClaimMintState(
   if (!asset || !asset.mints[network]) return { ok: false, reason: `${token} claim links aren't available on this network. Nothing was sent.` };
   const paused = `This coin's mint doesn't match the pinned registry, so ${token} claim links are paused for it. Nothing was sent.`;
   if (ownerProgram !== asset.programId) return { ok: false, reason: paused };
-  if (data.length !== 82) return { ok: false, reason: paused };
+  if (data.length < 82) return { ok: false, reason: paused };
   if (data[44] !== asset.decimals) return { ok: false, reason: paused };
   if (data[45] !== 1) return { ok: false, reason: paused };
-  // Freeze authority COption tag at offset 46 (classic mint layout). A live
-  // freeze authority could freeze the receiver's account and strand the
+  // Freeze authority COption tag at offset 46 (mint layout, both programs). A
+  // live freeze authority could freeze the receiver's account and strand the
   // full amount, so new assets refuse; USDC keeps its existing handling.
   if (asset.freezePolicy === "refuse-live" && data[46] !== 0) {
     return { ok: false, reason: `This coin can be frozen by its issuer, so ${token} claim links are paused for it. Nothing was sent.` };
+  }
+  if (asset.programId === TOKEN_PROGRAM_ID.toBase58()) {
+    if (data.length !== 82) return { ok: false, reason: paused };
+    return { ok: true };
+  }
+  // Token-2022: extensions live after the 165-byte padded base + account-type
+  // byte (1 = mint). A bare 82-byte account under Token-2022 has none.
+  if (data.length === 82) return { ok: true };
+  if (data.length <= 165 || data[165] !== 1) return { ok: false, reason: paused };
+  const seen = new Set<number>();
+  let at = 166;
+  while (at < data.length) {
+    if (at + 4 > data.length) {
+      if (data.subarray(at).every((b) => b === 0)) break;
+      return { ok: false, reason: paused };
+    }
+    const type = data[at]! | (data[at + 1]! << 8);
+    const len = data[at + 2]! | (data[at + 3]! << 8);
+    if (type === 0) {
+      if (!data.subarray(at).every((b) => b === 0)) return { ok: false, reason: paused };
+      break;
+    }
+    if (seen.has(type) || at + 4 + len > data.length) return { ok: false, reason: paused };
+    seen.add(type);
+    const value = data.subarray(at + 4, at + 4 + len);
+    switch (type) {
+      case 1: { // TransferFeeConfig: any nonzero fee keeps part of the amount
+        if (len !== 108) return { ok: false, reason: paused };
+        const feeAt = (off: number) => {
+          const view = new DataView(value.buffer, value.byteOffset + off, 18);
+          return view.getBigUint64(8, true) !== 0n || view.getUint16(16, true) !== 0;
+        };
+        if (feeAt(72) || feeAt(90)) {
+          return { ok: false, reason: `This coin takes a fee out of every transfer, so the receiver wouldn't get the full amount. ${token} claim links are paused for it. Nothing was sent.` };
+        }
+        break;
+      }
+      case 3: case 18: case 19: case 20: case 21: case 22: case 23:
+        break; // mint-close / metadata / group: no transfer control
+      case 6: // DefaultAccountState: frozen-by-default strands the receiver
+        if (len < 1 || value[0]! > 2) return { ok: false, reason: paused };
+        if (value[0] === 2) {
+          return { ok: false, reason: `New accounts for this coin start frozen, so ${token} claim links are paused for it. Nothing was sent.` };
+        }
+        break;
+      case 14: // TransferHook: refuse only when a hook program is set
+        if (len !== 64) return { ok: false, reason: paused };
+        if (!value.subarray(32, 64).every((b) => b === 0)) {
+          return { ok: false, reason: `This coin runs a transfer-hook program on every transfer, so ${token} claim links are paused for it. Nothing was sent.` };
+        }
+        break;
+      case 12:
+        return { ok: false, reason: `This coin has a permanent delegate that can move holder balances, so ${token} claim links are paused for it. Nothing was sent.` };
+      case 9:
+        return { ok: false, reason: `This coin is non-transferable, so ${token} claim links are paused for it. Nothing was sent.` };
+      case 4: case 16: case 24:
+        return { ok: false, reason: `This coin uses confidential balances SolPortal can't value exactly, so ${token} claim links are paused for it. Nothing was sent.` };
+      case 26:
+        return { ok: false, reason: `This coin can be paused by its issuer, so ${token} claim links are paused for it. Nothing was sent.` };
+      case 25:
+        return { ok: false, reason: `This coin rescales displayed amounts, so ${token} claim links are paused for it. Nothing was sent.` };
+      case 10:
+        return { ok: false, reason: `This coin is interest-bearing, so ${token} claim links are paused for it. Nothing was sent.` };
+      default:
+        return { ok: false, reason: paused };
+    }
+    at += 4 + len;
   }
   return { ok: true };
 }
@@ -472,14 +588,15 @@ export function fundingReview(
   totalSenderSolLamports: number;
 } {
   if (!Number.isFinite(networkFeeLamports) || networkFeeLamports < 0) throw new Error("The network fee could not be read.");
-  const claimTokenRentLamports = plan.token !== "SOL" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  const rentAllowance = claimSplAsset(plan.token)?.rentAllowanceLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS;
+  const claimTokenRentLamports = plan.token !== "SOL" ? rentAllowance : 0;
   const feeSolLamports = plan.token === "SOL" ? Number(plan.feeRaw) : 0;
   // SPL fee account rent is charged only if that account is new; counted in the total either way,
   // same as the claim token rent above, so the total never understates.
-  const feeTokenRentLamports = plan.token !== "SOL" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  const feeTokenRentLamports = plan.token !== "SOL" ? rentAllowance : 0;
   // A split SPL fee needs the partner's token account too: same rent rule, counted either way,
   // so a split review total is never understated. A SOL split adds no rent.
-  const partnerTokenRentLamports = plan.token !== "SOL" && plan.partner ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  const partnerTokenRentLamports = plan.token !== "SOL" && plan.partner ? rentAllowance : 0;
   return {
     linkSolLamports: plan.lamports,
     claimTokenRentLamports,
@@ -563,21 +680,22 @@ export function buildFundTx(plan: FundPlan, priority: Priority | null, blockhash
     const mintAddress = asset?.mints[plan.network];
     if (!asset || !mintAddress) throw new Error(`${plan.token} claim links are mainnet only.`);
     const mint = new PublicKey(mintAddress);
-    const src = getAssociatedTokenAddressSync(mint, from);
-    const dst = getAssociatedTokenAddressSync(mint, claim);
-    const feeDst = getAssociatedTokenAddressSync(mint, new PublicKey(plan.feeWallet));
+    const programId = new PublicKey(asset.programId);
+    const src = getAssociatedTokenAddressSync(mint, from, false, programId);
+    const dst = getAssociatedTokenAddressSync(mint, claim, false, programId);
+    const feeDst = getAssociatedTokenAddressSync(mint, new PublicKey(plan.feeWallet), false, programId);
     tx.add(
-      createAssociatedTokenAccountIdempotentInstruction(from, dst, claim, mint),
-      createTransferCheckedInstruction(src, mint, dst, from, plan.amountRaw, asset.decimals),
-      createAssociatedTokenAccountIdempotentInstruction(from, feeDst, new PublicKey(plan.feeWallet), mint),
-      createTransferCheckedInstruction(src, mint, feeDst, from, solportalFeeRaw(plan), asset.decimals),
+      createAssociatedTokenAccountIdempotentInstruction(from, dst, claim, mint, programId),
+      createTransferCheckedInstruction(src, mint, dst, from, plan.amountRaw, asset.decimals, [], programId),
+      createAssociatedTokenAccountIdempotentInstruction(from, feeDst, new PublicKey(plan.feeWallet), mint, programId),
+      createTransferCheckedInstruction(src, mint, feeDst, from, solportalFeeRaw(plan), asset.decimals, [], programId),
     );
     if (plan.partner) {
       const partnerWallet = new PublicKey(plan.partner.wallet);
-      const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet);
+      const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet, false, programId);
       tx.add(
-        createAssociatedTokenAccountIdempotentInstruction(from, partnerDst, partnerWallet, mint),
-        createTransferCheckedInstruction(src, mint, partnerDst, from, plan.partner.partnerFeeRaw, asset.decimals),
+        createAssociatedTokenAccountIdempotentInstruction(from, partnerDst, partnerWallet, mint, programId),
+        createTransferCheckedInstruction(src, mint, partnerDst, from, plan.partner.partnerFeeRaw, asset.decimals, [], programId),
       );
     }
   }
@@ -591,7 +709,7 @@ const COMPUTE_BUDGET_ID = ComputeBudgetProgram.programId.toBase58();
  * compute budget within the send priority cap, exactly the expected SOL transfer to the one-time
  * account, and for an SPL asset exactly one idempotent token-account create + one checked transfer of
  * the expected amount into the one-time account's token account for the exact pinned mint.
- * Plus the beta caps (BONK: unit ceiling and fresh two-source value cap). Throws to abort.
+ * Plus the beta caps (BONK/PUMP: unit ceiling and fresh two-source value cap). Throws to abort.
  */
 export function checkFundInstructions(
   ixs: TransactionInstruction[],
@@ -657,35 +775,36 @@ export function checkFundInstructions(
     const mintAddress = asset?.mints[plan.network];
     if (!asset || !mintAddress) fail(`${plan.token} claim links are mainnet only.`);
     const mint = new PublicKey(mintAddress);
-    const dst = getAssociatedTokenAddressSync(mint, claim);
+    const programId = new PublicKey(asset.programId);
+    const dst = getAssociatedTokenAddressSync(mint, claim, false, programId);
     const create = rest[1]!;
-    if (!create.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || create.data.length !== 1 || create.data[0] !== 1 || !create.keys[0]?.pubkey.equals(from) || !create.keys[1]?.pubkey.equals(dst) || !create.keys[2]?.pubkey.equals(claim) || !create.keys[3]?.pubkey.equals(mint)) {
+    if (!create.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || create.data.length !== 1 || create.data[0] !== 1 || !create.keys[0]?.pubkey.equals(from) || !create.keys[1]?.pubkey.equals(dst) || !create.keys[2]?.pubkey.equals(claim) || !create.keys[3]?.pubkey.equals(mint) || !create.keys[5]?.pubkey.equals(programId)) {
       fail("Unexpected token account in the claim link transaction.");
     }
     const xfer = rest[2]!;
-    if (!xfer.programId.equals(TOKEN_PROGRAM_ID) || xfer.data[0] !== 12 || xfer.data.length !== 10) fail(`Expected a ${plan.token} transfer to the claim link.`);
-    if (!xfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !xfer.keys[1]?.pubkey.equals(mint) || !xfer.keys[2]?.pubkey.equals(dst) || !xfer.keys[3]?.pubkey.equals(from)) fail(`The ${plan.token} transfer doesn't go to this claim link.`);
+    if (!xfer.programId.equals(programId) || xfer.data[0] !== 12 || xfer.data.length !== 10) fail(`Expected a ${plan.token} transfer to the claim link.`);
+    if (!xfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from, false, programId)) || !xfer.keys[1]?.pubkey.equals(mint) || !xfer.keys[2]?.pubkey.equals(dst) || !xfer.keys[3]?.pubkey.equals(from)) fail(`The ${plan.token} transfer doesn't go to this claim link.`);
     if (xfer.data.readBigUInt64LE(1) !== plan.amountRaw || xfer.data[9] !== asset.decimals) fail(`The ${plan.token} amount changed since review.`);
     const feeWallet = new PublicKey(DEFAULT_FEE_WALLET);
-    const feeDst = getAssociatedTokenAddressSync(mint, feeWallet);
+    const feeDst = getAssociatedTokenAddressSync(mint, feeWallet, false, programId);
     const feeCreate = rest[3]!;
-    if (!feeCreate.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || feeCreate.data.length !== 1 || feeCreate.data[0] !== 1 || !feeCreate.keys[0]?.pubkey.equals(from) || !feeCreate.keys[1]?.pubkey.equals(feeDst) || !feeCreate.keys[2]?.pubkey.equals(feeWallet) || !feeCreate.keys[3]?.pubkey.equals(mint)) {
+    if (!feeCreate.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || feeCreate.data.length !== 1 || feeCreate.data[0] !== 1 || !feeCreate.keys[0]?.pubkey.equals(from) || !feeCreate.keys[1]?.pubkey.equals(feeDst) || !feeCreate.keys[2]?.pubkey.equals(feeWallet) || !feeCreate.keys[3]?.pubkey.equals(mint) || !feeCreate.keys[5]?.pubkey.equals(programId)) {
       fail("Unexpected fee token account in the claim link transaction.");
     }
     const feeXfer = rest[4]!;
-    if (!feeXfer.programId.equals(TOKEN_PROGRAM_ID) || feeXfer.data[0] !== 12 || feeXfer.data.length !== 10) fail("Expected the SolPortal fee transfer.");
-    if (!feeXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !feeXfer.keys[1]?.pubkey.equals(mint) || !feeXfer.keys[2]?.pubkey.equals(feeDst) || !feeXfer.keys[3]?.pubkey.equals(from)) fail("The SolPortal fee doesn't go to SolPortal.");
+    if (!feeXfer.programId.equals(programId) || feeXfer.data[0] !== 12 || feeXfer.data.length !== 10) fail("Expected the SolPortal fee transfer.");
+    if (!feeXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from, false, programId)) || !feeXfer.keys[1]?.pubkey.equals(mint) || !feeXfer.keys[2]?.pubkey.equals(feeDst) || !feeXfer.keys[3]?.pubkey.equals(from)) fail("The SolPortal fee doesn't go to SolPortal.");
     if (feeXfer.data.readBigUInt64LE(1) !== solportalFeeRaw(plan) || feeXfer.data[9] !== asset.decimals) fail("The SolPortal fee changed since review.");
     if (plan.partner) {
       const partnerWallet = new PublicKey(plan.partner.wallet);
-      const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet);
+      const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet, false, programId);
       const partnerCreate = rest[5]!;
-      if (!partnerCreate.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || partnerCreate.data.length !== 1 || partnerCreate.data[0] !== 1 || !partnerCreate.keys[0]?.pubkey.equals(from) || !partnerCreate.keys[1]?.pubkey.equals(partnerDst) || !partnerCreate.keys[2]?.pubkey.equals(partnerWallet) || !partnerCreate.keys[3]?.pubkey.equals(mint)) {
+      if (!partnerCreate.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || partnerCreate.data.length !== 1 || partnerCreate.data[0] !== 1 || !partnerCreate.keys[0]?.pubkey.equals(from) || !partnerCreate.keys[1]?.pubkey.equals(partnerDst) || !partnerCreate.keys[2]?.pubkey.equals(partnerWallet) || !partnerCreate.keys[3]?.pubkey.equals(mint) || !partnerCreate.keys[5]?.pubkey.equals(programId)) {
         fail("Unexpected partner token account in the claim link transaction.");
       }
       const partnerXfer = rest[6]!;
-      if (!partnerXfer.programId.equals(TOKEN_PROGRAM_ID) || partnerXfer.data[0] !== 12 || partnerXfer.data.length !== 10) fail("Expected the referral partner fee transfer.");
-      if (!partnerXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !partnerXfer.keys[1]?.pubkey.equals(mint) || !partnerXfer.keys[2]?.pubkey.equals(partnerDst) || !partnerXfer.keys[3]?.pubkey.equals(from)) fail("The referral partner share doesn't go to the partner.");
+      if (!partnerXfer.programId.equals(programId) || partnerXfer.data[0] !== 12 || partnerXfer.data.length !== 10) fail("Expected the referral partner fee transfer.");
+      if (!partnerXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from, false, programId)) || !partnerXfer.keys[1]?.pubkey.equals(mint) || !partnerXfer.keys[2]?.pubkey.equals(partnerDst) || !partnerXfer.keys[3]?.pubkey.equals(from)) fail("The referral partner share doesn't go to the partner.");
       if (partnerXfer.data.readBigUInt64LE(1) !== plan.partner.partnerFeeRaw || partnerXfer.data[9] !== asset.decimals) fail("The referral partner share changed since review.");
       if (feeXfer.data.readBigUInt64LE(1) + partnerXfer.data.readBigUInt64LE(1) !== plan.feeRaw) fail("The SolPortal fee changed since review.");
     }
@@ -696,8 +815,8 @@ export function checkFundInstructions(
 
 /**
  * What a pinned asset's associated token account address actually holds
- * (claim-client.ts validates program owner, exact 165-byte shape, mint, token
- * owner, and state before naming one valid or frozen). `unusable` is anything
+ * (claim-client.ts validates program owner, account shape and extensions,
+ * mint, token owner, and state before naming one valid or frozen). `unusable` is anything
  * else sitting at the address: a plain dusted account, the wrong program,
  * shape, mint, owner, or state. It is never transferred from or closed.
  */
@@ -722,14 +841,22 @@ export type ClaimHoldings = {
   bonkAccount: boolean;
   /** The validated state of the one-time account's BONK token account. */
   bonkAta: AtaState;
+  /** PUMP raw amount in a valid or frozen token account (0n when absent or unusable; mainnet only). */
+  pumpRaw: bigint;
+  /** A correctly identified PUMP token account exists (valid or frozen only, never plain dust). */
+  pumpAccount: boolean;
+  /** The validated state of the one-time account's PUMP token account. */
+  pumpAta: AtaState;
 };
 
-/** Per-asset view of holdings, in descriptor order (USDC, then BONK). */
+/** Per-asset view of holdings, in descriptor order (USDC, BONK, then PUMP). */
 function holdingsAssets(h: ClaimHoldings): Array<{ asset: ClaimSplAsset; raw: bigint; account: boolean; ata: AtaState }> {
   return CLAIM_SPL_ASSETS.map((asset) =>
     asset.token === "USDC"
       ? { asset, raw: h.usdcRaw, account: h.usdcAccount, ata: h.ata }
-      : { asset, raw: h.bonkRaw, account: h.bonkAccount, ata: h.bonkAta },
+      : asset.token === "BONK"
+        ? { asset, raw: h.bonkRaw, account: h.bonkAccount, ata: h.bonkAta }
+        : { asset, raw: h.pumpRaw, account: h.pumpAccount, ata: h.pumpAta },
   );
 }
 
@@ -758,7 +885,8 @@ function ataChanged(a: AtaState, b: AtaState): boolean {
 export function holdingsChanged(a: ClaimHoldings, b: ClaimHoldings): boolean {
   if (a.lamports !== b.lamports || a.usdcRaw !== b.usdcRaw || a.usdcAccount !== b.usdcAccount) return true;
   if (a.bonkRaw !== b.bonkRaw || a.bonkAccount !== b.bonkAccount) return true;
-  return ataChanged(a.ata, b.ata) || ataChanged(a.bonkAta, b.bonkAta);
+  if (a.pumpRaw !== b.pumpRaw || a.pumpAccount !== b.pumpAccount) return true;
+  return ataChanged(a.ata, b.ata) || ataChanged(a.bonkAta, b.bonkAta) || ataChanged(a.pumpAta, b.pumpAta);
 }
 
 export type SweepPlan = {
@@ -770,7 +898,12 @@ export type SweepPlan = {
   receiverAta: AtaState;
   /** The validated state of the receiver's BONK token account. */
   receiverBonkAta: AtaState;
+  /** The validated state of the receiver's PUMP token account. */
+  receiverPumpAta: AtaState;
+  /** Live rent for a classic 165-byte token account (claim-client reads it). */
   tokenRentLamports?: number;
+  /** Live rent per asset by token, for accounts larger than 165 bytes (PUMP). */
+  rentByToken?: Partial<Record<ClaimToken, number>>;
 };
 
 type SweepAsset = {
@@ -797,7 +930,7 @@ function sweepAssets(p: SweepPlan): SweepAsset[] {
       mint: new PublicKey(mintAddress),
       raw: held.raw,
       ata: held.ata,
-      receiverAta: asset.token === "USDC" ? p.receiverAta : p.receiverBonkAta,
+      receiverAta: asset.token === "USDC" ? p.receiverAta : asset.token === "BONK" ? p.receiverBonkAta : p.receiverPumpAta,
       moving: held.ata.kind === "valid" && held.raw > 0n,
       close: held.ata.kind === "valid",
     });
@@ -813,7 +946,7 @@ function sweepAssets(p: SweepPlan): SweepAsset[] {
  */
 export function sweepCuLimit(p: SweepPlan): number {
   const active = sweepAssets(p).filter((a) => a.close).length;
-  return active > 1 ? 100_000 : SWEEP_CU_LIMIT;
+  return active > 2 ? 140_000 : active > 1 ? 100_000 : SWEEP_CU_LIMIT;
 }
 
 export function sweepFeeLamports(p: SweepPlan): number {
@@ -826,8 +959,21 @@ export function sweepFeeLamports(p: SweepPlan): number {
  * account: a zero-balance claim account is simply closed, with no receiver rent deducted.
  */
 export function sweepSolLamports(p: SweepPlan): number {
-  const rentEach = p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS;
-  const rent = sweepAssets(p).filter((a) => a.moving && a.receiverAta.kind === "absent").length * rentEach;
+  // Each moving asset deducts the exact rent its receiver account will cost:
+  // live rent when the client read it, else the step-rent figure for the
+  // descriptor's account size. Any escrowed allowance above that (PUMP)
+  // stays in the SOL remainder and sweeps to the receiver.
+  const rent = sweepAssets(p)
+    .filter((a) => a.moving && a.receiverAta.kind === "absent")
+    .reduce(
+      (sum, a) =>
+        sum +
+        (p.rentByToken?.[a.asset.token] ??
+          (a.asset.ataSizeBytes === 165
+            ? (p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS)
+            : step3RentFallbackLamports(a.asset.ataSizeBytes))),
+      0,
+    );
   return p.holdings.lamports - sweepFeeLamports(p) - rent;
 }
 
@@ -860,12 +1006,15 @@ function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol
     if (a.account !== (a.ata.kind === "valid" || a.ata.kind === "frozen")) throw new Error("This link's holdings could not be read. Nothing was sent.");
     if ((a.ata.kind === "valid" || a.ata.kind === "frozen") && a.ata.amountRaw !== a.raw) throw new Error("This link's holdings could not be read. Nothing was sent.");
     if ((a.ata.kind === "absent" || a.ata.kind === "unusable") && a.raw !== 0n) throw new Error("This link's holdings could not be read. Nothing was sent.");
-    // A BONK holding on devnet is not a shape this code ever reads or sweeps.
+    // A BONK/PUMP holding on devnet is not a shape this code ever reads or sweeps.
     if (!a.asset.mints[p.network] && (a.raw !== 0n || a.account || a.ata.kind !== "absent")) {
       throw new Error("This link's holdings could not be read. Nothing was sent.");
     }
   }
   if (p.tokenRentLamports !== undefined && (!Number.isSafeInteger(p.tokenRentLamports) || p.tokenRentLamports <= 0)) throw new Error("Token account rent could not be read. Nothing was sent.");
+  for (const rent of Object.values(p.rentByToken ?? {})) {
+    if (rent !== undefined && (!Number.isSafeInteger(rent) || rent <= 0)) throw new Error("Token account rent could not be read. Nothing was sent.");
+  }
   const assets = sweepAssets(p);
   for (const a of assets) {
     // A correctly identified frozen token account refuses plainly rather than sweeping the SOL
@@ -899,13 +1048,14 @@ export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeig
   );
   for (const a of assets) {
     if (!a.close) continue;
-    const ours = getAssociatedTokenAddressSync(a.mint, claim);
+    const programId = new PublicKey(a.asset.programId);
+    const ours = getAssociatedTokenAddressSync(a.mint, claim, false, programId);
     if (a.moving) {
-      const theirs = getAssociatedTokenAddressSync(a.mint, to, true);
-      if (a.receiverAta.kind === "absent") tx.add(createAssociatedTokenAccountIdempotentInstruction(claim, theirs, to, a.mint));
-      tx.add(createTransferCheckedInstruction(ours, a.mint, theirs, claim, a.raw, a.asset.decimals));
+      const theirs = getAssociatedTokenAddressSync(a.mint, to, true, programId);
+      if (a.receiverAta.kind === "absent") tx.add(createAssociatedTokenAccountIdempotentInstruction(claim, theirs, to, a.mint, programId));
+      tx.add(createTransferCheckedInstruction(ours, a.mint, theirs, claim, a.raw, a.asset.decimals, [], programId));
     }
-    tx.add(createCloseAccountInstruction(ours, to, claim));
+    tx.add(createCloseAccountInstruction(ours, to, claim, [], programId));
   }
   if (sol > 0) tx.add(SystemProgram.transfer({ fromPubkey: claim, toPubkey: to, lamports: sol }));
   return tx;
@@ -954,7 +1104,7 @@ export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: bool
       if (ix.programId.toBase58() !== COMPUTE_BUDGET_ID || ix.data.length !== 9 || ix.data[0] !== 3 || ix.data.readBigUInt64LE(1) !== BigInt(SWEEP_CU_PRICE_MICRO_LAMPORTS)) fail("Unexpected compute budget in the sweep.");
       keys(ix, []);
     } else if (w.kind === "create" && a) {
-      const theirs = getAssociatedTokenAddressSync(a.mint, to, true);
+      const theirs = getAssociatedTokenAddressSync(a.mint, to, true, new PublicKey(a.asset.programId));
       if (!ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || ix.data.length !== 1 || ix.data[0] !== 1) fail("Unexpected token account create in the sweep.");
       keys(ix, [
         [claim, true, true],
@@ -962,12 +1112,13 @@ export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: bool
         [to, false, false],
         [a.mint, false, false],
         [SystemProgram.programId, false, false],
-        [TOKEN_PROGRAM_ID, false, false],
+        [new PublicKey(a.asset.programId), false, false],
       ]);
     } else if (w.kind === "transfer" && a) {
-      const ours = getAssociatedTokenAddressSync(a.mint, claim);
-      const theirs = getAssociatedTokenAddressSync(a.mint, to, true);
-      if (!ix.programId.equals(TOKEN_PROGRAM_ID) || ix.data.length !== 10 || ix.data[0] !== 12) fail(`Expected a checked ${a.asset.token} transfer in the sweep.`);
+      const programId = new PublicKey(a.asset.programId);
+      const ours = getAssociatedTokenAddressSync(a.mint, claim, false, programId);
+      const theirs = getAssociatedTokenAddressSync(a.mint, to, true, programId);
+      if (!ix.programId.equals(programId) || ix.data.length !== 10 || ix.data[0] !== 12) fail(`Expected a checked ${a.asset.token} transfer in the sweep.`);
       if (ix.data.readBigUInt64LE(1) !== a.raw || ix.data[9] !== a.asset.decimals) fail(`The ${a.asset.token} amount changed since review.`);
       keys(ix, [
         [ours, false, true],
@@ -976,8 +1127,9 @@ export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: bool
         [claim, true, false],
       ]);
     } else if (w.kind === "close" && a) {
-      const ours = getAssociatedTokenAddressSync(a.mint, claim);
-      if (!ix.programId.equals(TOKEN_PROGRAM_ID) || ix.data.length !== 1 || ix.data[0] !== 9) fail("Expected a token account close in the sweep.");
+      const programId = new PublicKey(a.asset.programId);
+      const ours = getAssociatedTokenAddressSync(a.mint, claim, false, programId);
+      if (!ix.programId.equals(programId) || ix.data.length !== 1 || ix.data[0] !== 9) fail("Expected a token account close in the sweep.");
       keys(ix, [
         [ours, false, true],
         [to, false, true],

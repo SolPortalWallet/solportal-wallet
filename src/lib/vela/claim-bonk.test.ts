@@ -84,12 +84,13 @@ beforeEach(() => { process.env.VITE_CLAIM_LINKS_MAINNET = "true"; });
 afterEach(() => { delete process.env.VITE_CLAIM_LINKS_MAINNET; });
 
 function holdings(over: Partial<ClaimHoldings> = {}): ClaimHoldings {
-  return {
+  const base: ClaimHoldings = {
     lamports: TOKEN_ACCOUNT_RENT_LAMPORTS + 10_000,
     usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" },
     bonkRaw: BONK_100K, bonkAccount: true, bonkAta: { kind: "valid", amountRaw: BONK_100K },
-    ...over,
+    pumpRaw: 0n, pumpAccount: false, pumpAta: { kind: "absent" },
   };
+  return Object.assign(base, over);
 }
 function sweepPlan(over: Partial<SweepPlan> = {}): SweepPlan {
   return {
@@ -98,7 +99,7 @@ function sweepPlan(over: Partial<SweepPlan> = {}): SweepPlan {
     to: RECEIVER,
     holdings: holdings(),
     receiverAta: { kind: "absent" },
-    receiverBonkAta: { kind: "absent" },
+    receiverBonkAta: { kind: "absent" }, receiverPumpAta: { kind: "absent" },
     ...over,
   };
 }
@@ -113,8 +114,8 @@ function mintBytes(opts: { decimals?: number; initialized?: boolean; freeze?: bo
 /* ---------------- descriptor / identity ---------------- */
 
 test("BONK descriptor is drift-pinned to the SPL send registry and logo file", () => {
-  assert.deepEqual([...CLAIM_TOKENS], ["SOL", "USDC", "BONK"]);
-  assert.deepEqual(CLAIM_SPL_ASSETS.map((a) => a.token), ["USDC", "BONK"]);
+  assert.deepEqual([...CLAIM_TOKENS], ["SOL", "USDC", "BONK", "PUMP"]);
+  assert.deepEqual(CLAIM_SPL_ASSETS.map((a) => a.token), ["USDC", "BONK", "PUMP"]);
   const asset = claimSplAsset("BONK")!;
   const send = splSendAsset(BONK_MINT)!;
   assert.equal(asset.mints.mainnet, BONK_MINT);
@@ -342,8 +343,8 @@ test("double-claim race: changed BONK holdings refuse before signing", async () 
     /changed since you saw it/,
   );
   assert.equal(holdingsChanged(holdings(), holdings({ bonkRaw: 1n, bonkAta: { kind: "valid", amountRaw: 1n } })), true);
-  assert.equal(holdingsEmpty(holdings({ lamports: 0, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } })), true);
-  assert.equal(claimDust(holdings({ lamports: 8_000, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } })), true);
+  assert.equal(holdingsEmpty(holdings({ lamports: 0, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" }, pumpRaw: 0n, pumpAccount: false, pumpAta: { kind: "absent" } })), true);
+  assert.equal(claimDust(holdings({ lamports: 8_000, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" }, pumpRaw: 0n, pumpAccount: false, pumpAta: { kind: "absent" } })), true);
 });
 
 /* ---------------- request / receipt / store twins ---------------- */
@@ -367,7 +368,7 @@ test("BONK request: validates, ceilings, no direct pay, unknown asset refuses", 
 });
 
 test("receipt BONK appended: old checksums unchanged, BONK round-trips, tamper refuses", () => {
-  assert.deepEqual([...REQUEST_ASSETS], ["SOL", "USDC", "ETH", "BNB", "BTC", "GRAM", "BONK"]);
+  assert.deepEqual([...REQUEST_ASSETS], ["SOL", "USDC", "ETH", "BNB", "BTC", "GRAM", "BONK", "PUMP"]);
   const fixed = (n: number) => new Uint8Array(n).fill(7);
   // Golden references minted before BONK existed: index-bound checksum unchanged.
   assert.equal(mintRequestReference("SOL", fixed), "SP-SOL-0W3G-E1R7-0W3G-E1R7-A");
@@ -490,5 +491,5 @@ test("Practice BONK is simulated only: no signer, no mainnet path in the page", 
   assert.ok(!/landSigned|signAndSend|mainnetConnection|prepareSweep|buildFundTx/.test(page));
   const sender = readFileSync(new URL("../../components/vela/claim-links-page.tsx", import.meta.url), "utf8");
   assert.match(sender, /CLAIM_TOKENS\.map/);
-  assert.ok(!/"WIF"|"PUMP"|"JUP"/.test(sender));
+  assert.ok(!/"WIF"|"JUP"/.test(sender));
 });
