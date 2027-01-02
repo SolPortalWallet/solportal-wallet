@@ -27,6 +27,8 @@ import { ArrowDown, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Info, Mail, Plu
 import type { CoinTimeframe } from "@/lib/telegram/coin-chart";
 import {
   coinDetailAbout,
+  coinDetailCapsLedger,
+  coinDetailSafetyLine,
   coinDetailDoors,
   bnbMarketGatedTradeLabels,
   coinDetailKey,
@@ -52,7 +54,8 @@ import {
 } from "@/lib/vela/coin-detail";
 import { BIG_FOUR_CHART_SOURCE, bigFourChartId, parseBigFourChart } from "@/lib/vela/big-four-chart";
 import { formatAmt, formatCompactUsd, formatUsd, shortAddr } from "@/lib/vela/format";
-import { MAINNET_BETA_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL } from "@/lib/vela/mainnet-core";
+import { MAINNET_BETA_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, TON_SEND_CAP_TON } from "@/lib/vela/mainnet-core";
+import { XCHAIN_MAX_SOL } from "@/lib/vela/xchain";
 import { privateImageSrc } from "@/lib/vela/private-image";
 import {
   coinSheetChangeText,
@@ -396,9 +399,23 @@ export function CoinDetailView({
     coin,
     practice,
     swapCapSol: MAINNET_SWAP_CAP_SOL,
-    xchainCapSol: MAINNET_SEND_CAP_SOL,
+    xchainCapSol: XCHAIN_MAX_SOL,
     claimCapSol: MAINNET_BETA_CAP_SOL,
   });
+  const safety = coinDetailSafetyLine(coin);
+  const capsLedger = coinDetailCapsLedger({
+    coin,
+    practice,
+    swapCapSol: MAINNET_SWAP_CAP_SOL,
+    xchainCapSol: XCHAIN_MAX_SOL,
+    claimCapSol: MAINNET_BETA_CAP_SOL,
+    sendCapSol: MAINNET_SEND_CAP_SOL,
+    gramSendCap: TON_SEND_CAP_TON,
+  });
+  const identityLine =
+    coin.kind === "solana"
+      ? `Network Solana · Ticker ${coin.symbol} · ${sol ? "Native coin" : "Token"}`
+      : `Network ${coin.networkName} · Ticker ${coin.symbol} · ${safety?.kind === "native" ? "Native coin" : "Token"}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={`${coin.name} ${coin.symbol}`} onClick={onClose}>
@@ -533,124 +550,204 @@ export function CoinDetailView({
           </div>
         ) : null}
 
-        <h3 className="mt-5 flex items-center gap-1.5 font-serif text-lg font-bold">
-          Stats <Info className="size-4 text-muted" aria-hidden />
-          <span className="text-xs font-normal text-muted">Tap a box — where it came from</span>
-        </h3>
-        <div className="mt-2 grid grid-cols-2 gap-2" data-testid="coin-detail-stats">
-          {stats.map((stat) => (
-            <button
-              key={stat.id}
-              type="button"
-              data-testid={`coin-detail-stat-${stat.id}`}
-              aria-haspopup="dialog"
-              aria-label={`Explain ${stat.label}`}
-              onClick={() => setExplainStat(stat)}
-              className="min-w-0 rounded-card border border-line bg-surface px-3 py-3 text-left active:border-[#e0b86a]/60"
-            >
-              <p className="flex items-center gap-1 text-[11px] font-semibold tracking-widest text-muted uppercase">
-                <span className="truncate">{stat.label}</span>
-                <Info className="size-3 shrink-0 text-[#e0b86a]/70" aria-hidden />
-              </p>
-              <p className="mt-1 truncate text-base font-semibold tabular-nums">
-                {stat.value === null ? "—" : stat.kind === "usd" ? formatCompactUsd(stat.value) : Math.round(stat.value).toLocaleString("en-US")}
-              </p>
-            </button>
-          ))}
-        </div>
+        {/* Lower detail (Joe 2027-01-02): Designer 4 glass plates +
+            Designer 5 stamps below the doors. Postmark sits at the
+            top of this section, never over door logic. */}
+        <div className="relative mt-6">
+          <div
+            aria-hidden
+            data-testid="coin-detail-postmark"
+            className="pointer-events-none absolute -top-3 right-1 z-10 grid size-[72px] rotate-[8deg] place-items-center rounded-full border border-dashed border-[#e0b86a]/70 bg-black/55 text-center shadow-[0_2px_10px_rgba(0,0,0,0.5)]"
+          >
+            <span className="px-1 leading-tight">
+              <span className="block text-[7px] font-bold tracking-[0.22em] text-[#e0b86a]">SOLPORTAL</span>
+              <span className="block truncate font-serif text-[13px] font-bold text-[#f6ecd4]">{coin.symbol}</span>
+              <span className="block text-[7px] font-bold tracking-[0.3em] text-[#e0b86a]">DETAIL</span>
+            </span>
+          </div>
 
-        <h3 className="mt-5 font-serif text-lg font-bold">Transactions</h3>
-        <div className="mt-2 rounded-card border border-line bg-surface px-3 py-3" data-testid="coin-detail-txns">
-          {txns.buys !== null || txns.sells !== null ? (
-            <>
-              <TxnBar
-                left={txns.buys}
-                right={txns.sells}
-                leftText={txns.buys === null ? "— buys" : `${Math.round(txns.buys).toLocaleString("en-US")} buys`}
-                rightText={txns.sells === null ? "— sells" : `${Math.round(txns.sells).toLocaleString("en-US")} sells`}
-              />
-              {txns.buyUsd !== null || txns.sellUsd !== null ? (
+          <div className="flex items-center gap-2 pr-20">
+            <StampLabel>STATS</StampLabel>
+            <span className="flex items-center gap-1 text-[11px] text-muted">
+              <Info className="size-3.5 shrink-0" aria-hidden /> Tap a stat — where it came from
+            </span>
+          </div>
+          <div
+            className="relative mt-2 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.14),rgba(224,184,106,0.03)_45%,rgba(0,0,0,0.35))] shadow-[inset_0_1px_0_rgba(240,205,132,0.25)]"
+            data-testid="coin-detail-stats"
+          >
+            <Rivets />
+            <div className="grid grid-cols-2">
+              {stats.map((stat, i) => (
+                <button
+                  key={stat.id}
+                  type="button"
+                  data-testid={`coin-detail-stat-${stat.id}`}
+                  aria-haspopup="dialog"
+                  aria-label={`Explain ${stat.label}`}
+                  onClick={() => setExplainStat(stat)}
+                  className={`min-w-0 px-3.5 py-3 text-left active:bg-[#e0b86a]/10 ${i % 2 === 1 ? "border-l border-[#e0b86a]/25" : ""} ${i >= 2 ? "border-t border-[#e0b86a]/25" : ""}`}
+                >
+                  <p className="flex items-center gap-1 text-[10px] font-bold tracking-[0.16em] text-[#c9a45c] uppercase">
+                    <span className="truncate">{stat.label}</span>
+                    <Info className="size-3 shrink-0 text-[#e0b86a]/70" aria-hidden />
+                  </p>
+                  <p className="mt-1 truncate font-serif text-[22px] leading-none font-bold tabular-nums text-[#f6ecd4]">
+                    {stat.value === null ? "—" : stat.kind === "usd" ? formatCompactUsd(stat.value) : Math.round(stat.value).toLocaleString("en-US")}
+                  </p>
+                  {stat.id === "transactions-24h" && txns.buys === null && txns.sells === null ? (
+                    <p className="mt-1 text-[10px] text-muted">Buy / sell split unavailable</p>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+            {txns.buys !== null || txns.sells !== null ? (
+              <div className="border-t border-[#e0b86a]/25 px-3.5 py-3" data-testid="coin-detail-txns">
                 <TxnBar
-                  left={txns.buyUsd}
-                  right={txns.sellUsd}
-                  leftText={txns.buyUsd === null ? "— buy vol" : `${formatCompactUsd(txns.buyUsd)} buy vol`}
-                  rightText={txns.sellUsd === null ? "— sell vol" : `${formatCompactUsd(txns.sellUsd)} sell vol`}
+                  left={txns.buys}
+                  right={txns.sells}
+                  leftText={txns.buys === null ? "— buys" : `${Math.round(txns.buys).toLocaleString("en-US")} buys`}
+                  rightText={txns.sells === null ? "— sells" : `${Math.round(txns.sells).toLocaleString("en-US")} sells`}
                 />
-              ) : null}
-              <p className="mt-2 text-[11px] text-muted">
-                {txns.sample ? "Recent trade sample from one credited pool — not a census." : "Reported for one credited pool, past 24h."}
-              </p>
-            </>
-          ) : txns.total24h !== null ? (
-            <p className="text-sm tabular-nums">
-              {Math.round(txns.total24h).toLocaleString("en-US")} transactions <span className="text-muted">past 24h · buy/sell split unavailable</span>
+                {txns.buyUsd !== null || txns.sellUsd !== null ? (
+                  <TxnBar
+                    left={txns.buyUsd}
+                    right={txns.sellUsd}
+                    leftText={txns.buyUsd === null ? "— buy vol" : `${formatCompactUsd(txns.buyUsd)} buy vol`}
+                    rightText={txns.sellUsd === null ? "— sell vol" : `${formatCompactUsd(txns.sellUsd)} sell vol`}
+                  />
+                ) : null}
+                <p className="mt-2 text-[11px] text-muted">
+                  {txns.sample ? "Recent trade sample from one credited pool — not a census." : "Reported for one credited pool, past 24h."}
+                </p>
+              </div>
+            ) : null}
+          </div>
+          <p className="mt-1.5 flex justify-between gap-2 text-[11px] text-muted">
+            <span>Real fields only — a dash means unread, never 0.</span>
+            <span className="shrink-0">Tap for source</span>
+          </p>
+
+          {coin.kind === "solana" ? (
+            <div className="relative mt-4 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.35)_60%)] px-3.5 py-3" data-testid="coin-detail-token-check">
+              <Rivets />
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-[11px] font-bold tracking-[0.18em] text-[#e0b86a] uppercase">Token Check</p>
+                {check.kind === "done" ? (
+                  <button type="button" onClick={() => setDetailsOpen(true)} className="shrink-0 text-xs font-semibold text-[#e0b86a]">
+                    {check.result.verdict.label} · signals ›
+                  </button>
+                ) : check.kind === "error" ? (
+                  <button type="button" onClick={onRetryCheck} className="shrink-0 text-xs font-semibold text-[#e0b86a]">
+                    Unavailable · retry
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-xs text-muted">checking…</span>
+                )}
+              </div>
+              <div className="mt-3 grid grid-cols-4 gap-2 text-center">
+                <Signal label="Mint" value={checkData ? (checkData.mintAuthority === "yes" ? "active" : checkData.mintAuthority === "no" ? "revoked" : "—") : "—"} />
+                <Signal label="Freeze" value={checkData ? (checkData.freezeAuthority === "yes" ? "active" : checkData.freezeAuthority === "no" ? "none" : "—") : "—"} />
+                <Signal label="Top 10" value={checkData?.top10Pct != null ? `${Math.round(checkData.top10Pct)}%` : "—"} />
+                <Signal label="Liquidity" value={answer?.liquidityUsd != null ? formatCompactUsd(answer.liquidityUsd) : "—"} />
+              </div>
+              <p className="mt-2 text-[11px] text-muted">Signals only — not a safety verdict. A dash means unread, never safe.</p>
+            </div>
+          ) : safety ? (
+            <p
+              className="mt-4 flex items-start gap-2.5 rounded-[14px] border border-[#e0b86a]/40 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.3)_65%)] px-3.5 py-3 text-sm text-pretty text-[#f6ecd4]"
+              data-testid="coin-detail-safety"
+            >
+              <span aria-hidden className="mt-0.5 grid size-6 shrink-0 rotate-45 place-items-center rounded-[5px] border border-[#e0b86a]/70">
+                <span className="size-1.5 rounded-full bg-[#e0b86a]" />
+              </span>
+              <span>{safety.text}</span>
             </p>
-          ) : (
-            <p className="text-sm text-muted">Transaction data unavailable for this coin right now.</p>
-          )}
+          ) : null}
+
+          <div className="relative mt-4 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.35)_60%)] px-3.5 py-3">
+            <Rivets />
+            <h3 className="font-serif text-lg font-bold text-[#f6ecd4]">About {coin.symbol}</h3>
+            {about ? <p className="mt-1 text-sm text-pretty text-muted">{about}</p> : null}
+            <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted" data-testid="coin-detail-identity">
+              <span aria-hidden className="size-1.5 rotate-45 bg-[#e0b86a]/80" />
+              <span>{identityLine}</span>
+              {coin.kind === "solana" ? (
+                <span className="flex items-center gap-1 font-mono text-xs break-all select-text" data-testid="coin-detail-mint">
+                  <span className="min-w-0 truncate" title={coin.mint}>Mint {shortAddr(coin.mint)}</span>
+                  <CopyAddressButton address={coin.mint} label="mint" />
+                </span>
+              ) : null}
+            </p>
+          </div>
+
+          {capsLedger.length > 0 ? (
+          <>
+          <div className="mt-5 flex items-center justify-between gap-2">
+            <StampLabel>WHAT YOU CAN DO</StampLabel>
+            <span className="shrink-0 rounded-full border border-[#e0b86a]/50 px-2.5 py-1 text-[10px] font-bold tracking-[0.18em] text-[#e0b86a]">
+              {practice ? "PRACTICE" : "BETA CAPS"}
+            </span>
+          </div>
+          <div
+            className="relative mt-2 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.12),rgba(0,0,0,0.35)_60%)]"
+            data-testid="coin-detail-caps-ledger"
+          >
+            <Rivets />
+            {capsLedger.map((row, i) => (
+              <div key={row.id} className={`flex items-center gap-2 px-3.5 py-3 ${i > 0 ? "border-t border-[#e0b86a]/20" : ""}`}>
+                <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-[#e0b86a]/80" />
+                <span className="w-[112px] shrink-0 min-w-0">
+                  <span className="block truncate font-serif text-[17px] leading-tight font-bold text-[#f6ecd4]">{row.label}</span>
+                  <span className="block text-xs leading-tight text-pretty text-muted">{row.sub}</span>
+                </span>
+                <span className="min-w-0 flex-1 text-right">
+                  <span className="block text-[15px] leading-tight font-bold text-pretty tabular-nums text-[#f6ecd4]">{row.value}</span>
+                  <span className="block text-xs leading-tight text-pretty text-muted">{row.subValue}</span>
+                </span>
+                <span aria-hidden className="h-11 shrink-0 border-l border-dashed border-[#e0b86a]/40" />
+                <span
+                  aria-hidden
+                  className="grid size-12 shrink-0 -rotate-6 place-items-center rounded-full border border-dashed border-[#e0b86a]/75 bg-black/40 text-center"
+                >
+                  <span className="px-0.5 leading-tight">
+                    <span className="block text-[7px] font-bold tracking-[0.18em] text-[#c9a45c]">{row.sealTop}</span>
+                    <span className="block text-[9px] font-extrabold whitespace-nowrap text-[#f6ecd4]">{row.sealBottom}</span>
+                  </span>
+                </span>
+              </div>
+            ))}
+          </div>
+          </>
+          ) : null}
+
+          <div
+            className="relative mt-4 flex items-center gap-3 overflow-hidden rounded-[18px] border border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.14),rgba(0,0,0,0.35)_60%)] px-3.5 py-3"
+            data-testid="coin-detail-bronze"
+          >
+            <Rivets />
+            <span className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-full border border-dashed border-[#e0b86a]/70 p-1">
+              <img
+                src="/solomon-pass-tier-earned.svg"
+                alt="Bronze Solomon Pass medallion"
+                draggable={false}
+                className="size-full scale-[2.7] rounded-full object-cover object-[10%_40%]"
+              />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="font-serif text-[17px] font-bold text-[#f6ecd4]">Solomon Pass · Bronze</span>
+                <span className="rounded-full border border-[#e0b86a]/50 px-2 py-0.5 text-[9px] font-bold tracking-[0.16em] text-[#e0b86a]">FREE · NO NFT</span>
+              </span>
+              <span className="mt-1 block text-[13px] leading-snug text-pretty text-muted">
+                {practice ? "Practice doesn't earn it — mainnet only. " : ""}A fee-paying Solana mainnet swap or reclaim activates it: <strong className="text-[#f6ecd4]">1 free burn/reclaim a month</strong> (≤10 accounts, fee waived ≤0.0005 SOL). Earn and free-burn phone proof still being checked.
+              </span>
+            </span>
+          </div>
+
+          <p className="mt-3 text-center text-[11px] text-pretty text-muted" data-testid="coin-detail-small-print">{smallPrint}</p>
         </div>
 
-        {coin.kind === "solana" ? (
-          <div className="mt-4 rounded-card border border-[#e0b86a]/35 bg-surface px-3 py-3" data-testid="coin-detail-token-check">
-            <div className="flex items-baseline justify-between gap-2">
-              <p className="text-[11px] font-bold tracking-[0.18em] text-[#e0b86a] uppercase">Token Check</p>
-              {check.kind === "done" ? (
-                <button type="button" onClick={() => setDetailsOpen(true)} className="shrink-0 text-xs font-semibold text-[#e0b86a]">
-                  {check.result.verdict.label} · signals ›
-                </button>
-              ) : check.kind === "error" ? (
-                <button type="button" onClick={onRetryCheck} className="shrink-0 text-xs font-semibold text-[#e0b86a]">
-                  Unavailable · retry
-                </button>
-              ) : (
-                <span className="shrink-0 text-xs text-muted">checking…</span>
-              )}
-            </div>
-            <div className="mt-3 grid grid-cols-4 gap-2 text-center">
-              <Signal label="Mint" value={checkData ? (checkData.mintAuthority === "yes" ? "active" : checkData.mintAuthority === "no" ? "revoked" : "—") : "—"} />
-              <Signal label="Freeze" value={checkData ? (checkData.freezeAuthority === "yes" ? "active" : checkData.freezeAuthority === "no" ? "none" : "—") : "—"} />
-              <Signal label="Top 10" value={checkData?.top10Pct != null ? `${Math.round(checkData.top10Pct)}%` : "—"} />
-              <Signal label="Liquidity" value={answer?.liquidityUsd != null ? formatCompactUsd(answer.liquidityUsd) : "—"} />
-            </div>
-            <p className="mt-2 text-[11px] text-muted">Signals only — not a safety verdict. A dash means unread, never safe.</p>
-          </div>
-        ) : (
-          <div className="mt-4 rounded-card border border-line bg-surface px-3 py-3" data-testid="coin-detail-token-check">
-            <p className="text-[11px] font-bold tracking-[0.18em] text-[#e0b86a] uppercase">Token Check</p>
-            <p className="mt-1 text-sm text-muted">Token Check reads Solana mints — it doesn&apos;t cover {coin.symbol} on {coin.networkName}.</p>
-          </div>
-        )}
-
-        <h3 className="mt-5 font-serif text-lg font-bold">About</h3>
-        {about ? <p className="mt-1 text-sm text-pretty text-muted">{about}</p> : null}
-        <div className="mt-3 grid grid-cols-3 gap-2 text-sm">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{coin.kind === "solana" ? "Mint address" : "Network"}</p>
-            {coin.kind === "solana" ? (
-              <p className="mt-1 flex items-center gap-1 font-mono text-xs break-all select-text" data-testid="coin-detail-mint">
-                <span className="min-w-0 truncate" title={coin.mint}>{shortAddr(coin.mint)}</span>
-                <CopyAddressButton address={coin.mint} label="mint" />
-              </p>
-            ) : (
-              <p className="mt-1 truncate font-semibold">{coin.networkName}</p>
-            )}
-          </div>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Ticker</p>
-            <p className="mt-1 truncate font-semibold">{coin.symbol}</p>
-          </div>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Network</p>
-            <p className="mt-1 truncate font-semibold">{coin.kind === "solana" ? "Solana" : coin.networkName}</p>
-          </div>
-        </div>
-
-        <p className="mt-4 flex items-center gap-2 rounded-card border border-[#e0b86a]/30 bg-[#e0b86a]/5 px-3 py-2.5 text-xs text-muted" data-testid="coin-detail-bronze">
-          <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 font-serif font-bold text-[#e0b86a]">B</span>
-          Bronze Pass perk — holder perks unlock in Solomon Pass. No price promise.
-        </p>
-
-        <p className="mt-3 text-[11px] text-pretty text-muted" data-testid="coin-detail-small-print">{smallPrint}</p>
         {gatedReasons.length ? (
           <ul className="mt-1 space-y-0.5 text-[11px] text-pretty text-muted" data-testid="coin-detail-gated">
             {[...new Set(gatedReasons)].map((reason) => (
@@ -1042,6 +1139,27 @@ function CoinIcon({ symbol, src }: { symbol: string; src: string | null }) {
   return (
     <span aria-hidden className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-black/60 font-mono text-xs text-[#e0b86a]">
       {symbol.slice(0, 1)}
+    </span>
+  );
+}
+
+/** Designer 5 stamp-label section head: dashed perforation box. */
+function StampLabel({ children }: { children: string }) {
+  return (
+    <h3 className="inline-flex shrink-0 items-center rounded-[6px] border border-dashed border-[#e0b86a]/65 bg-black/40 px-2.5 py-1 text-[11px] font-extrabold tracking-[0.24em] text-[#f6ecd4]">
+      {children}
+    </h3>
+  );
+}
+
+/** Corner rivets on a glass plate; decoration only, never over text. */
+function Rivets() {
+  return (
+    <span aria-hidden className="pointer-events-none absolute inset-0">
+      <span className="absolute top-1.5 left-1.5 size-1.5 rounded-full bg-[radial-gradient(circle_at_35%_35%,#ffe9b8,#a97e35)]" />
+      <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[radial-gradient(circle_at_35%_35%,#ffe9b8,#a97e35)]" />
+      <span className="absolute bottom-1.5 left-1.5 size-1.5 rounded-full bg-[radial-gradient(circle_at_35%_35%,#ffe9b8,#a97e35)]" />
+      <span className="absolute right-1.5 bottom-1.5 size-1.5 rounded-full bg-[radial-gradient(circle_at_35%_35%,#ffe9b8,#a97e35)]" />
     </span>
   );
 }
