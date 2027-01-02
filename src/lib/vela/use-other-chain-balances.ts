@@ -16,7 +16,7 @@ import {
   type OtherChainAmounts,
   type OtherChainId,
 } from "@/lib/vela/mainnet-portfolio";
-import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
+import { OTHER_ECOSYSTEM_COINS, type OtherEcosystemCoin, type OtherEcosystemCoinId } from "@/lib/vela/other-ecosystem-registry";
 
 export type OtherChainBalances = {
   /** Where the addresses stand: null while deriving, "no-phrase" for private-key wallets. */
@@ -85,10 +85,10 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number, en
       });
       return out;
     };
-    const readTokens = async () => {
-      const values = await Promise.all(OTHER_ECOSYSTEM_COINS.map((coin) => fetchChainBalance(coin.chain, addresses.evm, ctrl.signal, coin.id)));
+    const readTokens = async (coins: readonly OtherEcosystemCoin[]) => {
+      const values = await Promise.all(coins.map((coin) => fetchChainBalance(coin.chain, addresses.evm, ctrl.signal, coin.id)));
       const out = {} as Record<OtherEcosystemCoinId, number | null>;
-      OTHER_ECOSYSTEM_COINS.forEach((coin, i) => { out[coin.id] = parseChainAmount(values[i] ?? null); });
+      coins.forEach((coin, i) => { out[coin.id] = parseChainAmount(values[i] ?? null); });
       return out;
     };
     const publish = (amounts: OtherChainAmounts, tokenAmounts: Record<OtherEcosystemCoinId, number | null>, settled: boolean) =>
@@ -97,23 +97,27 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number, en
         return { key, amounts, tokenAmounts, settled, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, amounts), tokenEvidenced: mergeEvidencedTokenHolds(sameAddresses ? prev!.tokenEvidenced : null, sameAddresses, tokenAmounts) };
       });
     void (async () => {
-      const [fresh, freshTokens] = await Promise.all([read(MAINNET_OTHER_CHAINS), readTokens()]);
+      const [fresh, freshTokens] = await Promise.all([read(MAINNET_OTHER_CHAINS), readTokens(OTHER_ECOSYSTEM_COINS)]);
       if (ctrl.signal.aborted) return;
-      // Publish known rows immediately: the bounded retry for unknown chains must not delay
+      // Publish known rows immediately: the bounded retry for unknown legs must not delay
       // a coin already read as held (or already known 0) behind the retry delay + re-read.
+      // Registry tokens retry too — before, only native chains did, so a token leg that
+      // blipped (or hit the per-IP budget mid-burst) stayed "Couldn't read" until refresh
+      // even when its native chain recovered on the retry (Joe's phone, 2027-01-02).
       const unknown = MAINNET_OTHER_CHAINS.filter((coin) => fresh[coin.chain] === null);
-      publish(fresh, freshTokens, unknown.length === 0);
-      if (unknown.length > 0) {
+      const unknownTokens = OTHER_ECOSYSTEM_COINS.filter((coin) => freshTokens[coin.id] === null);
+      publish(fresh, freshTokens, unknown.length === 0 && unknownTokens.length === 0);
+      if (unknown.length > 0 || unknownTokens.length > 0) {
         await new Promise<void>((resolve) => {
           const t = setTimeout(resolve, RETRY_DELAY_MS);
           ctrl.signal.addEventListener("abort", () => (clearTimeout(t), resolve()), { once: true });
         });
         if (ctrl.signal.aborted) return;
-        const retry = await read(unknown);
+        const [retry, retryTokens] = await Promise.all([read(unknown), readTokens(unknownTokens)]);
         if (ctrl.signal.aborted) return;
         const merged = { ...fresh };
         for (const coin of unknown) merged[coin.chain] = retry[coin.chain];
-        publish(merged, freshTokens, true);
+        publish(merged, { ...freshTokens, ...retryTokens }, true);
       }
     })();
     return () => ctrl.abort();

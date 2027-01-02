@@ -142,7 +142,14 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: `chainbal:global`, limit: 600, windowMs: 60_000 },
-    { key: `chainbal:${ip}`, limit: 30, windowMs: 60_000 },
+    // One Home load is 17 reads (5 native legs incl. BTC change + 12 pinned
+    // registry tokens) and Home/Market/Receive/send each re-fire them, so
+    // the old 30/min per IP exhausted itself on normal navigation and the
+    // overflow answered balance null — Joe's phone 2027-01-02 showed most
+    // rows "Couldn't read" until the window rolled. 120/min covers several
+    // legitimate loads plus the one bounded retry; the global cap above is
+    // unchanged and still bounds total upstream load.
+    { key: `chainbal:${ip}`, limit: 120, windowMs: 60_000 },
     ...(chain === "ton" ? toncenterBudgetOps("balance", TONCENTER_COST.chainBalance, process.env, ip) : []), // TON: one call + up to two bounded retries (#218), like ton-history
   ]);
   if (!rate.ok) {

@@ -103,6 +103,25 @@ describe("/api/chain-balance", () => {
     assert.equal(calls.length, 0);
   });
 
+  it("per-IP budget covers several full Home loads (17 reads each) before answering null", async () => {
+    // Joe's phone 2027-01-02: most Home rows "Couldn't read" — one Home load
+    // is 17 reads and the old 30/min per-IP cap exhausted itself on normal
+    // Home/Market/Receive navigation, answering the overflow balance null.
+    const { f } = fake(() => ({ json: { jsonrpc: "2.0", id: 1, result: "0x0" } }));
+    const addr = (i: number) => `0x${i.toString(16).padStart(40, "0")}`;
+    for (let i = 1; i <= 102; i++) {
+      const r = await (await handleChainBalance(get(`chain=eth&address=${addr(i)}`), { fetch: f, env: {} })).json();
+      assert.equal(r.balance, "0", `read ${i} of 102 (six Home loads) must not be budget-starved`);
+    }
+    // Still bounded: past the cap the answer is honest null, never a fake 0.
+    let starved = 0;
+    for (let i = 103; i <= 130; i++) {
+      const r = await (await handleChainBalance(get(`chain=eth&address=${addr(i)}`), { fetch: f, env: {} })).json();
+      if (r.balance === null) starved++;
+    }
+    assert.ok(starved > 0, "per-IP cap still bounds abuse");
+  });
+
   it("reads pinned ERC-20 balanceOf only; arbitrary token refused without calling out", async () => {
     const { calls, f } = fake((url, body) => {
       const b = body as { method: string; params: [{ to: string; data: string }, string] };
