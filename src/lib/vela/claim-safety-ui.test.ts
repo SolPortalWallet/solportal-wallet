@@ -29,7 +29,7 @@ function slice(src: string, from: string, to: string): string {
 
 test("M1: the ready card is sealed — the bearer URL is never rendered, titled or attributed", () => {
   assert.ok(!page.includes("{made.url}"), "made.url is not rendered as text");
-  assert.equal(page.match(/made\.url/g)?.length, 2, "made.url appears only in the two sensitive Copy taps");
+  assert.equal(page.match(/made\.url/g)?.length, 3, "made.url appears only in Text it/Share text, Copy DM message, and Copy link only — never rendered");
   assert.match(page, /copy\(made\.url, "Your claim link", "Claim link copied", \{ sensitive: true \}\)/);
   assert.ok(!/(title|aria-label|data-[\w-]+)=\{[^}]*made\.url/.test(page));
   const card = slice(page, 'data-testid="claim-sealed-ready"', "Make another");

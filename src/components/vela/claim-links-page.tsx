@@ -1565,6 +1565,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       </div>
     );
   }
+  const madeClaimText = made ? claimTextMessage(made.contactName, made.url) : "";
   const needsUnlock = mainnetOn && !keypair && !external;
   const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
   return (
@@ -1874,7 +1875,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
             <ol className="mt-4 space-y-2">
               <li className="flex items-center gap-3">
                 <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">1</span>
-                <a href={claimSmsHref(claimTextMessage(made.contactName, made.url))} className={`${stampedPrimary} flex-1`} data-testid="claim-text-it">
+                <a href={claimSmsHref(madeClaimText)} className={`${stampedPrimary} flex-1`} data-testid="claim-text-it">
                   <Send className="mr-2 size-4" aria-hidden /> Text it{made.contactName ? ` to ${made.contactName}` : ""}
                 </a>
               </li>
@@ -1894,9 +1895,8 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                   type="button"
                   className="flex h-12 flex-1 items-center justify-center rounded-control border border-line px-4 text-base text-muted"
                   onClick={() => {
-                    const text = claimTextMessage(made.contactName, made.url);
-                    if (navigator.share) void navigator.share({ title: "SolPortal claim link", text }).catch(() => undefined);
-                    else void copy(text, "Your claim message", "Message copied", { sensitive: true });
+                    if (navigator.share) void navigator.share({ title: "SolPortal claim link", text: madeClaimText }).catch(() => undefined);
+                    else void copy(madeClaimText, "Your claim message", "Message copied", { sensitive: true });
                   }}
                 >
                   <Share2 className="mr-2 size-4" aria-hidden /> Share another way
@@ -1920,7 +1920,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 <p className="flex-1 text-base font-semibold text-[#f3ead8]">Paste in a private DM{made.handle ? ` to ${made.handle}` : ""}</p>
               </li>
             </ol>
-            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Text it one-to-one from your own number — group chats count as public. SolPortal never sees their number.</p>
+            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Private DM only — group DMs count as public. Text it one-to-one from your own number; SolPortal never sees their number.</p>
             <button type="button" className="mt-2 block w-full text-center text-sm text-accent underline" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
               Copy link only
             </button>
