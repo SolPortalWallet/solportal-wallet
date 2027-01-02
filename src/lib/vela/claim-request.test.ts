@@ -151,3 +151,13 @@ test("referenced request adversarial: cross-asset, malformed, duplicate, unknown
   assert.ok(usdc);
   assert.deepEqual(decodeClaimRequestHash(new URL(buildClaimRequestUrl(usdc)).hash), { kind: "ok", request: usdc });
 });
+
+test("L4 builder fails closed on unpaired or invalid reference/expiry", () => {
+  const reference = mintRequestReference("SOL", fixedRefBytes(3));
+  const plain = validateClaimRequest({ token: "SOL", amount: "0.25", address: ADDR });
+  assert.ok(plain);
+  assert.throws(() => buildClaimRequestUrl({ ...plain, reference, expiresAt: null }), /reference/i);
+  assert.throws(() => buildClaimRequestUrl({ ...plain, reference: null, expiresAt: Date.UTC(2027, 0, 9) }), /reference/i);
+  assert.throws(() => buildClaimRequestUrl({ ...plain, reference: reference.slice(0, -1) + (reference.endsWith("0") ? "1" : "0"), expiresAt: Date.UTC(2027, 0, 9) }), /reference/i);
+  assert.throws(() => buildClaimRequestUrl({ ...plain, reference: mintRequestReference("USDC", fixedRefBytes(3)), expiresAt: Date.UTC(2027, 0, 9) }), /reference/i);
+});

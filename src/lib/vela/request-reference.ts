@@ -31,12 +31,14 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const REFERENCE_RE = /^SP-(SOL|USDC|ETH|BNB|BTC|GRAM)-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z]{4})-([0-9A-HJKMNP-TV-Z])$/;
 
 function checksumChar(asset: RequestAsset, payload: string): string {
-  // Weighted sum over asset + payload so a swapped asset tag or a single
-  // mistyped character changes the check character.
-  const text = `${asset}:${payload}`;
-  let sum = 0;
-  for (let i = 0; i < text.length; i++) sum = (sum + (i + 1) * text.charCodeAt(i)) % 32;
-  return CROCKFORD[sum]!;
+  // Odd weights over Crockford indexes: a single-character change moves the
+  // sum by odd * delta (delta in -31..31, never 0 mod 32), so EVERY
+  // single-character mutant and every asset-tag swap changes the check
+  // character. (The first cut weighted char codes 1..n and let 38 of 496
+  // mutants through — caught in review before merge, no live references.)
+  let sum = REQUEST_ASSETS.indexOf(asset) * 7;
+  for (let i = 0; i < payload.length; i++) sum += (2 * i + 1) * CROCKFORD.indexOf(payload[i]!);
+  return CROCKFORD[sum % 32]!;
 }
 
 export type ParsedReference = { asset: RequestAsset; reference: string; short: string };
@@ -266,7 +268,9 @@ export function addOutgoingRequest(store: KV, rec: OutgoingRequest): void {
   const rest = entries.filter((e) => !(validOutgoingRequest(e) && e.reference === rec.reference));
   // Cap applies to trusted records; unknown entries are preserved verbatim.
   const trusted = rest.filter(validOutgoingRequest).slice(0, REQUEST_OUTGOING_CAP - 1);
-  const unknown = rest.filter((e) => !validOutgoingRequest(e));
+  // Unknown entries ride along verbatim but bounded, so a bloated store
+  // cannot grow without limit on every write.
+  const unknown = rest.filter((e) => !validOutgoingRequest(e)).slice(0, REQUEST_OUTGOING_CAP);
   writeRaw(store, REQUEST_OUTGOING_KEY, [rec, ...trusted, ...unknown]);
 }
 
@@ -294,11 +298,35 @@ export function assertReceiptStoreWritable(store: KV): void {
 }
 
 /**
+ * Cap eviction keeps the records the guards and matching still need:
+ * in-flight/ambiguous receipts first, then confirmed, and failed-known
+ * (proved non-payments) fall off first. Within a class, newest wins;
+ * the kept records stay newest-first.
+ */
+function capReceipts(records: RequestReceipt[], cap: number): RequestReceipt[] {
+  if (records.length <= cap) return records;
+  const rank = (r: RequestReceipt) => (r.status === "failed-known" ? 2 : r.status === "confirmed" ? 1 : 0);
+  const keep = new Set(
+    records.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).slice(0, cap).map((x) => x.i),
+  );
+  return records.filter((_, i) => keep.has(i));
+}
+
+/** Deletes one payer receipt on this device. Corrupt store refuses, bytes preserved. */
+export function removeRequestReceipt(store: KV, id: string): void {
+  const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
+  writeRaw(store, REQUEST_RECEIPTS_KEY, entries.filter((e) => !(validRequestReceipt(e) && e.id === id)));
+}
+
+/**
  * Saves a prepared receipt before broadcast. A second active receipt for the
- * same reference + mode is refused unless the payer explicitly chose
- * pay-again (allowSecond) — double-taps and two tabs racing the same pay
- * door produce one prepared record or a named refusal, never two payments
- * quietly prepared.
+ * same reference in EITHER mode is refused unless the payer explicitly chose
+ * pay-again (allowSecond) — the direct and seal-back doors pay the same
+ * request, so a stale second tab sealing after a direct pay (or the reverse)
+ * must refuse here, at write time, against fresh storage. Double-taps and
+ * two tabs racing produce one prepared record or a named refusal, never two
+ * payments quietly prepared. A failed-known receipt (proved non-payment)
+ * never blocks a fresh attempt.
  */
 export function addPreparedReceipt(store: KV, rec: RequestReceipt, opts: { allowSecond?: boolean } = {}): void {
   if (!validRequestReceipt(rec) || rec.status !== "prepared") throw new Error("This receipt could not be saved on this device.");
@@ -307,12 +335,12 @@ export function addPreparedReceipt(store: KV, rec: RequestReceipt, opts: { allow
   if (trusted.some((r) => r.id === rec.id)) return; // idempotent retry of the same prepared record
   if (rec.reference && !opts.allowSecond) {
     const active = trusted.some(
-      (r) => r.reference === rec.reference && r.mode === rec.mode && r.status !== "failed-known",
+      (r) => r.reference === rec.reference && r.status !== "failed-known",
     );
     if (active) throw new Error("A receipt for this request already exists on this device. Check it before paying again.");
   }
-  const kept = trusted.slice(0, REQUEST_RECEIPTS_CAP - 1);
-  const unknown = entries.filter((e) => !validRequestReceipt(e));
+  const kept = capReceipts(trusted, REQUEST_RECEIPTS_CAP - 1);
+  const unknown = entries.filter((e) => !validRequestReceipt(e)).slice(0, REQUEST_RECEIPTS_CAP);
   writeRaw(store, REQUEST_RECEIPTS_KEY, [rec, ...kept, ...unknown]);
 }
 
@@ -340,11 +368,16 @@ export function updateReceiptStatus(
   if (at < 0) return null;
   const current = entries[at] as RequestReceipt;
   if (current.status === status && (!patch.tx || patch.tx === current.tx)) return current;
-  if (!RECEIPT_TRANSITIONS[current.status].includes(status)) {
-    throw new Error(`A ${current.status} receipt cannot become ${status}.`);
-  }
+  // Same-status signature capture: a signature known before the status can
+  // honestly move (signed bytes in hand, broadcast not yet accepted) is
+  // recorded on the prepared/ambiguous receipt instead of being lost if the
+  // tab closes. Status itself never moves without evidence.
   if (patch.tx !== undefined && !SOLANA_TX_RE.test(patch.tx)) throw new Error("That transaction signature could not be saved on the receipt.");
   if (current.tx && patch.tx && current.tx !== patch.tx) throw new Error("This receipt already names a different transaction.");
+  const captureOnly = current.status === status && Boolean(patch.tx) && !current.tx;
+  if (!captureOnly && !RECEIPT_TRANSITIONS[current.status].includes(status)) {
+    throw new Error(`A ${current.status} receipt cannot become ${status}.`);
+  }
   const next: RequestReceipt = {
     ...current,
     status,
@@ -537,6 +570,9 @@ export function parseReceiptText(text: string | null | undefined): ReceiptTextFi
 
 export type ReceiptMatch =
   | { kind: "matches"; outgoing: OutgoingRequest }
+  | { kind: "prepared"; outgoing: OutgoingRequest }
+  | { kind: "ambiguous"; outgoing: OutgoingRequest }
+  | { kind: "failed-known"; outgoing: OutgoingRequest }
   | { kind: "no-saved" }
   | { kind: "fields-mismatch"; outgoing: OutgoingRequest }
   | { kind: "unreadable" };
@@ -559,7 +595,122 @@ export function matchReceiptText(text: string | null | undefined, outgoing: Outg
     ? (parsed.mode === "direct" && parsed.to === saved.address) || (parsed.mode === "seal" && parsed.envelope !== null)
     : parsed.mode === "seal" && parsed.envelope !== null;
   const fieldsOk = saved.asset === parsed.asset && saved.amount === parsed.amount && destinationOk;
-  return fieldsOk ? { kind: "matches", outgoing: saved } : { kind: "fields-mismatch", outgoing: saved };
+  if (!fieldsOk) return { kind: "fields-mismatch", outgoing: saved };
+  // Status-blind matching was a review Medium: a prepared or failed-known
+  // receipt is not a payment. Only broadcast/confirmed with a transaction
+  // matches; every other status is its own named non-match state.
+  if ((parsed.status === "broadcast" || parsed.status === "confirmed") && parsed.tx) {
+    return { kind: "matches", outgoing: saved };
+  }
+  return { kind: parsed.status as "prepared" | "ambiguous" | "failed-known", outgoing: saved };
+}
+
+// ---------------------------------------------------------------------------
+// Door guard, failure classification, seal reconcile, minted usability
+// ---------------------------------------------------------------------------
+
+export type RequestDoorGuard = {
+  payerReceipts: RequestReceipt[];
+  alreadyPaidGuard: boolean;
+  expiredGuard: boolean;
+  doorsBlocked: boolean;
+};
+
+/**
+ * Already-paid + expired door guard. The payer's own receipt exempts the
+ * guard ONLY while that payment attempt is in flight; the moment the
+ * attempt ends (paid, ambiguous, back, make-another) the guard re-arms.
+ * A pay-again or expired acknowledgement is consumed when the next receipt
+ * is prepared, so one acknowledgement authorizes exactly one payment.
+ */
+export function requestDoorGuard(input: {
+  receipts: RequestReceipt[];
+  reference: string | null;
+  expired: boolean;
+  payAgainAck: boolean;
+  expiredAck: boolean;
+  attemptInFlight: boolean;
+  attemptReceiptId: string | null;
+}): RequestDoorGuard {
+  const payerReceipts = input.reference ? activeReceiptsFor(input.receipts, input.reference) : [];
+  const inFlightOwn = input.attemptInFlight && Boolean(input.attemptReceiptId) &&
+    payerReceipts.some((r) => r.id === input.attemptReceiptId);
+  const alreadyPaidGuard = payerReceipts.length > 0 && !input.payAgainAck && !inFlightOwn;
+  const expiredGuard = Boolean(input.reference) && input.expired && !input.expiredAck && !inFlightOwn;
+  return { payerReceipts, alreadyPaidGuard, expiredGuard, doorsBlocked: alreadyPaidGuard || expiredGuard };
+}
+
+/**
+ * Where a payment attempt stopped, structurally — never inferred from
+ * error text (a wallet error saying "rejected" can still have landed).
+ * - pre-broadcast: nothing was signed or handed to the network.
+ * - signing-only: an outside wallet was asked to SIGN only and no signed
+ *   bytes were ever broadcast by us; the attempt provably did not pay.
+ * - broadcast-unknown: a wallet/network send was started and its outcome
+ *   is unknown.
+ * - sent: a signature is known; landing/verification is unresolved.
+ */
+export type ReceiptAttemptStage = "pre-broadcast" | "signing-only" | "broadcast-unknown" | "sent";
+
+/** failed-known only on proof of non-broadcast; anything else is ambiguous. */
+export function receiptFailureStatus(
+  stage: ReceiptAttemptStage,
+  sentTx: string | null,
+): { status: "failed-known" | "ambiguous"; tx?: string } {
+  if (stage === "pre-broadcast" || stage === "signing-only") {
+    return sentTx ? { status: "failed-known", tx: sentTx } : { status: "failed-known" };
+  }
+  return sentTx ? { status: "ambiguous", tx: sentTx } : { status: "ambiguous" };
+}
+
+export type ClaimFundingEvidence = {
+  id: string;
+  claimAddress?: string;
+  funding?: string;
+  fundingSignature?: string | null;
+};
+
+/**
+ * Reconciles seal-back receipts from their claim records on load: a receipt
+ * left prepared/ambiguous (or misclassified failed-known by an older build)
+ * by a closed tab or a verify failure upgrades to
+ * confirmed only when its own claim record carries the confirmed funding
+ * signature for the same envelope. Anything else is left exactly as is.
+ * Returns how many receipts changed. Throws on a corrupt receipt store
+ * (caller reads that as corrupt, never as empty).
+ */
+export function reconcileSealReceipts(store: KV, claims: ClaimFundingEvidence[], nowMs: number = Date.now()): number {
+  const entries = writableEntries(store, REQUEST_RECEIPTS_KEY);
+  const byId = new Map(claims.map((c) => [c.id, c]));
+  let changed = 0;
+  const next = entries.map((entry) => {
+    if (!validRequestReceipt(entry) || entry.mode !== "seal" || entry.status === "confirmed" || !entry.claimRecordId) return entry;
+    const claim = byId.get(entry.claimRecordId);
+    if (!claim || (claim.claimAddress && claim.claimAddress !== entry.envelope)) return entry;
+    const sig = claim.fundingSignature ?? null;
+    if (!sig || !SOLANA_TX_RE.test(sig)) return entry;
+    if (entry.tx && entry.tx !== sig) return entry;
+    changed++;
+    return { ...entry, status: "confirmed" as const, tx: sig, updatedAt: Math.max(nowMs, entry.updatedAt) };
+  });
+  if (changed) writeRaw(store, REQUEST_RECEIPTS_KEY, next);
+  return changed;
+}
+
+/**
+ * A minted reference is shareable only while its outgoing record is still
+ * saved on this device and unexpired. After a delete or past expiry the
+ * next share tap must mint fresh — sharing the old link would promise
+ * receipt matching the device can no longer do.
+ */
+export function mintedRequestUsable(
+  minted: MintedRequest | null,
+  fields: { asset: string; amount: string; handle: string | null; note: string | null; address: string | null },
+  outgoing: OutgoingRequest[],
+  nowMs: number,
+): boolean {
+  return Boolean(minted) && minted!.snapshot === requestSnapshotKey(fields) &&
+    nowMs <= minted!.expiresAt && outgoing.some((o) => o.reference === minted!.reference);
 }
 
 /** Simulated Practice reference + receipt text. Watermarked; never stored as real. */

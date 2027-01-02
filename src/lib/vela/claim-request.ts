@@ -110,6 +110,13 @@ export function validateClaimRequest(input: {
  * query only so unfurlers can render the request card. Note and recipient
  * address stay fragment-only, and the fragment remains authoritative. */
 export function buildClaimRequestUrl(req: ClaimRequest, origin = "https://app.solportalwallet.com"): string {
+  // Fail closed: a reference without its expiry (or the reverse, or a
+  // reference for another asset) must never silently drop to an old
+  // no-reference link the payer believes is reconciled.
+  if ((req.reference === null) !== (req.expiresAt === null) ||
+      (req.reference !== null && (!parseRequestReference(req.reference, req.token) || !Number.isInteger(req.expiresAt)))) {
+    throw new Error("This request reference could not be shared. Nothing was shared — make the request again.");
+  }
   const params = new URLSearchParams({ token: req.token, amount: req.amount });
   if (req.handle) params.set("handle", req.handle.slice(1));
   if (req.note) params.set("note", req.note);

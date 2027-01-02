@@ -30,14 +30,15 @@ test("mint-on-share: first tap mints+saves+shows, second shares the frozen link"
 test("both pay doors save a prepared receipt before broadcast and refuse referenced failure", () => {
   // Direct: prepareReceipt runs before loadMainnet/signing in confirmDirectPay.
   const direct = page.slice(page.indexOf("async function confirmDirectPay"), page.indexOf("const externalConnect"));
-  assert.ok(direct.indexOf("prepareReceipt(") > -1 && direct.indexOf("prepareReceipt(") < direct.indexOf("broadcastStarted = true"));
+  assert.ok(direct.indexOf("prepareReceipt(") > -1 && direct.indexOf("prepareReceipt(") < direct.indexOf('stage = "broadcast-unknown"'));
   assert.match(direct, /moveReceipt\(receiptRec, "broadcast", sig\)/);
   assert.match(direct, /moveReceipt\(receiptRec, "confirmed", signature\)/);
-  assert.match(direct, /"ambiguous", sentSig/);
-  // Seal: prepared after the claim record is saved, before funding broadcast.
+  assert.match(direct, /receiptFailureStatus\(stage, sentSig \?\? signedSig\)/);
+  // Seal: prepared BEFORE the claim record is saved, so a referenced
+  // refusal leaves no orphan claim record; both before funding broadcast.
   const seal = page.slice(page.indexOf("async function confirm()"), page.indexOf("function claimNetworkAllowedHere"));
-  assert.ok(seal.indexOf("addClaimLink(localStorage, rec)") < seal.indexOf("prepareReceipt("));
-  assert.ok(seal.indexOf("prepareReceipt(") < seal.indexOf("broadcastStarted = true"));
+  assert.ok(seal.indexOf("prepareReceipt(") > -1 && seal.indexOf("prepareReceipt(") < seal.indexOf("addClaimLink(localStorage, rec)"));
+  assert.ok(seal.indexOf("addClaimLink(localStorage, rec)") < seal.indexOf('stage = "broadcast-unknown"'));
   assert.match(seal, /mode: "seal", from: plan\.from, to: null, envelope: plan\.claimAddress/);
   assert.match(page, /receipt for this request could not be saved on this device, so nothing was sent/);
   assert.match(page, /old request link has no reference and its receipt could not be saved/);
@@ -79,4 +80,36 @@ test("receipt export is a separate tap and practice receipt is watermarked", () 
   assert.match(practice, /practiceReceiptText\(String\(PRACTICE_CLAIM_SOL\), "SOL"/);
   assert.match(practice, /Copy PRACTICE receipt/);
   assert.match(practice, /can never pass as a real one/);
+});
+
+test("FIX FIRST wiring: guard re-arms, acks consumed once, stage classification, refresh + reconcile", () => {
+  // M2: no session-long own-receipt exemption; guard from the pure rule,
+  // in-flight only, acks consumed at prepare, exits clear the attempt.
+  assert.doesNotMatch(page, /ownReceiptActive/);
+  assert.match(page, /requestDoorGuard\(\{/);
+  assert.match(page, /attemptInFlight = busy === "send" \|\| busy === "direct-send"/);
+  assert.match(page, /setPayAgainAck\(false\);\s+setExpiredAck\(false\);/);
+  assert.match(page, /setMade\(null\); setActiveReceipt\(null\);/);
+  assert.match(page, /Back to the request/);
+  // M3: receipts refresh across tabs/focus so a stale tab re-arms.
+  assert.match(page, /addEventListener\("storage", onStorage\)/);
+  assert.match(page, /addEventListener\("focus", refresh\)/);
+  assert.match(page, /visibilitychange/);
+  // M4: signature captured ASAP on both doors, reconcile on load, and
+  // failed-known never classified from error text.
+  assert.match(page, /reconcileSealReceipts\(localStorage, claimState\.records\)/);
+  assert.equal((page.match(/moveReceipt\(receiptRec, "prepared", signedSig\)/g) ?? []).length, 2);
+  assert.equal((page.match(/receiptFailureStatus\(stage, sentSig \?\? signedSig\)/g) ?? []).length, 2);
+  assert.doesNotMatch(page, /reject\|denied\|cancel/);
+  assert.doesNotMatch(page, /broadcastStarted/);
+  // M1: named non-match states in the paste-a-receipt copy.
+  assert.match(page, /only shows a payment was prepared/);
+  assert.match(page, /payment outcome is unconfirmed/);
+  assert.match(page, /shows that payment did not go through/);
+  // L2/L3: minted usability gate, all outgoing deletable, receipt delete.
+  assert.match(page, /mintedRequestUsable\(minted,/);
+  assert.match(page, /ensureMintedRequest\(mintedForReq \? minted : null,/);
+  assert.doesNotMatch(page, /outgoing\.slice\(0, 10\)/);
+  assert.match(page, /removeRequestReceipt\(localStorage, payerReceipts\[0\]\.id\)/);
+  assert.match(page, /already-paid warning for this request will go away/);
 });

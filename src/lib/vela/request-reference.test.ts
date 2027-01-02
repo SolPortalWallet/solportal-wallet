@@ -11,8 +11,13 @@ import {
   formatReceiptText,
   matchReceiptText,
   mintRequestReference,
+  mintedRequestUsable,
   oldRequestFingerprint,
   parseReceiptText,
+  receiptFailureStatus,
+  reconcileSealReceipts,
+  removeRequestReceipt,
+  requestDoorGuard,
   parseRequestReference,
   practiceReceiptText,
   readOutgoingRequests,
@@ -270,4 +275,194 @@ test("old-link fingerprint: stable, field-sensitive; practice receipt never pars
   assert.ok(practice.split("\n").every((l) => l.startsWith("PRACTICE ")));
   assert.equal(parseReceiptText(practice), null);
   assert.equal(matchReceiptText(practice, []).kind, "unreadable");
+});
+
+// --- Security Reviewer FIX FIRST probes (PR #595, head caf2fa6): red before fix ---
+
+test("M1 match is status-aware: only broadcast/confirmed with tx matches", () => {
+  const ref = mintRequestReference("SOL", fixedBytes(3));
+  const saved = [outgoing(ref)];
+  const text = (status: string, tx: string | null) => formatReceiptText({
+    reference: ref, chain: "solana", asset: "SOL", amount: "0.25", mode: "direct",
+    from: ADDR2, to: ADDR, envelope: null, tx, status: status as never, timeMs: NOW,
+  });
+  assert.equal(matchReceiptText(text("confirmed", TX), saved).kind, "matches");
+  assert.equal(matchReceiptText(text("broadcast", TX), saved).kind, "matches");
+  assert.equal(matchReceiptText(text("prepared", null), saved).kind, "prepared");
+  assert.equal(matchReceiptText(text("prepared", TX), saved).kind, "prepared");
+  assert.equal(matchReceiptText(text("failed-known", null), saved).kind, "failed-known");
+  assert.equal(matchReceiptText(text("ambiguous", TX), saved).kind, "ambiguous");
+  assert.equal(matchReceiptText(text("ambiguous", null), saved).kind, "ambiguous");
+  // Fields mismatch still wins over status: never pair the wrong payment.
+  assert.equal(matchReceiptText(text("prepared", null).replace("Amount: 0.25", "Amount: 0.3"), saved).kind, "fields-mismatch");
+});
+
+test("M3 cross-door: active receipt in either mode blocks the other door", () => {
+  const store = kv();
+  const direct = receipt();
+  addPreparedReceipt(store, direct);
+  const seal = receipt({ id: "b".repeat(24), reference: direct.reference, mode: "seal", to: null, envelope: ADDR, claimRecordId: ADDR });
+  assert.throws(() => addPreparedReceipt(store, seal), /already exists/, "seal after direct prepared");
+  // Reverse order too.
+  const store2 = kv();
+  addPreparedReceipt(store2, seal);
+  assert.throws(() => addPreparedReceipt(store2, direct), /already exists/, "direct after seal prepared");
+  // Failed-known is exempt across doors: a proved non-payment never blocks.
+  updateReceiptStatus(store, direct.id, "failed-known");
+  addPreparedReceipt(store, seal);
+  // Explicit pay-again still writes the second receipt.
+  const store3 = kv();
+  addPreparedReceipt(store3, direct);
+  addPreparedReceipt(store3, seal, { allowSecond: true });
+});
+
+test("L1 checksum catches every single-character mutant and asset swap", () => {
+  const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  for (const seed of [3, 17, 42]) {
+    const ref = mintRequestReference("SOL", fixedBytes(seed));
+    const chars = ref.split("");
+    let mutants = 0;
+    for (let i = "SP-SOL-".length; i < chars.length; i++) { // payload + check positions
+      if (!alphabet.includes(chars[i]!)) continue;
+      for (const c of alphabet) {
+        if (c === chars[i]) continue;
+        mutants++;
+        const mutated = [...chars.slice(0, i), c, ...chars.slice(i + 1)].join("");
+        assert.equal(parseRequestReference(mutated), null, `${ref} -> ${mutated}`);
+      }
+    }
+    assert.equal(mutants, 17 * 31);
+    for (const asset of ["USDC", "ETH", "BNB", "BTC", "GRAM"]) {
+      assert.equal(parseRequestReference(ref.replace("SP-SOL-", `SP-${asset}-`)), null, `asset swap ${asset}`);
+    }
+  }
+});
+
+test("M4 receipt tx capture: same-status update records a known signature", () => {
+  const store = kv();
+  const rec = receipt({ mode: "seal", to: null, envelope: ADDR, claimRecordId: ADDR });
+  addPreparedReceipt(store, rec);
+  const captured = updateReceiptStatus(store, rec.id, "prepared", { tx: TX, nowMs: NOW + 1 });
+  assert.equal(captured?.status, "prepared");
+  assert.equal(captured?.tx, TX);
+  assert.throws(() => updateReceiptStatus(store, rec.id, "prepared", { tx: "6".repeat(88) }), /different transaction/);
+});
+
+test("L3 store bounds: unknown entries bounded, eviction drops failed-known before active", () => {
+  // Unknown entries preserved but bounded on write.
+  const unknowns = Array.from({ length: 300 }, (_, i) => ({ v: 99, i }));
+  const store = kv({ "solportal.request-receipts.v1": JSON.stringify(unknowns) });
+  addPreparedReceipt(store, receipt());
+  const raw = JSON.parse(store.map.get("solportal.request-receipts.v1")!) as unknown[];
+  assert.ok(raw.length <= REQUEST_RECEIPTS_CAP + 1, `bounded, got ${raw.length}`);
+  // Eviction: oldest active (prepared/ambiguous) survive; failed-known fall first.
+  const seedReceipts: RequestReceipt[] = [];
+  for (let i = 0; i < REQUEST_RECEIPTS_CAP; i++) {
+    seedReceipts.push(receipt({
+      id: i.toString(16).padStart(24, "0"),
+      reference: mintRequestReference("SOL", fixedBytes(i + 200)),
+      status: i === REQUEST_RECEIPTS_CAP - 1 ? "ambiguous" : "failed-known",
+      createdAt: NOW + i, updatedAt: NOW + i,
+    }));
+  }
+  const store2 = kv({ "solportal.request-receipts.v1": JSON.stringify(seedReceipts) });
+  addPreparedReceipt(store2, receipt({ id: "f".repeat(24), reference: mintRequestReference("SOL", fixedBytes(999)) }));
+  const read = readRequestReceipts(store2);
+  assert.equal(read.kind, "ok");
+  if (read.kind === "ok") {
+    assert.equal(read.records.length, REQUEST_RECEIPTS_CAP);
+    assert.ok(read.records.some((r) => r.status === "ambiguous"), "oldest ambiguous guard record kept");
+  }
+});
+
+test("M2 guard re-arms when the attempt ends; ack authorizes exactly one payment", () => {
+  const ref = mintRequestReference("SOL", fixedBytes(3));
+  const own = receipt({ reference: ref, status: "ambiguous", tx: TX });
+  const base = { receipts: [own], reference: ref, expired: false, payAgainAck: false, expiredAck: false, attemptReceiptId: own.id };
+  // In flight: own receipt exempt so the attempt itself is not blocked.
+  assert.equal(requestDoorGuard({ ...base, attemptInFlight: true }).doorsBlocked, false);
+  // Attempt ends (ambiguous -> Back, paid -> Make another): guard re-arms.
+  const rearmed = requestDoorGuard({ ...base, attemptInFlight: false });
+  assert.equal(rearmed.alreadyPaidGuard, true);
+  assert.equal(rearmed.doorsBlocked, true);
+  // Explicit pay-again ack opens the doors for one payment...
+  assert.equal(requestDoorGuard({ ...base, attemptInFlight: false, payAgainAck: true }).doorsBlocked, false);
+  // ...the ack is consumed when that receipt is prepared, so once the second
+  // attempt ends the guard is armed again without a fresh ack.
+  const second = receipt({ id: "b".repeat(24), reference: ref, status: "confirmed", tx: TX });
+  const after = requestDoorGuard({ ...base, receipts: [second, own], attemptReceiptId: second.id, attemptInFlight: false, payAgainAck: false });
+  assert.equal(after.alreadyPaidGuard, true);
+  // Expired guard: same shape, ack consumed at prepare, re-arms after.
+  const exp = { receipts: [] as RequestReceipt[], reference: ref, expired: true, payAgainAck: false, attemptReceiptId: null };
+  assert.equal(requestDoorGuard({ ...exp, expiredAck: false, attemptInFlight: false }).expiredGuard, true);
+  assert.equal(requestDoorGuard({ ...exp, expiredAck: true, attemptInFlight: false }).expiredGuard, false);
+  const expOwn = receipt({ reference: ref, status: "prepared" });
+  assert.equal(requestDoorGuard({ ...exp, receipts: [expOwn], attemptReceiptId: expOwn.id, expiredAck: false, attemptInFlight: true }).expiredGuard, false, "in-flight exempt");
+  assert.equal(requestDoorGuard({ ...exp, receipts: [expOwn], attemptReceiptId: expOwn.id, expiredAck: false, attemptInFlight: false }).expiredGuard, true, "re-armed after attempt");
+  // Failed-known never arms the guard; old links have no guard.
+  const failed = receipt({ reference: ref, status: "failed-known" });
+  assert.equal(requestDoorGuard({ ...base, receipts: [failed], attemptInFlight: false }).doorsBlocked, false);
+  assert.equal(requestDoorGuard({ ...base, reference: null, attemptInFlight: false }).doorsBlocked, false);
+});
+
+test("M4 failure classification: failed-known only on proof of non-broadcast, never error text", () => {
+  assert.deepEqual(receiptFailureStatus("pre-broadcast", null), { status: "failed-known" });
+  assert.deepEqual(receiptFailureStatus("signing-only", null), { status: "failed-known" });
+  assert.deepEqual(receiptFailureStatus("broadcast-unknown", null), { status: "ambiguous" });
+  assert.deepEqual(receiptFailureStatus("broadcast-unknown", TX), { status: "ambiguous", tx: TX });
+  assert.deepEqual(receiptFailureStatus("sent", TX), { status: "ambiguous", tx: TX });
+});
+
+test("M4 reconcile: prepared/ambiguous seal receipts upgrade only from their claim record", () => {
+  const store = kv();
+  const seal = receipt({ mode: "seal", to: null, envelope: ADDR, claimRecordId: ADDR });
+  addPreparedReceipt(store, seal);
+  // No funding signature yet: untouched.
+  assert.equal(reconcileSealReceipts(store, [{ id: ADDR, claimAddress: ADDR, funding: "pending" }], NOW + 1), 0);
+  // Wrong envelope / wrong record: untouched.
+  assert.equal(reconcileSealReceipts(store, [{ id: ADDR, claimAddress: ADDR2, fundingSignature: TX }], NOW + 1), 0);
+  assert.equal(reconcileSealReceipts(store, [{ id: ADDR2, claimAddress: ADDR2, fundingSignature: TX }], NOW + 1), 0);
+  // Ambiguous after verify-fail, claim record later carries the signature.
+  updateReceiptStatus(store, seal.id, "ambiguous", { tx: TX, nowMs: NOW + 2 });
+  assert.equal(reconcileSealReceipts(store, [{ id: ADDR, claimAddress: ADDR, funding: "confirmed", fundingSignature: TX }], NOW + 3), 1);
+  const read = readRequestReceipts(store);
+  assert.equal(read.kind === "ok" ? read.records[0]?.status : null, "confirmed");
+  assert.equal(read.kind === "ok" ? read.records[0]?.tx : null, TX);
+  // Idempotent; direct receipts never reconcile.
+  assert.equal(reconcileSealReceipts(store, [{ id: ADDR, claimAddress: ADDR, fundingSignature: TX }], NOW + 4), 0);
+  const store2 = kv();
+  const direct = receipt();
+  addPreparedReceipt(store2, direct);
+  assert.equal(reconcileSealReceipts(store2, [{ id: ADDR, claimAddress: ADDR, fundingSignature: TX }], NOW + 1), 0);
+  // A receipt naming a different tx is never overwritten.
+  const store3 = kv();
+  const other = receipt({ mode: "seal", to: null, envelope: ADDR, claimRecordId: ADDR });
+  addPreparedReceipt(store3, other);
+  updateReceiptStatus(store3, other.id, "ambiguous", { tx: "6".repeat(88) });
+  assert.equal(reconcileSealReceipts(store3, [{ id: ADDR, claimAddress: ADDR, fundingSignature: TX }], NOW + 1), 0);
+});
+
+test("L2 minted link usable only while saved and unexpired", () => {
+  const fields = { asset: "SOL" as const, amount: "0.25", handle: "@friend", note: null, address: ADDR };
+  const minted = ensureMintedRequest(null, fields, { nowMs: NOW, takenReferences: new Set(), randomBytes: fixedBytes(3) });
+  const saved = [outgoing(minted.reference, { expiresAt: minted.expiresAt })];
+  assert.equal(mintedRequestUsable(minted, fields, saved, NOW), true);
+  assert.equal(mintedRequestUsable(minted, fields, [], NOW), false, "deleted outgoing record");
+  assert.equal(mintedRequestUsable(minted, fields, saved, minted.expiresAt + 1), false, "past expiry");
+  assert.equal(mintedRequestUsable(minted, { ...fields, amount: "0.3" }, saved, NOW), false, "field changed");
+  assert.equal(mintedRequestUsable(null, fields, saved, NOW), false);
+});
+
+test("L3 receipt delete removes exactly that receipt, corrupt refuses", () => {
+  const store = kv();
+  const a = receipt();
+  const b = receipt({ id: "b".repeat(24), reference: mintRequestReference("SOL", fixedBytes(8)) });
+  addPreparedReceipt(store, a);
+  addPreparedReceipt(store, b);
+  removeRequestReceipt(store, a.id);
+  const read = readRequestReceipts(store);
+  assert.deepEqual(read.kind === "ok" ? read.records.map((r) => r.id) : [], [b.id]);
+  const corrupt = kv({ "solportal.request-receipts.v1": "{nope" });
+  assert.throws(() => removeRequestReceipt(corrupt, a.id), /could not be read/);
+  assert.equal(corrupt.map.get("solportal.request-receipts.v1"), "{nope");
 });
