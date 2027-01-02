@@ -1359,7 +1359,8 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     catch (e) { setError(e instanceof Error ? `${e.message} If no wallet opens here, open this page in Safari or Chrome.` : "Couldn't connect that wallet."); }
     finally { setConnecting(null); }
   }
-  const browserRoom = typeof navigator !== "undefined" ? claimBrowserRoom(navigator.userAgent, Boolean((window as { Telegram?: unknown }).Telegram)) : "this browser";
+  // Node SSR defines navigator but not window; guard both or server render throws.
+  const browserRoom = typeof window !== "undefined" && typeof navigator !== "undefined" ? claimBrowserRoom(navigator.userAgent, Boolean((window as { Telegram?: unknown }).Telegram)) : "this browser";
   async function startDirectPay() {
     if (!requestFrom?.address || !sender || !mainnetOn) return;
     if (doorsBlocked) return setError("Check the request warning above first. Nothing was sent.");
