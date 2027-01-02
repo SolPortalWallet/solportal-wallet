@@ -101,7 +101,7 @@ export type ClaimProofTextInput = {
  * the paste. Signatures that do not validate are omitted, never linked.
  */
 export function claimProofText(input: ClaimProofTextInput): string | null {
-  if (input.token !== "SOL" && input.token !== "USDC") return null;
+  if (input.token !== "SOL" && input.token !== "USDC" && input.token !== "BONK") return null;
   if (input.network !== "mainnet" && input.network !== "devnet") return null;
   if (!/^\d+(\.\d+)?$/.test(input.amount) || input.amount.length > 32 || /^0+(\.0+)?$/.test(input.amount)) return null;
   if (input.handle !== null && !/^@[A-Za-z0-9_]{1,15}$/.test(input.handle)) return null;

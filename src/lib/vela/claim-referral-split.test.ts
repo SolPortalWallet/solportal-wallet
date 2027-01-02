@@ -361,8 +361,8 @@ test("stats endpoint: records once, replay dedupes, own-ref aggregation only", a
   const records = await store.month("2026-12");
   assert.equal(records.length, 1);
   assert.ok(!JSON.stringify(records).includes(SENDER), "no sender stored");
-  assert.deepEqual(claimFeesFor("gamea", "2026-12", records), { month: "2026-12", claims: 1, solRaw: "250000", usdcRaw: "0" });
-  assert.deepEqual(claimFeesFor("otherref", "2026-12", records), { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0" });
+  assert.deepEqual(claimFeesFor("gamea", "2026-12", records), { month: "2026-12", claims: 1, solRaw: "250000", usdcRaw: "0", bonkRaw: "0" });
+  assert.deepEqual(claimFeesFor("otherref", "2026-12", records), { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0" });
   // Unknown ref / ref absent from the real pinned map: refused before any chain read.
   let fetched = false;
   const inert = await handleClaimFeePost(req({ ...body, ref: "unknownref" }), { ...deps, fetchTx: async () => { fetched = true; return null; } });

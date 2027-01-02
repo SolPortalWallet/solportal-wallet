@@ -13,7 +13,14 @@ import type { ClaimToken } from "@/lib/vela/claim-link";
 export type ClaimPreset = { label: string; value: string };
 
 export function claimPresets(token: ClaimToken): readonly ClaimPreset[] {
-  return token === "USDC"
+  return token === "BONK"
+    ? [
+        { label: "10,000 BONK", value: "10000" },
+        { label: "50,000 BONK", value: "50000" },
+        { label: "100,000 BONK", value: "100000" },
+        { label: "500,000 BONK", value: "500000" },
+      ]
+    : token === "USDC"
     ? [
         { label: "$1", value: "1" },
         { label: "$5", value: "5" },

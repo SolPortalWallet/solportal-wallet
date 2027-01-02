@@ -13,7 +13,7 @@ import { preferSwapOutput } from "@/lib/vela/incinerator";
 import type { XchainDestination, XchainDirection } from "@/lib/vela/xchain-targets";
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
 import { toastInstance } from "@/lib/vela/toast";
-import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
+import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_BONK, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
 import {
   applyPracticeReverseXchainCredit,
   applyPracticeXchainCredit,
@@ -374,7 +374,7 @@ type Actions = {
   claimDaily: () => number;
   setPracticeClaimPhase: (phase: PracticeClaimPhase) => void;
   /** Mirror a simulated Practice claim in practice holdings/activity. No signer, no server. */
-  applyPracticeClaim: (kind: "seal" | "claim" | "take-back") => void;
+  applyPracticeClaim: (kind: "seal" | "claim" | "take-back", token?: "SOL" | "BONK") => void;
   /**
    * Mirror a finished simulated cross-chain swap in Practice balances: debit
    * practice SOL once and credit the practice coin on Practice Home.
@@ -765,12 +765,13 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
 
       setPracticeClaimPhase: (practiceClaimPhase) => set({ practiceClaimPhase }),
 
-      applyPracticeClaim: (kind) => {
+      applyPracticeClaim: (kind, token = "SOL") => {
         const state = get();
         if (!state.wallet || state.watchAddress) return;
-        const fee = (PRACTICE_CLAIM_SOL * PRACTICE_CLAIM_FEE_PCT) / 100;
-        const delta = kind === "seal" ? -(PRACTICE_CLAIM_SOL + fee) : PRACTICE_CLAIM_SOL;
-        const holdings = applyDeltas(state.holdings, { SOL: delta });
+        const amount = token === "BONK" ? PRACTICE_CLAIM_BONK : PRACTICE_CLAIM_SOL;
+        const fee = (amount * PRACTICE_CLAIM_FEE_PCT) / 100;
+        const delta = kind === "seal" ? -(amount + fee) : amount;
+        const holdings = applyDeltas(state.holdings, { [token]: delta });
         const title =
           kind === "seal" ? "Sealed a practice claim link" : kind === "claim" ? "Claimed a practice link" : "Took back a practice link";
         set({
@@ -778,7 +779,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           activity: pushActivity(state.activity, {
             kind: kind === "seal" ? "send" : "receive",
             title,
-            detail: `Practice · ${PRACTICE_CLAIM_SOL} SOL · simulated, nothing broadcasts`,
+            detail: `Practice · ${amount.toLocaleString("en-US")} ${token} · simulated, nothing broadcasts`,
             usd: 0,
           }),
         });

@@ -19,7 +19,7 @@ import { getAssociatedTokenAddressSync } from "@/lib/vela/spl-lite";
 import { PublicKey } from "@solana/web3.js";
 import { base58Decode } from "@/lib/vela/crypto";
 import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
-import { CLAIM_CAP_LAMPORTS, SWEEP_FEE_RESERVE_LAMPORTS, USDC_DECIMALS, USDC_MINTS, claimFeeRaw, type ClaimToken } from "@/lib/vela/claim-link";
+import { BONK_CLAIM_UNIT_CEILING_RAW, CLAIM_CAP_LAMPORTS, SWEEP_FEE_RESERVE_LAMPORTS, claimFeeRaw, claimSplAsset, type ClaimToken } from "@/lib/vela/claim-link";
 import { pinnedPartnerWallet } from "@/lib/vela/partner-wallets";
 import { isMonthKey, monthKey, parseRefCode } from "@/lib/vela/xchain";
 import type { ClaimFeeRecord } from "@/lib/vela/claim-fee-aggregate";
@@ -40,6 +40,8 @@ const MAX_PARTNER_FEE_RAW: Record<ClaimToken, bigint> = {
   SOL: claimFeeRaw(BigInt(CLAIM_CAP_LAMPORTS)) / 2n,
   // USDC value cap rides the SOL price; this loose bound only stops nonsense posts.
   USDC: 50_000_000n,
+  // BONK unit ceiling binds exactly: partner half of the fee on a ceiling link.
+  BONK: claimFeeRaw(BONK_CLAIM_UNIT_CEILING_RAW) / 2n,
 };
 
 /** A base58 transaction signature: exactly 64 bytes. */
@@ -58,7 +60,7 @@ export function parseClaimFeePost(body: unknown): ClaimFeePost | null {
   const b = body as Record<string, unknown>;
   const ref = parseRefCode(b.ref);
   if (!ref) return null;
-  if (b.token !== "SOL" && b.token !== "USDC") return null;
+  if (b.token !== "SOL" && b.token !== "USDC" && b.token !== "BONK") return null;
   const token = b.token;
   if (typeof b.partnerFeeRaw !== "string" || !/^\d{1,19}$/.test(b.partnerFeeRaw)) return null;
   const partnerFeeRaw = BigInt(b.partnerFeeRaw);
@@ -90,7 +92,8 @@ function rawAmount(v: unknown): bigint | null {
  * Required, all in the one confirmed transaction, all paid by one sender who
  * is neither the partner nor SolPortal:
  * - a leg of exactly partnerFeeRaw to the ref's code-pinned partner wallet
- *   (SOL transfer, or USDC transferChecked into the partner's USDC account);
+ *   (SOL transfer, or SPL transferChecked into the partner's token account
+ *   for the exact pinned mint);
  * - a leg to the pinned SolPortal fee wallet of partnerFeeRaw or
  *   partnerFeeRaw + 1 (the remainder half; the two legs sum to the fee);
  * - the claim leg itself, whose amount the summed fee is exactly
@@ -137,10 +140,10 @@ export function verifyClaimFeeTx(
     const parsed = asRecord(ix.parsed);
     const info = asRecord(parsed?.info);
     if (!parsed || !info) return null;
-    // USDC funding may create the three ATAs; every other instruction is a fourth leg in disguise.
+    // SPL funding may create the three ATAs; every other instruction is a fourth leg in disguise.
     if (ix.programId === "ComputeBudget111111111111111111111111111111" &&
         (parsed.type === "setComputeUnitLimit" || parsed.type === "setComputeUnitPrice")) continue;
-    if (post.token === "USDC" && ix.programId === "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" && (parsed.type === "create" || parsed.type === "createIdempotent")) continue;
+    if (post.token !== "SOL" && ix.programId === "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" && (parsed.type === "create" || parsed.type === "createIdempotent")) continue;
     if (post.token === "SOL") {
       if (parsed.type !== "transfer") return null;
       const amount = rawAmount(info.lamports);
@@ -150,11 +153,13 @@ export function verifyClaimFeeTx(
       if (parsed.type !== "transferChecked") return null;
       const tokenAmount = asRecord(info.tokenAmount);
       const amount = rawAmount(tokenAmount?.amount);
+      const asset = claimSplAsset(post.token);
       if (
+        !asset ||
         typeof info.authority !== "string" ||
         typeof info.destination !== "string" ||
-        info.mint !== USDC_MINTS.mainnet ||
-        tokenAmount?.decimals !== USDC_DECIMALS ||
+        info.mint !== asset.mints.mainnet ||
+        tokenAmount?.decimals !== asset.decimals ||
         amount === null
       ) {
         return null;
@@ -164,7 +169,7 @@ export function verifyClaimFeeTx(
   }
   if (legs.length !== 3) return null;
 
-  const mint = new PublicKey(USDC_MINTS.mainnet);
+  const mint = new PublicKey(claimSplAsset(post.token)?.mints.mainnet ?? "11111111111111111111111111111111");
   const partnerDest =
     post.token === "SOL" ? partnerWallet : getAssociatedTokenAddressSync(mint, new PublicKey(partnerWallet)).toBase58();
   const feeDest =
@@ -186,6 +191,7 @@ export function verifyClaimFeeTx(
     post.token === "SOL" ? claimLeg.amount - BigInt(SWEEP_FEE_RESERVE_LAMPORTS) : claimLeg.amount;
   if (claimAmount <= 0n || claimFeeRaw(claimAmount) !== totalFee) return null;
   if (post.token === "SOL" && claimLeg.amount > BigInt(CLAIM_CAP_LAMPORTS)) return null;
+  if (post.token === "BONK" && claimAmount > BONK_CLAIM_UNIT_CEILING_RAW) return null;
 
   const at = blockTime * 1000;
   const month = monthKey(at);
@@ -206,7 +212,7 @@ export function parseClaimFeeRecord(raw: unknown): ClaimFeeRecord | null {
   const r = asRecord(v);
   if (!r) return null;
   const ref = parseRefCode(r.ref);
-  if (!ref || (r.token !== "SOL" && r.token !== "USDC")) return null;
+  if (!ref || (r.token !== "SOL" && r.token !== "USDC" && r.token !== "BONK")) return null;
   if (typeof r.partnerFeeRaw !== "string" || !/^\d{1,19}$/.test(r.partnerFeeRaw) || BigInt(r.partnerFeeRaw) <= 0n) return null;
   if (!isTxSignature(r.signature) || !isMonthKey(r.month)) return null;
   if (typeof r.at !== "number" || !Number.isSafeInteger(r.at) || r.at <= 0) return null;

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * More > Claim links (beta): send SOL or USDC as a link, see "My claim links", take back unclaimed.
+ * More > Claim links (beta): send SOL, USDC or BONK as a link, see "My claim links", take back unclaimed.
  * More > Invite friends: the wallet's referral link (InviteCard, also shown on this page). Only with
  * VITE_REFERRAL_LINKS=true; off by default, so no referral UI shows.
  *
@@ -35,11 +35,16 @@ import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
   CLAIM_DEVNET_ONLY_MESSAGE,
+  CLAIM_TOKENS,
   assertClaimNetworkAllowed,
   buildClaimUrl,
   buildFundTx,
   checkClaimAmount,
+  checkClaimMintState,
   checkFundInstructions,
+  claimCoinQuotes,
+  claimMint,
+  claimSplAsset,
   claimSimError,
   claimSimUnavailable,
   claimKeypair,
@@ -135,6 +140,7 @@ const EthClaimSender = lazy(() => import("@/components/vela/eth-claim-sender").t
 const BnbClaimSender = lazy(() => import("@/components/vela/bnb-claim-sender").then((m) => ({ default: m.BnbClaimSender })));
 const BtcClaimSender = lazy(() => import("@/components/vela/btc-claim-sender").then((m) => ({ default: m.BtcClaimSender })));
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
+import type { PriceQuote } from "@/lib/vela/send-contract";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -193,7 +199,8 @@ function LedgerRule({ left, right }: { left: string; right?: React.ReactNode }) 
 }
 
 /** The Sealed Dispatch envelope: photo, flame seal center, cap postmark baked in. Amount stamps on after a tap. */
-function EnvelopePhoto({ amountLabel, request = false, className = "" }: { amountLabel?: string | null; request?: boolean; className?: string }) {
+function EnvelopePhoto({ amountLabel, request = false, className = "", token }: { amountLabel?: string | null; request?: boolean; className?: string; token?: ClaimToken }) {
+  const stampLogo = token ? claimSplAsset(token)?.logoPath : null;
   return (
     <div className={`relative ${className}`} data-testid="claim-envelope-photo">
       <img
@@ -211,6 +218,16 @@ function EnvelopePhoto({ amountLabel, request = false, className = "" }: { amoun
           className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]"
         >
           {amountLabel}
+        </span>
+      ) : null}
+      {stampLogo ? (
+        <span
+          aria-hidden
+          data-testid="claim-coin-stamp"
+          className="absolute top-[10%] right-[7%] flex rotate-6 items-center gap-1.5 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]"
+        >
+          <img src={stampLogo} alt="" className="size-5 rounded-full" draggable={false} />
+          {token}
         </span>
       ) : null}
     </div>
@@ -231,7 +248,7 @@ function ClaimHero({ token, amountLabel }: { token: ClaimToken; amountLabel: str
       <p className="mx-auto mt-2 max-w-72 text-center text-sm text-pretty text-muted">
         DM it to one person. Anyone with the link can claim it.
       </p>
-      <EnvelopePhoto amountLabel={amountLabel} className="mx-auto mt-1 w-full max-w-[248px]" />
+      <EnvelopePhoto amountLabel={amountLabel} token={token} className="mx-auto mt-1 w-full max-w-[248px]" />
     </section>
   );
 }
@@ -358,6 +375,8 @@ type Review = {
   /** The exact cap price this review used, and when its snapshot was taken. Signing re-checks the age. */
   solPriceUsd: number | null;
   priceUpdatedAt: number;
+  /** BONK two-source quotes this review used; signing re-fetches fresh ones. */
+  coinQuotes: [PriceQuote | null, PriceQuote | null];
   /** Validated @handle snapshot, or null. A label only — never a recipient lock. */
   handle: string | null;
 };
@@ -528,6 +547,28 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   }, []);
   const [amount, setAmount] = useState("");
   const [custom, setCustom] = useState(false);
+  // BONK cap price: two-source quotes from /api/send-price (exact pinned mint).
+  // Fetched when BONK is selected and refreshed while it stays selected;
+  // review and signing each re-fetch, so a stale snapshot never signs.
+  const [bonkQuotes, setBonkQuotes] = useState<[PriceQuote | null, PriceQuote | null]>([null, null]);
+  const fetchBonkQuotes = useCallback(async (): Promise<[PriceQuote | null, PriceQuote | null]> => {
+    try {
+      const mint = claimMint("BONK", "mainnet");
+      const res = await fetch(`/api/send-price?mint=${encodeURIComponent(mint ?? "")}`, { cache: "no-store" });
+      if (!res.ok) return [null, null];
+      return claimCoinQuotes(await res.json().catch(() => null));
+    } catch {
+      return [null, null];
+    }
+  }, []);
+  useEffect(() => {
+    if (token !== "BONK" && reqToken !== "BONK") return;
+    let live = true;
+    const load = () => { void fetchBonkQuotes().then((q) => { if (live) setBonkQuotes(q); }); };
+    load();
+    const t = setInterval(load, 60_000);
+    return () => { live = false; clearInterval(t); };
+  }, [token, reqToken, fetchBonkQuotes]);
   const [handle, setHandle] = useState("");
   const [recentHandles, setRecentHandles] = useState<string[]>([]);
   const [note, setNote] = useState("");
@@ -763,7 +804,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   }, [fundingIds, checkLink, loadLinks]);
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
-  const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
+  const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, coinQuotes: bonkQuotes });
   const sender = keypair?.publicKey.toBase58() ?? external?.address ?? null;
   const handleParsed = parseXHandle(handle);
   const handleInvalid = handleParsed.kind === "invalid";
@@ -864,12 +905,25 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       // (or none) from here and signing never re-reads it.
       const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw, partnerRef: readPartnerRef()?.code ?? null });
       const conn = await connFor(network);
+      // BONK cap price is re-fetched fresh for this review; stale/divergent/
+      // missing quotes refuse in the guard below, never a guessed cap.
+      const coinQuotes = token === "BONK" ? await fetchBonkQuotes() : bonkQuotes;
+      if (token === "BONK") setBonkQuotes(coinQuotes);
+      // Seal-time mint-state recheck: the pinned mint must still be exactly
+      // the descriptor (program, decimals, shape; no live freeze for BONK).
+      const mintAddress = claimMint(token, network);
+      if (mintAddress) {
+        const mintInfo = await conn.getAccountInfo(new PublicKey(mintAddress), "confirmed");
+        if (!mintInfo) throw new Error(`This coin's mint couldn't be read, so ${token} claim links are paused for it. Nothing was sent.`);
+        const mintState = checkClaimMintState(token, network, mintInfo.owner.toBase58(), mintInfo.data);
+        if (!mintState.ok) throw new Error(mintState.reason);
+      }
       const m = await loadMainnet();
       const units = token === "SOL" ? 12_000 : plan.partner ? 120_000 : 90_000;
       const priority: Priority = { units, microLamports: pickPriorityMicroLamports(await m.recentPriorityFees([sender, claimAddress]), units) };
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
-      checkFundInstructions(tx.instructions, plan, solPriceUsd);
+      checkFundInstructions(tx.instructions, plan, solPriceUsd, mainnetOn, undefined, { quotes: coinQuotes });
       // Fee first, so a shortfall error names the exact total the review shows.
       // Fallback if the fee read fails: base fee plus the priority fee already in the plan,
       // so the review total never understates what the sender pays.
@@ -894,7 +948,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         const unavailable = claimSimUnavailable();
         sim = { ok: false, error: unavailable.message, funds: unavailable.funds };
       }
-      setReview({ plan, seed, priority, feeLamports, sim, solPriceUsd, priceUpdatedAt, handle: handleParsed.kind === "ok" ? handleParsed.handle : null });
+      setReview({ plan, seed, priority, feeLamports, sim, solPriceUsd, priceUpdatedAt, coinQuotes, handle: handleParsed.kind === "ok" ? handleParsed.handle : null });
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally {
@@ -930,6 +984,19 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       // A review priced on an old snapshot never signs: fresh review, or nothing.
       if (plan.token === "USDC" && !capPriceFresh(review.priceUpdatedAt))
         throw new Error("The SOL price behind this review is too old. Nothing was sent — go back and review again.");
+      // BONK signing re-fetches the two-source cap price and re-checks the
+      // pinned mint state; the exact guard below refuses stale/divergent
+      // quotes, an over-cap total debit, or a changed mint.
+      const coinQuotes = plan.token === "BONK" ? await fetchBonkQuotes() : review.coinQuotes;
+      if (plan.token === "BONK") setBonkQuotes(coinQuotes);
+      const mintAddress = claimMint(plan.token, plan.network);
+      if (mintAddress) {
+        const mintConn = await connFor(plan.network);
+        const mintInfo = await mintConn.getAccountInfo(new PublicKey(mintAddress), "confirmed");
+        if (!mintInfo) throw new Error(`This coin's mint couldn't be read, so ${plan.token} claim links are paused for it. Nothing was sent.`);
+        const mintState = checkClaimMintState(plan.token, plan.network, mintInfo.owner.toBase58(), mintInfo.data);
+        if (!mintState.ok) throw new Error(mintState.reason);
+      }
       const fragment = encodeClaimFragment({ network: plan.network, seed }, mainnetOn);
       // Claim links carry no referral code unless referral links are on.
       const ref = referralsOn ? (readWalletRef()?.code ?? null) : null;
@@ -973,7 +1040,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         if (signer.signTransaction) {
           stage = "signing-only";
           const signed = await signer.signTransaction(wire);
-          const verified = verifyExternalFundSigned(signed, plan, review.solPriceUsd, blockhash);
+          const verified = verifyExternalFundSigned(signed, plan, review.solPriceUsd, blockhash, mainnetOn, undefined, { quotes: coinQuotes });
           // Capture the signature as soon as it exists, before broadcast.
           signedSig = base58Encode(verified.signatures[0]!);
           moveReceipt(receiptRec, "prepared", signedSig);
@@ -993,14 +1060,14 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
             if (!landed) await new Promise((r) => setTimeout(r, 1500));
           }
           if (!landed || landed.meta?.err) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
-          verifyFundedTxMessage(landed.transaction.message, plan, review.solPriceUsd, mainnetOn);
+          verifyFundedTxMessage(landed.transaction.message, plan, review.solPriceUsd, mainnetOn, undefined, { quotes: coinQuotes });
           const holdings = await readClaimHoldings(conn, plan.network, plan.claimAddress, mainnetOn);
           if (!externalFunded(holdings, plan)) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
         } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
       } else if (keypair) {
         const vtx = new VersionedTransaction(tx.compileMessage());
         stage = "broadcast-unknown";
-        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd), onSent);
+        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd, mainnetOn, undefined, { quotes: coinQuotes }), onSent);
       } else throw new Error("Unlock or connect a wallet first. Nothing was sent.");
       // Only a confirmed funding marks the record confirmed; a send error above stays pending,
       // because landing can be ambiguous. A failed mark never hides the link just made.
@@ -1460,10 +1527,10 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                   <h2 style={SERIF} className="mt-2 text-[32px] leading-[1.08] font-normal text-[#f3ead8]">Ask for <em className="text-[#e0b86a]">{reqToken}</em>.</h2>
                   <p className="mt-2 text-sm text-pretty text-muted">{reqDirect ? "They tap Pay. It goes straight to your address." : "They seal it and DM the claim link back."}</p>
                 </div>
-                <EnvelopePhoto request amountLabel={req ? `${req.amount} ${req.token}` : null} className="w-[168px] shrink-0" />
+                <EnvelopePhoto request token={reqToken} amountLabel={req ? `${req.amount} ${req.token}` : null} className="w-[168px] shrink-0" />
               </div>
               <LedgerRule left="Amount" right={<span className="flex items-center gap-2 text-sm" role="radiogroup" aria-label="Request token">
-                {(["SOL", "USDC"] as const).map((t) => (
+                {CLAIM_TOKENS.map((t) => (
                   <button key={t} type="button" role="radio" aria-checked={reqToken === t} onClick={() => { setReqToken(t); setReqAmount(""); if (t !== "SOL") setReqDirect(false); }}
                     className={reqToken === t ? "font-semibold text-[#f3e3bd] underline decoration-[#e0b86a] underline-offset-4" : "text-muted"}>{t}</button>
                 ))}</span>} />
@@ -1663,7 +1730,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
               </p>
             ) : null}
             {receiptWarn ? <p className="mx-auto mt-3 max-w-96 rounded-control border border-[#e0b86a]/50 p-3 text-sm text-pretty" role="alert">{receiptWarn}</p> : null}
-            <EnvelopePhoto request amountLabel={`${requestFrom.amount} ${requestFrom.token}`} className="mx-auto mt-1 w-full max-w-[248px]" />
+            <EnvelopePhoto request token={requestFrom.token} amountLabel={`${requestFrom.amount} ${requestFrom.token}`} className="mx-auto mt-1 w-full max-w-[248px]" />
             {requestFrom.address ? (<>
               <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn&apos;t verified — anyone can type it. Check the address is who you mean to pay. Payment is final. No SolPortal fee on direct pay. Network fee applies.</p>
               <p className="mx-auto mt-2 max-w-80 font-mono text-xs break-all text-[#f3e3bd]">{requestFrom.address}</p>
@@ -1701,7 +1768,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
           <section className="pt-2" data-testid="claim-sealed-ready">
             <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Sealed claim link</p>
             <h2 style={SERIF} className="mt-3 text-center text-[34px] leading-tight font-normal text-[#f3ead8]">Sealed. This link is the money.</h2>
-            <EnvelopePhoto amountLabel={`${made.amount} ${made.token}`} className="mx-auto w-full max-w-[380px]" />
+            <EnvelopePhoto token={made.token} amountLabel={`${made.amount} ${made.token}`} className="mx-auto w-full max-w-[380px]" />
             <div className="flex items-center justify-between gap-3 border-y border-dashed border-[#e0b86a]/40 py-2.5 font-mono text-[11px] tracking-wider whitespace-nowrap text-[#f3e3bd] uppercase">
               <span className="shrink-0">{made.amount} {made.token}</span>
               <span className="min-w-0 truncate text-center">Solana mainnet · beta{made.handle ? ` · for ${made.handle}` : ""}</span>
@@ -1828,7 +1895,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
           </div>
         ) : review ? (
           <section className="pt-2">
-            <EnvelopePhoto amountLabel={`${formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} ${review.plan.token}`} className="mx-auto w-full max-w-[240px]" />
+            <EnvelopePhoto token={review.plan.token} amountLabel={`${formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} ${review.plan.token}`} className="mx-auto w-full max-w-[240px]" />
             <h2 style={SERIF} className="mt-1 text-[32px] font-normal text-[#f3ead8]">Before you sew {formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token} shut.</h2>
             <dl className="mt-3 space-y-2 border-t border-[#e0b86a]/25 pt-3 text-sm">
               <div className="flex justify-between gap-3"><dt className="text-muted">From</dt><dd className="min-w-0 truncate tabular-nums">{external && !keypair ? `${external.name} · ` : "SolPortal wallet · "}{review.plan.from.slice(0,4)}…{review.plan.from.slice(-4)}</dd></div>
@@ -1857,10 +1924,10 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                     <dt>Total SOL from your wallet</dt>
                     <dd className="tabular-nums">{solFromLamports(reviewTotals.totalSenderSolLamports)} SOL</dd>
                   </div>
-                  {review.plan.token === "USDC" ? (
+                  {review.plan.token !== "SOL" ? (
                     <div className="flex justify-between gap-3 font-semibold">
-                      <dt>Total USDC from your wallet</dt>
-                      <dd className="tabular-nums">{formatRaw(review.plan.amountRaw + reviewTotals.feeRaw, tokenDecimals("USDC"))} USDC</dd>
+                      <dt>Total {review.plan.token} from your wallet</dt>
+                      <dd className="tabular-nums">{formatRaw(review.plan.amountRaw + reviewTotals.feeRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd>
                     </div>
                   ) : null}
                 </>
@@ -1896,7 +1963,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
               left="Amount"
               right={
                 <span className="flex items-center gap-2 text-sm" role="radiogroup" aria-label="Token">
-                  {(["SOL", "USDC"] as const).map((t) => (
+                  {CLAIM_TOKENS.map((t) => (
                     <button
                       key={t}
                       type="button"
@@ -2239,7 +2306,7 @@ export default function ClaimLinksPage({ initialChain }: { initialChain?: ClaimL
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
       <p className="text-base text-pretty text-fg">Claim links aren&apos;t available in Telegram.</p>
-      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL, USDC, ETH, BNB or BTC with a sealed link. GRAM claim links live in Telegram.</p>
+      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL, USDC, BONK, ETH, BNB or BTC with a sealed link. GRAM claim links live in Telegram.</p>
       <a href="/" className="flex h-12 items-center justify-center rounded-control bg-accent px-6 text-base font-bold text-on-accent">
         Back to wallet
       </a>
