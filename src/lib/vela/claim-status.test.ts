@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { FUNDING_GRACE_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, statusErrorText } from "./claim-status.ts";
 import type { ClaimHoldings } from "./claim-link.ts";
 
-const FUNDED: ClaimHoldings = { lamports: 1_000_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
-const EMPTY: ClaimHoldings = { lamports: 0, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+const FUNDED: ClaimHoldings = { lamports: 1_000_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
+const EMPTY: ClaimHoldings = { lamports: 0, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
 const T0 = 1_000_000_000_000;
 const noSleep = async () => {};
 
@@ -131,7 +131,7 @@ test("pending record still empty after grace → Funding not found, never Claime
 });
 
 test("dust at or below the sweep fee → Too little to pay its network fee, no take-back", async () => {
-  const dust: ClaimHoldings = { lamports: 8_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const dust: ClaimHoldings = { lamports: 8_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
   const s = await checkClaimLinkStatus({ read: scripted([dust]).read, createdAt: T0 - 600_000, takenBack: false, funding: "confirmed", now: () => T0, sleep: noSleep });
   assert.deepEqual(s, { kind: "dust" });
   assert.equal(claimRowLabel(s, false), "Too little to pay its network fee");

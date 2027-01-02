@@ -27,9 +27,10 @@ export type MonthClaimFees = {
   /** Partner earnings in raw units, decimal strings. */
   solRaw: string;
   usdcRaw: string;
+  bonkRaw: string;
 };
 
-export const EMPTY_CLAIM_FEES = (month: string): MonthClaimFees => ({ month, claims: 0, solRaw: "0", usdcRaw: "0" });
+export const EMPTY_CLAIM_FEES = (month: string): MonthClaimFees => ({ month, claims: 0, solRaw: "0", usdcRaw: "0", bonkRaw: "0" });
 
 /** One ref's claim-fee totals for one month. Other refs' records are ignored. */
 export function claimFeesFor(ref: string, month: string, records: ClaimFeeRecord[]): MonthClaimFees {
@@ -37,13 +38,15 @@ export function claimFeesFor(ref: string, month: string, records: ClaimFeeRecord
   let claims = 0;
   let sol = 0n;
   let usdc = 0n;
+  let bonk = 0n;
   for (const r of records) {
     if (!code || r.ref !== code || r.month !== month) continue;
     claims += 1;
     if (r.token === "SOL") sol += BigInt(r.partnerFeeRaw);
+    else if (r.token === "BONK") bonk += BigInt(r.partnerFeeRaw);
     else usdc += BigInt(r.partnerFeeRaw);
   }
-  return { month, claims, solRaw: sol.toString(), usdcRaw: usdc.toString() };
+  return { month, claims, solRaw: sol.toString(), usdcRaw: usdc.toString(), bonkRaw: bonk.toString() };
 }
 
 /** Raw units -> plain decimal string, for partner-facing labels. */

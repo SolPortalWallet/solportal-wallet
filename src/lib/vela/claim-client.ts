@@ -6,8 +6,9 @@
  */
 import { PublicKey, VersionedTransaction, type Connection } from "@solana/web3.js";
 import {
-  USDC_MINTS,
+  CLAIM_SPL_ASSETS,
   TOKEN_ACCOUNT_RENT_LAMPORTS,
+  claimMint,
   assertClaimNetworkAllowed,
   buildSweepTx,
   claimSimError,
@@ -19,6 +20,7 @@ import {
   type AtaState,
   type ClaimHoldings,
   type ClaimNetwork,
+  type ClaimToken,
   type SweepPlan,
 } from "@/lib/vela/claim-link";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@/lib/vela/spl-lite";
@@ -36,10 +38,12 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /**
- * Validates what actually sits at a USDC associated token account address. Existence is not
- * identity: anyone can dust a PDA with plain lamports, so only the Token program's own exact
- * 165-byte account for this mint and this token owner, initialized or frozen, counts as a USDC
- * account. Everything else is `unusable` with a coarse reason and is never touched by a sweep.
+ * Validates what actually sits at a pinned asset's associated token account address. Existence
+ * is not identity: anyone can dust a PDA with plain lamports, so only the Token program's own
+ * exact 165-byte account for this exact mint and this token owner, initialized or frozen,
+ * counts as that asset's account. Everything else is `unusable` with a coarse reason and is
+ * never touched by a sweep. A copycat mint's account sits at a different address and is
+ * never read at all.
  */
 export function parseTokenAccount(info: AccountInfoLike, mint: PublicKey, tokenOwner: PublicKey): AtaState {
   if (!info) return { kind: "absent" };
@@ -55,29 +59,48 @@ export function parseTokenAccount(info: AccountInfoLike, mint: PublicKey, tokenO
   return state === 2 ? { kind: "frozen", amountRaw } : { kind: "valid", amountRaw };
 }
 
-/** SOL and validated USDC held by the one-time account (one batched RPC call). */
+/**
+ * SOL and every validated pinned-asset holding of the one-time account (one
+ * batched RPC call). Assets not claimable on this network (BONK on devnet)
+ * are not read and report absent.
+ */
 export async function readClaimHoldings(rpc: Rpc, network: ClaimNetwork, claimAddress: string, mainnetEnabled?: boolean): Promise<ClaimHoldings> {
   assertClaimNetworkAllowed(network, mainnetEnabled);
   const owner = new PublicKey(claimAddress);
-  const mint = new PublicKey(USDC_MINTS[network]);
-  const ataAddress = getAssociatedTokenAddressSync(mint, owner);
-  const [sys, tok] = await rpc.getMultipleAccountsInfo([owner, ataAddress], "confirmed");
-  const ata = parseTokenAccount(tok, mint, owner);
+  const assets = CLAIM_SPL_ASSETS.filter((a) => a.mints[network]);
+  const addresses = [owner, ...assets.map((a) => getAssociatedTokenAddressSync(new PublicKey(a.mints[network]!), owner))];
+  const infos = await rpc.getMultipleAccountsInfo(addresses, "confirmed");
+  const byToken = new Map<string, AtaState>();
+  assets.forEach((a, i) => {
+    byToken.set(a.token, parseTokenAccount(infos[i + 1], new PublicKey(a.mints[network]!), owner));
+  });
+  const ata = byToken.get("USDC") ?? { kind: "absent" as const };
+  const bonkAta = byToken.get("BONK") ?? { kind: "absent" as const };
   return {
-    lamports: sys?.lamports ?? 0,
+    lamports: infos[0]?.lamports ?? 0,
     usdcRaw: ata.kind === "valid" || ata.kind === "frozen" ? ata.amountRaw : 0n,
     usdcAccount: ata.kind === "valid" || ata.kind === "frozen",
     ata,
+    bonkRaw: bonkAta.kind === "valid" || bonkAta.kind === "frozen" ? bonkAta.amountRaw : 0n,
+    bonkAccount: bonkAta.kind === "valid" || bonkAta.kind === "frozen",
+    bonkAta,
   };
+}
+
+/** The validated state of the receiver's token account for one pinned asset. */
+export async function receiverTokenAta(rpc: Rpc, network: ClaimNetwork, to: string, token: ClaimToken): Promise<AtaState> {
+  const mintAddress = claimMint(token, network);
+  if (!mintAddress) return { kind: "absent" };
+  const owner = new PublicKey(to);
+  const mint = new PublicKey(mintAddress);
+  const ataAddress = getAssociatedTokenAddressSync(mint, owner, true);
+  const [info] = await rpc.getMultipleAccountsInfo([ataAddress], "confirmed");
+  return parseTokenAccount(info, mint, owner);
 }
 
 /** The validated state of the receiver's USDC token account. */
 export async function receiverUsdcAta(rpc: Rpc, network: ClaimNetwork, to: string): Promise<AtaState> {
-  const owner = new PublicKey(to);
-  const mint = new PublicKey(USDC_MINTS[network]);
-  const ataAddress = getAssociatedTokenAddressSync(mint, owner, true);
-  const [info] = await rpc.getMultipleAccountsInfo([ataAddress], "confirmed");
-  return parseTokenAccount(info, mint, owner);
+  return receiverTokenAta(rpc, network, to, "USDC");
 }
 
 export async function receiverHasUsdcAccount(rpc: Rpc, network: ClaimNetwork, to: string): Promise<boolean> {
@@ -131,16 +154,17 @@ export async function prepareSweep(rpc: Rpc, network: ClaimNetwork, seed: Uint8A
   const kp = claimKeypair(seed);
   const claimAddress = kp.publicKey.toBase58();
   await checkPastedDestination(rpc, to, claimAddress);
-  const [holdings, receiverAta, rent] = await Promise.all([
+  const [holdings, receiverAta, receiverBonkAta, rent] = await Promise.all([
     readClaimHoldings(rpc, network, claimAddress, mainnetEnabled),
-    receiverUsdcAta(rpc, network, to),
+    receiverTokenAta(rpc, network, to, "USDC"),
+    receiverTokenAta(rpc, network, to, "BONK"),
     rpc.getMinimumBalanceForRentExemption(165).catch(() => TOKEN_ACCOUNT_RENT_LAMPORTS),
   ]);
   if (expected && holdingsChanged(expected, holdings)) {
     throw new Error("This link changed since you saw it. Check the new amount and try again. Nothing was sent.");
   }
   if (holdingsEmpty(holdings)) throw new Error("This link is empty. It was already claimed or taken back.");
-  const plan: SweepPlan = { network, claimAddress, to, holdings, receiverAta, tokenRentLamports: rent };
+  const plan: SweepPlan = { network, claimAddress, to, holdings, receiverAta, receiverBonkAta, tokenRentLamports: rent };
   const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash("confirmed");
   const tx = buildSweepTx(plan, blockhash, lastValidBlockHeight, mainnetEnabled);
   checkSweepTx(tx, plan, mainnetEnabled);

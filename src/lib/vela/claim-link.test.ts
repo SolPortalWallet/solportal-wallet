@@ -236,8 +236,9 @@ function sweepPlan(over: Partial<SweepPlan> = {}): SweepPlan {
     network: "mainnet",
     claimAddress: claimKeypair(newClaimSeed()).publicKey.toBase58(),
     to: RECEIVER,
-    holdings: { lamports: 100_000_000 + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } },
+    holdings: { lamports: 100_000_000 + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } },
     receiverAta: { kind: "absent" },
+    receiverBonkAta: { kind: "absent" },
     ...over,
   };
 }
@@ -255,7 +256,7 @@ test("SOL sweep empties the one-time account to exactly 0", () => {
 });
 
 test("USDC sweep creates the receiver account when needed, transfers all, closes ours to the receiver", () => {
-  const holdings: ClaimHoldings = { lamports: TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 5_000_000n, usdcAccount: true, ata: { kind: "valid", amountRaw: 5_000_000n } };
+  const holdings: ClaimHoldings = { lamports: TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 5_000_000n, usdcAccount: true, ata: { kind: "valid", amountRaw: 5_000_000n }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
   const p = sweepPlan({ holdings });
   const tx = buildSweepTx(p, BH, 1);
   const mint = new PublicKey(USDC_MINTS.mainnet);
@@ -279,7 +280,7 @@ test("sweep guard refuses a foreign destination; an outside topup over the creat
   const tx = buildSweepTx(p, BH, 1);
   assert.throws(() => checkSweepTx(tx, { ...p, to: SENDER }), /Unexpected destination/);
   // The 0.5 SOL cap governs what SolPortal places in a link, not recovery of the bearer account.
-  const big = sweepPlan({ holdings: { lamports: CLAIM_CAP_LAMPORTS + 1_000_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } } });
+  const big = sweepPlan({ holdings: { lamports: CLAIM_CAP_LAMPORTS + 1_000_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } } });
   assert.doesNotThrow(() => checkSweepTx(buildSweepTx(big, BH, 1), big));
   assert.throws(() => buildSweepTx({ ...p, to: p.claimAddress }, BH, 1), /different address/);
 });
@@ -479,19 +480,19 @@ test("parseTokenAccount: only the Token program's exact account for this mint an
   assert.deepEqual(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: tokenData(mint, owner, 1n, 3) }, mint, owner), { kind: "unusable", reason: "wrong state" });
 });
 
-const usdcHoldings = (lamports: number, amountRaw: bigint): ClaimHoldings => ({ lamports, usdcRaw: amountRaw, usdcAccount: true, ata: { kind: "valid", amountRaw } });
+const usdcHoldings = (lamports: number, amountRaw: bigint): ClaimHoldings => ({ lamports, usdcRaw: amountRaw, usdcAccount: true, ata: { kind: "valid", amountRaw }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } });
 
 test("dusted or unusable claim ATA never blocks the SOL and is never touched; frozen USDC refuses", () => {
-  const dusted = sweepPlan({ holdings: { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "unusable", reason: "wrong program" } } });
+  const dusted = sweepPlan({ holdings: { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "unusable", reason: "wrong program" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } } });
   const tx = buildSweepTx(dusted, BH, 1);
   assert.equal(tx.instructions.length, 3); // compute budget x2 + SOL transfer only
   assert.doesNotThrow(() => checkSweepTx(tx, dusted));
   assert.match(claimSummary(dusted.holdings)!.detail, /could not be verified and will not move/);
-  const frozen = sweepPlan({ holdings: { lamports: 764_475, usdcRaw: 5_000_000n, usdcAccount: true, ata: { kind: "frozen", amountRaw: 5_000_000n } } });
+  const frozen = sweepPlan({ holdings: { lamports: 764_475, usdcRaw: 5_000_000n, usdcAccount: true, ata: { kind: "frozen", amountRaw: 5_000_000n }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } } });
   assert.throws(() => buildSweepTx(frozen, BH, 1), /frozen/);
   assert.match(claimSummary(frozen.holdings)!.detail, /frozen/);
   // A frozen account holding no USDC strands nothing: the SOL still moves, the account untouched.
-  const frozenZero = sweepPlan({ holdings: { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: true, ata: { kind: "frozen", amountRaw: 0n } } });
+  const frozenZero = sweepPlan({ holdings: { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: true, ata: { kind: "frozen", amountRaw: 0n }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } } });
   assert.equal(buildSweepTx(frozenZero, BH, 1).instructions.length, 3);
 });
 
@@ -550,7 +551,7 @@ test("exact sweep guard refuses a mutation of every instruction field that matte
 });
 
 test("topups sweep in full: SOL, USDC, and both, well over the creation cap", () => {
-  const sol = sweepPlan({ holdings: { lamports: 2_000_000_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } } });
+  const sol = sweepPlan({ holdings: { lamports: 2_000_000_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } } });
   const solTx = buildSweepTx(sol, BH, 1);
   assert.equal(Number(solTx.instructions.at(-1)!.data.readBigUInt64LE(4)), 2_000_000_000 - SWEEP_FEE_LAMPORTS);
   assert.doesNotThrow(() => checkSweepTx(solTx, sol));
@@ -559,13 +560,13 @@ test("topups sweep in full: SOL, USDC, and both, well over the creation cap", ()
   assert.equal(tx.instructions[3]!.data.readBigUInt64LE(1), 500_000_000n);
   assert.doesNotThrow(() => checkSweepTx(tx, both));
   // An inconsistent plan (holdings that disagree with their ATA) never builds.
-  assert.throws(() => buildSweepTx(sweepPlan({ holdings: { lamports: 100_000_000, usdcRaw: 5n, usdcAccount: false, ata: { kind: "absent" } } }), BH, 1), /could not be read/);
+  assert.throws(() => buildSweepTx(sweepPlan({ holdings: { lamports: 100_000_000, usdcRaw: 5n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } } }), BH, 1), /could not be read/);
 });
 
 /* ---------------- Lows: dust, summary, changed holdings, destination ---------------- */
 
 test("dust at or below the sweep fee is never ready 0 SOL and never empty", () => {
-  const dust: ClaimHoldings = { lamports: SWEEP_FEE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const dust: ClaimHoldings = { lamports: SWEEP_FEE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
   assert.equal(claimDust(dust), true);
   assert.equal(claimDust({ ...dust, lamports: 1 }), true);
   assert.equal(claimSummary(dust), null);
@@ -576,11 +577,11 @@ test("dust at or below the sweep fee is never ready 0 SOL and never empty", () =
 });
 
 test("clean SOL headline only for the known remainder; an arbitrary topup stays exact", () => {
-  const topup: ClaimHoldings = { lamports: 123_456_789, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const topup: ClaimHoldings = { lamports: 123_456_789, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
   const s = claimSummary(topup)!;
   assert.equal(s.amount, "0.123448789");
   assert.match(s.detail, /Exactly 0\.123448789 SOL \(123,448,789 lamports\)/);
-  const typed: ClaimHoldings = { lamports: 123_400_000 + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const typed: ClaimHoldings = { lamports: 123_400_000 + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
   assert.equal(claimSummary(typed)!.amount, "0.1234");
   assert.match(claimSummary(typed)!.detail, /123,402,000 lamports/);
 });
@@ -590,8 +591,8 @@ test("holdingsChanged sees lamports, USDC, and ATA state", () => {
   assert.equal(holdingsChanged(a, { ...a }), false);
   assert.equal(holdingsChanged(a, { ...a, lamports: a.lamports + 1 }), true);
   assert.equal(holdingsChanged(a, usdcHoldings(764_475, 5_000_001n)), true);
-  assert.equal(holdingsChanged(a, { lamports: 764_475, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } }), true);
-  assert.equal(holdingsChanged(a, { ...a, ata: { kind: "frozen", amountRaw: 5_000_000n } }), true);
+  assert.equal(holdingsChanged(a, { lamports: 764_475, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } }), true);
+  assert.equal(holdingsChanged(a, { ...a, ata: { kind: "frozen", amountRaw: 5_000_000n }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } }), true);
 });
 
 /** A Connection-like fake over an address -> account map. */
@@ -621,7 +622,7 @@ test("prepareSweep refuses changed holdings and a token-account destination befo
   const seed = newClaimSeed();
   const claim = claimKeypair(seed).publicKey.toBase58();
   const rpc = fakeRpc(new Map([[claim, { owner: SystemProgram.programId, data: Buffer.alloc(0), lamports: 100_010_000 }]]));
-  const seen: ClaimHoldings = { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const seen: ClaimHoldings = { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" }, bonkRaw: 0n, bonkAccount: false, bonkAta: { kind: "absent" } };
   const ok = await prepareSweep(rpc, "mainnet", seed, RECEIVER, true, seen);
   assert.equal(ok.sim.ok, true);
   await assert.rejects(prepareSweep(rpc, "mainnet", seed, RECEIVER, true, { ...seen, lamports: 90_000_000 }), (e: Error) => e.message.startsWith("This link changed"));
