@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { dappById } from "@/lib/vela/dapps";
-import { DISCOVER_TABS, appsForTab, discoverAppForDapp, type DiscoverApp, type DiscoverTab } from "@/lib/vela/discover";
+import { DISCOVER_TABS, appsForTab, type DiscoverApp, type DiscoverTab } from "@/lib/vela/discover";
 import { useVela } from "@/lib/vela/store";
 import { AppLogo, SectionHeader } from "@/components/vela/explore-ui";
 import { hostOf } from "@/lib/vela/explore-search";
@@ -67,39 +67,6 @@ export function Discover() {
             {all ? "Show less" : `See all ${apps.length}`}
           </button>
         ) : null}
-      </div>
-    </section>
-  );
-}
-
-export function Recents() {
-  const recents = useVela((state) => state.recents);
-  const openDapp = useVela((state) => state.openDapp);
-  const items = recents
-    .map((id) => {
-      const dapp = dappById(id);
-      if (!dapp || !dapp.listed) return null;
-      return { id, name: dapp.name, logo: discoverAppForDapp(id)?.logo ?? null };
-    })
-    .filter((item): item is { id: string; name: string; logo: string | null } => item !== null);
-  if (items.length === 0) return null;
-  return (
-    <section className="mt-7">
-      <div className="px-5">
-        <SectionHeader title="Recents" />
-      </div>
-      <div className="mt-2 flex gap-2 overflow-x-auto px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        {items.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => openDapp(item.id)}
-            className="inline-flex h-10 shrink-0 items-center gap-2 rounded-full border border-line bg-surface pr-3.5 pl-1.5 text-sm"
-          >
-            <AppLogo src={item.logo} name={item.name} size="sm" />
-            {item.name}
-          </button>
-        ))}
       </div>
     </section>
   );

@@ -58,7 +58,13 @@ describe("Explore presentation", () => {
     const view = read("../../components/vela/explore-view.tsx");
     const banners = read("../../components/vela/explore-banners.tsx");
     const markets = read("../../components/vela/explore-markets.tsx");
-    assert.ok(view.indexOf("<LearnCard") < view.indexOf("<NewsSection"), "News last");
+    // Joe 2027-01-02: no Recents on Explore, Learn below News.
+    assert.doesNotMatch(view, /Recents/);
+    const discoverAt = view.indexOf("<Discover");
+    const newsAt = view.indexOf("<NewsSection");
+    const learnAt = view.indexOf("<LearnCard");
+    assert.ok(discoverAt >= 0 && newsAt > discoverAt, "News after Discover");
+    assert.ok(learnAt > newsAt, "Learn below News");
     assert.doesNotMatch(banners.slice(banners.indexOf("function useBanners"), banners.indexOf("/** Home banners")), /Buy SOL from|setMore\("buy"\)/);
     assert.match(markets, /Jupiter verified/);
     assert.doesNotMatch(markets, /sortMemeCoins\(feed\.coins, "trending"\)/);
