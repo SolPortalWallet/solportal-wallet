@@ -83,7 +83,9 @@ test("Copy DM message is clipboard-only, never rendered or shared", () => {
   assert.match(page, /Paste in a private DM/);
   assert.ok(!/twitter\.com\/intent|x\.com\/intent/.test(page), "no share intent");
   assert.match(page, /navigator\.share\(\{ files: \[file\] \}\)/, "share picture shares a file only");
-  assert.ok(!/navigator\.share\(\{[^}]*url/.test(page), "share never carries a link");
+  assert.ok(!/navigator\.share\(\{[^}]*url/.test(page), "share never carries a raw url field");
+  assert.match(page, /navigator\.share\(\{ title: "SolPortal claim link", text: madeClaimText \}\)/, "Share another way is the one deliberate claim-text share, user-tapped");
+  assert.match(page, /claimSmsHref\(madeClaimText\)/, "Text it opens the sender's own Messages app");
   assert.ok(!/I sent you/.test(page), "template text is never rendered on the ready card");
 });
 
@@ -221,7 +223,7 @@ test("top upgrades: no dead ends, payer headline, request never sealed, lifeboat
   assert.match(page, /Pick an amount first\./);
   // Dead ends get doors; claimed sends one back; scary footer only while claimable.
   assert.match(view, /data-testid="claim-ask-another"/);
-  assert.match(view, /Send one back/);
+  assert.match(view, /Seal one back/);
   assert.match(view, /phase\.kind === "ready" \|\| phase\.kind === "loading"/);
   // Lifeboat inline first paint on both routes; browser room named; copy preflight.
   assert.match(view, /data-testid="claim-lifeboat"/);

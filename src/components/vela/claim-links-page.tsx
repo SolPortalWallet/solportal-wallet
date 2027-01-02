@@ -141,6 +141,9 @@ const BnbClaimSender = lazy(() => import("@/components/vela/bnb-claim-sender").t
 const BtcClaimSender = lazy(() => import("@/components/vela/btc-claim-sender").then((m) => ({ default: m.BtcClaimSender })));
 import { openGramClaimEnvelope } from "@/lib/telegram/gram-claim-link";
 import type { PriceQuote } from "@/lib/vela/send-contract";
+import { addPendingContact, claimSmsHref, claimTextMessage, claimedToFromSweep, cleanContactName, contactSaveDecision, dropPendingContact, readClaimContacts, settlePendingContact, type PendingContact } from "@/lib/vela/claim-contacts";
+import { onAddressBookChange, readAddressBook, removeFromAddressBook, saveToAddressBook, type SavedAddress } from "@/lib/vela/address-book";
+import { isSolanaAddress } from "@/lib/vela/address";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -382,7 +385,7 @@ type Review = {
 };
 
 /** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
-type Made = { url: string; backupCode: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string; record: ClaimLinkRecord; fragment: string };
+type Made = { url: string; backupCode: string; amount: string; token: ClaimToken; handle: string | null; contactName: string | null; network: ClaimNetwork; signature: string; record: ClaimLinkRecord; fragment: string };
 
 
 /** Search X name: live suggestions (house account), shared by Send + Request.
@@ -577,6 +580,21 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   const [handle, setHandle] = useState("");
   const [recentHandles, setRecentHandles] = useState<string[]>([]);
   const [note, setNote] = useState("");
+  // Claim Link Contacts: optional name at seal, pending on this device only,
+  // save prompt after a proved claim — never a silent save.
+  const [contactName, setContactName] = useState("");
+  const [pendingContacts, setPendingContacts] = useState<PendingContact[]>([]);
+  const [contactsCorrupt, setContactsCorrupt] = useState(false);
+  const [book, setBook] = useState<SavedAddress[]>([]);
+  const [saveCards, setSaveCards] = useState<{ pending: PendingContact; address: string }[]>([]);
+  const saveCardSeq = useRef<Record<string, number>>({});
+  const loadContacts = useCallback(() => {
+    const state = readClaimContacts(localStorage);
+    setContactsCorrupt(state === "corrupt");
+    setPendingContacts(state === "corrupt" ? [] : state.pending);
+    setBook(readAddressBook(isSolanaAddress));
+    return state === "corrupt" ? [] : state.pending;
+  }, []);
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -646,7 +664,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
   // Another tab paying (or deleting) must re-arm this tab's guard: refresh
   // receipts/outgoing on storage events, focus, and becoming visible again.
   useEffect(() => {
-    const refresh = () => { loadLinks(); loadRequestRecords(); };
+    const refresh = () => { loadLinks(); loadRequestRecords(); loadContacts(); };
     const onStorage = (e: StorageEvent) => {
       if (!e.key || e.key === REQUEST_RECEIPTS_KEY || e.key === REQUEST_OUTGOING_KEY || e.key === CLAIM_LINKS_KEY) refresh();
     };
@@ -659,7 +677,8 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [loadLinks, loadRequestRecords]);
+  }, [loadLinks, loadRequestRecords, loadContacts]);
+  useEffect(() => onAddressBookChange(loadContacts), [loadContacts]);
   async function exportRecallBackup() {
     setBackupMsg(null);
     if (backupPass !== backupPass2) return setBackupMsg("Passphrases do not match. Nothing was exported.");
@@ -702,6 +721,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     });
     loadLinks();
     loadRequestRecords();
+    loadContacts();
     if (window.location.hash === "#request") setTab("request");
     // Request hash beats the chain= deep link: a BTC request opens BTC
     // even on a chain=eth URL, and vice versa.
@@ -768,7 +788,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     return () => {
       live = false;
     };
-  }, [loadLinks, loadRequestRecords]);
+  }, [loadLinks, loadRequestRecords, loadContacts]);
 
   const checkLink = useCallback(
     async (r: ClaimLinkRecord) => {
@@ -807,6 +827,69 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
     }, FUNDING_RECHECK_MS);
     return () => clearTimeout(t);
   }, [fundingIds, checkLink, loadLinks]);
+
+  // Save-card detection: a named link that reads Claimed (empty, not taken
+  // back) gets its sweep read once; the claimed-to address comes from that
+  // transaction alone. Ambiguous or sender-address sweeps show no card.
+  const pendingById = useMemo(() => new Map(pendingContacts.map((pc) => [pc.recordId, pc])), [pendingContacts]);
+  useEffect(() => {
+    for (const pc of pendingContacts) {
+      const r = links.find((l) => l.id === pc.recordId);
+      if (!r || r.takenBack || r.network !== "mainnet" || status[r.id]?.kind !== "empty") continue;
+      if (saveCards.some((c) => c.pending.recordId === pc.recordId)) continue;
+      const seq = (saveCardSeq.current[pc.recordId] ?? 0) + 1;
+      saveCardSeq.current[pc.recordId] = seq;
+      void (async () => {
+        try {
+          const conn = await connFor(r.network);
+          const sigs = await conn.getSignaturesForAddress(new PublicKey(r.claimAddress), { limit: 10 }, "confirmed");
+          for (const info of [...sigs].reverse()) {
+            if (info.err) continue;
+            const landed = await conn.getTransaction(info.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+            if (!landed?.meta || landed.meta.err) continue;
+            const message = landed.transaction.message;
+            const keys = [
+              ...message.staticAccountKeys.map((k) => k.toBase58()),
+              ...(landed.meta.loadedAddresses?.writable.map((k) => k.toBase58()) ?? []),
+              ...(landed.meta.loadedAddresses?.readonly.map((k) => k.toBase58()) ?? []),
+            ];
+            const at = keys.indexOf(r.claimAddress);
+            if (at < 0 || at >= message.header.numRequiredSignatures) continue;
+            if ((landed.meta.postBalances[at] ?? 0) !== 0) continue;
+            const to = claimedToFromSweep({
+              keys,
+              preLamports: landed.meta.preBalances,
+              postLamports: landed.meta.postBalances,
+              tokenPre: (landed.meta.preTokenBalances ?? []).map((b) => ({ accountIndex: b.accountIndex, mint: b.mint, owner: b.owner, amountRaw: b.uiTokenAmount.amount })),
+              tokenPost: (landed.meta.postTokenBalances ?? []).map((b) => ({ accountIndex: b.accountIndex, mint: b.mint, owner: b.owner, amountRaw: b.uiTokenAmount.amount })),
+            }, r.claimAddress, claimMint(r.token, r.network));
+            if (saveCardSeq.current[pc.recordId] !== seq) return;
+            // Claimed back to the sender's own wallet is a take-back in
+            // effect: no contact earned, settle quietly.
+            const own = new Set([vault?.address, external?.address].filter(Boolean));
+            if (!to || own.has(to)) { settlePendingContact(localStorage, pc.recordId); loadContacts(); return; }
+            setSaveCards((prev) => prev.some((c) => c.pending.recordId === pc.recordId) ? prev : [...prev, { pending: pc, address: to }]);
+            return;
+          }
+        } catch { /* no card on a failed read; next status refresh retries */ }
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingContacts, links, status]);
+
+  function answerSaveCard(card: { pending: PendingContact; address: string }, action: "save" | "replace" | "not-them") {
+    if (action === "save" || action === "replace") {
+      if (action === "replace") {
+        const decision = contactSaveDecision(book, card.pending.name, card.address);
+        if (decision.kind === "conflict") removeFromAddressBook(decision.existing.address, isSolanaAddress);
+      }
+      saveToAddressBook(card.address, card.pending.name, isSolanaAddress);
+      setToast(`${card.pending.name} saved to Claim Link Contacts`);
+    }
+    settlePendingContact(localStorage, card.pending.recordId);
+    setSaveCards((prev) => prev.filter((c) => c.pending.recordId !== card.pending.recordId));
+    loadContacts();
+  }
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, coinQuotes: coinQuotesFor(token) });
@@ -1031,6 +1114,11 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       }
       addClaimLink(localStorage, rec);
       loadLinks();
+      const pendingName = cleanContactName(contactName);
+      if (pendingName && !requestFrom) {
+        addPendingContact(localStorage, { recordId: rec.id, name: pendingName, chain: "solana", createdAt: Date.now() });
+        loadContacts();
+      }
 
       const conn = await connFor(plan.network);
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
@@ -1094,11 +1182,12 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         }
       }
       setWalletSaveMsg(null);
-      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), backupCode: encodeClaimBackupCode({ network: plan.network, seed, claimAddress: plan.claimAddress }), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature, record: { ...rec, funding: "confirmed", fundingSignature: signature }, fragment });
+      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), backupCode: encodeClaimBackupCode({ network: plan.network, seed, claimAddress: plan.claimAddress }), amount: rec.amount, token: plan.token, handle: rec.handle, contactName: cleanContactName(contactName), network: plan.network, signature, record: { ...rec, funding: "confirmed", fundingSignature: signature }, fragment });
       setReview(null);
       setAmount("");
       setHandle("");
       setNote("");
+      setContactName("");
       void refreshStatus(loadLinks());
     } catch (e) {
       // Failed-known only on structural proof of non-broadcast; a send that
@@ -1284,7 +1373,9 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         await (await devnetLib()).confirmDevnet(sig);
       }
       markTakenBack(localStorage, r.id, sig);
+      dropPendingContact(localStorage, r.id);
       loadLinks();
+      loadContacts();
       setToast("Taken back to your wallet");
       void sig;
     } catch (e) {
@@ -1474,6 +1565,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
       </div>
     );
   }
+  const madeClaimText = made ? claimTextMessage(made.contactName, made.url) : "";
   const needsUnlock = mainnetOn && !keypair && !external;
   const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
   return (
@@ -1783,17 +1875,36 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
             <ol className="mt-4 space-y-2">
               <li className="flex items-center gap-3">
                 <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">1</span>
+                <a href={claimSmsHref(madeClaimText)} className={`${stampedPrimary} flex-1`} data-testid="claim-text-it">
+                  <Send className="mr-2 size-4" aria-hidden /> Text it{made.contactName ? ` to ${made.contactName}` : ""}
+                </a>
+              </li>
+              <li className="flex items-center gap-3">
+                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">2</span>
                 <button
                   type="button"
-                  className={`${stampedPrimary} flex-1`}
+                  className={`${stampedPrimary} flex-1 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
                   onClick={() => void copy(claimCopyMessage(made.amount, made.token, made.url), "Your claim message", "Message copied", { sensitive: true })}
                 >
                   <Copy className="mr-2 size-4" aria-hidden /> Copy DM message
                 </button>
               </li>
+              <li className="flex items-center gap-3">
+                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">3</span>
+                <button
+                  type="button"
+                  className="flex h-12 flex-1 items-center justify-center rounded-control border border-line px-4 text-base text-muted"
+                  onClick={() => {
+                    if (navigator.share) void navigator.share({ title: "SolPortal claim link", text: madeClaimText }).catch(() => undefined);
+                    else void copy(madeClaimText, "Your claim message", "Message copied", { sensitive: true });
+                  }}
+                >
+                  <Share2 className="mr-2 size-4" aria-hidden /> Share another way
+                </button>
+              </li>
               {xProfileUrl(made.handle) ? (
                 <li className="flex items-center gap-3">
-                  <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">2</span>
+                  <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">4</span>
                   <a
                     href={xProfileUrl(made.handle)!}
                     target="_blank"
@@ -1805,11 +1916,11 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 </li>
               ) : null}
               <li className="flex items-center gap-3">
-                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">{made.handle ? 3 : 2}</span>
+                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">{made.handle ? 5 : 4}</span>
                 <p className="flex-1 text-base font-semibold text-[#f3ead8]">Paste in a private DM{made.handle ? ` to ${made.handle}` : ""}</p>
               </li>
             </ol>
-            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Private DM only — group DMs count as public.</p>
+            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Private DM only — group DMs count as public. Text it one-to-one from your own number; SolPortal never sees their number.</p>
             <button type="button" className="mt-2 block w-full text-center text-sm text-accent underline" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
               Copy link only
             </button>
@@ -2019,6 +2130,9 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                 Custom amount
               </button>
             )}
+            <label className="mt-3 block text-xs text-muted" htmlFor="claim-contact-name">Who&apos;s this for? (optional — Claim Link Contacts, stays on this device)</label>
+            <input id="claim-contact-name" autoComplete="off" maxLength={32} value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Mike" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} data-testid="claim-contact-name" />
+            <p className="mt-1 text-xs text-pretty text-muted">Text them money. SolPortal remembers them — after they claim, you choose whether to save their address under this name. Nothing saves silently.</p>
             <XHandleSearchField id="claim-handle" label="Search X name (optional — search sends what you type to X; recents stay on your phone)"
               value={handle} onChange={setHandle} placeholder="@friend" invalid={handleInvalid} />
             {handleInvalid ? <p className="mt-1 text-xs text-danger">Use an X handle like @friend.</p> : null}
@@ -2075,6 +2189,67 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
         )}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
+        {tab === "send" && saveCards.length ? (
+          <section className="mt-6" data-testid="claim-contact-save-cards">
+            {saveCards.map((card) => {
+              const decision = contactSaveDecision(book, card.pending.name, card.address);
+              return (
+                <div key={card.pending.recordId} className={`${engravedGoldCard} mb-3 border border-[#e0b86a]/60 p-5`}>
+                  <p className="font-mono text-[11px] tracking-[0.18em] text-[#e0b86a] uppercase">Claim Link Contacts</p>
+                  <h2 style={SERIF} className="mt-2 text-[26px] leading-tight text-[#f3ead8]">{card.pending.name} claimed your Solana link.</h2>
+                  <p className="mt-2 text-sm text-pretty text-muted">Address ending …{card.address.slice(-4)}. Save it under {card.pending.name} so next time you tap their name instead of pasting? A saved name only means that address claimed once — it is not proof of who they are.</p>
+                  <p className="mt-2 font-mono text-[11px] break-all text-[#f3e3bd]">{card.address}</p>
+                  {decision.kind === "conflict" ? (
+                    <p className="mt-2 text-sm text-pretty text-[#f3e3bd]">You already have a {card.pending.name} saved, ending …{decision.existing.address.slice(-4)}. This claim came from a different address. Replace only if {card.pending.name} changed wallets.</p>
+                  ) : null}
+                  {decision.kind === "already" ? (
+                    <p className="mt-2 text-sm text-pretty text-muted">That address is already saved{decision.existing.name ? ` as ${decision.existing.name}` : ""}.</p>
+                  ) : null}
+                  <div className="mt-4 grid grid-cols-2 gap-2">
+                    {decision.kind === "conflict" ? (
+                      <button type="button" className={stampedPrimary} onClick={() => answerSaveCard(card, "replace")}>Replace {card.pending.name}</button>
+                    ) : (
+                      <button type="button" className={stampedPrimary} onClick={() => answerSaveCard(card, "save")}>Save contact</button>
+                    )}
+                    <button type="button" className="flex h-12 items-center justify-center rounded-control border border-line px-4 text-base text-muted" onClick={() => answerSaveCard(card, "not-them")}>Not them</button>
+                  </div>
+                </div>
+              );
+            })}
+          </section>
+        ) : null}
+
+        {tab === "send" ? (
+          <section className="mt-6" data-testid="claim-link-contacts">
+            <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Claim Link Contacts</h2>
+            {contactsCorrupt ? (
+              <div className={`${engravedGoldCard} p-5`}><p className="text-sm text-pretty text-muted">Saved contact names on this device could not be read, so nothing was changed. The saved data was left exactly as it is.</p></div>
+            ) : book.filter((e) => e.name).length === 0 ? (
+              <div className={`${engravedGoldCard} p-5`}>
+                <p className="text-sm font-semibold">No contacts yet</p>
+                <p className="mt-1 text-sm text-pretty text-muted">Add a name when you seal a link. After they claim, you choose whether to save them here. Contacts live on this device only — a new phone means contacts gone.</p>
+              </div>
+            ) : (
+              <ul className={`${engravedGoldCard} overflow-hidden`}>
+                {book.filter((e) => e.name).map((e) => (
+                  <li key={e.address} className="flex items-center gap-2 border-b border-line/70 px-3.5 py-2.5 last:border-b-0">
+                    <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">{e.name!.slice(0, 1).toUpperCase()}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-medium">{e.name}</span>
+                      <span className="block truncate font-mono text-xs text-muted">Solana · …{e.address.slice(-4)}</span>
+                    </span>
+                    <a href="/" className="flex h-9 shrink-0 items-center rounded-full border border-[#e0b86a]/60 px-3 text-xs font-semibold text-[#f3e3bd]">Send again</a>
+                    <button type="button" aria-label={`Delete ${e.name}`} className="grid size-10 shrink-0 place-items-center rounded-full text-muted active:bg-surface-2" onClick={() => { removeFromAddressBook(e.address, isSolanaAddress); loadContacts(); setToast(`${e.name} deleted from Claim Link Contacts`); }}>
+                      <X className="size-4" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-2 px-1 text-xs text-pretty text-muted">Send again opens Send — tap Saved and their name. A direct send has no take-back, unlike a claim link. Seal a fresh link instead when you want that window.</p>
+          </section>
+        ) : null}
+
         {tab === "send" ? (<section className="mt-6">
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Your dispatches</h2>
           {links.length === 0 ? (
@@ -2110,6 +2285,7 @@ function ClaimLinksSender({ initialChain }: { initialChain?: ClaimLinksChain }) 
                       </span>
                       <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
                         {r.takenBack ? "RECALLED · " : ""}{label} · {claimRowAge(r.createdAt, Date.now())}
+                        {pendingById.get(r.id) ? ` · For ${pendingById.get(r.id)!.name} · waiting to claim` : ""}
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
